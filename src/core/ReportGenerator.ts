@@ -41,6 +41,11 @@ export class ReportGenerator {
           if (issue.filePath) {
             lines.push(`  - File: \`${issue.filePath}\`${issue.line ? `:${issue.line}` : ''}`);
           }
+          if (issue.details) {
+            // Indent details for better readability
+            const indentedDetails = issue.details.split('\n').map(line => `    ${line}`).join('\n');
+            lines.push(`  - Details:\n${indentedDetails}`);
+          }
           if (issue.recommendation) {
             lines.push(`  - Recommendation: ${issue.recommendation}`);
           }
