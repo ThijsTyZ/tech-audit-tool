@@ -1,9 +1,14 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { AuditContext } from '../types';
+import { AIService } from '../services/AIService';
 
 export class FileSystemAuditContext implements AuditContext {
-  constructor(public projectRoot: string, public files: string[]) {}
+  constructor(
+    public projectRoot: string, 
+    public files: string[],
+    public aiService?: AIService
+  ) {}
 
   async readFile(filePath: string): Promise<string> {
     const fullPath = path.resolve(this.projectRoot, filePath);

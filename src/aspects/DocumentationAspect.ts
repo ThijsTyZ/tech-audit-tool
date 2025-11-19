@@ -1,0 +1,96 @@
+import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+
+export class DocumentationAspect implements AuditAspect {
+  id = 'documentation';
+  name = 'Documentation (AI)';
+
+  async run(context: AuditContext): Promise<AspectResult> {
+    const issues: AuditIssue[] = [];
+    let score = 100;
+    let summary = 'Documentation analysis skipped (No AI Service).';
+    let details = 'AI Service is required for this aspect.';
+
+    if (!context.aiService) {
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 0,
+        summary: 'Documentation analysis skipped.',
+        details: 'No AI Service provided. Please provide an API key.',
+        issues: []
+      };
+    }
+
+    const readmeFiles = ['README.md', 'readme.md', 'README.txt'];
+    let readmeContent = '';
+    let readmePath = '';
+
+    for (const file of readmeFiles) {
+      if (await context.fileExists(file)) {
+        readmeContent = await context.readFile(file);
+        readmePath = file;
+        break;
+      }
+    }
+
+    if (!readmeContent) {
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 0,
+        summary: 'No README found.',
+        details: 'A README file is essential for project documentation.',
+        issues: [{ severity: 'high', message: 'Missing README.md' }]
+      };
+    }
+
+    try {
+      const systemPrompt = `You are an expert technical writer and software architect. 
+      Review the provided README file for a frontend project.
+      Evaluate it based on:
+      1. Clarity of purpose (What does the project do?)
+      2. Installation instructions (How to run it?)
+      3. Usage examples
+      4. Completeness
+      
+      Return a JSON object with the following structure:
+      {
+        "score": number (0-100),
+        "summary": "One sentence summary",
+        "issues": [
+           { "severity": "low"|"medium"|"high", "message": "Issue description", "recommendation": "How to fix" }
+        ]
+      }
+      Only return the JSON.`;
+
+      const response = await context.aiService.generate(readmeContent, systemPrompt);
+      
+      // Clean up response if it contains markdown code blocks
+      const jsonStr = response.replace(/```json/g, '').replace(/```/g, '').trim();
+      const analysis = JSON.parse(jsonStr);
+
+      score = analysis.score;
+      summary = analysis.summary;
+      details = 'AI analysis of README.md';
+      
+      if (analysis.issues && Array.isArray(analysis.issues)) {
+        issues.push(...analysis.issues);
+      }
+
+    } catch (error) {
+      console.error('AI Analysis failed:', error);
+      score = 50;
+      summary = 'AI Analysis failed.';
+      issues.push({ severity: 'low', message: 'Could not analyze documentation with AI' });
+    }
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score,
+      summary,
+      details,
+      issues
+    };
+  }
+}
