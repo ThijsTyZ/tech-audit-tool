@@ -11,22 +11,47 @@ export class AnthropicService implements AIService {
   }
 
   async generate(prompt: string, systemPrompt?: string): Promise<string> {
-    try {
-      const message = await this.client.messages.create({
-        model: 'claude-3-5-sonnet-20241022',
-        max_tokens: 4096,
-        system: systemPrompt,
-        messages: [
-          { role: 'user', content: prompt }
-        ],
-      });
+    const modelsToTry = [
+      process.env.ANTHROPIC_MODEL,
+      'claude-3-haiku-20240307',
+      'claude-3-sonnet-20240229',
+      'claude-2.1'
+    ].filter((m): m is string => !!m); // Filter out undefined/null
 
-      // Helper to extract text from ContentBlock
-      const textContent = message.content.find(block => block.type === 'text');
-      return textContent ? textContent.text : '';
-    } catch (error) {
-      console.error('Error calling Anthropic API:', error);
-      throw new Error('Failed to generate AI response');
+    // Remove duplicates
+    const uniqueModels = [...new Set(modelsToTry)];
+
+    let lastError: any;
+
+    for (const model of uniqueModels) {
+      try {
+        console.log(`Using Anthropic model: ${model}`);
+        
+        const message = await this.client.messages.create({
+          model: model,
+          max_tokens: 4096,
+          system: systemPrompt,
+          messages: [
+            { role: 'user', content: prompt }
+          ],
+        });
+
+        // Helper to extract text from ContentBlock
+        const textContent = message.content.find(block => block.type === 'text');
+        return textContent ? textContent.text : '';
+      } catch (error: any) {
+        console.error(`Failed with model ${model}: ${error.message}`);
+        lastError = error;
+        
+        // Only retry on 404 (Model Not Found) or 400 (Bad Request - sometimes invalid model)
+        // For 401 (Unauthorized) or 429 (Rate Limit), we should stop.
+        if (error.status !== 404 && error.status !== 400) {
+           throw error;
+        }
+        console.log('Trying fallback model...');
+      }
     }
+
+    throw new Error(`All models failed. Last error: ${lastError?.message}`);
   }
 }
