@@ -28,6 +28,7 @@ program
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--provider <provider>', 'AI Provider (anthropic or openai)')
+  .option('--output <file>', 'Output report filename')
   .action(async (directory: string, options) => {
     const projectRoot = path.resolve(process.cwd(), directory);
     console.log(chalk.blue(`Auditing project at: ${projectRoot}`));
@@ -125,6 +126,14 @@ program
 
     const result = await runner.run(context);
 
+    // Try to get project name from package.json
+    try {
+        const packageJson = JSON.parse(await context.readFile('package.json'));
+        result.projectName = packageJson.name || 'Unknown Project';
+    } catch (e) {
+        // Ignore error
+    }
+
     console.log(chalk.green('\nAudit Complete!'));
     console.log(chalk.bold(`Overall Score: ${result.overallScore}/100`));
     
@@ -140,6 +149,54 @@ program
         });
       }
     });
+
+    // Generate Report
+    const { ReportGenerator } = await import('../core/ReportGenerator');
+    const reportContent = ReportGenerator.generateMarkdown(result);
+    
+    let outputFilename = options.output;
+    let outputPath: string;
+
+    if (outputFilename) {
+        outputPath = path.resolve(process.cwd(), outputFilename);
+    } else {
+        const reportsDir = path.resolve(process.cwd(), 'audit-reports');
+        const fs = await import('fs/promises');
+        try {
+            await fs.mkdir(reportsDir, { recursive: true });
+        } catch (e) {
+            // Ignore if exists
+        }
+        outputFilename = `${result.projectName.replace(/[^a-z0-9]/gi, '-').toLowerCase()}-audit.md`;
+        outputPath = path.join(reportsDir, outputFilename);
+    }
+    
+    const fs = await import('fs/promises');
+    
+    let write = true;
+    try {
+        await fs.access(outputPath);
+        // File exists, ask for confirmation
+        const inquirer = (await import('inquirer')).default;
+        const { overwrite } = await inquirer.prompt([
+            {
+                type: 'confirm',
+                name: 'overwrite',
+                message: `File ${outputFilename} already exists. Overwrite?`,
+                default: false
+            }
+        ]);
+        write = overwrite;
+    } catch (e) {
+        // File does not exist, proceed
+    }
+
+    if (write) {
+        await fs.writeFile(outputPath, reportContent);
+        console.log(chalk.green(`\nReport saved to: ${outputPath}`));
+    } else {
+        console.log(chalk.yellow('\nReport generation cancelled.'));
+    }
   });
 
 program.parse();

@@ -28,3 +28,6 @@ coverage/
 .vscode/
 *.swp
 *.swo
+
+# Reports
+audit-reports/
