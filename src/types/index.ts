@@ -1,0 +1,41 @@
+export type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
+
+export interface AuditIssue {
+  severity: Severity;
+  message: string;
+  filePath?: string;
+  line?: number;
+  snippet?: string;
+  details?: string;
+  recommendation?: string;
+}
+
+export interface AspectResult {
+  aspectId: string;
+  aspectName: string;
+  score: number; // 0-100
+  summary: string;
+  details: string;
+  issues: AuditIssue[];
+}
+
+export interface AuditResult {
+  projectName: string;
+  timestamp: string;
+  aspects: AspectResult[];
+  overallScore: number;
+}
+
+export interface AuditContext {
+  projectRoot: string;
+  files: string[]; // List of all files in the project (respecting gitignore)
+  // Helper methods can be added here
+  readFile(path: string): Promise<string>;
+  fileExists(path: string): Promise<boolean>;
+}
+
+export interface AuditAspect {
+  id: string;
+  name: string;
+  run(context: AuditContext): Promise<AspectResult>;
+}

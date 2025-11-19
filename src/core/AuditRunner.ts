@@ -1,0 +1,43 @@
+import { AuditAspect, AuditResult, AspectResult, AuditContext } from '../types';
+
+export class AuditRunner {
+  private aspects: AuditAspect[] = [];
+
+  registerAspect(aspect: AuditAspect) {
+    this.aspects.push(aspect);
+  }
+
+  async run(context: AuditContext): Promise<AuditResult> {
+    const results: AspectResult[] = [];
+
+    console.log(`Starting audit with ${this.aspects.length} aspects...`);
+
+    for (const aspect of this.aspects) {
+      try {
+        console.log(`Running aspect: ${aspect.name}...`);
+        const result = await aspect.run(context);
+        results.push(result);
+      } catch (error) {
+        console.error(`Error running aspect ${aspect.name}:`, error);
+        results.push({
+          aspectId: aspect.id,
+          aspectName: aspect.name,
+          score: 0,
+          summary: 'Error executing aspect',
+          details: error instanceof Error ? error.message : String(error),
+          issues: [{ severity: 'critical', message: 'Aspect execution failed' }]
+        });
+      }
+    }
+
+    const totalScore = results.reduce((acc, r) => acc + r.score, 0);
+    const overallScore = this.aspects.length > 0 ? Math.round(totalScore / this.aspects.length) : 0;
+
+    return {
+      projectName: 'Unknown Project', // TODO: Get from package.json
+      timestamp: new Date().toISOString(),
+      aspects: results,
+      overallScore
+    };
+  }
+}
