@@ -64,15 +64,64 @@ program
 
     const runner = new AuditRunner();
     
-    // Register aspects
-    runner.registerAspect(new TypeScriptAspect());
-    runner.registerAspect(new EslintAspect());
-    runner.registerAspect(new PrettierAspect());
-    runner.registerAspect(new DependenciesAspect());
-    
+    // Define available aspects
+    const availableAspects = [
+      { id: 'typescript', name: 'TypeScript Configuration', value: 'typescript', create: () => new TypeScriptAspect() },
+      { id: 'eslint', name: 'ESLint Configuration', value: 'eslint', create: () => new EslintAspect() },
+      { id: 'prettier', name: 'Prettier Configuration', value: 'prettier', create: () => new PrettierAspect() },
+      { id: 'dependencies', name: 'Dependencies', value: 'dependencies', create: () => new DependenciesAspect() },
+    ];
+
+    // Add Documentation aspect if AI is available
     if (aiService) {
-        runner.registerAspect(new DocumentationAspect());
+      availableAspects.push({ 
+        id: 'documentation', 
+        name: 'Documentation (AI)', 
+        value: 'documentation', 
+        create: () => new DocumentationAspect() 
+      });
     }
+
+    let selectedAspectIds: string[] = [];
+
+    // 1. Check .env for ENABLED_ASPECTS
+    if (process.env.ENABLED_ASPECTS) {
+      const envAspects = process.env.ENABLED_ASPECTS.split(',').map(s => s.trim().toLowerCase());
+      // Validate aspects
+      selectedAspectIds = envAspects.filter(id => availableAspects.some(a => a.id === id));
+      
+      if (selectedAspectIds.length === 0) {
+        console.warn(chalk.yellow('Warning: No valid aspects found in ENABLED_ASPECTS. Falling back to interactive selection.'));
+      }
+    }
+
+    // 2. Interactive selection if no env var or invalid env var
+    if (selectedAspectIds.length === 0) {
+      const inquirer = (await import('inquirer')).default;
+      const answers = await inquirer.prompt([
+        {
+          type: 'checkbox',
+          name: 'aspects',
+          message: 'Select aspects to audit:',
+          choices: availableAspects.map(a => ({ name: a.name, value: a.value, checked: true })),
+          validate: (answer: string[]) => {
+            if (answer.length < 1) {
+              return 'You must choose at least one aspect.';
+            }
+            return true;
+          },
+        },
+      ]);
+      selectedAspectIds = answers.aspects;
+    }
+
+    // Register selected aspects
+    selectedAspectIds.forEach(id => {
+      const aspect = availableAspects.find(a => a.id === id);
+      if (aspect) {
+        runner.registerAspect(aspect.create());
+      }
+    });
 
     const result = await runner.run(context);
 
