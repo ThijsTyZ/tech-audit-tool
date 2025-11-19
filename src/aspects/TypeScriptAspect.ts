@@ -1,3 +1,4 @@
+import JSON5 from 'json5';
 import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
 
 export class TypeScriptAspect implements AuditAspect {
@@ -29,9 +30,7 @@ export class TypeScriptAspect implements AuditAspect {
 
     try {
       const content = await context.readFile(tsconfigPath);
-      // Simple parse (ignoring comments for now, real impl should use a proper parser like 'typescript' or 'json5')
-      // But for this basic check, we'll assume standard JSON or try/catch
-      const config = JSON.parse(content);
+      const config = JSON5.parse(content);
       
       if (!config.compilerOptions?.strict) {
         score -= 50;
