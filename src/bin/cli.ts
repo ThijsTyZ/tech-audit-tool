@@ -8,6 +8,7 @@ import { FileSystemAuditContext } from '../core/AuditContext';
 import { TypeScriptAspect } from '../aspects/TypeScriptAspect';
 import { EslintAspect } from '../aspects/EslintAspect';
 import { PrettierAspect } from '../aspects/PrettierAspect';
+import { DependenciesAspect } from '../aspects/DependenciesAspect';
 
 const program = new Command();
 
@@ -35,6 +36,7 @@ program
     runner.registerAspect(new TypeScriptAspect());
     runner.registerAspect(new EslintAspect());
     runner.registerAspect(new PrettierAspect());
+    runner.registerAspect(new DependenciesAspect());
 
     const result = await runner.run(context);
 
