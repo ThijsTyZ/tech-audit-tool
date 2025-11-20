@@ -11,6 +11,7 @@ import { EslintAspect } from '../aspects/EslintAspect';
 import { PrettierAspect } from '../aspects/PrettierAspect';
 import { DependenciesAspect } from '../aspects/DependenciesAspect';
 import { DocumentationAspect } from '../aspects/DocumentationAspect';
+import { GitHooksAspect } from '../aspects/GitHooksAspect';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAIService } from '../services/OpenAIService';
 import { exit } from 'process';
@@ -71,6 +72,7 @@ program
       { id: 'eslint', name: 'ESLint Configuration', value: 'eslint', create: () => new EslintAspect() },
       { id: 'prettier', name: 'Prettier Configuration', value: 'prettier', create: () => new PrettierAspect() },
       { id: 'dependencies', name: 'Dependencies', value: 'dependencies', create: () => new DependenciesAspect() },
+      { id: 'git-hooks', name: 'Git Hooks', value: 'git-hooks', create: () => new GitHooksAspect() },
     ];
 
     // Add Documentation aspect if AI is available
