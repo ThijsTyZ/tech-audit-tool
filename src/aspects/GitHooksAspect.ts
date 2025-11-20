@@ -10,41 +10,88 @@ export class GitHooksAspect implements AuditAspect {
     let summary = 'No git hooks found.';
     let details = '';
 
+    const foundHooks: string[] = [];
+    let hookDetails = '';
+
     // Check for Husky
     const hasHuskyDir = await context.fileExists('.husky');
-    const hasHuskyConfig = await context.fileExists('.huskyrc') || 
-                          await context.fileExists('.huskyrc.json') || 
-                          await context.fileExists('.huskyrc.js');
+    if (hasHuskyDir) {
+        foundHooks.push('Husky');
+        hookDetails += '\n**Husky Hooks:**\n';
+        // Find files in .husky
+        const huskyFiles = context.files.filter(f => f.startsWith('.husky/') && !f.includes('/_/') && !f.endsWith('.gitkeep') && !f.endsWith('.gitignore'));
+        
+        if (huskyFiles.length === 0) {
+             hookDetails += '_No active hooks found in .husky directory._\n';
+        }
+
+        for (const file of huskyFiles) {
+            try {
+                const content = await context.readFile(file);
+                const hookName = file.replace('.husky/', '');
+                hookDetails += `\n***${hookName}***:\n\`\`\`bash\n${content.trim()}\n\`\`\`\n`;
+            } catch (e) {
+                hookDetails += `\n***${file}***: _Could not read content_\n`;
+            }
+        }
+    }
 
     // Check for pre-commit framework
-    const hasPreCommitConfig = await context.fileExists('.pre-commit-config.yaml');
+    const preCommitFile = '.pre-commit-config.yaml';
+    if (await context.fileExists(preCommitFile)) {
+        foundHooks.push('pre-commit');
+        try {
+            const content = await context.readFile(preCommitFile);
+            hookDetails += `\n**pre-commit configuration**:\n\`\`\`yaml\n${content.trim()}\n\`\`\`\n`;
+        } catch (e) {}
+    }
 
     // Check for Lefthook
-    const hasLefthook = await context.fileExists('lefthook.yml') || await context.fileExists('lefthook.yaml');
+    const lefthookFiles = ['lefthook.yml', 'lefthook.yaml'];
+    for (const file of lefthookFiles) {
+        if (await context.fileExists(file)) {
+            foundHooks.push('Lefthook');
+            try {
+                const content = await context.readFile(file);
+                hookDetails += `\n**Lefthook configuration** (${file}):\n\`\`\`yaml\n${content.trim()}\n\`\`\`\n`;
+            } catch (e) {}
+            break; // Only read one
+        }
+    }
 
     // Check package.json for configuration
-    let hasPackageJsonConfig = false;
     try {
         const packageJsonContent = await context.readFile('package.json');
         const packageJson = JSON.parse(packageJsonContent);
         
-        if (packageJson.husky || packageJson.gitHooks || (packageJson.scripts && packageJson.scripts.prepare && packageJson.scripts.prepare.includes('husky'))) {
-            hasPackageJsonConfig = true;
+        let hasPkgConfig = false;
+        let pkgDetails = '\n**package.json configuration:**\n';
+
+        if (packageJson.husky) {
+            hasPkgConfig = true;
+            pkgDetails += `\n\`husky\` field:\n\`\`\`json\n${JSON.stringify(packageJson.husky, null, 2)}\n\`\`\`\n`;
+        }
+        if (packageJson.gitHooks) {
+            hasPkgConfig = true;
+            pkgDetails += `\n\`gitHooks\` field:\n\`\`\`json\n${JSON.stringify(packageJson.gitHooks, null, 2)}\n\`\`\`\n`;
+        }
+        if (packageJson.scripts && packageJson.scripts.prepare && packageJson.scripts.prepare.includes('husky')) {
+            hasPkgConfig = true;
+            pkgDetails += `\n\`prepare\` script: \`${packageJson.scripts.prepare}\`\n`;
+        }
+
+        if (hasPkgConfig) {
+            foundHooks.push('package.json');
+            hookDetails += pkgDetails;
         }
     } catch (e) {
         // Ignore error
     }
 
-    const foundHooks = [];
-    if (hasHuskyDir || hasHuskyConfig) foundHooks.push('Husky');
-    if (hasPreCommitConfig) foundHooks.push('pre-commit');
-    if (hasLefthook) foundHooks.push('Lefthook');
-    if (hasPackageJsonConfig) foundHooks.push('package.json configuration');
-
     if (foundHooks.length > 0) {
         score = 100;
         summary = `Git hooks configured using: ${foundHooks.join(', ')}.`;
-        details = `Found evidence of git hooks:\n${foundHooks.map(h => `- ${h}`).join('\n')}`;
+        details = `Found evidence of git hooks:\n${foundHooks.map(h => `- ${h}`).join('\n')}\n${hookDetails}`;
     } else {
         issues.push({
             severity: 'medium',

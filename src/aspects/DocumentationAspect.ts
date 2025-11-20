@@ -65,8 +65,15 @@ export class DocumentationAspect implements AuditAspect {
 
       const response = await context.aiService.generate(readmeContent, systemPrompt);
       
-      // Clean up response if it contains markdown code blocks
-      const jsonStr = response.replace(/```json/g, '').replace(/```/g, '').trim();
+      // Robust JSON extraction
+      let jsonStr = response.trim();
+      const firstBrace = jsonStr.indexOf('{');
+      const lastBrace = jsonStr.lastIndexOf('}');
+      
+      if (firstBrace !== -1 && lastBrace !== -1) {
+        jsonStr = jsonStr.substring(firstBrace, lastBrace + 1);
+      }
+
       const analysis = JSON.parse(jsonStr);
 
       score = analysis.score;
