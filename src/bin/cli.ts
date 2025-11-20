@@ -13,6 +13,7 @@ import { DependenciesAspect } from '../aspects/DependenciesAspect';
 import { DocumentationAspect } from '../aspects/DocumentationAspect';
 import { GitHooksAspect } from '../aspects/GitHooksAspect';
 import { ComplexityAspect } from '../aspects/ComplexityAspect';
+import { TestCoverageAspect } from '../aspects/TestCoverageAspect';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAIService } from '../services/OpenAIService';
 import { exit } from 'process';
@@ -75,6 +76,7 @@ program
       { id: 'dependencies', name: 'Dependencies', value: 'dependencies', create: () => new DependenciesAspect() },
       { id: 'git-hooks', name: 'Git Hooks', value: 'git-hooks', create: () => new GitHooksAspect() },
       { id: 'complexity', name: 'Code Complexity', value: 'complexity', create: () => new ComplexityAspect() },
+      { id: 'test-coverage', name: 'Test Coverage', value: 'test-coverage', create: () => new TestCoverageAspect() },
     ];
 
     // Add Documentation aspect if AI is available
