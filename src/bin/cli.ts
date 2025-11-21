@@ -16,6 +16,7 @@ import { ComplexityAspect } from '../aspects/ComplexityAspect';
 import { TestCoverageAspect } from '../aspects/TestCoverageAspect';
 import { PipelineAspect } from '../aspects/PipelineAspect';
 import { AIReadinessAspect } from '../aspects/AIReadinessAspect';
+import { SecretsAspect } from '../aspects/SecretsAspect';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAIService } from '../services/OpenAIService';
 import { exit } from 'process';
@@ -68,6 +69,7 @@ program
       { id: 'test-coverage', name: 'Test Coverage', value: 'test-coverage', create: () => new TestCoverageAspect() },
       { id: 'pipeline', name: 'CI/CD Pipeline', value: 'pipeline', create: () => new PipelineAspect() },
       { id: 'ai-readiness', name: 'AI Readiness', value: 'ai-readiness', create: () => new AIReadinessAspect() },
+      { id: 'secrets', name: 'Secrets & Security', value: 'secrets', create: () => new SecretsAspect() },
     ];
 
     if (aiService) {

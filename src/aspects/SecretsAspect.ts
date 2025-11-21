@@ -1,0 +1,106 @@
+import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+
+export class SecretsAspect implements AuditAspect {
+  id = 'secrets';
+  name = 'Secrets & Security';
+
+  async run(context: AuditContext): Promise<AspectResult> {
+    const issues: AuditIssue[] = [];
+    let score = 100;
+
+    // 1. Check for .env files that might be committed
+    // Ideally we check if they are ignored by git, but for now we check if they exist
+    // and if we can find a .gitignore that mentions them.
+    const envFiles = ['.env', '.env.local', '.env.development', '.env.test', '.env.production'];
+    const gitIgnorePath = '.gitignore';
+    let gitIgnoreContent = '';
+    
+    try {
+      if (await context.fileExists(gitIgnorePath)) {
+        gitIgnoreContent = await context.readFile(gitIgnorePath);
+      }
+    } catch (e) {
+      // Ignore error reading .gitignore
+    }
+
+    for (const envFile of envFiles) {
+      if (await context.fileExists(envFile)) {
+        // Check if mentioned in .gitignore
+        // This is a naive check. A proper check would use `git check-ignore` or a glob parser.
+        // But since we don't have git command access guaranteed or a glob parser library handy for this specific logic yet,
+        // we'll do a simple string inclusion check.
+        const isIgnored = gitIgnoreContent.includes(envFile) || gitIgnoreContent.includes('.env*');
+        
+        if (!isIgnored) {
+          score -= 20;
+          issues.push({
+            severity: 'high',
+            message: `Found ${envFile} which might not be ignored by git.`,
+            filePath: envFile,
+            recommendation: `Add ${envFile} to .gitignore to prevent committing secrets.`
+          });
+        }
+      }
+    }
+
+    // 2. Scan for hardcoded secrets
+    // We'll scan a subset of files to avoid performance issues on large repos
+    const sourceFiles = context.files.filter(f => 
+      !f.includes('node_modules') && 
+      !f.includes('dist') && 
+      !f.includes('.git') &&
+      !f.endsWith('.lock') &&
+      !f.endsWith('.png') &&
+      !f.endsWith('.jpg') &&
+      !f.endsWith('.svg')
+    );
+
+    const secretPatterns = [
+      { name: 'AWS Access Key', regex: /(A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA)[A-Z0-9]{16}/ },
+      { name: 'AWS Secret Key', regex: /(aws_?secret_?access_?key|aws_?session_?token)[\s=:"']+[a-zA-Z0-9\/+]{40}/i },
+      { name: 'GitHub Token', regex: /ghp_[a-zA-Z0-9]{36}/ },
+      { name: 'Slack Token', regex: /xox[baprs]-[a-zA-Z0-9-]{10,}/ },
+      { name: 'Generic API Key', regex: /(api_?key|auth_?token|secret_?key|access_?token)[\s=:"']+[a-zA-Z0-9_\-]{20,}['"]/i }
+    ];
+
+    for (const file of sourceFiles) {
+      try {
+        const content = await context.readFile(file);
+        const lines = content.split('\n');
+
+        let lineNumber = 0;
+        for (const line of lines) {
+          lineNumber++;
+          if (line.length > 500) continue; // Skip very long lines (minified code)
+
+          for (const pattern of secretPatterns) {
+            if (pattern.regex.test(line)) {
+              score -= 15;
+              issues.push({
+                severity: 'critical',
+                message: `Potential ${pattern.name} found.`,
+                filePath: file,
+                line: lineNumber,
+                snippet: line.trim().substring(0, 100), // Truncate for safety
+                recommendation: 'Remove hardcoded secrets. Use environment variables instead.'
+              });
+            }
+          }
+        }
+      } catch (e) {
+        // Ignore read errors
+      }
+    }
+
+    if (score < 0) score = 0;
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score,
+      summary: issues.length > 0 ? `Found ${issues.length} potential security issues.` : 'No obvious secrets found.',
+      details: `Scanned ${sourceFiles.length} files for secrets and checked .env configuration.`,
+      issues
+    };
+  }
+}
