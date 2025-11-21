@@ -35,8 +35,8 @@ program
   .option('--provider <provider>', 'AI Provider (anthropic or openai)')
   .option('--output <file>', 'Output report filename')
   .action(async (directory: string, options) => {
-    const projectRoot = path.resolve(process.cwd(), directory);
-    console.log(chalk.blue(`Auditing project at: ${projectRoot}`));
+    const rootDir = path.resolve(process.cwd(), directory);
+    console.log(chalk.blue(`Initializing audit at: ${rootDir}`));
 
     const anthropicKey = options.anthropicKey || process.env.ANTHROPIC_API_KEY;
     const openaiKey = options.openaiKey || process.env.OPENAI_API_KEY;
@@ -49,27 +49,14 @@ program
     } else if (provider === 'anthropic' && anthropicKey) {
         aiService = new AnthropicService(anthropicKey);
     } else if (anthropicKey) {
-        // Default to Anthropic if available and no provider specified
         aiService = new AnthropicService(anthropicKey);
     } else if (openaiKey) {
-        // Fallback to OpenAI
         aiService = new OpenAIService(openaiKey);
     } else {
         console.warn(chalk.yellow('Warning: No AI API Key provided (Anthropic or OpenAI). AI-powered aspects will be skipped.'));
         console.warn(chalk.yellow('Set ANTHROPIC_API_KEY or OPENAI_API_KEY in .env'));
     }
 
-    // Scan for files
-    const files = await fg(['**/*'], { 
-      cwd: projectRoot, 
-      ignore: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.git/**'],
-      dot: true 
-    });
-    
-    const context = new FileSystemAuditContext(projectRoot, files, aiService);
-
-    const runner = new AuditRunner();
-    
     // Define available aspects
     const availableAspects = [
       { id: 'typescript', name: 'TypeScript Configuration', value: 'typescript', create: () => new TypeScriptAspect() },
@@ -83,7 +70,6 @@ program
       { id: 'ai-readiness', name: 'AI Readiness', value: 'ai-readiness', create: () => new AIReadinessAspect() },
     ];
 
-    // Add Documentation aspect if AI is available
     if (aiService) {
       availableAspects.push({ 
         id: 'documentation', 
@@ -93,20 +79,17 @@ program
       });
     }
 
+    // --- 1. Aspect Selection (Once for all projects) ---
     let selectedAspectIds: string[] = [];
 
-    // 1. Check .env for ENABLED_ASPECTS
     if (process.env.ENABLED_ASPECTS) {
       const envAspects = process.env.ENABLED_ASPECTS.split(',').map(s => s.trim().toLowerCase());
-      // Validate aspects
       selectedAspectIds = envAspects.filter(id => availableAspects.some(a => a.id === id));
-      
       if (selectedAspectIds.length === 0) {
         console.warn(chalk.yellow('Warning: No valid aspects found in ENABLED_ASPECTS. Falling back to interactive selection.'));
       }
     }
 
-    // 2. Interactive selection if no env var or invalid env var
     if (selectedAspectIds.length === 0) {
       const inquirer = (await import('inquirer')).default;
       const answers = await inquirer.prompt([
@@ -116,9 +99,7 @@ program
           message: 'Select aspects to audit:',
           choices: availableAspects.map(a => ({ name: a.name, value: a.value, checked: true })),
           validate: (answer: string[]) => {
-            if (answer.length < 1) {
-              return 'You must choose at least one aspect.';
-            }
+            if (answer.length < 1) return 'You must choose at least one aspect.';
             return true;
           },
         },
@@ -126,86 +107,149 @@ program
       selectedAspectIds = answers.aspects;
     }
 
-    // Register selected aspects
-    selectedAspectIds.forEach(id => {
-      const aspect = availableAspects.find(a => a.id === id);
-      if (aspect) {
-        runner.registerAspect(aspect.create());
-      }
-    });
-
-    const result = await runner.run(context);
-
-    // Try to get project name from package.json
-    try {
-        const packageJson = JSON.parse(await context.readFile('package.json'));
-        result.projectName = packageJson.name || 'Unknown Project';
-    } catch (e) {
-        // Ignore error
+    // --- 2. Project Discovery (Monorepo Support) ---
+    const fs = await import('fs/promises');
+    
+    interface ProjectInfo {
+        name: string;
+        path: string;
+        isRoot: boolean;
+        parentName?: string;
     }
 
-    console.log(chalk.green('\nAudit Complete!'));
-    console.log(chalk.bold(`Overall Score: ${result.overallScore}/100`));
+    const projectsToAudit: ProjectInfo[] = [];
     
-    // Simple report output
-    result.aspects.forEach(aspect => {
-      console.log('\n' + chalk.cyan.bold(`${aspect.aspectName} (${aspect.score}/100)`));
-      console.log(aspect.summary);
-      if (aspect.issues.length > 0) {
-        console.log(chalk.yellow('Issues:'));
-        aspect.issues.forEach(issue => {
-          const color = issue.severity === 'critical' ? chalk.red : issue.severity === 'high' ? chalk.redBright : chalk.white;
-          console.log(color(`- [${issue.severity.toUpperCase()}] ${issue.message}`));
-        });
-      }
+    // Read root package.json
+    let rootPackageJson: any = {};
+    try {
+        const rootPkgContent = await fs.readFile(path.join(rootDir, 'package.json'), 'utf-8');
+        rootPackageJson = JSON.parse(rootPkgContent);
+    } catch (e) {
+        console.warn(chalk.yellow('Warning: Could not read root package.json'));
+    }
+
+    const rootProjectName = rootPackageJson.name || 'unknown-project';
+    projectsToAudit.push({
+        name: rootProjectName,
+        path: rootDir,
+        isRoot: true
     });
 
-    // Generate Report
-    const { ReportGenerator } = await import('../core/ReportGenerator');
-    const reportContent = ReportGenerator.generateMarkdown(result);
-    
-    let outputFilename = options.output;
-    let outputPath: string;
+    // Check for workspaces
+    if (rootPackageJson.workspaces) {
+        console.log(chalk.blue('Monorepo detected. Scanning for workspaces...'));
+        const workspacePatterns = Array.isArray(rootPackageJson.workspaces) 
+            ? rootPackageJson.workspaces 
+            : (rootPackageJson.workspaces.packages || []);
+        
+        // Ensure patterns match package.json files
+        const patterns = workspacePatterns.map((p: string) => p.endsWith('/') ? `${p}package.json` : `${p}/package.json`);
+        
+        const subProjectFiles = await fg(patterns, { cwd: rootDir, absolute: true });
+        
+        for (const file of subProjectFiles) {
+            const subDir = path.dirname(file);
+            try {
+                const pkg = JSON.parse(await fs.readFile(file, 'utf-8'));
+                projectsToAudit.push({
+                    name: pkg.name || path.basename(subDir),
+                    path: subDir,
+                    isRoot: false,
+                    parentName: rootProjectName
+                });
+            } catch (e) {
+                // Ignore invalid package.json
+            }
+        }
+        console.log(chalk.blue(`Found ${projectsToAudit.length - 1} sub-projects.`));
+    }
 
-    if (outputFilename) {
-        outputPath = path.resolve(process.cwd(), outputFilename);
-    } else {
+    // --- 3. Execution Loop ---
+    const { ReportGenerator } = await import('../core/ReportGenerator');
+    const inquirer = (await import('inquirer')).default;
+
+    for (const project of projectsToAudit) {
+        console.log(chalk.magenta.bold(`\n\n>>> Auditing Project: ${project.name} (${project.isRoot ? 'Root' : 'Sub-project'})`));
+        
+        // Scan for files in this project
+        const files = await fg(['**/*'], { 
+            cwd: project.path, 
+            ignore: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.git/**'],
+            dot: true 
+        });
+        
+        const context = new FileSystemAuditContext(project.path, files, aiService);
+        const runner = new AuditRunner();
+
+        // Register selected aspects
+        selectedAspectIds.forEach(id => {
+            const aspect = availableAspects.find(a => a.id === id);
+            if (aspect) {
+                runner.registerAspect(aspect.create());
+            }
+        });
+
+        const result = await runner.run(context);
+        result.projectName = project.name;
+
+        console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
+        console.log(chalk.bold(`Overall Score: ${result.overallScore}/100`));
+
+        // Generate Report
+        const reportContent = ReportGenerator.generateMarkdown(result);
+        
+        let outputFilename = options.output;
+        
+        // If output filename is provided and we have multiple projects, we can't use the same filename for all.
+        // In that case, we append the project name.
+        if (outputFilename && projectsToAudit.length > 1) {
+             const ext = path.extname(outputFilename);
+             const base = path.basename(outputFilename, ext);
+             outputFilename = `${base}-${project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase()}${ext}`;
+        } else if (!outputFilename) {
+            // Default naming convention
+            const safeProjectName = project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase();
+            if (project.isRoot) {
+                outputFilename = `${safeProjectName}-audit.md`;
+            } else {
+                const safeParentName = (project.parentName || 'root').replace(/[^a-z0-9]/gi, '-').toLowerCase();
+                outputFilename = `${safeParentName}-${safeProjectName}-audit.md`;
+            }
+        }
+
         const reportsDir = path.resolve(process.cwd(), 'audit-reports');
-        const fs = await import('fs/promises');
         try {
             await fs.mkdir(reportsDir, { recursive: true });
         } catch (e) {
-            // Ignore if exists
+            // Ignore
         }
-        outputFilename = `${result.projectName.replace(/[^a-z0-9]/gi, '-').toLowerCase()}-audit.md`;
-        outputPath = path.join(reportsDir, outputFilename);
-    }
-    
-    const fs = await import('fs/promises');
-    
-    let write = true;
-    try {
-        await fs.access(outputPath);
-        // File exists, ask for confirmation
-        const inquirer = (await import('inquirer')).default;
-        const { overwrite } = await inquirer.prompt([
-            {
-                type: 'confirm',
-                name: 'overwrite',
-                message: `File ${outputFilename} already exists. Overwrite?`,
-                default: false
-            }
-        ]);
-        write = overwrite;
-    } catch (e) {
-        // File does not exist, proceed
-    }
+        
+        const outputPath = path.join(reportsDir, outputFilename);
+        
+        let write = true;
+        try {
+            await fs.access(outputPath);
+            // File exists, ask for confirmation
+            // We ask for confirmation for EACH file to be safe, or we could add a --force flag later
+            const { overwrite } = await inquirer.prompt([
+                {
+                    type: 'confirm',
+                    name: 'overwrite',
+                    message: `File ${outputFilename} already exists. Overwrite?`,
+                    default: false
+                }
+            ]);
+            write = overwrite;
+        } catch (e) {
+            // File does not exist, proceed
+        }
 
-    if (write) {
-        await fs.writeFile(outputPath, reportContent);
-        console.log(chalk.green(`\nReport saved to: ${outputPath}`));
-    } else {
-        console.log(chalk.yellow('\nReport generation cancelled.'));
+        if (write) {
+            await fs.writeFile(outputPath, reportContent);
+            console.log(chalk.green(`Report saved to: ${outputPath}`));
+        } else {
+            console.log(chalk.yellow(`Report generation cancelled for ${project.name}.`));
+        }
     }
   });
 
