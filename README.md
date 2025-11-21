@@ -24,14 +24,21 @@ npm run build
 
 ## Usage
 
-After building the project, you can run the audit tool against any directory:
+You can run the audit tool using the npm script:
 
 ```bash
 # Run audit on the current directory
-node dist/bin/cli.js .
+npm run audit
+```
 
-# Run audit on a specific directory
-node dist/bin/cli.js /path/to/your/frontend-project
+Alternatively, you can link the package globally to use the `tech-audit` command anywhere:
+
+```bash
+# Link the package
+npm link
+
+# Run audit in any project
+tech-audit .
 ```
 
 ## Development

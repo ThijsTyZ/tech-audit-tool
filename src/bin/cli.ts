@@ -18,6 +18,7 @@ import { PipelineAspect } from '../aspects/PipelineAspect';
 import { AIReadinessAspect } from '../aspects/AIReadinessAspect';
 import { SecretsAspect } from '../aspects/SecretsAspect';
 import { HardcodedURLAspect } from '../aspects/HardcodedURLAspect';
+import { ArchitectureAspect } from '../aspects/ArchitectureAspect';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAIService } from '../services/OpenAIService';
 import { exit } from 'process';
@@ -72,6 +73,7 @@ program
       { id: 'ai-readiness', name: 'AI Readiness', value: 'ai-readiness', create: () => new AIReadinessAspect() },
       { id: 'secrets', name: 'Secrets & Security', value: 'secrets', create: () => new SecretsAspect() },
       { id: 'hardcoded-urls', name: 'Hardcoded URLs', value: 'hardcoded-urls', create: () => new HardcodedURLAspect() },
+      { id: 'architecture-analysis', name: 'Architecture Analysis (AI)', value: 'architecture-analysis', create: () => new ArchitectureAspect() },
     ];
 
     if (aiService) {
