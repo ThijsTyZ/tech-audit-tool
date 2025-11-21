@@ -1,0 +1,79 @@
+import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+
+export class HardcodedURLAspect implements AuditAspect {
+  id = 'hardcoded-urls';
+  name = 'Hardcoded URLs';
+
+  async run(context: AuditContext): Promise<AspectResult> {
+    const issues: AuditIssue[] = [];
+    let score = 100;
+
+    const sourceFiles = context.files.filter(f => 
+      !f.includes('node_modules') && 
+      !f.includes('dist') && 
+      !f.includes('.git') &&
+      !f.endsWith('.lock') &&
+      !f.endsWith('.png') &&
+      !f.endsWith('.jpg') &&
+      !f.endsWith('.svg') &&
+      !f.endsWith('.json') // Skip JSON files (package.json, etc often have valid URLs)
+    );
+
+    const urlRegex = /https?:\/\/[^\s"']+/g;
+    const ignoredPatterns = [
+      'http://www.w3.org',
+      'http://localhost',
+      'https://localhost',
+      'http://127.0.0.1',
+      'http://schema.org'
+    ];
+
+    for (const file of sourceFiles) {
+      try {
+        const content = await context.readFile(file);
+        const lines = content.split('\n');
+
+        let lineNumber = 0;
+        for (const line of lines) {
+          lineNumber++;
+          if (line.length > 500) continue; 
+
+          // Skip comments (basic check)
+          const trimmed = line.trim();
+          if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) continue;
+
+          const matches = line.match(urlRegex);
+          if (matches) {
+            for (const match of matches) {
+              // Check if ignored
+              if (ignoredPatterns.some(p => match.startsWith(p))) continue;
+
+              score -= 5;
+              issues.push({
+                severity: 'low',
+                message: `Hardcoded URL found: ${match}`,
+                filePath: file,
+                line: lineNumber,
+                snippet: line.trim().substring(0, 100),
+                recommendation: 'Move URLs to environment variables or configuration files.'
+              });
+            }
+          }
+        }
+      } catch (e) {
+        // Ignore read errors
+      }
+    }
+
+    if (score < 0) score = 0;
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score,
+      summary: issues.length > 0 ? `Found ${issues.length} hardcoded URLs.` : 'No hardcoded URLs found.',
+      details: `Scanned ${sourceFiles.length} files for hardcoded URLs.`,
+      issues
+    };
+  }
+}
