@@ -1,4 +1,7 @@
 import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+import ignore from 'ignore';
+import fs from 'fs/promises';
+import path from 'path';
 
 export class HardcodedURLAspect implements AuditAspect {
   id = 'hardcoded-urls';
@@ -8,7 +11,18 @@ export class HardcodedURLAspect implements AuditAspect {
     const issues: AuditIssue[] = [];
     let score = 100;
 
+    // Load .gitignore if it exists
+    const ig = ignore();
+    try {
+        const gitignorePath = path.join(context.projectRoot, '.gitignore');
+        const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
+        ig.add(gitignoreContent);
+    } catch (error) {
+        // Ignore if .gitignore doesn't exist or can't be read
+    }
+
     const sourceFiles = context.files.filter(f => 
+      !ig.ignores(f) &&
       !f.includes('node_modules') && 
       !f.includes('dist') && 
       !f.includes('.git') &&
