@@ -1,4 +1,7 @@
 import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+import ignore from 'ignore';
+import fs from 'fs/promises';
+import path from 'path';
 
 export class ComplexityAspect implements AuditAspect {
   id = 'complexity';
@@ -10,8 +13,19 @@ export class ComplexityAspect implements AuditAspect {
     let summary = 'Code complexity is within limits.';
     let details = '';
 
+    // Load .gitignore if it exists
+    const ig = ignore();
+    try {
+        const gitignorePath = path.join(context.projectRoot, '.gitignore');
+        const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
+        ig.add(gitignoreContent);
+    } catch (error) {
+        // Ignore if .gitignore doesn't exist or can't be read
+    }
+
     const sourceExtensions = ['.ts', '.js', '.tsx', '.jsx', '.vue', '.svelte'];
     const sourceFiles = context.files.filter(file => 
+        !ig.ignores(file) &&
         sourceExtensions.some(ext => file.endsWith(ext)) && 
         !file.endsWith('.d.ts') &&
         !file.includes('.test.') && 
