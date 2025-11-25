@@ -56,15 +56,35 @@ export class HardcodedURLAspect implements AuditAspect {
         const lines = content.split('\n');
 
         let lineNumber = 0;
+        let inBlockComment = false;
+        
         for (const line of lines) {
           lineNumber++;
           if (line.length > 500) continue; 
 
-          // Skip comments (basic check)
           const trimmed = line.trim();
+          
+          // Track block comments (/* ... */)
+          if (trimmed.includes('/*')) inBlockComment = true;
+          if (trimmed.includes('*/')) {
+            inBlockComment = false;
+            continue;
+          }
+          
+          // Skip if we're inside a block comment
+          if (inBlockComment) continue;
+          
+          // Skip lines that start with comment markers
           if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) continue;
+          
+          // Remove inline comments before checking for URLs
+          let codeOnly = line;
+          const inlineCommentIndex = line.indexOf('//');
+          if (inlineCommentIndex !== -1) {
+            codeOnly = line.substring(0, inlineCommentIndex);
+          }
 
-          const matches = line.match(urlRegex);
+          const matches = codeOnly.match(urlRegex);
           if (matches) {
             for (const match of matches) {
               // Check if ignored
