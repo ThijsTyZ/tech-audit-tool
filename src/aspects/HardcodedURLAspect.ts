@@ -26,11 +26,18 @@ export class HardcodedURLAspect implements AuditAspect {
       !f.includes('node_modules') && 
       !f.includes('dist') && 
       !f.includes('.git') &&
+      !f.includes('__mocks__') && // Skip __mocks__ folders
+      !f.includes('.example') && // Skip example files (e.g., .env.example)
       !f.endsWith('.lock') &&
       !f.endsWith('.png') &&
       !f.endsWith('.jpg') &&
       !f.endsWith('.svg') &&
-      !f.endsWith('.json') // Skip JSON files (package.json, etc often have valid URLs)
+      !f.endsWith('.json') && // Skip JSON files (package.json, etc often have valid URLs)
+      !f.endsWith('.md') && // Skip markdown files
+      !f.includes('.test.') && // Skip test files
+      !f.includes('.spec.') && // Skip spec files
+      !f.includes('.mock.') && // Skip mock files
+      !f.includes('.stories.') // Skip storybook files
     );
 
     const urlRegex = /https?:\/\/[^\s"']+/g;
@@ -39,7 +46,8 @@ export class HardcodedURLAspect implements AuditAspect {
       'http://localhost',
       'https://localhost',
       'http://127.0.0.1',
-      'http://schema.org'
+      'http://schema.org',
+      'https://schema.org'
     ];
 
     for (const file of sourceFiles) {
@@ -61,6 +69,9 @@ export class HardcodedURLAspect implements AuditAspect {
             for (const match of matches) {
               // Check if ignored
               if (ignoredPatterns.some(p => match.startsWith(p))) continue;
+
+              // Skip URLs with template variables (e.g., ${variable})
+              if (match.includes('${')) continue;
 
               score -= 5;
               issues.push({
