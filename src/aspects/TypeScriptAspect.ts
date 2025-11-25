@@ -47,14 +47,54 @@ export class TypeScriptAspect implements AuditAspect {
 
       // Core Strict Flags (included in "strict": true)
       const strictFlags = [
-        { name: 'noImplicitAny', score: 15, severity: 'high' as const },
-        { name: 'strictNullChecks', score: 15, severity: 'high' as const },
-        { name: 'strictFunctionTypes', score: 5, severity: 'medium' as const },
-        { name: 'strictBindCallApply', score: 5, severity: 'medium' as const },
-        { name: 'strictPropertyInitialization', score: 5, severity: 'medium' as const },
-        { name: 'noImplicitThis', score: 5, severity: 'medium' as const },
-        { name: 'useUnknownInCatchVariables', score: 5, severity: 'low' as const },
-        { name: 'alwaysStrict', score: 5, severity: 'low' as const },
+        { 
+          name: 'noImplicitAny', 
+          score: 15, 
+          severity: 'high' as const,
+          rationale: 'Prevents the compiler from defaulting to "any" when type inference fails, ensuring you explicitly type everything for better type safety.'
+        },
+        { 
+          name: 'strictNullChecks', 
+          score: 15, 
+          severity: 'high' as const,
+          rationale: 'Ensures that "null" and "undefined" are distinct types, preventing common runtime errors like "cannot read property of undefined".'
+        },
+        { 
+          name: 'strictFunctionTypes', 
+          score: 5, 
+          severity: 'medium' as const,
+          rationale: 'Enforces stricter checking for function parameter types, preventing unsafe function assignments.'
+        },
+        { 
+          name: 'strictBindCallApply', 
+          score: 5, 
+          severity: 'medium' as const,
+          rationale: 'Ensures that "bind", "call", and "apply" methods are invoked with the correct argument types.'
+        },
+        { 
+          name: 'strictPropertyInitialization', 
+          score: 5, 
+          severity: 'medium' as const,
+          rationale: 'Ensures that class properties are initialized in the constructor, preventing access to uninitialized variables.'
+        },
+        { 
+          name: 'noImplicitThis', 
+          score: 5, 
+          severity: 'medium' as const,
+          rationale: 'Prevents "this" from implicitly being "any", which can lead to context-related errors.'
+        },
+        { 
+          name: 'useUnknownInCatchVariables', 
+          score: 5, 
+          severity: 'low' as const,
+          rationale: 'Types catch clause variables as "unknown" instead of "any", forcing you to check the type before using the error.'
+        },
+        { 
+          name: 'alwaysStrict', 
+          score: 5, 
+          severity: 'low' as const,
+          rationale: 'Parses files in ECMAScript strict mode, enabling stricter parsing and error handling.'
+        },
       ];
 
       let missingStrictCount = 0;
@@ -64,7 +104,7 @@ export class TypeScriptAspect implements AuditAspect {
         issues.push({
           severity: 'medium',
           message: 'Strict mode is not explicitly enabled',
-          details: '"strict": true is recommended as a baseline.',
+          details: '"strict": true is recommended as a baseline. It enables a wide range of type checking behavior that results in stronger guarantees of program correctness.',
           recommendation: 'Enable "strict": true in compilerOptions.'
         });
         // We don't deduct huge points here if individual flags are enabled, 
@@ -78,6 +118,7 @@ export class TypeScriptAspect implements AuditAspect {
           issues.push({
             severity: flag.severity,
             message: `${flag.name} is disabled`,
+            details: flag.rationale,
             recommendation: `Enable "${flag.name}": true for better type safety.`
           });
         }
@@ -85,11 +126,36 @@ export class TypeScriptAspect implements AuditAspect {
 
       // Extra Quality Flags (NOT included in "strict": true)
       const extraFlags = [
-        { name: 'noUncheckedIndexedAccess', score: 5, severity: 'medium' as const },
-        { name: 'noImplicitReturns', score: 5, severity: 'low' as const },
-        { name: 'noFallthroughCasesInSwitch', score: 5, severity: 'low' as const },
-        { name: 'forceConsistentCasingInFileNames', score: 5, severity: 'medium' as const }, // Important for cross-OS
-        { name: 'skipLibCheck', score: 0, severity: 'info' as const } // Usually good for perf, but not strictness
+        { 
+          name: 'noUncheckedIndexedAccess', 
+          score: 5, 
+          severity: 'medium' as const,
+          rationale: 'Adds "undefined" to the type of any indexed access (e.g., array[0]), forcing you to handle potential missing values.'
+        },
+        { 
+          name: 'noImplicitReturns', 
+          score: 5, 
+          severity: 'low' as const,
+          rationale: 'Ensures all code paths in a function return a value, preventing accidental "undefined" returns.'
+        },
+        { 
+          name: 'noFallthroughCasesInSwitch', 
+          score: 5, 
+          severity: 'low' as const,
+          rationale: 'Prevents accidental fallthroughs in switch statements, which are often bugs.'
+        },
+        { 
+          name: 'forceConsistentCasingInFileNames', 
+          score: 5, 
+          severity: 'medium' as const,
+          rationale: 'Ensures consistent casing in imports, preventing issues on case-sensitive file systems (like CI/CD environments).'
+        }, // Important for cross-OS
+        { 
+          name: 'skipLibCheck', 
+          score: 0, 
+          severity: 'info' as const,
+          rationale: 'Skips type checking of declaration files, which can speed up compilation but might hide issues in dependencies.'
+        } // Usually good for perf, but not strictness
       ];
 
       for (const flag of extraFlags) {
@@ -104,6 +170,7 @@ export class TypeScriptAspect implements AuditAspect {
              issues.push({
                severity: flag.severity,
                message: `${flag.name} is not enabled`,
+               details: flag.rationale,
                recommendation: `Consider enabling "${flag.name}": true.`
              });
            }
