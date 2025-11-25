@@ -1,5 +1,12 @@
 import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
 
+interface ReadinessCheck {
+  name: string;
+  weight: number;
+  check: (context: AuditContext) => Promise<boolean> | boolean;
+  recommendation: string;
+}
+
 export class AIReadinessAspect implements AuditAspect {
   id = 'ai-readiness';
   name = 'AI Readiness';
@@ -7,39 +14,52 @@ export class AIReadinessAspect implements AuditAspect {
   async run(context: AuditContext): Promise<AspectResult> {
     const issues: AuditIssue[] = [];
     let score = 100;
+    const details: string[] = [];
     
-    const checks = [
+    const checks: ReadinessCheck[] = [
       {
-        name: 'Cursor Rules',
-        files: ['.cursorrules'],
-        weight: 40,
-        found: false
+        name: 'Cursor Configuration',
+        weight: 30,
+        check: async (ctx) => {
+          // Check for .cursorrules file
+          const hasCursorRulesFile = await ctx.fileExists('.cursorrules');
+          // Check for .cursor/rules folder with content
+          const hasCursorRulesFolder = ctx.files.some(f => f.startsWith('.cursor/rules/'));
+          return hasCursorRulesFile || hasCursorRulesFolder;
+        },
+        recommendation: 'Add a .cursorrules file or a .cursor/rules/ folder with rules to guide Cursor.'
+      },
+      {
+        name: 'Claude Configuration',
+        weight: 20,
+        check: (ctx) => ctx.files.some(f => f.startsWith('.claude/')),
+        recommendation: 'Add a .claude/ folder with configuration to guide Claude.'
       },
       {
         name: 'GitHub Copilot Instructions',
-        files: ['.github/copilot-instructions.md', 'copilot-instructions.md'],
-        weight: 30,
-        found: false
+        weight: 25,
+        check: async (ctx) => {
+           return await ctx.fileExists('.github/copilot-instructions.md') || 
+                  await ctx.fileExists('copilot-instructions.md');
+        },
+        recommendation: 'Add .github/copilot-instructions.md to guide GitHub Copilot.'
       },
       {
         name: 'AI Documentation',
-        files: ['docs/ai.md', 'AI.md', 'docs/AI.md'],
-        weight: 30,
-        found: false
+        weight: 25,
+        check: async (ctx) => {
+            return await ctx.fileExists('docs/ai.md') || 
+                   await ctx.fileExists('AI.md') || 
+                   await ctx.fileExists('docs/AI.md');
+        },
+        recommendation: 'Add an AI.md or docs/ai.md file to document AI usage and context.'
       }
     ];
 
-    const details: string[] = [];
-
     for (const check of checks) {
-      for (const file of check.files) {
-        if (await context.fileExists(file)) {
-          check.found = true;
-          break;
-        }
-      }
-
-      if (check.found) {
+      const passed = await check.check(context);
+      
+      if (passed) {
         details.push(`✅ ${check.name} found.`);
       } else {
         score -= check.weight;
@@ -48,7 +68,7 @@ export class AIReadinessAspect implements AuditAspect {
         issues.push({
           severity: 'medium',
           message: `Missing ${check.name}`,
-          recommendation: `Add ${check.files.join(' or ')} to help AI tools understand your project.`
+          recommendation: check.recommendation
         });
       }
     }
