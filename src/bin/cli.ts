@@ -21,6 +21,7 @@ import { HardcodedURLAspect } from '../aspects/HardcodedURLAspect';
 import { ArchitectureAspect } from '../aspects/ArchitectureAspect';
 import { CommentedCodeAspect } from '../aspects/CommentedCodeAspect';
 import { TodoCommentsAspect } from '../aspects/TodoCommentsAspect';
+import { TypeScriptOverridesAspect } from '../aspects/TypeScriptOverridesAspect';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAIService } from '../services/OpenAIService';
 import { exit } from 'process';
@@ -65,6 +66,7 @@ program
     // Define available aspects
     const availableAspects = [
       { id: 'typescript', name: 'TypeScript Configuration', value: 'typescript', create: () => new TypeScriptAspect() },
+      { id: 'typescript-overrides', name: 'TypeScript Overrides', value: 'typescript-overrides', create: () => new TypeScriptOverridesAspect() },
       { id: 'eslint', name: 'ESLint Configuration', value: 'eslint', create: () => new EslintAspect() },
       { id: 'prettier', name: 'Prettier Configuration', value: 'prettier', create: () => new PrettierAspect() },
       { id: 'dependencies', name: 'Dependencies', value: 'dependencies', create: () => new DependenciesAspect() },

@@ -1,0 +1,97 @@
+import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+import ignore from 'ignore';
+import fs from 'fs/promises';
+import path from 'path';
+
+export class TypeScriptOverridesAspect implements AuditAspect {
+  id = 'typescript-overrides';
+  name = 'TypeScript Overrides';
+
+  private overridePatterns = [
+    { pattern: /@ts-ignore/g, type: '@ts-ignore', severity: 'high' as const, penalty: 5 },
+    { pattern: /@ts-nocheck/g, type: '@ts-nocheck', severity: 'critical' as const, penalty: 10 },
+    { pattern: /@ts-expect-error/g, type: '@ts-expect-error', severity: 'medium' as const, penalty: 2 },
+  ];
+
+  async run(context: AuditContext): Promise<AspectResult> {
+    const issues: AuditIssue[] = [];
+    let score = 100;
+
+    // Load .gitignore if it exists
+    const ig = ignore();
+    try {
+      const gitignorePath = path.join(context.projectRoot, '.gitignore');
+      const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
+      ig.add(gitignoreContent);
+    } catch (error) {
+      // Ignore if .gitignore doesn't exist or can't be read
+    }
+
+    const sourceExtensions = ['.ts', '.tsx', '.vue', '.svelte']; // Only relevant for TS files
+    const sourceFiles = context.files.filter(file =>
+      !ig.ignores(file) &&
+      sourceExtensions.some(ext => file.endsWith(ext)) &&
+      !file.endsWith('.d.ts') &&
+      !file.includes('.test.') &&
+      !file.includes('.spec.') &&
+      !file.includes('.mock.') &&
+      !file.includes('.stories.')
+    );
+
+    const counts: Record<string, number> = {};
+
+    for (const file of sourceFiles) {
+      try {
+        const content = await context.readFile(file);
+        const lines = content.split('\n');
+
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          if (!line) continue;
+
+          for (const { pattern, type, severity, penalty } of this.overridePatterns) {
+            if (line.match(pattern)) {
+              counts[type] = (counts[type] || 0) + 1;
+              score -= penalty;
+
+              issues.push({
+                severity,
+                message: `TypeScript override detected: ${type}`,
+                filePath: file,
+                line: i + 1,
+                snippet: line.trim().substring(0, 100),
+                recommendation: type === '@ts-expect-error' 
+                  ? 'Ensure there is a valid reason for expecting an error.' 
+                  : `Avoid using ${type}. Fix the underlying type error instead.`
+              });
+            }
+          }
+        }
+      } catch (e) {
+        // Ignore read errors
+      }
+    }
+
+    score = Math.max(0, score);
+
+    let summary = 'No TypeScript overrides found.';
+    if (issues.length > 0) {
+      const parts: string[] = [];
+      Object.entries(counts).forEach(([type, count]) => {
+        parts.push(`${count} ${type}`);
+      });
+      summary = `Found ${issues.length} TypeScript override(s): ${parts.join(', ')}`;
+    }
+
+    const details = `Scanned ${sourceFiles.length} TypeScript files for @ts-ignore, @ts-nocheck, and @ts-expect-error.`;
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score,
+      summary,
+      details,
+      issues
+    };
+  }
+}
