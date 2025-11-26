@@ -19,6 +19,7 @@ import { AIReadinessAspect } from '../aspects/AIReadinessAspect';
 import { SecretsAspect } from '../aspects/SecretsAspect';
 import { HardcodedURLAspect } from '../aspects/HardcodedURLAspect';
 import { ArchitectureAspect } from '../aspects/ArchitectureAspect';
+import { CommentedCodeAspect } from '../aspects/CommentedCodeAspect';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAIService } from '../services/OpenAIService';
 import { exit } from 'process';
@@ -68,6 +69,7 @@ program
       { id: 'dependencies', name: 'Dependencies', value: 'dependencies', create: () => new DependenciesAspect() },
       { id: 'git-hooks', name: 'Git Hooks', value: 'git-hooks', create: () => new GitHooksAspect() },
       { id: 'complexity', name: 'Code Complexity', value: 'complexity', create: () => new ComplexityAspect() },
+      { id: 'commented-code', name: 'Commented Code', value: 'commented-code', create: () => new CommentedCodeAspect() },
       { id: 'test-coverage', name: 'Test Coverage', value: 'test-coverage', create: () => new TestCoverageAspect() },
       { id: 'pipeline', name: 'CI/CD Pipeline', value: 'pipeline', create: () => new PipelineAspect() },
       { id: 'ai-readiness', name: 'AI Readiness', value: 'ai-readiness', create: () => new AIReadinessAspect() },

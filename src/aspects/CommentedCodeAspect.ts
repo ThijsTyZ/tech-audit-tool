@@ -1,0 +1,200 @@
+import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+import ignore from 'ignore';
+import fs from 'fs/promises';
+import path from 'path';
+
+export class CommentedCodeAspect implements AuditAspect {
+  id = 'commented-code';
+  name = 'Commented Code';
+
+  // Patterns that indicate code rather than documentation
+  private codePatterns = [
+    /\b(const|let|var)\s+\w+\s*=/,
+    /\bfunction\s+\w+\s*\(/,
+    /\b(class|interface|type)\s+\w+/,
+    /\b(import|export)\s+/,
+    /\breturn\s+/,
+    /\b(if|else|for|while|switch)\s*\(/,
+    /=>\s*{/,
+    /\w+\s*\([^)]*\)\s*{/,
+    /;\s*$/,
+    /{\s*$/,
+    /}\s*$/
+  ];
+
+  async run(context: AuditContext): Promise<AspectResult> {
+    const issues: AuditIssue[] = [];
+    let score = 100;
+
+    // Load .gitignore if it exists
+    const ig = ignore();
+    try {
+      const gitignorePath = path.join(context.projectRoot, '.gitignore');
+      const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
+      ig.add(gitignoreContent);
+    } catch (error) {
+      // Ignore if .gitignore doesn't exist or can't be read
+    }
+
+    const sourceExtensions = ['.ts', '.js', '.tsx', '.jsx', '.vue', '.svelte'];
+    const sourceFiles = context.files.filter(file =>
+      !ig.ignores(file) &&
+      sourceExtensions.some(ext => file.endsWith(ext)) &&
+      !file.endsWith('.d.ts') &&
+      !file.includes('.test.') &&
+      !file.includes('.spec.') &&
+      !file.includes('.mock.') &&
+      !file.includes('.stories.')
+    );
+
+    for (const file of sourceFiles) {
+      try {
+        const content = await context.readFile(file);
+        const lines = content.split('\n');
+
+        let inBlockComment = false;
+        let blockCommentStart = 0;
+        let blockCommentLines: string[] = [];
+
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          if (!line) continue;
+          
+          const trimmed = line.trim();
+
+          // Handle block comments
+          if (trimmed.includes('/*')) {
+            // Skip JSDoc comments
+            if (trimmed.includes('/**')) {
+              // Find the end of JSDoc
+              if (!trimmed.includes('*/')) {
+                let j = i + 1;
+                while (j < lines.length) {
+                  const nextLine = lines[j];
+                  if (!nextLine || nextLine.includes('*/')) break;
+                  j++;
+                }
+                i = j; // Skip to end of JSDoc
+              }
+              continue;
+            }
+
+            inBlockComment = true;
+            blockCommentStart = i + 1;
+            blockCommentLines = [line];
+
+            if (trimmed.includes('*/')) {
+              // Single-line block comment
+              inBlockComment = false;
+              if (this.looksLikeCode(trimmed.replace(/\/\*|\*\//g, ''))) {
+                score -= 2;
+                issues.push({
+                  severity: 'low',
+                  message: 'Commented-out code detected',
+                  filePath: file,
+                  line: i + 1,
+                  snippet: trimmed.substring(0, 80),
+                  recommendation: 'Remove commented-out code. Use version control to track old code.'
+                });
+              }
+            }
+            continue;
+          }
+
+          if (inBlockComment) {
+            blockCommentLines.push(line);
+            if (trimmed.includes('*/')) {
+              inBlockComment = false;
+              // Check if block comment contains code
+              const commentContent = blockCommentLines.join('\n').replace(/\/\*|\*\/|\*/g, '');
+              if (this.looksLikeCode(commentContent)) {
+                score -= 3;
+                const firstLine = blockCommentLines[0];
+                issues.push({
+                  severity: 'medium',
+                  message: 'Block of commented-out code detected',
+                  filePath: file,
+                  line: blockCommentStart,
+                  snippet: firstLine ? firstLine.trim().substring(0, 80) : '',
+                  recommendation: 'Remove commented-out code. Use version control to track old code.'
+                });
+              }
+              blockCommentLines = [];
+            }
+            continue;
+          }
+
+          // Handle single-line comments
+          if (trimmed.startsWith('//')) {
+            const commentContent = trimmed.substring(2).trim();
+            
+            // Skip common documentation patterns
+            if (this.isDocumentation(commentContent)) {
+              continue;
+            }
+
+            if (this.looksLikeCode(commentContent)) {
+              score -= 1;
+              issues.push({
+                severity: 'low',
+                message: 'Commented-out code detected',
+                filePath: file,
+                line: i + 1,
+                snippet: trimmed.substring(0, 80),
+                recommendation: 'Remove commented-out code. Use version control to track old code.'
+              });
+            }
+          }
+        }
+      } catch (e) {
+        // Ignore read errors
+      }
+    }
+
+    score = Math.max(0, score);
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score,
+      summary: issues.length === 0 
+        ? 'No commented-out code detected.' 
+        : `Found ${issues.length} instance(s) of commented-out code.`,
+      details: `Scanned ${sourceFiles.length} source files for commented-out code.`,
+      issues
+    };
+  }
+
+  private looksLikeCode(text: string): boolean {
+    // Must have some minimum length
+    if (text.trim().length < 10) return false;
+
+    // Check against code patterns
+    let matches = 0;
+    for (const pattern of this.codePatterns) {
+      if (pattern.test(text)) {
+        matches++;
+      }
+    }
+
+    // If multiple patterns match, it's likely code
+    return matches >= 2;
+  }
+
+  private isDocumentation(text: string): boolean {
+    const docPatterns = [
+      /^TODO:/i,
+      /^FIXME:/i,
+      /^NOTE:/i,
+      /^HACK:/i,
+      /^XXX:/i,
+      /^@\w+/,  // JSDoc tags
+      /^(Description|Example|Returns|Params?|See|Author):/i,
+      /^\w+:$/,  // Simple labels
+      /^-{3,}$/,  // Separators
+      /^={3,}$/
+    ];
+
+    return docPatterns.some(pattern => pattern.test(text.trim()));
+  }
+}
