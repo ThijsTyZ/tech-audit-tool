@@ -1,0 +1,108 @@
+import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+import ignore from 'ignore';
+import fs from 'fs/promises';
+import path from 'path';
+
+export class EslintOverridesAspect implements AuditAspect {
+  id = 'eslint-overrides';
+  name = 'ESLint Overrides';
+
+  private overridePatterns = [
+    { pattern: /\/\*\s*eslint-disable\s*\*\//g, type: 'eslint-disable (all)', severity: 'critical' as const, penalty: 10 },
+    { pattern: /\/\*\s*eslint-disable\s+(.+?)\s*\*\//g, type: 'eslint-disable', severity: 'high' as const, penalty: 5 },
+    { pattern: /\/\/\s*eslint-disable-line/g, type: 'eslint-disable-line', severity: 'medium' as const, penalty: 2 },
+    { pattern: /\/\/\s*eslint-disable-next-line/g, type: 'eslint-disable-next-line', severity: 'medium' as const, penalty: 2 },
+  ];
+
+  async run(context: AuditContext): Promise<AspectResult> {
+    const issues: AuditIssue[] = [];
+    let score = 100;
+
+    // Load .gitignore if it exists
+    const ig = ignore();
+    try {
+      const gitignorePath = path.join(context.projectRoot, '.gitignore');
+      const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
+      ig.add(gitignoreContent);
+    } catch (error) {
+      // Ignore if .gitignore doesn't exist or can't be read
+    }
+
+    const sourceExtensions = ['.ts', '.js', '.tsx', '.jsx', '.vue', '.svelte'];
+    const sourceFiles = context.files.filter(file =>
+      !ig.ignores(file) &&
+      sourceExtensions.some(ext => file.endsWith(ext)) &&
+      !file.endsWith('.d.ts') &&
+      !file.includes('.test.') &&
+      !file.includes('.spec.') &&
+      !file.includes('.mock.') &&
+      !file.includes('.stories.')
+    );
+
+    const counts: Record<string, number> = {};
+
+    for (const file of sourceFiles) {
+      try {
+        const content = await context.readFile(file);
+        const lines = content.split('\n');
+
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          if (!line) continue;
+
+          for (const { pattern, type, severity, penalty } of this.overridePatterns) {
+            // Reset regex state
+            pattern.lastIndex = 0;
+            
+            const match = pattern.exec(line);
+            if (match) {
+              const specificRule = match[1] ? ` (${match[1].trim()})` : '';
+              const issueType = type + specificRule;
+              
+              counts[type] = (counts[type] || 0) + 1;
+              score -= penalty;
+
+              issues.push({
+                severity,
+                message: `ESLint override detected: ${issueType}`,
+                filePath: file,
+                line: i + 1,
+                snippet: line.trim().substring(0, 100),
+                recommendation: type.includes('(all)') 
+                  ? 'Do not disable all ESLint rules for a file. Disable specific rules if necessary.' 
+                  : 'Avoid disabling ESLint rules. Fix the underlying issue or configure the rule in .eslintrc.'
+              });
+              
+              // Only match one pattern per line to avoid duplicates (e.g. disable-line matches disable)
+              break; 
+            }
+          }
+        }
+      } catch (e) {
+        // Ignore read errors
+      }
+    }
+
+    score = Math.max(0, score);
+
+    let summary = 'No ESLint overrides found.';
+    if (issues.length > 0) {
+      const parts: string[] = [];
+      Object.entries(counts).forEach(([type, count]) => {
+        parts.push(`${count} ${type}`);
+      });
+      summary = `Found ${issues.length} ESLint override(s): ${parts.join(', ')}`;
+    }
+
+    const details = `Scanned ${sourceFiles.length} source files for ESLint disable comments.`;
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score,
+      summary,
+      details,
+      issues
+    };
+  }
+}
