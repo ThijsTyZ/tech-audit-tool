@@ -221,13 +221,19 @@ program
              const base = path.basename(outputFilename, ext);
              outputFilename = `${base}-${project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase()}${ext}`;
         } else if (!outputFilename) {
-            // Default naming convention
+            // Default naming convention with timestamp
+            const now = new Date();
+            const timestamp = now.toISOString()
+                .replace(/T/, '-')      // replace T with a dash
+                .replace(/\..+/, '')     // delete the dot and everything after
+                .replace(/:/g, '');     // remove colons
+            
             const safeProjectName = project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase();
             if (project.isRoot) {
-                outputFilename = `${safeProjectName}-audit.md`;
+                outputFilename = `${safeProjectName}-audit-${timestamp}.md`;
             } else {
                 const safeParentName = (project.parentName || 'root').replace(/[^a-z0-9]/gi, '-').toLowerCase();
-                outputFilename = `${safeParentName}-${safeProjectName}-audit.md`;
+                outputFilename = `${safeParentName}-${safeProjectName}-audit-${timestamp}.md`;
             }
         }
 
