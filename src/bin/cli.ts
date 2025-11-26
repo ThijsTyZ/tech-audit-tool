@@ -23,6 +23,7 @@ import { CommentedCodeAspect } from '../aspects/CommentedCodeAspect';
 import { TodoCommentsAspect } from '../aspects/TodoCommentsAspect';
 import { TypeScriptOverridesAspect } from '../aspects/TypeScriptOverridesAspect';
 import { EslintOverridesAspect } from '../aspects/EslintOverridesAspect';
+import { TypeScriptCastingAspect } from '../aspects/TypeScriptCastingAspect';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAIService } from '../services/OpenAIService';
 import { exit } from 'process';
@@ -68,6 +69,7 @@ program
     const availableAspects = [
       { id: 'typescript', name: 'TypeScript Configuration', value: 'typescript', create: () => new TypeScriptAspect() },
       { id: 'typescript-overrides', name: 'TypeScript Overrides', value: 'typescript-overrides', create: () => new TypeScriptOverridesAspect() },
+      { id: 'typescript-casting', name: 'TypeScript Casting', value: 'typescript-casting', create: () => new TypeScriptCastingAspect() },
       { id: 'eslint', name: 'ESLint Configuration', value: 'eslint', create: () => new EslintAspect() },
       { id: 'eslint-overrides', name: 'ESLint Overrides', value: 'eslint-overrides', create: () => new EslintOverridesAspect() },
       { id: 'prettier', name: 'Prettier Configuration', value: 'prettier', create: () => new PrettierAspect() },
