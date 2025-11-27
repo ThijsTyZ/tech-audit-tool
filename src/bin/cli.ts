@@ -25,6 +25,7 @@ import { TypeScriptOverridesAspect } from '../aspects/TypeScriptOverridesAspect'
 import { EslintOverridesAspect } from '../aspects/EslintOverridesAspect';
 import { TypeScriptCastingAspect } from '../aspects/TypeScriptCastingAspect';
 import { TypeScriptTypesAspect } from '../aspects/TypeScriptTypesAspect';
+import { VariableDeclarationAspect } from '../aspects/VariableDeclarationAspect';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAIService } from '../services/OpenAIService';
 import { exit } from 'process';
@@ -72,6 +73,7 @@ program
       { id: 'typescript-overrides', name: 'TypeScript Overrides', value: 'typescript-overrides', create: () => new TypeScriptOverridesAspect() },
       { id: 'typescript-casting', name: 'TypeScript Casting', value: 'typescript-casting', create: () => new TypeScriptCastingAspect() },
       { id: 'typescript-types', name: 'TypeScript Types', value: 'typescript-types', create: () => new TypeScriptTypesAspect() },
+      { id: 'variable-declaration', name: 'Variable Declaration', value: 'variable-declaration', create: () => new VariableDeclarationAspect() },
       { id: 'eslint', name: 'ESLint Configuration', value: 'eslint', create: () => new EslintAspect() },
       { id: 'eslint-overrides', name: 'ESLint Overrides', value: 'eslint-overrides', create: () => new EslintOverridesAspect() },
       { id: 'prettier', name: 'Prettier Configuration', value: 'prettier', create: () => new PrettierAspect() },
