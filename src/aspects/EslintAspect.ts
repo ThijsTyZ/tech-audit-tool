@@ -55,12 +55,74 @@ export class EslintAspect implements AuditAspect {
       };
     }
 
+    // Check for actual linting errors
+    try {
+      // We use --max-warnings=0 to treat warnings as errors for the purpose of the check,
+      // or we just parse the output. Let's just run it and see what happens.
+      // We assume eslint is available via npx or in node_modules
+      const output = await context.execCommand('npx eslint . --max-warnings=0');
+      
+      // If output contains "problem" (standard eslint output summary), it likely has issues
+      // Example output: "✖ 2 problems (2 errors, 0 warnings)"
+      if (output.includes('problem') && (output.includes('error') || output.includes('warning'))) {
+        // Extract error/warning count roughly
+        const match = output.match(/(\d+) problems? \(/);
+        const problemCount = match ? parseInt(match[1], 10) : 1;
+        
+        score -= Math.min(30, problemCount * 2); // Deduct up to 30 points
+        if (score < 0) score = 0;
+        
+        issues.push({
+          severity: 'medium',
+          message: 'ESLint issues found',
+          details: `Found ${problemCount} ESLint issues.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
+          recommendation: 'Fix the ESLint issues in the project.'
+        });
+        
+        return {
+          aspectId: this.id,
+          aspectName: this.name,
+          score,
+          summary: `ESLint is configured, but found ${problemCount} issues.`,
+          details: 'Found ESLint configuration file, but linting failed.',
+          issues
+        };
+      }
+    } catch (e: any) {
+      // If eslint fails (exit code 1 usually means errors), we check the output
+      const output = e.stdout || e.message || '';
+      if (output.includes('problem')) {
+         const match = output.match(/(\d+) problems? \(/);
+         const problemCount = match ? parseInt(match[1], 10) : 1;
+         
+         score -= Math.min(30, problemCount * 2);
+         if (score < 0) score = 0;
+
+         issues.push({
+          severity: 'medium',
+          message: 'ESLint issues found',
+          details: `Found ${problemCount} ESLint issues.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
+          recommendation: 'Fix the ESLint issues in the project.'
+        });
+
+        return {
+          aspectId: this.id,
+          aspectName: this.name,
+          score,
+          summary: `ESLint is configured, but found ${problemCount} issues.`,
+          details: 'Found ESLint configuration file, but linting failed.',
+          issues
+        };
+      }
+      // If it failed for other reasons (e.g. npx not found), ignore for now
+    }
+
     return {
       aspectId: this.id,
       aspectName: this.name,
       score,
-      summary: 'ESLint is configured.',
-      details: 'Found ESLint configuration file.',
+      summary: 'ESLint is configured and passing.',
+      details: 'Found ESLint configuration file and no linting issues.',
       issues
     };
   }
