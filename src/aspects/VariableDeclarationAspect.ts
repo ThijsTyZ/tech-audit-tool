@@ -34,7 +34,8 @@ export class VariableDeclarationAspect implements AuditAspect {
 
     const counts = {
       var: 0,
-      let: 0
+      let: 0,
+      negative: 0
     };
 
     for (const file of sourceFiles) {
@@ -80,6 +81,37 @@ export class VariableDeclarationAspect implements AuditAspect {
               recommendation: 'Prefer "const" over "let" unless the variable needs to be reassigned. Immutability leads to fewer bugs.'
             });
           }
+
+          // Check for negative variable/function names
+          // Regex to find words starting with no, not, isNot followed by a capital letter
+          // We look for declarations: const noX, let noX, var noX, function noX, (noX) =>, { noX }
+          // This is a simple regex-based check and might have false positives/negatives compared to AST
+          const negativeRegex = /\b(no|not|isNot)[A-Z][a-zA-Z0-9]*\b/g;
+          let match;
+          while ((match = negativeRegex.exec(line)) !== null) {
+            // Filter out some common false positives if needed, or context checks
+            // Ensure it's likely a declaration or usage
+            const name = match[0];
+            
+            // Simple heuristic: check if it's part of a declaration pattern
+            const isDeclaration = 
+              new RegExp(`(const|let|var|function|class|interface|type|enum)\\s+${name}`).test(line) ||
+              new RegExp(`${name}\\s*[:=]`).test(line) || // property or assignment
+              new RegExp(`${name}\\s*\\(`).test(line); // function call or def
+
+            if (isDeclaration) {
+               counts.negative++;
+               score -= 1;
+               issues.push({
+                 severity: 'low',
+                 message: `Negative naming detected: "${name}"`,
+                 filePath: file,
+                 line: i + 1,
+                 snippet: trimmed.substring(0, 100),
+                 recommendation: `Avoid negative names like "${name}". Use positive naming (e.g., "isEnabled" instead of "isNotEnabled", "hasImage" instead of "noImage") to improve readability and avoid double negatives.`
+               });
+            }
+          }
         }
       } catch (e) {
         // Ignore read errors
@@ -94,6 +126,7 @@ export class VariableDeclarationAspect implements AuditAspect {
       const parts: string[] = [];
       if (counts.var > 0) parts.push(`${counts.var} "var" declarations`);
       if (counts.let > 0) parts.push(`${counts.let} "let" declarations`);
+      if (counts.negative > 0) parts.push(`${counts.negative} negative names`);
       summary = `Found ${totalIssues} variable declaration issue(s): ${parts.join(', ')}`;
     }
 
