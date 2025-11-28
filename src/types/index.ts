@@ -35,6 +35,7 @@ export interface AuditContext {
   // Helper methods can be added here
   readFile(path: string): Promise<string>;
   fileExists(path: string): Promise<boolean>;
+  execCommand(command: string): Promise<string>;
 }
 
 export interface AuditAspect {

@@ -5,11 +5,12 @@ import { AuditContext } from '../../types';
 describe('TypeScriptAspect', () => {
   const aspect = new TypeScriptAspect();
 
-  const mockContext = (files: string[], fileContentMap: Record<string, string>): AuditContext => ({
+  const mockContext = (files: string[], fileContentMap: Record<string, string>, execOutput: string = ''): AuditContext => ({
     projectRoot: '/test',
     files,
     readFile: async (path: string) => fileContentMap[path] || '',
     fileExists: async (path: string) => !!fileContentMap[path],
+    execCommand: async () => execOutput,
   } as any);
 
   it('should return 0 score if tsconfig.json is missing', async () => {
@@ -88,5 +89,29 @@ describe('TypeScriptAspect', () => {
     const issue = result.issues.find(i => i.message === 'noUncheckedIndexedAccess is not enabled');
     expect(issue).toBeDefined();
     expect(issue?.details).toContain('Adds "undefined" to the type of any indexed access');
+  });
+
+  it('should deduct points for compilation errors', async () => {
+    const tsconfig = {
+      compilerOptions: {
+        strict: true,
+        noUncheckedIndexedAccess: true,
+        noImplicitReturns: true,
+        noFallthroughCasesInSwitch: true,
+        forceConsistentCasingInFileNames: true,
+        skipLibCheck: true
+      }
+    };
+    const context = mockContext(
+      ['tsconfig.json'], 
+      { 'tsconfig.json': JSON.stringify(tsconfig) },
+      'src/main.ts(1,1): error TS2322: Type "string" is not assignable to type "number".'
+    );
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    const issue = result.issues.find(i => i.message === 'TypeScript compilation errors found');
+    expect(issue).toBeDefined();
+    expect(issue?.details).toContain('error TS2322');
   });
 });

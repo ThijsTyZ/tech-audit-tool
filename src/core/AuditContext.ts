@@ -24,4 +24,19 @@ export class FileSystemAuditContext implements AuditContext {
       return false;
     }
   }
+
+  async execCommand(command: string): Promise<string> {
+    const { exec } = await import('child_process');
+    const { promisify } = await import('util');
+    const execAsync = promisify(exec);
+
+    try {
+      const { stdout } = await execAsync(command, { cwd: this.projectRoot });
+      return stdout;
+    } catch (error: any) {
+      // If the command fails (e.g. tsc finds errors), it throws.
+      // We still want the output (stdout) if available, or the error message.
+      return error.stdout || error.message;
+    }
+  }
 }

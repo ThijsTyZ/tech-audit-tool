@@ -187,6 +187,31 @@ export class TypeScriptAspect implements AuditAspect {
         summary = 'TypeScript configuration is excellent.';
       }
 
+      // Check for actual compilation errors
+      try {
+        // We use --noEmit to just check for errors without generating files
+        // We assume tsc is available in the environment or project
+        const output = await context.execCommand('npx tsc --noEmit');
+        
+        // If output contains "error TS", it likely has issues
+        if (output.includes('error TS')) {
+          const errorCount = (output.match(/error TS/g) || []).length;
+          score -= Math.min(30, errorCount * 5); // Deduct up to 30 points for errors
+          if (score < 0) score = 0;
+          
+          issues.push({
+            severity: 'high',
+            message: 'TypeScript compilation errors found',
+            details: `Found ${errorCount} compilation errors.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
+            recommendation: 'Fix the TypeScript errors in the project.'
+          });
+          summary += ` However, there are ${errorCount} compilation errors.`;
+        }
+      } catch (e) {
+        // If execution fails completely (e.g. npx not found), we might want to log it or ignore
+        // For now, we'll just ignore execution failures that aren't compilation errors
+      }
+
     } catch (e) {
       score = 0;
       issues.push({
