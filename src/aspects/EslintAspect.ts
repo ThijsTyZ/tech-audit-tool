@@ -67,7 +67,7 @@ export class EslintAspect implements AuditAspect {
       if (output.includes('problem') && (output.includes('error') || output.includes('warning'))) {
         // Extract error/warning count roughly
         const match = output.match(/(\d+) problems? \(/);
-        const problemCount = match ? parseInt(match[1], 10) : 1;
+        const problemCount = match && match[1] ? parseInt(match[1], 10) : 1;
         
         score -= Math.min(30, problemCount * 2); // Deduct up to 30 points
         if (score < 0) score = 0;
@@ -93,7 +93,7 @@ export class EslintAspect implements AuditAspect {
       const output = e.stdout || e.message || '';
       if (output.includes('problem')) {
          const match = output.match(/(\d+) problems? \(/);
-         const problemCount = match ? parseInt(match[1], 10) : 1;
+         const problemCount = match && match[1] ? parseInt(match[1], 10) : 1;
          
          score -= Math.min(30, problemCount * 2);
          if (score < 0) score = 0;
