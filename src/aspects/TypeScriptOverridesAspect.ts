@@ -54,12 +54,19 @@ export class TypeScriptOverridesAspect implements AuditAspect {
               counts[type] = (counts[type] || 0) + 1;
               score -= penalty;
 
+              const currentLineContent = line.trim();
+              const nextLine = lines[i + 1];
+              const nextLineContent = nextLine ? nextLine.trim() : '(End of file)';
+              
+              const contextSnippet = `Line ${i + 1}: ${currentLineContent}\nLine ${i + 2}: ${nextLineContent}`;
+
               issues.push({
                 severity,
                 message: `TypeScript override detected: ${type}`,
                 filePath: file,
                 line: i + 1,
-                snippet: line.trim().substring(0, 100),
+                snippet: currentLineContent.substring(0, 100),
+                details: `Context:\n\`\`\`typescript\n${contextSnippet}\n\`\`\``,
                 recommendation: type === '@ts-expect-error' 
                   ? 'Ensure there is a valid reason for expecting an error.' 
                   : `Avoid using ${type}. Fix the underlying type error instead.`
