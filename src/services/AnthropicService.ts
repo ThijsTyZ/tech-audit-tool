@@ -12,7 +12,7 @@ export class AnthropicService implements AIService {
 
   async generate(prompt: string, systemPrompt?: string): Promise<string> {
     const modelsToTry = [
-      process.env.ANTHROPIC_MODEL,
+      process.env['ANTHROPIC_MODEL'],
       'claude-3-haiku-20240307',
       'claude-3-sonnet-20240229',
       'claude-2.1'
@@ -30,10 +30,10 @@ export class AnthropicService implements AIService {
         const message = await this.client.messages.create({
           model: model,
           max_tokens: 4096,
-          system: systemPrompt,
           messages: [
             { role: 'user', content: prompt }
           ],
+          ...(systemPrompt ? { system: systemPrompt } : {}),
         });
 
         // Helper to extract text from ContentBlock

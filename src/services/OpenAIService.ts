@@ -12,7 +12,7 @@ export class OpenAIService implements AIService {
 
   async generate(prompt: string, systemPrompt?: string): Promise<string> {
     try {
-      const model = process.env.OPENAI_MODEL || 'gpt-4o';
+      const model = process.env['OPENAI_MODEL'] || 'gpt-4o';
       console.log(`Using OpenAI model: ${model}`);
 
       const response = await this.client.chat.completions.create({

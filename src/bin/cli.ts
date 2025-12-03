@@ -47,9 +47,9 @@ program
     const rootDir = path.resolve(process.cwd(), directory);
     console.log(chalk.blue(`Initializing audit at: ${rootDir}`));
 
-    const anthropicKey = options.anthropicKey || process.env.ANTHROPIC_API_KEY;
-    const openaiKey = options.openaiKey || process.env.OPENAI_API_KEY;
-    const provider = options.provider || process.env.AI_PROVIDER;
+    const anthropicKey = options.anthropicKey || process.env['ANTHROPIC_API_KEY'];
+    const openaiKey = options.openaiKey || process.env['OPENAI_API_KEY'];
+    const provider = options.provider || process.env['AI_PROVIDER'] || 'anthropic';
     
     let aiService;
 
@@ -101,8 +101,9 @@ program
     // --- 1. Aspect Selection (Once for all projects) ---
     let selectedAspectIds: string[] = [];
 
-    if (process.env.ENABLED_ASPECTS) {
-      const envAspects = process.env.ENABLED_ASPECTS.split(',').map(s => s.trim().toLowerCase());
+    const enabledAspectsEnv = process.env['ENABLED_ASPECTS'];
+    if (enabledAspectsEnv) {
+      const envAspects = enabledAspectsEnv.split(',').map(s => s.trim().toLowerCase());
       selectedAspectIds = envAspects.filter(id => availableAspects.some(a => a.id === id));
       if (selectedAspectIds.length === 0) {
         console.warn(chalk.yellow('Warning: No valid aspects found in ENABLED_ASPECTS. Falling back to interactive selection.'));

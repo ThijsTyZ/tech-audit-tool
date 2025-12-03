@@ -31,7 +31,7 @@ import { AIService } from '../services/AIService';
 export interface AuditContext {
   projectRoot: string;
   files: string[]; // List of all files in the project (respecting gitignore)
-  aiService?: AIService;
+  aiService?: AIService | undefined;
   // Helper methods can be added here
   readFile(path: string): Promise<string>;
   fileExists(path: string): Promise<boolean>;
