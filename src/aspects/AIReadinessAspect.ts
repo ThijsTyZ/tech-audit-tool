@@ -12,11 +12,11 @@ export class AIReadinessAspect implements AuditAspect {
   name = 'AI Readiness';
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 100;
-    const details: string[] = [];
+    const details: Array<string> = [];
     
-    const checks: ReadinessCheck[] = [
+    const checks: Array<ReadinessCheck> = [
       {
         name: 'Cursor Configuration',
         weight: 30,

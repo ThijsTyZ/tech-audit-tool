@@ -9,7 +9,7 @@ export class PrettierAspect implements AuditAspect {
   name = 'Prettier Configuration';
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     const score = 100;
     
     const configFiles = [

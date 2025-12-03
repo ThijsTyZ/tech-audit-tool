@@ -10,7 +10,7 @@ interface ArchitectureAnalysisResult {
   score?: number;
   summary?: string;
   architecturalStyle?: string;
-  recommendations?: ArchitectureRecommendation[];
+  recommendations?: Array<ArchitectureRecommendation>;
 }
 
 export class ArchitectureAspect implements AuditAspect {
@@ -97,7 +97,7 @@ Focus on:
 
       const result = JSON.parse(jsonMatch[0]) as ArchitectureAnalysisResult;
 
-      const issues: AuditIssue[] = (result.recommendations || []).map((rec) => ({
+      const issues: Array<AuditIssue> = (result.recommendations || []).map((rec) => ({
         severity: (rec.severity || 'medium') as Severity,
         message: rec.message || 'Architectural Recommendation',
         recommendation: rec.details || rec.message || 'No specific recommendation provided'

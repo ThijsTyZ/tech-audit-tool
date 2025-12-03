@@ -8,7 +8,7 @@ export class HardcodedURLAspect implements AuditAspect {
   name = 'Hardcoded URLs';
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 100;
 
     // Load .gitignore if it exists

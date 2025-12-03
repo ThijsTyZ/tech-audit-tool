@@ -5,7 +5,7 @@ export class SecretsAspect implements AuditAspect {
   name = 'Secrets & Security';
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 100;
 
     // 1. Check for .env files that might be committed

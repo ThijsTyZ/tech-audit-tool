@@ -23,7 +23,7 @@ export class CommentedCodeAspect implements AuditAspect {
   ];
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 100;
 
     // Load .gitignore if it exists
@@ -54,7 +54,7 @@ export class CommentedCodeAspect implements AuditAspect {
 
         let inBlockComment = false;
         let blockCommentStart = 0;
-        let blockCommentLines: string[] = [];
+        let blockCommentLines: Array<string> = [];
 
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i];

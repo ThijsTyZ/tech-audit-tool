@@ -2,7 +2,7 @@ import { AuditResult, Severity } from '../types';
 
 export const ReportGenerator = {
   generateMarkdown(result: AuditResult): string {
-    const lines: string[] = [];
+    const lines: Array<string> = [];
 
     // Header
     lines.push(`# Tech Audit Report: ${result.projectName}`);

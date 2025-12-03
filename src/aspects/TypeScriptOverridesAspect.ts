@@ -14,7 +14,7 @@ export class TypeScriptOverridesAspect implements AuditAspect {
   ];
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 100;
 
     // Load .gitignore if it exists
@@ -83,7 +83,7 @@ export class TypeScriptOverridesAspect implements AuditAspect {
 
     let summary = 'No TypeScript overrides found.';
     if (issues.length > 0) {
-      const parts: string[] = [];
+      const parts: Array<string> = [];
       Object.entries(counts).forEach(([type, count]) => {
         parts.push(`${count.toString()} ${type}`);
       });

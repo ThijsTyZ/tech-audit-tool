@@ -8,7 +8,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
   name = 'TypeScript Casting';
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 100;
 
     // Load .gitignore if it exists
@@ -123,7 +123,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
     let summary = 'No problematic type assertions found.';
     const totalIssues = issues.length;
     if (totalIssues > 0) {
-      const parts: string[] = [];
+      const parts: Array<string> = [];
       if (counts.forceCast > 0) parts.push(`${counts.forceCast.toString()} force casts`);
       if (counts.anyCast > 0) parts.push(`${counts.anyCast.toString()} any casts`);
       if (counts.regularCast > 0) parts.push(`${counts.regularCast.toString()} regular casts`);

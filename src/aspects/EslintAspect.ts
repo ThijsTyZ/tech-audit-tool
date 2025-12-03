@@ -9,7 +9,7 @@ export class EslintAspect implements AuditAspect {
   name = 'ESLint Configuration';
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 100;
     
     // Possible eslint config files

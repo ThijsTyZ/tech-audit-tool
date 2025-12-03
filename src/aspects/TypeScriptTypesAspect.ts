@@ -8,7 +8,7 @@ export class TypeScriptTypesAspect implements AuditAspect {
   name = 'TypeScript Types';
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 100;
 
     // Load .gitignore if it exists
@@ -108,7 +108,7 @@ export class TypeScriptTypesAspect implements AuditAspect {
     let summary = 'No unsafe type usage found.';
     const totalIssues = issues.length;
     if (totalIssues > 0) {
-      const parts: string[] = [];
+      const parts: Array<string> = [];
       if (counts.anyType > 0) parts.push(`${counts.anyType.toString()} "any" types`);
       if (counts.objectType > 0) parts.push(`${counts.objectType.toString()} "object" types`);
       if (counts.functionType > 0) parts.push(`${counts.functionType.toString()} "Function" types`);

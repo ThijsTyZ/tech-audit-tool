@@ -1,14 +1,14 @@
 import { AuditAspect, AuditResult, AspectResult, AuditContext } from '../types';
 
 export class AuditRunner {
-  private aspects: AuditAspect[] = [];
+  private aspects: Array<AuditAspect> = [];
 
   registerAspect(aspect: AuditAspect) {
     this.aspects.push(aspect);
   }
 
   async run(context: AuditContext): Promise<AuditResult> {
-    const results: AspectResult[] = [];
+    const results: Array<AspectResult> = [];
 
     console.log(`Starting audit with ${this.aspects.length.toString()} aspects...`);
 

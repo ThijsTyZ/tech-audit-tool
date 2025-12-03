@@ -3,7 +3,7 @@ import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
 interface DocumentationAnalysisResult {
   score: number;
   summary: string;
-  issues?: AuditIssue[];
+  issues?: Array<AuditIssue>;
 }
 
 export class DocumentationAspect implements AuditAspect {
@@ -11,7 +11,7 @@ export class DocumentationAspect implements AuditAspect {
   name = 'Documentation (AI)';
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 100;
     let summary = 'Documentation analysis skipped (No AI Service).';
     let details = 'AI Service is required for this aspect.';

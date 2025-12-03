@@ -99,7 +99,7 @@ program
     }
 
     // --- 1. Aspect Selection (Once for all projects) ---
-    let selectedAspectIds: string[] = [];
+    let selectedAspectIds: Array<string> = [];
 
     const enabledAspectsEnv = process.env['ENABLED_ASPECTS'];
     if (enabledAspectsEnv) {
@@ -119,12 +119,12 @@ program
           name: 'aspects',
           message: 'Select aspects to audit:',
           choices: availableAspects.map(a => ({ name: a.name, value: a.value, checked: true })),
-          validate: (answer: string[]) => {
+          validate: (answer: Array<string>) => {
             if (answer.length < 1) return 'You must choose at least one aspect.';
             return true;
           },
         },
-      ]) as { aspects: string[] };
+      ]) as { aspects: Array<string> };
       selectedAspectIds = answers.aspects;
     }
 
@@ -138,12 +138,12 @@ program
         parentName?: string;
     }
 
-    const projectsToAudit: ProjectInfo[] = [];
+    const projectsToAudit: Array<ProjectInfo> = [];
     
     // Read root package.json
     interface PackageJson {
         name?: string;
-        workspaces?: string[] | { packages?: string[] };
+        workspaces?: Array<string> | { packages?: Array<string> };
     }
     let rootPackageJson: PackageJson = {};
     try {

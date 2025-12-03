@@ -5,7 +5,7 @@ export class TestCoverageAspect implements AuditAspect {
   name = 'Test Coverage';
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 0;
     let summary = 'No test coverage report found.';
     let details = '';

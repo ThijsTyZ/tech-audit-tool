@@ -6,7 +6,7 @@ import { AIService } from '../services/AIService';
 export class FileSystemAuditContext implements AuditContext {
   constructor(
     public projectRoot: string, 
-    public files: string[],
+    public files: Array<string>,
     public aiService?: AIService
   ) {}
 

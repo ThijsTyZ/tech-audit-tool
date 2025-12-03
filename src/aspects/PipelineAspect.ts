@@ -5,12 +5,12 @@ export class PipelineAspect implements AuditAspect {
   name = 'CI/CD Pipeline';
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 0;
     let summary = 'No CI/CD pipeline configuration found.';
     let details = '';
 
-    const foundPipelines: string[] = [];
+    const foundPipelines: Array<string> = [];
     let hasPrCheck = false;
 
     // 1. Check for GitHub Actions

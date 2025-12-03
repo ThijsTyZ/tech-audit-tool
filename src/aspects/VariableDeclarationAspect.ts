@@ -8,7 +8,7 @@ export class VariableDeclarationAspect implements AuditAspect {
   name = 'Variable Declaration';
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 100;
 
     // Load .gitignore if it exists
@@ -123,7 +123,7 @@ export class VariableDeclarationAspect implements AuditAspect {
     let summary = 'No problematic variable declarations found.';
     const totalIssues = issues.length;
     if (totalIssues > 0) {
-      const parts: string[] = [];
+      const parts: Array<string> = [];
       if (counts.var > 0) parts.push(`${counts.var.toString()} "var" declarations`);
       if (counts.let > 0) parts.push(`${counts.let.toString()} "let" declarations`);
       if (counts.negative > 0) parts.push(`${counts.negative.toString()} negative names`);

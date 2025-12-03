@@ -8,7 +8,7 @@ export class ComplexityAspect implements AuditAspect {
   name = 'Code Complexity';
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 100;
     let summary = 'Code complexity is within limits.';
     let details = '';
@@ -32,8 +32,8 @@ export class ComplexityAspect implements AuditAspect {
         !file.includes('.spec.')
     );
 
-    const largeFiles: { file: string; lines: number }[] = [];
-    const criticalFiles: { file: string; lines: number }[] = [];
+    const largeFiles: Array<{ file: string; lines: number }> = [];
+    const criticalFiles: Array<{ file: string; lines: number }> = [];
 
     for (const file of sourceFiles) {
         try {

@@ -33,7 +33,7 @@ export class DependenciesAspect implements AuditAspect {
   name = 'Dependencies & Security';
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 100;
     let summary = 'Dependencies look good.';
 
@@ -98,7 +98,7 @@ export class DependenciesAspect implements AuditAspect {
                             });
                             
                         const list = vulnList.slice(0, 15).map(([name, v]) => {
-                            const vuln = v as { severity: string; via: string | (string | { title: string })[] };
+                            const vuln = v as { severity: string; via: string | Array<string | { title: string }> };
                             const via = Array.isArray(vuln.via) ? vuln.via.map((x: string | { title: string }) => typeof x === 'string' ? x : x.title).join(', ') : vuln.via;
                             return `- **${name}** [${vuln.severity.toUpperCase()}]: ${via}`;
                         }).join('\n');

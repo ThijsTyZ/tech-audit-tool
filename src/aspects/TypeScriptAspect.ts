@@ -15,7 +15,7 @@ export class TypeScriptAspect implements AuditAspect {
   name = 'TypeScript Configuration';
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 100;
     let summary = 'TypeScript configuration looks good.';
 

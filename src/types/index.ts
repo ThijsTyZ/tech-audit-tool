@@ -16,13 +16,13 @@ export interface AspectResult {
   score: number; // 0-100
   summary: string;
   details: string;
-  issues: AuditIssue[];
+  issues: Array<AuditIssue>;
 }
 
 export interface AuditResult {
   projectName: string;
   timestamp: string;
-  aspects: AspectResult[];
+  aspects: Array<AspectResult>;
   overallScore: number;
 }
 
@@ -30,7 +30,7 @@ import { AIService } from '../services/AIService';
 
 export interface AuditContext {
   projectRoot: string;
-  files: string[]; // List of all files in the project (respecting gitignore)
+  files: Array<string>; // List of all files in the project (respecting gitignore)
   aiService?: AIService | undefined;
   // Helper methods can be added here
   readFile(path: string): Promise<string>;

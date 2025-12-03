@@ -17,12 +17,12 @@ export class GitHooksAspect implements AuditAspect {
   name = 'Git Hooks';
 
   async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+    const issues: Array<AuditIssue> = [];
     let score = 0;
     let summary = 'No git hooks found.';
     let details = '';
 
-    const foundHooks: string[] = [];
+    const foundHooks: Array<string> = [];
     let hookDetails = '';
 
     // Check for Husky
