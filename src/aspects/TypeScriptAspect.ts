@@ -207,7 +207,7 @@ export class TypeScriptAspect implements AuditAspect {
           });
           summary += ` However, there are ${errorCount} compilation errors.`;
         }
-      } catch (e) {
+      } catch (_e) {
         // If execution fails completely (e.g. npx not found), we might want to log it or ignore
         // For now, we'll just ignore execution failures that aren't compilation errors
       }

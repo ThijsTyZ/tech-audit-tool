@@ -19,7 +19,7 @@ export class ComplexityAspect implements AuditAspect {
         const gitignorePath = path.join(context.projectRoot, '.gitignore');
         const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
         ig.add(gitignoreContent);
-    } catch (error) {
+    } catch (_error) {
         // Ignore if .gitignore doesn't exist or can't be read
     }
 
@@ -47,7 +47,7 @@ export class ComplexityAspect implements AuditAspect {
                 largeFiles.push({ file, lines });
                 score -= 2;
             }
-        } catch (e) {
+        } catch (_e) {
             // Ignore read errors
         }
     }

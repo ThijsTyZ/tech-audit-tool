@@ -33,7 +33,7 @@ export class ArchitectureAspect implements AuditAspect {
           // Truncate large files
           const truncated = content.length > 2000 ? content.substring(0, 2000) + '... (truncated)' : content;
           configContent += `\n--- ${file} ---\n${truncated}\n`;
-        } catch (e) {
+        } catch (_e) {
           // Ignore read errors
         }
       }
@@ -84,7 +84,7 @@ Focus on:
 
       const result = JSON.parse(jsonMatch[0]);
 
-      const issues: AuditIssue[] = (result.recommendations || []).map((rec: any) => ({
+      const issues: AuditIssue[] = (result.recommendations || []).map((rec: { severity?: string; message?: string; details?: string }) => ({
         severity: rec.severity || 'medium',
         message: rec.message || 'Architectural Recommendation',
         recommendation: rec.details || rec.message

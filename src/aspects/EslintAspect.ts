@@ -88,9 +88,10 @@ export class EslintAspect implements AuditAspect {
           issues
         };
       }
-    } catch (e: any) {
+    } catch (e: unknown) {
       // If eslint fails (exit code 1 usually means errors), we check the output
-      const output = e.stdout || e.message || '';
+      const err = e as { stdout?: string; message?: string };
+      const output = err.stdout || err.message || '';
       if (output.includes('problem')) {
          const match = output.match(/(\d+) problems? \(/);
          const problemCount = match && match[1] ? parseInt(match[1], 10) : 1;

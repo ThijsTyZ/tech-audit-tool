@@ -6,7 +6,7 @@ export class PrettierAspect implements AuditAspect {
 
   async run(context: AuditContext): Promise<AspectResult> {
     const issues: AuditIssue[] = [];
-    let score = 100;
+    const score = 100;
     
     const configFiles = [
       '.prettierrc',

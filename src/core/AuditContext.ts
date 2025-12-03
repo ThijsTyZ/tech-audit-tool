@@ -33,10 +33,11 @@ export class FileSystemAuditContext implements AuditContext {
     try {
       const { stdout } = await execAsync(command, { cwd: this.projectRoot });
       return stdout;
-    } catch (error: any) {
+    } catch (error: unknown) {
       // If the command fails (e.g. tsc finds errors), it throws.
       // We still want the output (stdout) if available, or the error message.
-      return error.stdout || error.message;
+      const err = error as { stdout?: string; message?: string };
+      return err.stdout || err.message || '';
     }
   }
 }

@@ -3,11 +3,7 @@ import ignore from 'ignore';
 import fs from 'fs/promises';
 import path from 'path';
 
-interface TodoComment {
-  type: string;
-  line: number;
-  content: string;
-}
+
 
 export class TodoCommentsAspect implements AuditAspect {
   id = 'todo-comments';
@@ -33,7 +29,7 @@ export class TodoCommentsAspect implements AuditAspect {
       const gitignorePath = path.join(context.projectRoot, '.gitignore');
       const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
       ig.add(gitignoreContent);
-    } catch (error) {
+    } catch (_error) {
       // Ignore if .gitignore doesn't exist or can't be read
     }
 
@@ -86,7 +82,7 @@ export class TodoCommentsAspect implements AuditAspect {
             }
           }
         }
-      } catch (e) {
+      } catch (_e) {
         // Ignore read errors
       }
     }

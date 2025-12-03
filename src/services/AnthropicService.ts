@@ -21,7 +21,7 @@ export class AnthropicService implements AIService {
     // Remove duplicates
     const uniqueModels = [...new Set(modelsToTry)];
 
-    let lastError: any;
+    let lastError: unknown;
 
     for (const model of uniqueModels) {
       try {
@@ -39,19 +39,21 @@ export class AnthropicService implements AIService {
         // Helper to extract text from ContentBlock
         const textContent = message.content.find(block => block.type === 'text');
         return textContent ? textContent.text : '';
-      } catch (error: any) {
-        console.error(`Failed with model ${model}: ${error.message}`);
+      } catch (error: unknown) {
+        const err = error as { message?: string; status?: number };
+        console.error(`Failed with model ${model}: ${err.message}`);
         lastError = error;
         
         // Only retry on 404 (Model Not Found) or 400 (Bad Request - sometimes invalid model)
         // For 401 (Unauthorized) or 429 (Rate Limit), we should stop.
-        if (error.status !== 404 && error.status !== 400) {
+        if (err.status !== 404 && err.status !== 400) {
            throw error;
         }
         console.log('Trying fallback model...');
       }
     }
 
-    throw new Error(`All models failed. Last error: ${lastError?.message}`);
+    const err = lastError as { message?: string };
+    throw new Error(`All models failed. Last error: ${err?.message}`);
   }
 }

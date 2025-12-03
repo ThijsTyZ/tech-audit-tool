@@ -30,7 +30,7 @@ export class GitHooksAspect implements AuditAspect {
                 const content = await context.readFile(file);
                 const hookName = file.replace('.husky/', '');
                 hookDetails += `\n***${hookName}***:\n\`\`\`bash\n${content.trim()}\n\`\`\`\n`;
-            } catch (e) {
+            } catch (_e) {
                 hookDetails += `\n***${file}***: _Could not read content_\n`;
             }
         }
@@ -43,7 +43,9 @@ export class GitHooksAspect implements AuditAspect {
         try {
             const content = await context.readFile(preCommitFile);
             hookDetails += `\n**pre-commit configuration**:\n\`\`\`yaml\n${content.trim()}\n\`\`\`\n`;
-        } catch (e) {}
+        } catch (_e) {
+            // Ignore read errors
+        }
     }
 
     // Check for Lefthook
@@ -54,7 +56,9 @@ export class GitHooksAspect implements AuditAspect {
             try {
                 const content = await context.readFile(file);
                 hookDetails += `\n**Lefthook configuration** (${file}):\n\`\`\`yaml\n${content.trim()}\n\`\`\`\n`;
-            } catch (e) {}
+            } catch (_e) {
+                // Ignore read errors
+            }
             break; // Only read one
         }
     }
@@ -84,7 +88,7 @@ export class GitHooksAspect implements AuditAspect {
             foundHooks.push('package.json');
             hookDetails += pkgDetails;
         }
-    } catch (e) {
+    } catch (_e) {
         // Ignore error
     }
 

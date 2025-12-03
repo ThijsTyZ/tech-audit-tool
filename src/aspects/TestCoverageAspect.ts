@@ -18,25 +18,26 @@ export class TestCoverageAspect implements AuditAspect {
             const coverage = JSON.parse(content);
             
             // Calculate total coverage
-            let totalLines = 0;
-            let coveredLines = 0;
-            let totalStatements = 0;
-            let coveredStatements = 0;
-            let totalFunctions = 0;
-            let coveredFunctions = 0;
-            let totalBranches = 0;
-            let coveredBranches = 0;
+
+            type CoverageMetric = { total: number; covered: number };
+            type CoverageData = {
+                lines: CoverageMetric;
+                statements: CoverageMetric;
+                functions: CoverageMetric;
+                branches: CoverageMetric;
+            };
 
             // Handle both flat and nested structures (total vs per file)
-            const total = coverage.total || Object.values(coverage).reduce((acc: any, file: any) => {
-                acc.lines.total += file.lines.total;
-                acc.lines.covered += file.lines.covered;
-                acc.statements.total += file.statements.total;
-                acc.statements.covered += file.statements.covered;
-                acc.functions.total += file.functions.total;
-                acc.functions.covered += file.functions.covered;
-                acc.branches.total += file.branches.total;
-                acc.branches.covered += file.branches.covered;
+            const total: CoverageData = coverage.total || Object.values(coverage).reduce((acc: CoverageData, file: unknown) => {
+                const f = file as CoverageData;
+                acc.lines.total += f.lines.total;
+                acc.lines.covered += f.lines.covered;
+                acc.statements.total += f.statements.total;
+                acc.statements.covered += f.statements.covered;
+                acc.functions.total += f.functions.total;
+                acc.functions.covered += f.functions.covered;
+                acc.branches.total += f.branches.total;
+                acc.branches.covered += f.branches.covered;
                 return acc;
             }, {
                 lines: { total: 0, covered: 0 },
@@ -77,7 +78,7 @@ export class TestCoverageAspect implements AuditAspect {
                 issues
             };
 
-        } catch (e) {
+        } catch (_e) {
             details += `Found ${summaryPath} but failed to parse it.\n`;
         }
     }
@@ -124,7 +125,7 @@ export class TestCoverageAspect implements AuditAspect {
                     issues
                 };
             }
-        } catch (e) {
+        } catch (_e) {
              details += `Found ${lcovPath} but failed to parse it.\n`;
         }
     }
@@ -148,7 +149,9 @@ export class TestCoverageAspect implements AuditAspect {
             });
             details += 'No `test` script found in package.json.';
         }
-    } catch (e) {}
+    } catch (_e) {
+        // Ignore
+    }
 
     return {
       aspectId: this.id,

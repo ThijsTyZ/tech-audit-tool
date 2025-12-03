@@ -39,9 +39,10 @@ export class DependenciesAspect implements AuditAspect {
       try {
         // npm audit returns non-zero exit code if vulnerabilities are found, so we catch the error
         await execAsync('npm audit --json', { cwd: context.projectRoot });
-      } catch (error: any) {
+      } catch (error: unknown) {
         try {
-            const auditOutput = JSON.parse(error.stdout);
+            const err = error as { stdout?: string };
+            const auditOutput = JSON.parse(err.stdout || '{}');
             if (auditOutput.metadata && auditOutput.metadata.vulnerabilities) {
                 const vulns = auditOutput.metadata.vulnerabilities;
                 const totalVulns = vulns.total || 0;
@@ -54,22 +55,28 @@ export class DependenciesAspect implements AuditAspect {
                     
                     if (auditOutput.advisories) {
                         // npm 6 format
-                        const advisories = Object.values(auditOutput.advisories) as any[];
-                        const list = advisories.slice(0, 10).map(a => `- **${a.module_name}** (${a.severity}): ${a.title}`).join('\n');
+                        const advisories = Object.values(auditOutput.advisories);
+                        const list = advisories.slice(0, 10).map((a) => {
+                            const adv = a as { module_name: string; severity: string; title: string };
+                            return `- **${adv.module_name}** (${adv.severity}): ${adv.title}`;
+                        }).join('\n');
                         details += `**Top Issues:**\n${list}`;
                         if (advisories.length > 10) details += `\n...and ${advisories.length - 10} more.`;
                     } else if (auditOutput.vulnerabilities) {
                         // npm 7+ format
                         const vulnList = Object.entries(auditOutput.vulnerabilities)
-                            .filter(([_, v]: [string, any]) => v.severity !== 'info')
-                            .sort((a: any, b: any) => {
+                            .filter(([_, v]) => (v as { severity: string }).severity !== 'info')
+                            .sort((a, b) => {
                                 const severityWeight = { critical: 4, high: 3, moderate: 2, low: 1 };
-                                return (severityWeight[b[1].severity as keyof typeof severityWeight] || 0) - (severityWeight[a[1].severity as keyof typeof severityWeight] || 0);
+                                const sev1 = (b[1] as { severity: string }).severity as keyof typeof severityWeight;
+                                const sev2 = (a[1] as { severity: string }).severity as keyof typeof severityWeight;
+                                return (severityWeight[sev1] || 0) - (severityWeight[sev2] || 0);
                             });
                             
-                        const list = vulnList.slice(0, 15).map(([name, v]: [string, any]) => {
-                            const via = Array.isArray(v.via) ? v.via.map((x: any) => typeof x === 'string' ? x : x.title).join(', ') : v.via;
-                            return `- **${name}** [${v.severity.toUpperCase()}]: ${via}`;
+                        const list = vulnList.slice(0, 15).map(([name, v]) => {
+                            const vuln = v as { severity: string; via: string | Array<string | { title: string }> };
+                            const via = Array.isArray(vuln.via) ? vuln.via.map((x: string | { title: string }) => typeof x === 'string' ? x : x.title).join(', ') : vuln.via;
+                            return `- **${name}** [${vuln.severity.toUpperCase()}]: ${via}`;
                         }).join('\n');
                         
                         details += `**Top Vulnerabilities:**\n${list}`;
@@ -84,7 +91,7 @@ export class DependenciesAspect implements AuditAspect {
                     });
                 }
             }
-        } catch (parseError) {
+        } catch (_parseError) {
             // If parsing fails, just warn
             issues.push({ severity: 'low', message: 'Could not parse npm audit output' });
         }
@@ -94,17 +101,21 @@ export class DependenciesAspect implements AuditAspect {
       try {
         // npm outdated returns exit code 1 if there are outdated packages
         await execAsync('npm outdated --json', { cwd: context.projectRoot });
-      } catch (error: any) {
-         if (error.stdout) {
+      } catch (error: unknown) {
+         const err = error as { stdout?: string };
+         if (err.stdout) {
              try {
-                 const outdated = JSON.parse(error.stdout);
+                 const outdated = JSON.parse(err.stdout);
                  const outdatedCount = Object.keys(outdated).length;
                  if (outdatedCount > 0) {
                      score -= Math.min(outdatedCount * 2, 30);
                      
                      // Format detailed list
                      const list = Object.entries(outdated)
-                        .map(([name, info]: [string, any]) => `- **${name}**: ${info.current} -> ${info.latest} (Wanted: ${info.wanted})`)
+                        .map(([name, info]) => {
+                            const pkg = info as { current: string; latest: string; wanted: string };
+                            return `- **${name}**: ${pkg.current} -> ${pkg.latest} (Wanted: ${pkg.wanted})`;
+                        })
                         .slice(0, 20)
                         .join('\n');
                      
@@ -120,7 +131,7 @@ export class DependenciesAspect implements AuditAspect {
                          recommendation: 'Run `npm update` or check `npm outdated` for details.'
                      });
                  }
-             } catch (parseError) {
+             } catch (_parseError) {
                  // Ignore parse error
              }
          }

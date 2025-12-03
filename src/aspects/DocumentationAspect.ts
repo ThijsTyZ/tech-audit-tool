@@ -23,12 +23,10 @@ export class DocumentationAspect implements AuditAspect {
 
     const readmeFiles = ['README.md', 'readme.md', 'README.txt'];
     let readmeContent = '';
-    let readmePath = '';
 
     for (const file of readmeFiles) {
       if (await context.fileExists(file)) {
         readmeContent = await context.readFile(file);
-        readmePath = file;
         break;
       }
     }

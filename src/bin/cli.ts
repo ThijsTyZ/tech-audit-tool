@@ -28,7 +28,6 @@ import { TypeScriptTypesAspect } from '../aspects/TypeScriptTypesAspect';
 import { VariableDeclarationAspect } from '../aspects/VariableDeclarationAspect';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAIService } from '../services/OpenAIService';
-import { exit } from 'process';
 
 // Load environment variables
 dotenv.config();
@@ -140,11 +139,11 @@ program
     const projectsToAudit: ProjectInfo[] = [];
     
     // Read root package.json
-    let rootPackageJson: any = {};
+    let rootPackageJson: { name?: string; workspaces?: string[] | { packages?: string[] } } = {};
     try {
         const rootPkgContent = await fs.readFile(path.join(rootDir, 'package.json'), 'utf-8');
         rootPackageJson = JSON.parse(rootPkgContent);
-    } catch (e) {
+    } catch (_e) {
         console.warn(chalk.yellow('Warning: Could not read root package.json'));
     }
 
@@ -177,7 +176,7 @@ program
                     isRoot: false,
                     parentName: rootProjectName
                 });
-            } catch (e) {
+            } catch (_e) {
                 // Ignore invalid package.json
             }
         }
@@ -246,7 +245,7 @@ program
         const reportsDir = path.resolve(process.cwd(), 'audit-reports');
         try {
             await fs.mkdir(reportsDir, { recursive: true });
-        } catch (e) {
+        } catch (_e) {
             // Ignore
         }
         
@@ -266,7 +265,7 @@ program
                 }
             ]);
             write = overwrite;
-        } catch (e) {
+        } catch (_e) {
             // File does not exist, proceed
         }
 
