@@ -81,6 +81,7 @@ export class DependenciesAspect implements AuditAspect {
                         // npm 6 format
                         const advisories = Object.values(auditOutput.advisories);
                         const list = advisories.slice(0, 10).map((a) => {
+                          // eslint-disable-next-line @typescript-eslint/naming-convention
                             const adv = a as { module_name: string; severity: string; title: string };
                             return `- **${adv.module_name}** (${adv.severity}): ${adv.title}`;
                         }).join('\n');

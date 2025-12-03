@@ -1,7 +1,7 @@
 import OpenAI from 'openai';
-import { AIService } from './AIService';
+import { AiService } from './AiService';
 
-export class OpenAIService implements AIService {
+export class OpenAiService implements AiService {
   private client: OpenAI;
 
   constructor(apiKey: string) {

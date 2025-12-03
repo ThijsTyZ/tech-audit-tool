@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { HardcodedURLAspect } from '../HardcodedURLAspect';
+import { HardcodedUrlAspect } from '../HardcodedUrlAspect';
 import { AuditContext } from '../../types';
 
-describe('HardcodedURLAspect', () => {
-  const aspect = new HardcodedURLAspect();
+describe('HardcodedUrlAspect', () => {
+  const aspect = new HardcodedUrlAspect();
 
   const mockContext = (files: string[], fileContentMap: Record<string, string>): AuditContext => ({
     projectRoot: '/test',

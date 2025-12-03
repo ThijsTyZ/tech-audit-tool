@@ -22,7 +22,48 @@ export default [
         'varsIgnorePattern': '^_',
         'caughtErrorsIgnorePattern': '^_'
       }],
-      '@typescript-eslint/array-type': ['error', { default: 'generic' }]
+      '@typescript-eslint/array-type': ['error', { default: 'generic' }],
+      '@typescript-eslint/naming-convention': [
+        'error',
+        {
+          selector: 'import',
+          format: null,
+        },
+        {
+          selector: 'default',
+          format: ['strictCamelCase'],
+          leadingUnderscore: 'allow',
+          trailingUnderscore: 'forbid',
+        },
+        {
+          selector: ['variable', 'function'],
+          format: ['strictCamelCase', 'StrictPascalCase'],
+          leadingUnderscore: 'allow',
+          trailingUnderscore: 'forbid',
+        },
+        {
+          selector: ['typeLike', 'enumMember'],
+          format: ['StrictPascalCase'],
+          leadingUnderscore: 'forbid',
+          trailingUnderscore: 'forbid',
+        },
+        {
+          selector: 'objectLiteralProperty',
+          format: null,
+        },
+        {
+          selector: ['parameter', 'classProperty', 'typeProperty'],
+          modifiers: ['requiresQuotes'],
+          format: null,
+        },
+        {
+          selector: ['property'],
+          types: ['boolean'],
+          format: ['PascalCase'],
+          prefix: ['is', 'should', 'has', 'can', 'did', 'will', 'are'],
+          filter: { regex: 'enabled|disabled|required|value|strict|checked|absolute|dot|recursive|default|overwrite', match: false },
+        },
+      ]
     },
   },
   {

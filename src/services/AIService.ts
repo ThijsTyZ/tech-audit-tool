@@ -1,3 +1,3 @@
-export interface AIService {
+export interface AiService {
   generate(prompt: string, systemPrompt?: string): Promise<string>;
 }

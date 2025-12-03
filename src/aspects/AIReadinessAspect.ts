@@ -7,7 +7,7 @@ interface ReadinessCheck {
   recommendation: string;
 }
 
-export class AIReadinessAspect implements AuditAspect {
+export class AiReadinessAspect implements AuditAspect {
   id = 'ai-readiness';
   name = 'AI Readiness';
 

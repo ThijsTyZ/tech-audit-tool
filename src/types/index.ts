@@ -26,12 +26,12 @@ export interface AuditResult {
   overallScore: number;
 }
 
-import { AIService } from '../services/AIService';
+import { AiService } from '../services/AiService';
 
 export interface AuditContext {
   projectRoot: string;
   files: Array<string>; // List of all files in the project (respecting gitignore)
-  aiService?: AIService | undefined;
+  aiService?: AiService | undefined;
   // Helper methods can be added here
   readFile(path: string): Promise<string>;
   fileExists(path: string): Promise<boolean>;

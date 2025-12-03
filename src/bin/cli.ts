@@ -15,9 +15,9 @@ import { GitHooksAspect } from '../aspects/GitHooksAspect';
 import { ComplexityAspect } from '../aspects/ComplexityAspect';
 import { TestCoverageAspect } from '../aspects/TestCoverageAspect';
 import { PipelineAspect } from '../aspects/PipelineAspect';
-import { AIReadinessAspect } from '../aspects/AIReadinessAspect';
+import { AiReadinessAspect } from '../aspects/AiReadinessAspect';
 import { SecretsAspect } from '../aspects/SecretsAspect';
-import { HardcodedURLAspect } from '../aspects/HardcodedURLAspect';
+import { HardcodedUrlAspect } from '../aspects/HardcodedUrlAspect';
 import { ArchitectureAspect } from '../aspects/ArchitectureAspect';
 import { CommentedCodeAspect } from '../aspects/CommentedCodeAspect';
 import { TodoCommentsAspect } from '../aspects/TodoCommentsAspect';
@@ -27,7 +27,7 @@ import { TypeScriptCastingAspect } from '../aspects/TypeScriptCastingAspect';
 import { TypeScriptTypesAspect } from '../aspects/TypeScriptTypesAspect';
 import { VariableDeclarationAspect } from '../aspects/VariableDeclarationAspect';
 import { AnthropicService } from '../services/AnthropicService';
-import { OpenAIService } from '../services/OpenAIService';
+import { OpenAiService } from '../services/OpenAiService';
 
 // Load environment variables
 dotenv.config();
@@ -54,13 +54,13 @@ program
     let aiService;
 
     if (provider === 'openai' && openaiKey) {
-        aiService = new OpenAIService(openaiKey);
+        aiService = new OpenAiService(openaiKey);
     } else if (provider === 'anthropic' && anthropicKey) {
         aiService = new AnthropicService(anthropicKey);
     } else if (anthropicKey) {
         aiService = new AnthropicService(anthropicKey);
     } else if (openaiKey) {
-        aiService = new OpenAIService(openaiKey);
+        aiService = new OpenAiService(openaiKey);
     } else {
         console.warn(chalk.yellow('Warning: No AI API Key provided (Anthropic or OpenAI). AI-powered aspects will be skipped.'));
         console.warn(chalk.yellow('Set ANTHROPIC_API_KEY or OPENAI_API_KEY in .env'));
@@ -83,9 +83,9 @@ program
       { id: 'todo-comments', name: 'TODO Comments', value: 'todo-comments', create: () => new TodoCommentsAspect() },
       { id: 'test-coverage', name: 'Test Coverage', value: 'test-coverage', create: () => new TestCoverageAspect() },
       { id: 'pipeline', name: 'CI/CD Pipeline', value: 'pipeline', create: () => new PipelineAspect() },
-      { id: 'ai-readiness', name: 'AI Readiness', value: 'ai-readiness', create: () => new AIReadinessAspect() },
+      { id: 'ai-readiness', name: 'AI Readiness', value: 'ai-readiness', create: () => new AiReadinessAspect() },
       { id: 'secrets', name: 'Secrets & Security', value: 'secrets', create: () => new SecretsAspect() },
-      { id: 'hardcoded-urls', name: 'Hardcoded URLs', value: 'hardcoded-urls', create: () => new HardcodedURLAspect() },
+      { id: 'hardcoded-urls', name: 'Hardcoded URLs', value: 'hardcoded-urls', create: () => new HardcodedUrlAspect() },
       { id: 'architecture-analysis', name: 'Architecture Analysis (AI)', value: 'architecture-analysis', create: () => new ArchitectureAspect() },
     ];
 

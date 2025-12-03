@@ -3,7 +3,7 @@ import ignore from 'ignore';
 import fs from 'fs/promises';
 import path from 'path';
 
-export class HardcodedURLAspect implements AuditAspect {
+export class HardcodedUrlAspect implements AuditAspect {
   id = 'hardcoded-urls';
   name = 'Hardcoded URLs';
 

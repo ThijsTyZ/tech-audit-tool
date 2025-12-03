@@ -1,13 +1,13 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { AuditContext } from '../types';
-import { AIService } from '../services/AIService';
+import { AiService } from '../services/AiService';
 
 export class FileSystemAuditContext implements AuditContext {
   constructor(
     public projectRoot: string, 
     public files: Array<string>,
-    public aiService?: AIService
+    public aiService?: AiService
   ) {}
 
   async readFile(filePath: string): Promise<string> {

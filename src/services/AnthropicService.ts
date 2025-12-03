@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { AIService } from './AIService';
+import { AiService } from './AiService';
 
-export class AnthropicService implements AIService {
+export class AnthropicService implements AiService {
   private client: Anthropic;
 
   constructor(apiKey: string) {
