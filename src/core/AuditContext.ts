@@ -5,9 +5,9 @@ import { AiService } from '../services/AiService';
 
 export class FileSystemAuditContext implements AuditContext {
   constructor(
-    public projectRoot: string, 
+    public projectRoot: string,
     public files: Array<string>,
-    public aiService?: AiService
+    public aiService?: AiService,
   ) {}
 
   async readFile(filePath: string): Promise<string> {

@@ -43,175 +43,288 @@ program
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--provider <provider>', 'AI Provider (anthropic or openai)')
   .option('--output <file>', 'Output report filename')
-  .action(async (directory: string, options: { anthropicKey?: string; openaiKey?: string; provider?: string; output?: string }) => {
-    const rootDir = path.resolve(process.cwd(), directory);
-    console.log(chalk.blue(`Initializing audit at: ${rootDir}`));
+  .action(
+    async (
+      directory: string,
+      options: { anthropicKey?: string; openaiKey?: string; provider?: string; output?: string },
+    ) => {
+      const rootDir = path.resolve(process.cwd(), directory);
+      console.log(chalk.blue(`Initializing audit at: ${rootDir}`));
 
-    const anthropicKey = options.anthropicKey || process.env['ANTHROPIC_API_KEY'];
-    const openaiKey = options.openaiKey || process.env['OPENAI_API_KEY'];
-    const provider = options.provider || process.env['AI_PROVIDER'] || 'anthropic';
-    
-    let aiService;
+      const anthropicKey = options.anthropicKey || process.env['ANTHROPIC_API_KEY'];
+      const openaiKey = options.openaiKey || process.env['OPENAI_API_KEY'];
+      const provider = options.provider || process.env['AI_PROVIDER'] || 'anthropic';
 
-    if (provider === 'openai' && openaiKey) {
+      let aiService;
+
+      if (provider === 'openai' && openaiKey) {
         aiService = new OpenAiService(openaiKey);
-    } else if (provider === 'anthropic' && anthropicKey) {
+      } else if (provider === 'anthropic' && anthropicKey) {
         aiService = new AnthropicService(anthropicKey);
-    } else if (anthropicKey) {
+      } else if (anthropicKey) {
         aiService = new AnthropicService(anthropicKey);
-    } else if (openaiKey) {
+      } else if (openaiKey) {
         aiService = new OpenAiService(openaiKey);
-    } else {
-        console.warn(chalk.yellow('Warning: No AI API Key provided (Anthropic or OpenAI). AI-powered aspects will be skipped.'));
+      } else {
+        console.warn(
+          chalk.yellow(
+            'Warning: No AI API Key provided (Anthropic or OpenAI). AI-powered aspects will be skipped.',
+          ),
+        );
         console.warn(chalk.yellow('Set ANTHROPIC_API_KEY or OPENAI_API_KEY in .env'));
-    }
-
-    // Define available aspects
-    const availableAspects = [
-      { id: 'typescript', name: 'TypeScript Configuration', value: 'typescript', create: () => new TypeScriptAspect() },
-      { id: 'typescript-overrides', name: 'TypeScript Overrides', value: 'typescript-overrides', create: () => new TypeScriptOverridesAspect() },
-      { id: 'typescript-casting', name: 'TypeScript Casting', value: 'typescript-casting', create: () => new TypeScriptCastingAspect() },
-      { id: 'typescript-types', name: 'TypeScript Types', value: 'typescript-types', create: () => new TypeScriptTypesAspect() },
-      { id: 'variable-declaration', name: 'Variable Declaration', value: 'variable-declaration', create: () => new VariableDeclarationAspect() },
-      { id: 'eslint', name: 'ESLint Configuration', value: 'eslint', create: () => new EslintAspect() },
-      { id: 'eslint-overrides', name: 'ESLint Overrides', value: 'eslint-overrides', create: () => new EslintOverridesAspect() },
-      { id: 'prettier', name: 'Prettier Configuration', value: 'prettier', create: () => new PrettierAspect() },
-      { id: 'dependencies', name: 'Dependencies', value: 'dependencies', create: () => new DependenciesAspect() },
-      { id: 'git-hooks', name: 'Git Hooks', value: 'git-hooks', create: () => new GitHooksAspect() },
-      { id: 'complexity', name: 'Code Complexity', value: 'complexity', create: () => new ComplexityAspect() },
-      { id: 'commented-code', name: 'Commented Code', value: 'commented-code', create: () => new CommentedCodeAspect() },
-      { id: 'todo-comments', name: 'TODO Comments', value: 'todo-comments', create: () => new TodoCommentsAspect() },
-      { id: 'test-coverage', name: 'Test Coverage', value: 'test-coverage', create: () => new TestCoverageAspect() },
-      { id: 'pipeline', name: 'CI/CD Pipeline', value: 'pipeline', create: () => new PipelineAspect() },
-      { id: 'ai-readiness', name: 'AI Readiness', value: 'ai-readiness', create: () => new AiReadinessAspect() },
-      { id: 'secrets', name: 'Secrets & Security', value: 'secrets', create: () => new SecretsAspect() },
-      { id: 'hardcoded-urls', name: 'Hardcoded URLs', value: 'hardcoded-urls', create: () => new HardcodedUrlAspect() },
-      { id: 'architecture-analysis', name: 'Architecture Analysis (AI)', value: 'architecture-analysis', create: () => new ArchitectureAspect() },
-    ];
-
-    if (aiService) {
-      availableAspects.push({ 
-        id: 'documentation', 
-        name: 'Documentation (AI)', 
-        value: 'documentation', 
-        create: () => new DocumentationAspect() 
-      });
-    }
-
-    // --- 1. Aspect Selection (Once for all projects) ---
-    let selectedAspectIds: Array<string> = [];
-
-    const enabledAspectsEnv = process.env['ENABLED_ASPECTS'];
-    if (enabledAspectsEnv) {
-      const envAspects = enabledAspectsEnv.split(',').map(s => s.trim().toLowerCase());
-      selectedAspectIds = envAspects.filter(id => availableAspects.some(a => a.id === id));
-      if (selectedAspectIds.length === 0) {
-        console.warn(chalk.yellow('Warning: No valid aspects found in ENABLED_ASPECTS. Falling back to interactive selection.'));
       }
-    }
 
-    if (selectedAspectIds.length === 0) {
-      const inquirerModule = await import('inquirer');
-      const inquirer = inquirerModule.default;
-      const answers = await inquirer.prompt([
+      // Define available aspects
+      const availableAspects = [
         {
-          type: 'checkbox',
-          name: 'aspects',
-          message: 'Select aspects to audit:',
-          choices: availableAspects.map(a => ({ name: a.name, value: a.value, checked: true })),
-          validate: (answer: Array<string>) => {
-            if (answer.length < 1) return 'You must choose at least one aspect.';
-            return true;
-          },
+          id: 'typescript',
+          name: 'TypeScript Configuration',
+          value: 'typescript',
+          create: () => new TypeScriptAspect(),
         },
-      ]) as { aspects: Array<string> };
-      selectedAspectIds = answers.aspects;
-    }
+        {
+          id: 'typescript-overrides',
+          name: 'TypeScript Overrides',
+          value: 'typescript-overrides',
+          create: () => new TypeScriptOverridesAspect(),
+        },
+        {
+          id: 'typescript-casting',
+          name: 'TypeScript Casting',
+          value: 'typescript-casting',
+          create: () => new TypeScriptCastingAspect(),
+        },
+        {
+          id: 'typescript-types',
+          name: 'TypeScript Types',
+          value: 'typescript-types',
+          create: () => new TypeScriptTypesAspect(),
+        },
+        {
+          id: 'variable-declaration',
+          name: 'Variable Declaration',
+          value: 'variable-declaration',
+          create: () => new VariableDeclarationAspect(),
+        },
+        {
+          id: 'eslint',
+          name: 'ESLint Configuration',
+          value: 'eslint',
+          create: () => new EslintAspect(),
+        },
+        {
+          id: 'eslint-overrides',
+          name: 'ESLint Overrides',
+          value: 'eslint-overrides',
+          create: () => new EslintOverridesAspect(),
+        },
+        {
+          id: 'prettier',
+          name: 'Prettier Configuration',
+          value: 'prettier',
+          create: () => new PrettierAspect(),
+        },
+        {
+          id: 'dependencies',
+          name: 'Dependencies',
+          value: 'dependencies',
+          create: () => new DependenciesAspect(),
+        },
+        {
+          id: 'git-hooks',
+          name: 'Git Hooks',
+          value: 'git-hooks',
+          create: () => new GitHooksAspect(),
+        },
+        {
+          id: 'complexity',
+          name: 'Code Complexity',
+          value: 'complexity',
+          create: () => new ComplexityAspect(),
+        },
+        {
+          id: 'commented-code',
+          name: 'Commented Code',
+          value: 'commented-code',
+          create: () => new CommentedCodeAspect(),
+        },
+        {
+          id: 'todo-comments',
+          name: 'TODO Comments',
+          value: 'todo-comments',
+          create: () => new TodoCommentsAspect(),
+        },
+        {
+          id: 'test-coverage',
+          name: 'Test Coverage',
+          value: 'test-coverage',
+          create: () => new TestCoverageAspect(),
+        },
+        {
+          id: 'pipeline',
+          name: 'CI/CD Pipeline',
+          value: 'pipeline',
+          create: () => new PipelineAspect(),
+        },
+        {
+          id: 'ai-readiness',
+          name: 'AI Readiness',
+          value: 'ai-readiness',
+          create: () => new AiReadinessAspect(),
+        },
+        {
+          id: 'secrets',
+          name: 'Secrets & Security',
+          value: 'secrets',
+          create: () => new SecretsAspect(),
+        },
+        {
+          id: 'hardcoded-urls',
+          name: 'Hardcoded URLs',
+          value: 'hardcoded-urls',
+          create: () => new HardcodedUrlAspect(),
+        },
+        {
+          id: 'architecture-analysis',
+          name: 'Architecture Analysis (AI)',
+          value: 'architecture-analysis',
+          create: () => new ArchitectureAspect(),
+        },
+      ];
 
-    // --- 2. Project Discovery (Monorepo Support) ---
-    const fs = await import('fs/promises');
-    
-    interface ProjectInfo {
+      if (aiService) {
+        availableAspects.push({
+          id: 'documentation',
+          name: 'Documentation (AI)',
+          value: 'documentation',
+          create: () => new DocumentationAspect(),
+        });
+      }
+
+      // --- 1. Aspect Selection (Once for all projects) ---
+      let selectedAspectIds: Array<string> = [];
+
+      const enabledAspectsEnv = process.env['ENABLED_ASPECTS'];
+      if (enabledAspectsEnv) {
+        const envAspects = enabledAspectsEnv.split(',').map((s) => s.trim().toLowerCase());
+        selectedAspectIds = envAspects.filter((id) => availableAspects.some((a) => a.id === id));
+        if (selectedAspectIds.length === 0) {
+          console.warn(
+            chalk.yellow(
+              'Warning: No valid aspects found in ENABLED_ASPECTS. Falling back to interactive selection.',
+            ),
+          );
+        }
+      }
+
+      if (selectedAspectIds.length === 0) {
+        const inquirerModule = await import('inquirer');
+        const inquirer = inquirerModule.default;
+        const answers = (await inquirer.prompt([
+          {
+            type: 'checkbox',
+            name: 'aspects',
+            message: 'Select aspects to audit:',
+            choices: availableAspects.map((a) => ({ name: a.name, value: a.value, checked: true })),
+            validate: (answer: Array<string>) => {
+              if (answer.length < 1) return 'You must choose at least one aspect.';
+              return true;
+            },
+          },
+        ])) as { aspects: Array<string> };
+        selectedAspectIds = answers.aspects;
+      }
+
+      // --- 2. Project Discovery (Monorepo Support) ---
+      const fs = await import('fs/promises');
+
+      interface ProjectInfo {
         name: string;
         path: string;
         isRoot: boolean;
         parentName?: string;
-    }
+      }
 
-    const projectsToAudit: Array<ProjectInfo> = [];
-    
-    // Read root package.json
-    interface PackageJson {
+      const projectsToAudit: Array<ProjectInfo> = [];
+
+      // Read root package.json
+      interface PackageJson {
         name?: string;
         workspaces?: Array<string> | { packages?: Array<string> };
-    }
-    let rootPackageJson: PackageJson = {};
-    try {
+      }
+      let rootPackageJson: PackageJson = {};
+      try {
         const rootPkgContent = await fs.readFile(path.join(rootDir, 'package.json'), 'utf-8');
         rootPackageJson = JSON.parse(rootPkgContent) as PackageJson;
-    } catch (_e) {
+      } catch (_e) {
         console.warn(chalk.yellow('Warning: Could not read root package.json'));
-    }
+      }
 
-    const rootProjectName = rootPackageJson.name || 'unknown-project';
-    projectsToAudit.push({
+      const rootProjectName = rootPackageJson.name || 'unknown-project';
+      projectsToAudit.push({
         name: rootProjectName,
         path: rootDir,
-        isRoot: true
-    });
+        isRoot: true,
+      });
 
-    // Check for workspaces
-    if (rootPackageJson.workspaces) {
+      // Check for workspaces
+      if (rootPackageJson.workspaces) {
         console.log(chalk.blue('Monorepo detected. Scanning for workspaces...'));
-        const workspacePatterns = Array.isArray(rootPackageJson.workspaces) 
-            ? rootPackageJson.workspaces 
-            : (rootPackageJson.workspaces.packages || []);
-        
+        const workspacePatterns = Array.isArray(rootPackageJson.workspaces)
+          ? rootPackageJson.workspaces
+          : rootPackageJson.workspaces.packages || [];
+
         // Ensure patterns match package.json files
-        const patterns = workspacePatterns.map((p: string) => p.endsWith('/') ? `${p}package.json` : `${p}/package.json`);
-        
+        const patterns = workspacePatterns.map((p: string) =>
+          p.endsWith('/') ? `${p}package.json` : `${p}/package.json`,
+        );
+
         const subProjectFiles = await fg(patterns, { cwd: rootDir, absolute: true });
-        
+
         for (const file of subProjectFiles) {
-            const subDir = path.dirname(file);
-            try {
-                const pkgContent = await fs.readFile(file, 'utf-8');
-                const pkg = JSON.parse(pkgContent) as PackageJson;
-                projectsToAudit.push({
-                    name: pkg.name || path.basename(subDir),
-                    path: subDir,
-                    isRoot: false,
-                    parentName: rootProjectName
-                });
-            } catch (_e) {
-                // Ignore invalid package.json
-            }
+          const subDir = path.dirname(file);
+          try {
+            const pkgContent = await fs.readFile(file, 'utf-8');
+            const pkg = JSON.parse(pkgContent) as PackageJson;
+            projectsToAudit.push({
+              name: pkg.name || path.basename(subDir),
+              path: subDir,
+              isRoot: false,
+              parentName: rootProjectName,
+            });
+          } catch (_e) {
+            // Ignore invalid package.json
+          }
         }
         console.log(chalk.blue(`Found ${(projectsToAudit.length - 1).toString()} sub-projects.`));
-    }
+      }
 
-    // --- 3. Execution Loop ---
-    const { ReportGenerator } = await import('../core/ReportGenerator');
+      // --- 3. Execution Loop ---
+      const { ReportGenerator } = await import('../core/ReportGenerator');
 
-    for (const project of projectsToAudit) {
-        console.log(chalk.magenta.bold(`\n\n>>> Auditing Project: ${project.name} (${project.isRoot ? 'Root' : 'Sub-project'})`));
-        
+      for (const project of projectsToAudit) {
+        console.log(
+          chalk.magenta.bold(
+            `\n\n>>> Auditing Project: ${project.name} (${project.isRoot ? 'Root' : 'Sub-project'})`,
+          ),
+        );
+
         // Scan for files in this project
-        const files = await fg(['**/*'], { 
-            cwd: project.path, 
-            ignore: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.git/**'],
-            dot: true 
+        const files = await fg(['**/*'], {
+          cwd: project.path,
+          ignore: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.git/**'],
+          dot: true,
         });
-        
+
         const context = new FileSystemAuditContext(project.path, files, aiService);
         const runner = new AuditRunner();
 
         // Register selected aspects
-        selectedAspectIds.forEach(id => {
-            const aspect = availableAspects.find(a => a.id === id);
-            if (aspect) {
-                runner.registerAspect(aspect.create());
-            }
+        selectedAspectIds.forEach((id) => {
+          const aspect = availableAspects.find((a) => a.id === id);
+          if (aspect) {
+            runner.registerAspect(aspect.create());
+          }
         });
 
         const result = await runner.run(context);
@@ -222,68 +335,72 @@ program
 
         // Generate Report
         const reportContent = ReportGenerator.generateMarkdown(result);
-        
+
         let outputFilename = options.output;
-        
+
         // If output filename is provided and we have multiple projects, we can't use the same filename for all.
         // In that case, we append the project name.
         if (outputFilename && projectsToAudit.length > 1) {
-             const ext = path.extname(outputFilename);
-             const base = path.basename(outputFilename, ext);
-             outputFilename = `${base}-${project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase()}${ext}`;
+          const ext = path.extname(outputFilename);
+          const base = path.basename(outputFilename, ext);
+          outputFilename = `${base}-${project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase()}${ext}`;
         } else if (!outputFilename) {
-            // Default naming convention with timestamp
-            const now = new Date();
-            const timestamp = now.toISOString()
-                .replace(/T/, '-')      // replace T with a dash
-                .replace(/\..+/, '')     // delete the dot and everything after
-                .replace(/:/g, '');     // remove colons
-            
-            const safeProjectName = project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase();
-            if (project.isRoot) {
-                outputFilename = `${safeProjectName}-audit-${timestamp}.md`;
-            } else {
-                const safeParentName = (project.parentName || 'root').replace(/[^a-z0-9]/gi, '-').toLowerCase();
-                outputFilename = `${safeParentName}-${safeProjectName}-audit-${timestamp}.md`;
-            }
+          // Default naming convention with timestamp
+          const now = new Date();
+          const timestamp = now
+            .toISOString()
+            .replace(/T/, '-') // replace T with a dash
+            .replace(/\..+/, '') // delete the dot and everything after
+            .replace(/:/g, ''); // remove colons
+
+          const safeProjectName = project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase();
+          if (project.isRoot) {
+            outputFilename = `${safeProjectName}-audit-${timestamp}.md`;
+          } else {
+            const safeParentName = (project.parentName || 'root')
+              .replace(/[^a-z0-9]/gi, '-')
+              .toLowerCase();
+            outputFilename = `${safeParentName}-${safeProjectName}-audit-${timestamp}.md`;
+          }
         }
 
         const reportsDir = path.resolve(process.cwd(), 'audit-reports');
         try {
-            await fs.mkdir(reportsDir, { recursive: true });
+          await fs.mkdir(reportsDir, { recursive: true });
         } catch (_e) {
-            // Ignore
+          // Ignore
         }
-        
+
         const outputPath = path.join(reportsDir, outputFilename);
-        
+
         let write = true;
         try {
-            await fs.access(outputPath);
-            // File exists, ask for confirmation
-            // We ask for confirmation for EACH file to be safe, or we could add a --force flag later
-            const inquirerModule = await import('inquirer');
-            const inquirer = inquirerModule.default;
-            const { overwrite } = await inquirer.prompt([
-                {
-                    type: 'confirm',
-                    name: 'overwrite',
-                    message: `File ${outputFilename} already exists. Overwrite?`,
-                    default: false
-                }
-            ]) as { overwrite: boolean };
-            write = overwrite;
+          await fs.access(outputPath);
+          // File exists, ask for confirmation
+          // We ask for confirmation for EACH file to be safe, or we could add a --force flag later
+          const inquirerModule = await import('inquirer');
+          const inquirer = inquirerModule.default;
+          const { overwrite } = (await inquirer.prompt([
+            {
+              type: 'confirm',
+              name: 'overwrite',
+              message: `File ${outputFilename} already exists. Overwrite?`,
+              default: false,
+            },
+          ])) as { overwrite: boolean };
+          write = overwrite;
         } catch (_e) {
-            // File does not exist, proceed
+          // File does not exist, proceed
         }
 
         if (write) {
-            await fs.writeFile(outputPath, reportContent);
-            console.log(chalk.green(`Report saved to: ${outputPath}`));
+          await fs.writeFile(outputPath, reportContent);
+          console.log(chalk.green(`Report saved to: ${outputPath}`));
         } else {
-            console.log(chalk.yellow(`Report generation cancelled for ${project.name}.`));
+          console.log(chalk.yellow(`Report generation cancelled for ${project.name}.`));
         }
-    }
-  });
+      }
+    },
+  );
 
 program.parse();

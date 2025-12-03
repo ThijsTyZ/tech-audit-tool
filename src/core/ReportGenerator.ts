@@ -15,18 +15,20 @@ export const ReportGenerator = {
     lines.push('| Aspect | Score | Issues |');
     lines.push('|---|---|---|');
     for (const aspect of result.aspects) {
-      lines.push(`| ${aspect.aspectName} | ${aspect.score.toString()}/100 | ${aspect.issues.length.toString()} |`);
+      lines.push(
+        `| ${aspect.aspectName} | ${aspect.score.toString()}/100 | ${aspect.issues.length.toString()} |`,
+      );
     }
     lines.push('');
 
     // Detailed Results
     lines.push('## Detailed Results');
-    
+
     for (const aspect of result.aspects) {
       lines.push(`### ${aspect.aspectName} (${aspect.score.toString()}/100)`);
       lines.push(aspect.summary);
       lines.push('');
-      
+
       if (aspect.details) {
         lines.push('**Details:**');
         lines.push(aspect.details);
@@ -39,11 +41,16 @@ export const ReportGenerator = {
           const icon = this.getSeverityIcon(issue.severity);
           lines.push(`- ${icon} **[${issue.severity.toUpperCase()}]** ${issue.message}`);
           if (issue.filePath) {
-            lines.push(`  - File: \`${issue.filePath}\`${issue.line ? `:${issue.line.toString()}` : ''}`);
+            lines.push(
+              `  - File: \`${issue.filePath}\`${issue.line ? `:${issue.line.toString()}` : ''}`,
+            );
           }
           if (issue.details) {
             // Indent details for better readability
-            const indentedDetails = issue.details.split('\n').map(line => `    ${line}`).join('\n');
+            const indentedDetails = issue.details
+              .split('\n')
+              .map((line) => `    ${line}`)
+              .join('\n');
             lines.push(`  - Details:\n${indentedDetails}`);
           }
           if (issue.recommendation) {
@@ -61,12 +68,18 @@ export const ReportGenerator = {
 
   getSeverityIcon(severity: Severity): string {
     switch (severity) {
-      case 'critical': return '🔴';
-      case 'high': return '🟠';
-      case 'medium': return '🟡';
-      case 'low': return '🔵';
-      case 'info': return 'ℹ️';
-      default: return '•';
+      case 'critical':
+        return '🔴';
+      case 'high':
+        return '🟠';
+      case 'medium':
+        return '🟡';
+      case 'low':
+        return '🔵';
+      case 'info':
+        return 'ℹ️';
+      default:
+        return '•';
     }
-  }
+  },
 };

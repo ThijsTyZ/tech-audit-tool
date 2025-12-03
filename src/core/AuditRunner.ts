@@ -25,7 +25,7 @@ export class AuditRunner {
           score: 0,
           summary: 'Error executing aspect',
           details: error instanceof Error ? error.message : String(error),
-          issues: [{ severity: 'critical', message: 'Aspect execution failed' }]
+          issues: [{ severity: 'critical', message: 'Aspect execution failed' }],
         });
       }
     }
@@ -37,7 +37,7 @@ export class AuditRunner {
       projectName: 'Unknown Project', // TODO: Get from package.json
       timestamp: new Date().toISOString(),
       aspects: results,
-      overallScore
+      overallScore,
     };
   }
 }

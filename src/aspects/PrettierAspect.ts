@@ -11,7 +11,7 @@ export class PrettierAspect implements AuditAspect {
   async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
     const score = 100;
-    
+
     const configFiles = [
       '.prettierrc',
       '.prettierrc.json',
@@ -19,7 +19,7 @@ export class PrettierAspect implements AuditAspect {
       '.prettierrc.yaml',
       '.prettierrc.yml',
       'prettier.config.js',
-      'prettier.config.cjs'
+      'prettier.config.cjs',
     ];
 
     let foundConfig = false;
@@ -49,11 +49,13 @@ export class PrettierAspect implements AuditAspect {
         score: 0,
         summary: 'Prettier is not configured.',
         details: 'No .prettierrc.* file or prettier config in package.json found.',
-        issues: [{
-          severity: 'medium',
-          message: 'Missing Prettier configuration',
-          recommendation: 'Install and configure Prettier for consistent code formatting.'
-        }]
+        issues: [
+          {
+            severity: 'medium',
+            message: 'Missing Prettier configuration',
+            recommendation: 'Install and configure Prettier for consistent code formatting.',
+          },
+        ],
       };
     }
 
@@ -63,7 +65,7 @@ export class PrettierAspect implements AuditAspect {
       score,
       summary: 'Prettier is configured.',
       details: 'Found Prettier configuration file.',
-      issues
+      issues,
     };
   }
 }

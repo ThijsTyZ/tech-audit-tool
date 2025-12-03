@@ -15,7 +15,7 @@ export class AiReadinessAspect implements AuditAspect {
     const issues: Array<AuditIssue> = [];
     let score = 100;
     const details: Array<string> = [];
-    
+
     const checks: Array<ReadinessCheck> = [
       {
         name: 'Cursor Configuration',
@@ -24,51 +24,56 @@ export class AiReadinessAspect implements AuditAspect {
           // Check for .cursorrules file
           const hasCursorRulesFile = await ctx.fileExists('.cursorrules');
           // Check for .cursor/rules folder with content
-          const hasCursorRulesFolder = ctx.files.some(f => f.startsWith('.cursor/rules/'));
+          const hasCursorRulesFolder = ctx.files.some((f) => f.startsWith('.cursor/rules/'));
           return hasCursorRulesFile || hasCursorRulesFolder;
         },
-        recommendation: 'Add a .cursorrules file or a .cursor/rules/ folder with rules to guide Cursor.'
+        recommendation:
+          'Add a .cursorrules file or a .cursor/rules/ folder with rules to guide Cursor.',
       },
       {
         name: 'Claude Configuration',
         weight: 20,
-        check: (ctx) => ctx.files.some(f => f.startsWith('.claude/')),
-        recommendation: 'Add a .claude/ folder with configuration to guide Claude.'
+        check: (ctx) => ctx.files.some((f) => f.startsWith('.claude/')),
+        recommendation: 'Add a .claude/ folder with configuration to guide Claude.',
       },
       {
         name: 'GitHub Copilot Instructions',
         weight: 25,
         check: async (ctx) => {
-           return await ctx.fileExists('.github/copilot-instructions.md') || 
-                  await ctx.fileExists('copilot-instructions.md');
+          return (
+            (await ctx.fileExists('.github/copilot-instructions.md')) ||
+            (await ctx.fileExists('copilot-instructions.md'))
+          );
         },
-        recommendation: 'Add .github/copilot-instructions.md to guide GitHub Copilot.'
+        recommendation: 'Add .github/copilot-instructions.md to guide GitHub Copilot.',
       },
       {
         name: 'AI Documentation',
         weight: 25,
         check: async (ctx) => {
-            return await ctx.fileExists('docs/ai.md') || 
-                   await ctx.fileExists('AI.md') || 
-                   await ctx.fileExists('docs/AI.md');
+          return (
+            (await ctx.fileExists('docs/ai.md')) ||
+            (await ctx.fileExists('AI.md')) ||
+            (await ctx.fileExists('docs/AI.md'))
+          );
         },
-        recommendation: 'Add an AI.md or docs/ai.md file to document AI usage and context.'
-      }
+        recommendation: 'Add an AI.md or docs/ai.md file to document AI usage and context.',
+      },
     ];
 
     for (const check of checks) {
       const passed = await check.check(context);
-      
+
       if (passed) {
         details.push(`✅ ${check.name} found.`);
       } else {
         score -= check.weight;
         details.push(`❌ ${check.name} not found.`);
-        
+
         issues.push({
           severity: 'medium',
           message: `Missing ${check.name}`,
-          recommendation: check.recommendation
+          recommendation: check.recommendation,
         });
       }
     }
@@ -80,9 +85,10 @@ export class AiReadinessAspect implements AuditAspect {
       aspectId: this.id,
       aspectName: this.name,
       score,
-      summary: score === 100 ? 'Project is fully AI-ready.' : 'Project is missing some AI configuration.',
+      summary:
+        score === 100 ? 'Project is fully AI-ready.' : 'Project is missing some AI configuration.',
       details: details.join('\n'),
-      issues
+      issues,
     };
   }
 }

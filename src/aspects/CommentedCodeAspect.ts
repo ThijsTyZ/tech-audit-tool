@@ -19,7 +19,7 @@ export class CommentedCodeAspect implements AuditAspect {
     /\w+\s*\([^)]*\)\s*{/,
     /;\s*$/,
     /{\s*$/,
-    /}\s*$/
+    /}\s*$/,
   ];
 
   async run(context: AuditContext): Promise<AspectResult> {
@@ -37,14 +37,15 @@ export class CommentedCodeAspect implements AuditAspect {
     }
 
     const sourceExtensions = ['.ts', '.js', '.tsx', '.jsx', '.vue', '.svelte'];
-    const sourceFiles = context.files.filter(file =>
-      !ig.ignores(file) &&
-      sourceExtensions.some(ext => file.endsWith(ext)) &&
-      !file.endsWith('.d.ts') &&
-      !file.includes('.test.') &&
-      !file.includes('.spec.') &&
-      !file.includes('.mock.') &&
-      !file.includes('.stories.')
+    const sourceFiles = context.files.filter(
+      (file) =>
+        !ig.ignores(file) &&
+        sourceExtensions.some((ext) => file.endsWith(ext)) &&
+        !file.endsWith('.d.ts') &&
+        !file.includes('.test.') &&
+        !file.includes('.spec.') &&
+        !file.includes('.mock.') &&
+        !file.includes('.stories.'),
     );
 
     for (const file of sourceFiles) {
@@ -59,7 +60,7 @@ export class CommentedCodeAspect implements AuditAspect {
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i];
           if (!line) continue;
-          
+
           const trimmed = line.trim();
 
           // Handle block comments
@@ -94,7 +95,8 @@ export class CommentedCodeAspect implements AuditAspect {
                   filePath: file,
                   line: i + 1,
                   snippet: trimmed.substring(0, 80),
-                  recommendation: 'Remove commented-out code. Use version control to track old code.'
+                  recommendation:
+                    'Remove commented-out code. Use version control to track old code.',
                 });
               }
             }
@@ -116,7 +118,8 @@ export class CommentedCodeAspect implements AuditAspect {
                   filePath: file,
                   line: blockCommentStart,
                   snippet: firstLine ? firstLine.trim().substring(0, 80) : '',
-                  recommendation: 'Remove commented-out code. Use version control to track old code.'
+                  recommendation:
+                    'Remove commented-out code. Use version control to track old code.',
                 });
               }
               blockCommentLines = [];
@@ -127,7 +130,7 @@ export class CommentedCodeAspect implements AuditAspect {
           // Handle single-line comments
           if (trimmed.startsWith('//')) {
             const commentContent = trimmed.substring(2).trim();
-            
+
             // Skip common documentation patterns
             if (this.isDocumentation(commentContent)) {
               continue;
@@ -141,7 +144,7 @@ export class CommentedCodeAspect implements AuditAspect {
                 filePath: file,
                 line: i + 1,
                 snippet: trimmed.substring(0, 80),
-                recommendation: 'Remove commented-out code. Use version control to track old code.'
+                recommendation: 'Remove commented-out code. Use version control to track old code.',
               });
             }
           }
@@ -157,11 +160,12 @@ export class CommentedCodeAspect implements AuditAspect {
       aspectId: this.id,
       aspectName: this.name,
       score,
-      summary: issues.length === 0 
-        ? 'No commented-out code detected.' 
-        : `Found ${issues.length.toString()} instance(s) of commented-out code.`,
+      summary:
+        issues.length === 0
+          ? 'No commented-out code detected.'
+          : `Found ${issues.length.toString()} instance(s) of commented-out code.`,
       details: `Scanned ${sourceFiles.length.toString()} source files for commented-out code.`,
-      issues
+      issues,
     };
   }
 
@@ -188,13 +192,13 @@ export class CommentedCodeAspect implements AuditAspect {
       /^NOTE:/i,
       /^HACK:/i,
       /^XXX:/i,
-      /^@\w+/,  // JSDoc tags
+      /^@\w+/, // JSDoc tags
       /^(Description|Example|Returns|Params?|See|Author):/i,
-      /^\w+:$/,  // Simple labels
-      /^-{3,}$/,  // Separators
-      /^={3,}$/
+      /^\w+:$/, // Simple labels
+      /^-{3,}$/, // Separators
+      /^={3,}$/,
     ];
 
-    return docPatterns.some(pattern => pattern.test(text.trim()));
+    return docPatterns.some((pattern) => pattern.test(text.trim()));
   }
 }

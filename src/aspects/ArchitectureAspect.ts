@@ -24,15 +24,16 @@ export class ArchitectureAspect implements AuditAspect {
         aspectName: this.name,
         score: 0,
         summary: 'AI Service not available.',
-        details: 'Skipping architecture analysis because no AI service is configured. Please set ANTHROPIC_API_KEY or OPENAI_API_KEY.',
-        issues: []
+        details:
+          'Skipping architecture analysis because no AI service is configured. Please set ANTHROPIC_API_KEY or OPENAI_API_KEY.',
+        issues: [],
       };
     }
 
     // 1. Gather Context
     // We'll build a simplified file tree to give the AI an idea of the project structure
     const fileTree = context.files
-      .filter(f => !f.includes('node_modules') && !f.includes('dist') && !f.includes('.git'))
+      .filter((f) => !f.includes('node_modules') && !f.includes('dist') && !f.includes('.git'))
       .slice(0, 200) // Limit to 200 files to avoid token limits
       .join('\n');
 
@@ -44,7 +45,8 @@ export class ArchitectureAspect implements AuditAspect {
         try {
           const content = await context.readFile(file);
           // Truncate large files
-          const truncated = content.length > 2000 ? content.substring(0, 2000) + '... (truncated)' : content;
+          const truncated =
+            content.length > 2000 ? content.substring(0, 2000) + '... (truncated)' : content;
           configContent += `\n--- ${file} ---\n${truncated}\n`;
         } catch (_e) {
           // Ignore read errors
@@ -86,8 +88,11 @@ Focus on:
 
     try {
       // 3. Call AI Service
-      const response = await context.aiService.generate(prompt, 'You are a helpful AI architect. Output only valid JSON.');
-      
+      const response = await context.aiService.generate(
+        prompt,
+        'You are a helpful AI architect. Output only valid JSON.',
+      );
+
       // 4. Parse Response
       // Find JSON in the response (in case of extra text)
       const jsonMatch = response.match(/\{[\s\S]*\}/);
@@ -100,7 +105,7 @@ Focus on:
       const issues: Array<AuditIssue> = (result.recommendations || []).map((rec) => ({
         severity: (rec.severity || 'medium') as Severity,
         message: rec.message || 'Architectural Recommendation',
-        recommendation: rec.details || rec.message || 'No specific recommendation provided'
+        recommendation: rec.details || rec.message || 'No specific recommendation provided',
       }));
 
       const score = result.score ?? 50;
@@ -113,9 +118,8 @@ Focus on:
         score,
         summary,
         details: `Architectural Style: ${architecturalStyle}\n\nAnalysis based on file structure and configuration files.`,
-        issues
+        issues,
       };
-
     } catch (error) {
       console.error('AI Analysis failed:', error);
       return {
@@ -124,11 +128,13 @@ Focus on:
         score: 0,
         summary: 'AI Analysis Failed',
         details: `Error generating analysis: ${error instanceof Error ? error.message : String(error)}`,
-        issues: [{
-          severity: 'medium',
-          message: 'AI Analysis failed',
-          recommendation: 'Check API keys and network connection.'
-        }]
+        issues: [
+          {
+            severity: 'medium',
+            message: 'AI Analysis failed',
+            recommendation: 'Check API keys and network connection.',
+          },
+        ],
       };
     }
   }

@@ -19,7 +19,7 @@ export class OpenAiService implements AiService {
         model: model,
         messages: [
           { role: 'system', content: systemPrompt || 'You are a helpful assistant.' },
-          { role: 'user', content: prompt }
+          { role: 'user', content: prompt },
         ],
       });
 

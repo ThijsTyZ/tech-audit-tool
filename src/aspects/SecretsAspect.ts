@@ -14,7 +14,7 @@ export class SecretsAspect implements AuditAspect {
     const envFiles = ['.env', '.env.local', '.env.development', '.env.test', '.env.production'];
     const gitIgnorePath = '.gitignore';
     let gitIgnoreContent = '';
-    
+
     try {
       if (await context.fileExists(gitIgnorePath)) {
         gitIgnoreContent = await context.readFile(gitIgnorePath);
@@ -30,14 +30,14 @@ export class SecretsAspect implements AuditAspect {
         // But since we don't have git command access guaranteed or a glob parser library handy for this specific logic yet,
         // we'll do a simple string inclusion check.
         const isIgnored = gitIgnoreContent.includes(envFile) || gitIgnoreContent.includes('.env*');
-        
+
         if (!isIgnored) {
           score -= 20;
           issues.push({
             severity: 'high',
             message: `Found ${envFile} which might not be ignored by git.`,
             filePath: envFile,
-            recommendation: `Add ${envFile} to .gitignore to prevent committing secrets.`
+            recommendation: `Add ${envFile} to .gitignore to prevent committing secrets.`,
           });
         }
       }
@@ -45,22 +45,32 @@ export class SecretsAspect implements AuditAspect {
 
     // 2. Scan for hardcoded secrets
     // We'll scan a subset of files to avoid performance issues on large repos
-    const sourceFiles = context.files.filter(f => 
-      !f.includes('node_modules') && 
-      !f.includes('dist') && 
-      !f.includes('.git') &&
-      !f.endsWith('.lock') &&
-      !f.endsWith('.png') &&
-      !f.endsWith('.jpg') &&
-      !f.endsWith('.svg')
+    const sourceFiles = context.files.filter(
+      (f) =>
+        !f.includes('node_modules') &&
+        !f.includes('dist') &&
+        !f.includes('.git') &&
+        !f.endsWith('.lock') &&
+        !f.endsWith('.png') &&
+        !f.endsWith('.jpg') &&
+        !f.endsWith('.svg'),
     );
 
     const secretPatterns = [
-      { name: 'AWS Access Key', regex: /(A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA)[A-Z0-9]{16}/ },
-      { name: 'AWS Secret Key', regex: /(aws_?secret_?access_?key|aws_?session_?token)[\s=:"']+[a-zA-Z0-9/+]{40}/i },
+      {
+        name: 'AWS Access Key',
+        regex: /(A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA)[A-Z0-9]{16}/,
+      },
+      {
+        name: 'AWS Secret Key',
+        regex: /(aws_?secret_?access_?key|aws_?session_?token)[\s=:"']+[a-zA-Z0-9/+]{40}/i,
+      },
       { name: 'GitHub Token', regex: /ghp_[a-zA-Z0-9]{36}/ },
       { name: 'Slack Token', regex: /xox[baprs]-[a-zA-Z0-9-]{10,}/ },
-      { name: 'Generic API Key', regex: /(api_?key|auth_?token|secret_?key|access_?token)[\s=:"']+[a-zA-Z0-9_-]{20,}['"]/i }
+      {
+        name: 'Generic API Key',
+        regex: /(api_?key|auth_?token|secret_?key|access_?token)[\s=:"']+[a-zA-Z0-9_-]{20,}['"]/i,
+      },
     ];
 
     for (const file of sourceFiles) {
@@ -82,7 +92,7 @@ export class SecretsAspect implements AuditAspect {
                 filePath: file,
                 line: lineNumber,
                 snippet: line.trim().substring(0, 100), // Truncate for safety
-                recommendation: 'Remove hardcoded secrets. Use environment variables instead.'
+                recommendation: 'Remove hardcoded secrets. Use environment variables instead.',
               });
             }
           }
@@ -98,9 +108,12 @@ export class SecretsAspect implements AuditAspect {
       aspectId: this.id,
       aspectName: this.name,
       score,
-      summary: issues.length > 0 ? `Found ${issues.length.toString()} potential security issues.` : 'No obvious secrets found.',
+      summary:
+        issues.length > 0
+          ? `Found ${issues.length.toString()} potential security issues.`
+          : 'No obvious secrets found.',
       details: `Scanned ${sourceFiles.length.toString()} files for secrets and checked .env configuration.`,
-      issues
+      issues,
     };
   }
 }

@@ -22,20 +22,21 @@ export class TypeScriptCastingAspect implements AuditAspect {
     }
 
     const sourceExtensions = ['.ts', '.tsx', '.vue', '.svelte'];
-    const sourceFiles = context.files.filter(file =>
-      !ig.ignores(file) &&
-      sourceExtensions.some(ext => file.endsWith(ext)) &&
-      !file.endsWith('.d.ts') &&
-      !file.includes('.test.') &&
-      !file.includes('.spec.') &&
-      !file.includes('.mock.') &&
-      !file.includes('.stories.')
+    const sourceFiles = context.files.filter(
+      (file) =>
+        !ig.ignores(file) &&
+        sourceExtensions.some((ext) => file.endsWith(ext)) &&
+        !file.endsWith('.d.ts') &&
+        !file.includes('.test.') &&
+        !file.includes('.spec.') &&
+        !file.includes('.mock.') &&
+        !file.includes('.stories.'),
     );
 
     const counts = {
       forceCast: 0, // as unknown as ...
-      anyCast: 0,   // as any
-      regularCast: 0 // as ...
+      anyCast: 0, // as any
+      regularCast: 0, // as ...
     };
 
     for (const file of sourceFiles) {
@@ -46,7 +47,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i];
           if (!line) continue;
-          
+
           const trimmed = line.trim();
           if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
 
@@ -60,7 +61,8 @@ export class TypeScriptCastingAspect implements AuditAspect {
               filePath: file,
               line: i + 1,
               snippet: trimmed.substring(0, 100),
-              recommendation: 'Avoid force casting. This bypasses type safety completely. Refactor to use proper types or type guards.'
+              recommendation:
+                'Avoid force casting. This bypasses type safety completely. Refactor to use proper types or type guards.',
             });
             continue; // Skip other checks for this line
           }
@@ -75,7 +77,8 @@ export class TypeScriptCastingAspect implements AuditAspect {
               filePath: file,
               line: i + 1,
               snippet: trimmed.substring(0, 100),
-              recommendation: 'Avoid casting to any. It disables type checking for the value. Use unknown or a more specific type.'
+              recommendation:
+                'Avoid casting to any. It disables type checking for the value. Use unknown or a more specific type.',
             });
             continue;
           }
@@ -95,22 +98,28 @@ export class TypeScriptCastingAspect implements AuditAspect {
                 filePath: file,
                 line: i + 1,
                 snippet: trimmed.substring(0, 100),
-                recommendation: 'Prefer type annotations over type assertions where possible. Assertions can hide bugs if types change.'
+                recommendation:
+                  'Prefer type annotations over type assertions where possible. Assertions can hide bugs if types change.',
               });
             }
           }
-          
+
           // Check for angle bracket assertions <Type>
           // This is harder to regex reliably without parsing, but we can look for common patterns
           // e.g. <Type>variable
           const angleMatch = line.match(/<([a-zA-Z0-9_]+)>\s*[a-zA-Z0-9_]+/);
-          if (angleMatch && !line.includes('React') && !line.includes('div') && !line.includes('span')) {
-             // Very basic heuristic to avoid JSX, but it's risky. 
-             // Given the project likely uses TSX, angle bracket assertions are discouraged anyway.
-             // Let's stick to 'as' syntax detection primarily to avoid JSX false positives unless we are sure.
-             // If we see <Type> and it's not a tag...
-             // For now, let's skip angle bracket detection to be safe against JSX false positives, 
-             // as 'as' syntax is the standard in TSX projects.
+          if (
+            angleMatch &&
+            !line.includes('React') &&
+            !line.includes('div') &&
+            !line.includes('span')
+          ) {
+            // Very basic heuristic to avoid JSX, but it's risky.
+            // Given the project likely uses TSX, angle bracket assertions are discouraged anyway.
+            // Let's stick to 'as' syntax detection primarily to avoid JSX false positives unless we are sure.
+            // If we see <Type> and it's not a tag...
+            // For now, let's skip angle bracket detection to be safe against JSX false positives,
+            // as 'as' syntax is the standard in TSX projects.
           }
         }
       } catch (_e) {
@@ -138,7 +147,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
       score,
       summary,
       details,
-      issues
+      issues,
     };
   }
 }

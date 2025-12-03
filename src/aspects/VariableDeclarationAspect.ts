@@ -22,20 +22,21 @@ export class VariableDeclarationAspect implements AuditAspect {
     }
 
     const sourceExtensions = ['.ts', '.js', '.tsx', '.jsx', '.vue', '.svelte'];
-    const sourceFiles = context.files.filter(file =>
-      !ig.ignores(file) &&
-      sourceExtensions.some(ext => file.endsWith(ext)) &&
-      !file.endsWith('.d.ts') &&
-      !file.includes('.test.') &&
-      !file.includes('.spec.') &&
-      !file.includes('.mock.') &&
-      !file.includes('.stories.')
+    const sourceFiles = context.files.filter(
+      (file) =>
+        !ig.ignores(file) &&
+        sourceExtensions.some((ext) => file.endsWith(ext)) &&
+        !file.endsWith('.d.ts') &&
+        !file.includes('.test.') &&
+        !file.includes('.spec.') &&
+        !file.includes('.mock.') &&
+        !file.includes('.stories.'),
     );
 
     const counts = {
       var: 0,
       let: 0,
-      negative: 0
+      negative: 0,
     };
 
     for (const file of sourceFiles) {
@@ -46,14 +47,19 @@ export class VariableDeclarationAspect implements AuditAspect {
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i];
           if (!line) continue;
-          
+
           const trimmed = line.trim();
           if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
 
           // Check for "var"
           // We look for "var" at the start of the line or after a semicolon/brace
           // Regex: (^|[\s;{}])var\s+
-          if (/(^|[\s;{}])var\s+/.test(line) && !line.includes("'") && !line.includes('"') && !line.includes('`')) {
+          if (
+            /(^|[\s;{}])var\s+/.test(line) &&
+            !line.includes("'") &&
+            !line.includes('"') &&
+            !line.includes('`')
+          ) {
             counts.var++;
             score -= 5;
             issues.push({
@@ -62,14 +68,20 @@ export class VariableDeclarationAspect implements AuditAspect {
               filePath: file,
               line: i + 1,
               snippet: trimmed.substring(0, 100),
-              recommendation: 'Avoid using "var". It has function scope and can lead to hoisting issues. Use "const" or "let" instead.'
+              recommendation:
+                'Avoid using "var". It has function scope and can lead to hoisting issues. Use "const" or "let" instead.',
             });
             continue;
           }
 
           // Check for "let"
           // Similar regex for let
-          if (/(^|[\s;{}])let\s+/.test(line) && !line.includes("'") && !line.includes('"') && !line.includes('`')) {
+          if (
+            /(^|[\s;{}])let\s+/.test(line) &&
+            !line.includes("'") &&
+            !line.includes('"') &&
+            !line.includes('`')
+          ) {
             counts.let++;
             score -= 1;
             issues.push({
@@ -78,7 +90,8 @@ export class VariableDeclarationAspect implements AuditAspect {
               filePath: file,
               line: i + 1,
               snippet: trimmed.substring(0, 100),
-              recommendation: 'Prefer "const" over "let" unless the variable needs to be reassigned. Immutability leads to fewer bugs.'
+              recommendation:
+                'Prefer "const" over "let" unless the variable needs to be reassigned. Immutability leads to fewer bugs.',
             });
           }
 
@@ -92,24 +105,26 @@ export class VariableDeclarationAspect implements AuditAspect {
             // Filter out some common false positives if needed, or context checks
             // Ensure it's likely a declaration or usage
             const name = match[0];
-            
+
             // Simple heuristic: check if it's part of a declaration pattern
-            const isDeclaration = 
-              new RegExp(`(const|let|var|function|class|interface|type|enum)\\s+${name}`).test(line) ||
+            const isDeclaration =
+              new RegExp(`(const|let|var|function|class|interface|type|enum)\\s+${name}`).test(
+                line,
+              ) ||
               new RegExp(`${name}\\s*[:=]`).test(line) || // property or assignment
               new RegExp(`${name}\\s*\\(`).test(line); // function call or def
 
             if (isDeclaration) {
-               counts.negative++;
-               score -= 1;
-               issues.push({
-                 severity: 'low',
-                 message: `Negative naming detected: "${name}"`,
-                 filePath: file,
-                 line: i + 1,
-                 snippet: trimmed.substring(0, 100),
-                 recommendation: `Avoid negative names like "${name}". Use positive naming (e.g., "isEnabled" instead of "isNotEnabled", "hasImage" instead of "noImage") to improve readability and avoid double negatives.`
-               });
+              counts.negative++;
+              score -= 1;
+              issues.push({
+                severity: 'low',
+                message: `Negative naming detected: "${name}"`,
+                filePath: file,
+                line: i + 1,
+                snippet: trimmed.substring(0, 100),
+                recommendation: `Avoid negative names like "${name}". Use positive naming (e.g., "isEnabled" instead of "isNotEnabled", "hasImage" instead of "noImage") to improve readability and avoid double negatives.`,
+              });
             }
           }
         }
@@ -138,7 +153,7 @@ export class VariableDeclarationAspect implements AuditAspect {
       score,
       summary,
       details,
-      issues
+      issues,
     };
   }
 }

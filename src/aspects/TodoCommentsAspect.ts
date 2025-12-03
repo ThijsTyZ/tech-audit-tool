@@ -3,8 +3,6 @@ import ignore from 'ignore';
 import fs from 'fs/promises';
 import path from 'path';
 
-
-
 export class TodoCommentsAspect implements AuditAspect {
   id = 'todo-comments';
   name = 'TODO Comments';
@@ -34,14 +32,15 @@ export class TodoCommentsAspect implements AuditAspect {
     }
 
     const sourceExtensions = ['.ts', '.js', '.tsx', '.jsx', '.vue', '.svelte'];
-    const sourceFiles = context.files.filter(file =>
-      !ig.ignores(file) &&
-      sourceExtensions.some(ext => file.endsWith(ext)) &&
-      !file.endsWith('.d.ts') &&
-      !file.includes('.test.') &&
-      !file.includes('.spec.') &&
-      !file.includes('.mock.') &&
-      !file.includes('.stories.')
+    const sourceFiles = context.files.filter(
+      (file) =>
+        !ig.ignores(file) &&
+        sourceExtensions.some((ext) => file.endsWith(ext)) &&
+        !file.endsWith('.d.ts') &&
+        !file.includes('.test.') &&
+        !file.includes('.spec.') &&
+        !file.includes('.mock.') &&
+        !file.includes('.stories.'),
     );
 
     const todosByType: Record<string, number> = {};
@@ -60,12 +59,13 @@ export class TodoCommentsAspect implements AuditAspect {
             const match = line.match(pattern);
             if (match) {
               const comment = match[1]?.trim() || '';
-              
+
               // Track counts by type
               todosByType[type] = (todosByType[type] || 0) + 1;
 
               // Calculate score penalty based on severity
-              const penalty = severity === 'high' ? 3 : severity === 'medium' ? 2 : severity === 'low' ? 1 : 0;
+              const penalty =
+                severity === 'high' ? 3 : severity === 'medium' ? 2 : severity === 'low' ? 1 : 0;
               score -= penalty;
 
               issues.push({
@@ -75,7 +75,7 @@ export class TodoCommentsAspect implements AuditAspect {
                 line: i + 1,
                 snippet: line.trim().substring(0, 100),
                 details: comment,
-                recommendation: `Address the ${type} comment or remove it if no longer relevant.`
+                recommendation: `Address the ${type} comment or remove it if no longer relevant.`,
               });
 
               break; // Only match one pattern per line
@@ -108,7 +108,7 @@ export class TodoCommentsAspect implements AuditAspect {
       score,
       summary,
       details,
-      issues
+      issues,
     };
   }
 }

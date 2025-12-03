@@ -10,7 +10,12 @@ export class TypeScriptOverridesAspect implements AuditAspect {
   private overridePatterns = [
     { pattern: /@ts-ignore/g, type: '@ts-ignore', severity: 'high' as const, penalty: 5 },
     { pattern: /@ts-nocheck/g, type: '@ts-nocheck', severity: 'critical' as const, penalty: 10 },
-    { pattern: /@ts-expect-error/g, type: '@ts-expect-error', severity: 'medium' as const, penalty: 2 },
+    {
+      pattern: /@ts-expect-error/g,
+      type: '@ts-expect-error',
+      severity: 'medium' as const,
+      penalty: 2,
+    },
   ];
 
   async run(context: AuditContext): Promise<AspectResult> {
@@ -28,14 +33,15 @@ export class TypeScriptOverridesAspect implements AuditAspect {
     }
 
     const sourceExtensions = ['.ts', '.tsx', '.vue', '.svelte']; // Only relevant for TS files
-    const sourceFiles = context.files.filter(file =>
-      !ig.ignores(file) &&
-      sourceExtensions.some(ext => file.endsWith(ext)) &&
-      !file.endsWith('.d.ts') &&
-      !file.includes('.test.') &&
-      !file.includes('.spec.') &&
-      !file.includes('.mock.') &&
-      !file.includes('.stories.')
+    const sourceFiles = context.files.filter(
+      (file) =>
+        !ig.ignores(file) &&
+        sourceExtensions.some((ext) => file.endsWith(ext)) &&
+        !file.endsWith('.d.ts') &&
+        !file.includes('.test.') &&
+        !file.includes('.spec.') &&
+        !file.includes('.mock.') &&
+        !file.includes('.stories.'),
     );
 
     const counts: Record<string, number> = {};
@@ -57,7 +63,7 @@ export class TypeScriptOverridesAspect implements AuditAspect {
               const currentLineContent = line.trim();
               const nextLine = lines[i + 1];
               const nextLineContent = nextLine ? nextLine.trim() : '(End of file)';
-              
+
               const contextSnippet = `Line ${(i + 1).toString()}: ${currentLineContent}\nLine ${(i + 2).toString()}: ${nextLineContent}`;
 
               issues.push({
@@ -67,9 +73,10 @@ export class TypeScriptOverridesAspect implements AuditAspect {
                 line: i + 1,
                 snippet: currentLineContent.substring(0, 100),
                 details: `Context:\n\`\`\`typescript\n${contextSnippet}\n\`\`\``,
-                recommendation: type === '@ts-expect-error' 
-                  ? 'Ensure there is a valid reason for expecting an error.' 
-                  : `Avoid using ${type}. Fix the underlying type error instead.`
+                recommendation:
+                  type === '@ts-expect-error'
+                    ? 'Ensure there is a valid reason for expecting an error.'
+                    : `Avoid using ${type}. Fix the underlying type error instead.`,
               });
             }
           }
@@ -98,7 +105,7 @@ export class TypeScriptOverridesAspect implements AuditAspect {
       score,
       summary,
       details,
-      issues
+      issues,
     };
   }
 }

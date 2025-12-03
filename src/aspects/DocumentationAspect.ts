@@ -23,7 +23,7 @@ export class DocumentationAspect implements AuditAspect {
         score: 0,
         summary: 'Documentation analysis skipped.',
         details: 'No AI Service provided. Please provide an API key.',
-        issues: []
+        issues: [],
       };
     }
 
@@ -44,7 +44,7 @@ export class DocumentationAspect implements AuditAspect {
         score: 0,
         summary: 'No README found.',
         details: 'A README file is essential for project documentation.',
-        issues: [{ severity: 'high', message: 'Missing README.md' }]
+        issues: [{ severity: 'high', message: 'Missing README.md' }],
       };
     }
 
@@ -68,12 +68,12 @@ export class DocumentationAspect implements AuditAspect {
       Only return the JSON.`;
 
       const response = await context.aiService.generate(readmeContent, systemPrompt);
-      
+
       // Robust JSON extraction
       let jsonStr = response.trim();
       const firstBrace = jsonStr.indexOf('{');
       const lastBrace = jsonStr.lastIndexOf('}');
-      
+
       if (firstBrace !== -1 && lastBrace !== -1) {
         jsonStr = jsonStr.substring(firstBrace, lastBrace + 1);
       }
@@ -83,11 +83,10 @@ export class DocumentationAspect implements AuditAspect {
       score = analysis.score;
       summary = analysis.summary;
       details = 'AI analysis of README.md';
-      
+
       if (analysis.issues && Array.isArray(analysis.issues)) {
         issues.push(...analysis.issues);
       }
-
     } catch (error) {
       console.error('AI Analysis failed:', error);
       score = 50;
@@ -101,7 +100,7 @@ export class DocumentationAspect implements AuditAspect {
       score,
       summary,
       details,
-      issues
+      issues,
     };
   }
 }

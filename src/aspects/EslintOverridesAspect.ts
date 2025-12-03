@@ -8,10 +8,30 @@ export class EslintOverridesAspect implements AuditAspect {
   name = 'ESLint Overrides';
 
   private overridePatterns = [
-    { pattern: /\/\*\s*eslint-disable\s*\*\//g, type: 'eslint-disable (all)', severity: 'critical' as const, penalty: 10 },
-    { pattern: /\/\*\s*eslint-disable\s+(.+?)\s*\*\//g, type: 'eslint-disable', severity: 'high' as const, penalty: 5 },
-    { pattern: /\/\/\s*eslint-disable-line/g, type: 'eslint-disable-line', severity: 'medium' as const, penalty: 2 },
-    { pattern: /\/\/\s*eslint-disable-next-line/g, type: 'eslint-disable-next-line', severity: 'medium' as const, penalty: 2 },
+    {
+      pattern: /\/\*\s*eslint-disable\s*\*\//g,
+      type: 'eslint-disable (all)',
+      severity: 'critical' as const,
+      penalty: 10,
+    },
+    {
+      pattern: /\/\*\s*eslint-disable\s+(.+?)\s*\*\//g,
+      type: 'eslint-disable',
+      severity: 'high' as const,
+      penalty: 5,
+    },
+    {
+      pattern: /\/\/\s*eslint-disable-line/g,
+      type: 'eslint-disable-line',
+      severity: 'medium' as const,
+      penalty: 2,
+    },
+    {
+      pattern: /\/\/\s*eslint-disable-next-line/g,
+      type: 'eslint-disable-next-line',
+      severity: 'medium' as const,
+      penalty: 2,
+    },
   ];
 
   async run(context: AuditContext): Promise<AspectResult> {
@@ -29,14 +49,15 @@ export class EslintOverridesAspect implements AuditAspect {
     }
 
     const sourceExtensions = ['.ts', '.js', '.tsx', '.jsx', '.vue', '.svelte'];
-    const sourceFiles = context.files.filter(file =>
-      !ig.ignores(file) &&
-      sourceExtensions.some(ext => file.endsWith(ext)) &&
-      !file.endsWith('.d.ts') &&
-      !file.includes('.test.') &&
-      !file.includes('.spec.') &&
-      !file.includes('.mock.') &&
-      !file.includes('.stories.')
+    const sourceFiles = context.files.filter(
+      (file) =>
+        !ig.ignores(file) &&
+        sourceExtensions.some((ext) => file.endsWith(ext)) &&
+        !file.endsWith('.d.ts') &&
+        !file.includes('.test.') &&
+        !file.includes('.spec.') &&
+        !file.includes('.mock.') &&
+        !file.includes('.stories.'),
     );
 
     const counts: Record<string, number> = {};
@@ -53,12 +74,12 @@ export class EslintOverridesAspect implements AuditAspect {
           for (const { pattern, type, severity, penalty } of this.overridePatterns) {
             // Reset regex state
             pattern.lastIndex = 0;
-            
+
             const match = pattern.exec(line);
             if (match) {
               const specificRule = match[1] ? ` (${match[1].trim()})` : '';
               const issueType = type + specificRule;
-              
+
               counts[type] = (counts[type] || 0) + 1;
               score -= penalty;
 
@@ -68,13 +89,13 @@ export class EslintOverridesAspect implements AuditAspect {
                 filePath: file,
                 line: i + 1,
                 snippet: line.trim().substring(0, 100),
-                recommendation: type.includes('(all)') 
-                  ? 'Do not disable all ESLint rules for a file. Disable specific rules if necessary.' 
-                  : 'Avoid disabling ESLint rules. Fix the underlying issue or configure the rule in .eslintrc.'
+                recommendation: type.includes('(all)')
+                  ? 'Do not disable all ESLint rules for a file. Disable specific rules if necessary.'
+                  : 'Avoid disabling ESLint rules. Fix the underlying issue or configure the rule in .eslintrc.',
               });
-              
+
               // Only match one pattern per line to avoid duplicates (e.g. disable-line matches disable)
-              break; 
+              break;
             }
           }
         }
@@ -102,7 +123,7 @@ export class EslintOverridesAspect implements AuditAspect {
       score,
       summary,
       details,
-      issues
+      issues,
     };
   }
 }

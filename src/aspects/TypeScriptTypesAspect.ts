@@ -22,20 +22,21 @@ export class TypeScriptTypesAspect implements AuditAspect {
     }
 
     const sourceExtensions = ['.ts', '.tsx', '.vue', '.svelte'];
-    const sourceFiles = context.files.filter(file =>
-      !ig.ignores(file) &&
-      sourceExtensions.some(ext => file.endsWith(ext)) &&
-      !file.endsWith('.d.ts') &&
-      !file.includes('.test.') &&
-      !file.includes('.spec.') &&
-      !file.includes('.mock.') &&
-      !file.includes('.stories.')
+    const sourceFiles = context.files.filter(
+      (file) =>
+        !ig.ignores(file) &&
+        sourceExtensions.some((ext) => file.endsWith(ext)) &&
+        !file.endsWith('.d.ts') &&
+        !file.includes('.test.') &&
+        !file.includes('.spec.') &&
+        !file.includes('.mock.') &&
+        !file.includes('.stories.'),
     );
 
     const counts = {
       anyType: 0,
       objectType: 0,
-      functionType: 0
+      functionType: 0,
     };
 
     for (const file of sourceFiles) {
@@ -46,14 +47,19 @@ export class TypeScriptTypesAspect implements AuditAspect {
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i];
           if (!line) continue;
-          
+
           const trimmed = line.trim();
           if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
 
           // Check for ": any"
           // We look for a colon followed by "any", ensuring "any" is a whole word
           // We also try to avoid matching inside strings or comments (though comments are partly handled above)
-          if (/:\s*any\b/.test(line) && !line.includes("'") && !line.includes('"') && !line.includes('`')) {
+          if (
+            /:\s*any\b/.test(line) &&
+            !line.includes("'") &&
+            !line.includes('"') &&
+            !line.includes('`')
+          ) {
             counts.anyType++;
             score -= 5;
             issues.push({
@@ -62,14 +68,20 @@ export class TypeScriptTypesAspect implements AuditAspect {
               filePath: file,
               line: i + 1,
               snippet: trimmed.substring(0, 100),
-              recommendation: 'Avoid using "any". It disables type checking. Use "unknown" or a specific type instead.'
+              recommendation:
+                'Avoid using "any". It disables type checking. Use "unknown" or a specific type instead.',
             });
             continue;
           }
 
           // Check for ": object"
           // Lowercase "object" is the non-primitive object type
-          if (/:\s*object\b/.test(line) && !line.includes("'") && !line.includes('"') && !line.includes('`')) {
+          if (
+            /:\s*object\b/.test(line) &&
+            !line.includes("'") &&
+            !line.includes('"') &&
+            !line.includes('`')
+          ) {
             counts.objectType++;
             score -= 2;
             issues.push({
@@ -78,14 +90,20 @@ export class TypeScriptTypesAspect implements AuditAspect {
               filePath: file,
               line: i + 1,
               snippet: trimmed.substring(0, 100),
-              recommendation: 'The "object" type is too generic. Use "Record<string, unknown>" or define an interface/type for better type safety.'
+              recommendation:
+                'The "object" type is too generic. Use "Record<string, unknown>" or define an interface/type for better type safety.',
             });
             continue;
           }
 
           // Check for ": Function"
           // Uppercase "Function" is the global Function type
-          if (/:\s*Function\b/.test(line) && !line.includes("'") && !line.includes('"') && !line.includes('`')) {
+          if (
+            /:\s*Function\b/.test(line) &&
+            !line.includes("'") &&
+            !line.includes('"') &&
+            !line.includes('`')
+          ) {
             counts.functionType++;
             score -= 2;
             issues.push({
@@ -94,7 +112,8 @@ export class TypeScriptTypesAspect implements AuditAspect {
               filePath: file,
               line: i + 1,
               snippet: trimmed.substring(0, 100),
-              recommendation: 'The "Function" type is unsafe as it accepts any arguments and returns any. Use a specific function signature like "() => void".'
+              recommendation:
+                'The "Function" type is unsafe as it accepts any arguments and returns any. Use a specific function signature like "() => void".',
             });
           }
         }
@@ -123,7 +142,7 @@ export class TypeScriptTypesAspect implements AuditAspect {
       score,
       summary,
       details,
-      issues
+      issues,
     };
   }
 }
