@@ -41,7 +41,7 @@ export class AnthropicService implements AIService {
         return textContent ? textContent.text : '';
       } catch (error: unknown) {
         const err = error as { message?: string; status?: number };
-        console.error(`Failed with model ${model}: ${err.message}`);
+        console.error(`Failed with model ${model}: ${err.message || 'Unknown error'}`);
         lastError = error;
         
         // Only retry on 404 (Model Not Found) or 400 (Bad Request - sometimes invalid model)
@@ -54,6 +54,6 @@ export class AnthropicService implements AIService {
     }
 
     const err = lastError as { message?: string };
-    throw new Error(`All models failed. Last error: ${err?.message}`);
+    throw new Error(`All models failed. Last error: ${err.message || 'Unknown error'}`);
   }
 }

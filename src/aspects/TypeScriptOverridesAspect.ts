@@ -58,7 +58,7 @@ export class TypeScriptOverridesAspect implements AuditAspect {
               const nextLine = lines[i + 1];
               const nextLineContent = nextLine ? nextLine.trim() : '(End of file)';
               
-              const contextSnippet = `Line ${i + 1}: ${currentLineContent}\nLine ${i + 2}: ${nextLineContent}`;
+              const contextSnippet = `Line ${(i + 1).toString()}: ${currentLineContent}\nLine ${(i + 2).toString()}: ${nextLineContent}`;
 
               issues.push({
                 severity,
@@ -85,12 +85,12 @@ export class TypeScriptOverridesAspect implements AuditAspect {
     if (issues.length > 0) {
       const parts: string[] = [];
       Object.entries(counts).forEach(([type, count]) => {
-        parts.push(`${count} ${type}`);
+        parts.push(`${count.toString()} ${type}`);
       });
-      summary = `Found ${issues.length} TypeScript override(s): ${parts.join(', ')}`;
+      summary = `Found ${issues.length.toString()} TypeScript override(s): ${parts.join(', ')}`;
     }
 
-    const details = `Scanned ${sourceFiles.length} TypeScript files for @ts-ignore, @ts-nocheck, and @ts-expect-error.`;
+    const details = `Scanned ${sourceFiles.length.toString()} TypeScript files for @ts-ignore, @ts-nocheck, and @ts-expect-error.`;
 
     return {
       aspectId: this.id,

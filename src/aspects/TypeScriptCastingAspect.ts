@@ -91,7 +91,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
               score -= 1;
               issues.push({
                 severity: 'low',
-                message: `Type assertion detected (as ${castType})`,
+                message: `Type assertion detected (as ${castType || 'unknown'})`,
                 filePath: file,
                 line: i + 1,
                 snippet: trimmed.substring(0, 100),
@@ -124,13 +124,13 @@ export class TypeScriptCastingAspect implements AuditAspect {
     const totalIssues = issues.length;
     if (totalIssues > 0) {
       const parts: string[] = [];
-      if (counts.forceCast > 0) parts.push(`${counts.forceCast} force casts`);
-      if (counts.anyCast > 0) parts.push(`${counts.anyCast} any casts`);
-      if (counts.regularCast > 0) parts.push(`${counts.regularCast} regular casts`);
-      summary = `Found ${totalIssues} type assertion(s): ${parts.join(', ')}`;
+      if (counts.forceCast > 0) parts.push(`${counts.forceCast.toString()} force casts`);
+      if (counts.anyCast > 0) parts.push(`${counts.anyCast.toString()} any casts`);
+      if (counts.regularCast > 0) parts.push(`${counts.regularCast.toString()} regular casts`);
+      summary = `Found ${totalIssues.toString()} type assertion(s): ${parts.join(', ')}`;
     }
 
-    const details = `Scanned ${sourceFiles.length} files for type assertions. High severity for 'as unknown as' and 'as any'.`;
+    const details = `Scanned ${sourceFiles.length.toString()} files for type assertions. High severity for 'as unknown as' and 'as any'.`;
 
     return {
       aspectId: this.id,

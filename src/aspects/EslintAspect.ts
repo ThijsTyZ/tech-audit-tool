@@ -1,5 +1,9 @@
 import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
 
+interface PackageJson {
+  eslintConfig?: unknown;
+}
+
 export class EslintAspect implements AuditAspect {
   id = 'eslint';
   name = 'ESLint Configuration';
@@ -31,7 +35,7 @@ export class EslintAspect implements AuditAspect {
     if (!foundConfig) {
       try {
         const pkgContent = await context.readFile('package.json');
-        const pkg = JSON.parse(pkgContent);
+        const pkg = JSON.parse(pkgContent) as PackageJson;
         if (pkg.eslintConfig) {
           foundConfig = true;
         }
@@ -75,7 +79,7 @@ export class EslintAspect implements AuditAspect {
         issues.push({
           severity: 'medium',
           message: 'ESLint issues found',
-          details: `Found ${problemCount} ESLint issues.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
+          details: `Found ${problemCount.toString()} ESLint issues.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
           recommendation: 'Fix the ESLint issues in the project.'
         });
         
@@ -83,7 +87,7 @@ export class EslintAspect implements AuditAspect {
           aspectId: this.id,
           aspectName: this.name,
           score,
-          summary: `ESLint is configured, but found ${problemCount} issues.`,
+          summary: `ESLint is configured, but found ${problemCount.toString()} issues.`,
           details: 'Found ESLint configuration file, but linting failed.',
           issues
         };
@@ -102,7 +106,7 @@ export class EslintAspect implements AuditAspect {
          issues.push({
           severity: 'medium',
           message: 'ESLint issues found',
-          details: `Found ${problemCount} ESLint issues.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
+          details: `Found ${problemCount.toString()} ESLint issues.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
           recommendation: 'Fix the ESLint issues in the project.'
         });
 
@@ -110,7 +114,7 @@ export class EslintAspect implements AuditAspect {
           aspectId: this.id,
           aspectName: this.name,
           score,
-          summary: `ESLint is configured, but found ${problemCount} issues.`,
+          summary: `ESLint is configured, but found ${problemCount.toString()} issues.`,
           details: 'Found ESLint configuration file, but linting failed.',
           issues
         };

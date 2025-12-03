@@ -1,6 +1,15 @@
 import JSON5 from 'json5';
 import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
 
+interface CompilerOptions {
+  [key: string]: unknown;
+  strict?: boolean;
+}
+
+interface TsConfig {
+  compilerOptions?: CompilerOptions;
+}
+
 export class TypeScriptAspect implements AuditAspect {
   id = 'typescript';
   name = 'TypeScript Configuration';
@@ -30,8 +39,8 @@ export class TypeScriptAspect implements AuditAspect {
 
     try {
       const content = await context.readFile(tsconfigPath);
-      const config = JSON5.parse(content);
-      const compilerOptions = config.compilerOptions || {};
+      const config: TsConfig = JSON5.parse(content);
+      const compilerOptions: CompilerOptions = config.compilerOptions || {};
       
       // Helper to check if a flag is enabled (considering 'strict' default)
       const isEnabled = (option: string, strictDefault = true) => {
@@ -180,7 +189,7 @@ export class TypeScriptAspect implements AuditAspect {
       if (score < 0) score = 0;
 
       if (missingStrictCount > 0) {
-        summary = `TypeScript configuration is loose (${missingStrictCount} strict checks disabled).`;
+        summary = `TypeScript configuration is loose (${missingStrictCount.toString()} strict checks disabled).`;
       } else if (score < 100) {
         summary = 'TypeScript configuration is good, but could be stricter.';
       } else {
@@ -202,10 +211,10 @@ export class TypeScriptAspect implements AuditAspect {
           issues.push({
             severity: 'high',
             message: 'TypeScript compilation errors found',
-            details: `Found ${errorCount} compilation errors.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
+            details: `Found ${errorCount.toString()} compilation errors.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
             recommendation: 'Fix the TypeScript errors in the project.'
           });
-          summary += ` However, there are ${errorCount} compilation errors.`;
+          summary += ` However, there are ${errorCount.toString()} compilation errors.`;
         }
       } catch (_e) {
         // If execution fails completely (e.g. npx not found), we might want to log it or ignore

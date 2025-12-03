@@ -23,7 +23,7 @@ export class OpenAIService implements AIService {
         ],
       });
 
-      return response.choices[0]?.message?.content || '';
+      return response.choices[0]?.message.content || '';
     } catch (error: unknown) {
       const err = error as { message?: string };
       console.error('Error calling OpenAI API:', err.message);

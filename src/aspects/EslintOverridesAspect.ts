@@ -89,12 +89,12 @@ export class EslintOverridesAspect implements AuditAspect {
     if (issues.length > 0) {
       const parts: string[] = [];
       Object.entries(counts).forEach(([type, count]) => {
-        parts.push(`${count} ${type}`);
+        parts.push(`${count.toString()} ${type}`);
       });
-      summary = `Found ${issues.length} ESLint override(s): ${parts.join(', ')}`;
+      summary = `Found ${issues.length.toString()} ESLint override(s): ${parts.join(', ')}`;
     }
 
-    const details = `Scanned ${sourceFiles.length} source files for ESLint disable comments.`;
+    const details = `Scanned ${sourceFiles.length.toString()} source files for ESLint disable comments.`;
 
     return {
       aspectId: this.id,

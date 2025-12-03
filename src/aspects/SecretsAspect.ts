@@ -98,8 +98,8 @@ export class SecretsAspect implements AuditAspect {
       aspectId: this.id,
       aspectName: this.name,
       score,
-      summary: issues.length > 0 ? `Found ${issues.length} potential security issues.` : 'No obvious secrets found.',
-      details: `Scanned ${sourceFiles.length} files for secrets and checked .env configuration.`,
+      summary: issues.length > 0 ? `Found ${issues.length.toString()} potential security issues.` : 'No obvious secrets found.',
+      details: `Scanned ${sourceFiles.length.toString()} files for secrets and checked .env configuration.`,
       issues
     };
   }

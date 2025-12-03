@@ -43,7 +43,7 @@ program
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--provider <provider>', 'AI Provider (anthropic or openai)')
   .option('--output <file>', 'Output report filename')
-  .action(async (directory: string, options) => {
+  .action(async (directory: string, options: { anthropicKey?: string; openaiKey?: string; provider?: string; output?: string }) => {
     const rootDir = path.resolve(process.cwd(), directory);
     console.log(chalk.blue(`Initializing audit at: ${rootDir}`));
 
@@ -110,7 +110,8 @@ program
     }
 
     if (selectedAspectIds.length === 0) {
-      const inquirer = (await import('inquirer')).default;
+      const inquirerModule = await import('inquirer');
+      const inquirer = inquirerModule.default;
       const answers = await inquirer.prompt([
         {
           type: 'checkbox',
@@ -122,7 +123,7 @@ program
             return true;
           },
         },
-      ]);
+      ]) as { aspects: string[] };
       selectedAspectIds = answers.aspects;
     }
 
@@ -139,10 +140,14 @@ program
     const projectsToAudit: ProjectInfo[] = [];
     
     // Read root package.json
-    let rootPackageJson: { name?: string; workspaces?: string[] | { packages?: string[] } } = {};
+    interface PackageJson {
+        name?: string;
+        workspaces?: string[] | { packages?: string[] };
+    }
+    let rootPackageJson: PackageJson = {};
     try {
         const rootPkgContent = await fs.readFile(path.join(rootDir, 'package.json'), 'utf-8');
-        rootPackageJson = JSON.parse(rootPkgContent);
+        rootPackageJson = JSON.parse(rootPkgContent) as PackageJson;
     } catch (_e) {
         console.warn(chalk.yellow('Warning: Could not read root package.json'));
     }
@@ -169,7 +174,8 @@ program
         for (const file of subProjectFiles) {
             const subDir = path.dirname(file);
             try {
-                const pkg = JSON.parse(await fs.readFile(file, 'utf-8'));
+                const pkgContent = await fs.readFile(file, 'utf-8');
+                const pkg = JSON.parse(pkgContent) as PackageJson;
                 projectsToAudit.push({
                     name: pkg.name || path.basename(subDir),
                     path: subDir,
@@ -180,12 +186,11 @@ program
                 // Ignore invalid package.json
             }
         }
-        console.log(chalk.blue(`Found ${projectsToAudit.length - 1} sub-projects.`));
+        console.log(chalk.blue(`Found ${(projectsToAudit.length - 1).toString()} sub-projects.`));
     }
 
     // --- 3. Execution Loop ---
     const { ReportGenerator } = await import('../core/ReportGenerator');
-    const inquirer = (await import('inquirer')).default;
 
     for (const project of projectsToAudit) {
         console.log(chalk.magenta.bold(`\n\n>>> Auditing Project: ${project.name} (${project.isRoot ? 'Root' : 'Sub-project'})`));
@@ -212,7 +217,7 @@ program
         result.projectName = project.name;
 
         console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
-        console.log(chalk.bold(`Overall Score: ${result.overallScore}/100`));
+        console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
 
         // Generate Report
         const reportContent = ReportGenerator.generateMarkdown(result);
@@ -256,6 +261,8 @@ program
             await fs.access(outputPath);
             // File exists, ask for confirmation
             // We ask for confirmation for EACH file to be safe, or we could add a --force flag later
+            const inquirerModule = await import('inquirer');
+            const inquirer = inquirerModule.default;
             const { overwrite } = await inquirer.prompt([
                 {
                     type: 'confirm',
@@ -263,7 +270,7 @@ program
                     message: `File ${outputFilename} already exists. Overwrite?`,
                     default: false
                 }
-            ]);
+            ]) as { overwrite: boolean };
             write = overwrite;
         } catch (_e) {
             // File does not exist, proceed

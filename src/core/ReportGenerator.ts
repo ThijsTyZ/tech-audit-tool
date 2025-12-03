@@ -1,13 +1,13 @@
 import { AuditResult, Severity } from '../types';
 
-export class ReportGenerator {
-  static generateMarkdown(result: AuditResult): string {
+export const ReportGenerator = {
+  generateMarkdown(result: AuditResult): string {
     const lines: string[] = [];
 
     // Header
     lines.push(`# Tech Audit Report: ${result.projectName}`);
     lines.push(`**Date:** ${new Date(result.timestamp).toLocaleString()}`);
-    lines.push(`**Overall Score:** ${result.overallScore}/100`);
+    lines.push(`**Overall Score:** ${result.overallScore.toString()}/100`);
     lines.push('');
 
     // Summary Table
@@ -15,7 +15,7 @@ export class ReportGenerator {
     lines.push('| Aspect | Score | Issues |');
     lines.push('|---|---|---|');
     for (const aspect of result.aspects) {
-      lines.push(`| ${aspect.aspectName} | ${aspect.score}/100 | ${aspect.issues.length} |`);
+      lines.push(`| ${aspect.aspectName} | ${aspect.score.toString()}/100 | ${aspect.issues.length.toString()} |`);
     }
     lines.push('');
 
@@ -23,7 +23,7 @@ export class ReportGenerator {
     lines.push('## Detailed Results');
     
     for (const aspect of result.aspects) {
-      lines.push(`### ${aspect.aspectName} (${aspect.score}/100)`);
+      lines.push(`### ${aspect.aspectName} (${aspect.score.toString()}/100)`);
       lines.push(aspect.summary);
       lines.push('');
       
@@ -39,7 +39,7 @@ export class ReportGenerator {
           const icon = this.getSeverityIcon(issue.severity);
           lines.push(`- ${icon} **[${issue.severity.toUpperCase()}]** ${issue.message}`);
           if (issue.filePath) {
-            lines.push(`  - File: \`${issue.filePath}\`${issue.line ? `:${issue.line}` : ''}`);
+            lines.push(`  - File: \`${issue.filePath}\`${issue.line ? `:${issue.line.toString()}` : ''}`);
           }
           if (issue.details) {
             // Indent details for better readability
@@ -57,9 +57,9 @@ export class ReportGenerator {
     }
 
     return lines.join('\n');
-  }
+  },
 
-  private static getSeverityIcon(severity: Severity): string {
+  getSeverityIcon(severity: Severity): string {
     switch (severity) {
       case 'critical': return '🔴';
       case 'high': return '🟠';
@@ -69,4 +69,4 @@ export class ReportGenerator {
       default: return '•';
     }
   }
-}
+};

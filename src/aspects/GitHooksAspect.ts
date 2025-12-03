@@ -1,4 +1,16 @@
+
 import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+
+interface PackageJsonScripts {
+  prepare?: string;
+  [key: string]: string | undefined;
+}
+
+interface PackageJson {
+  husky?: unknown;
+  gitHooks?: unknown;
+  scripts?: PackageJsonScripts;
+}
 
 export class GitHooksAspect implements AuditAspect {
   id = 'git-hooks';
@@ -66,7 +78,7 @@ export class GitHooksAspect implements AuditAspect {
     // Check package.json for configuration
     try {
         const packageJsonContent = await context.readFile('package.json');
-        const packageJson = JSON.parse(packageJsonContent);
+        const packageJson = JSON.parse(packageJsonContent) as PackageJson;
         
         let hasPkgConfig = false;
         let pkgDetails = '\n**package.json configuration:**\n';

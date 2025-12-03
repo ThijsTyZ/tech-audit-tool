@@ -109,13 +109,13 @@ export class TypeScriptTypesAspect implements AuditAspect {
     const totalIssues = issues.length;
     if (totalIssues > 0) {
       const parts: string[] = [];
-      if (counts.anyType > 0) parts.push(`${counts.anyType} "any" types`);
-      if (counts.objectType > 0) parts.push(`${counts.objectType} "object" types`);
-      if (counts.functionType > 0) parts.push(`${counts.functionType} "Function" types`);
-      summary = `Found ${totalIssues} unsafe type usage(s): ${parts.join(', ')}`;
+      if (counts.anyType > 0) parts.push(`${counts.anyType.toString()} "any" types`);
+      if (counts.objectType > 0) parts.push(`${counts.objectType.toString()} "object" types`);
+      if (counts.functionType > 0) parts.push(`${counts.functionType.toString()} "Function" types`);
+      summary = `Found ${totalIssues.toString()} unsafe type usage(s): ${parts.join(', ')}`;
     }
 
-    const details = `Scanned ${sourceFiles.length} files for generic types (any, object, Function).`;
+    const details = `Scanned ${sourceFiles.length.toString()} files for generic types (any, object, Function).`;
 
     return {
       aspectId: this.id,

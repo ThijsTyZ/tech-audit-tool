@@ -116,8 +116,8 @@ export class HardcodedURLAspect implements AuditAspect {
       aspectId: this.id,
       aspectName: this.name,
       score,
-      summary: issues.length > 0 ? `Found ${issues.length} hardcoded URLs.` : 'No hardcoded URLs found.',
-      details: `Scanned ${sourceFiles.length} files for hardcoded URLs.`,
+      summary: issues.length > 0 ? `Found ${issues.length.toString()} hardcoded URLs.` : 'No hardcoded URLs found.',
+      details: `Scanned ${sourceFiles.length.toString()} files for hardcoded URLs.`,
       issues
     };
   }

@@ -4,6 +4,30 @@ import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
 
 const execAsync = promisify(exec);
 
+interface VulnerabilitySummary {
+  total: number;
+  high: number;
+  critical: number;
+  moderate: number;
+  low: number;
+}
+
+interface NpmAuditMetadata {
+  vulnerabilities: VulnerabilitySummary;
+}
+
+interface NpmAuditOutput {
+  metadata?: NpmAuditMetadata;
+  advisories?: Record<string, unknown>;
+  vulnerabilities?: Record<string, unknown>;
+}
+
+interface PackageInfo {
+  current: string;
+  latest: string;
+  wanted: string;
+}
+
 export class DependenciesAspect implements AuditAspect {
   id = 'dependencies';
   name = 'Dependencies & Security';
@@ -42,16 +66,16 @@ export class DependenciesAspect implements AuditAspect {
       } catch (error: unknown) {
         try {
             const err = error as { stdout?: string };
-            const auditOutput = JSON.parse(err.stdout || '{}');
-            if (auditOutput.metadata && auditOutput.metadata.vulnerabilities) {
+            const auditOutput = JSON.parse(err.stdout || '{}') as NpmAuditOutput;
+            if (auditOutput.metadata?.vulnerabilities) {
                 const vulns = auditOutput.metadata.vulnerabilities;
-                const totalVulns = vulns.total || 0;
+                const totalVulns = vulns.total;
                 
                 if (totalVulns > 0) {
                     score -= Math.min(totalVulns * 5, 40);
                     
                     // Extract detailed vulnerability info
-                    let details = `**Summary:** High: ${vulns.high}, Critical: ${vulns.critical}, Moderate: ${vulns.moderate}, Low: ${vulns.low}\n\n`;
+                    let details = `**Summary:** High: ${vulns.high.toString()}, Critical: ${vulns.critical.toString()}, Moderate: ${vulns.moderate.toString()}, Low: ${vulns.low.toString()}\n\n`;
                     
                     if (auditOutput.advisories) {
                         // npm 6 format
@@ -61,7 +85,7 @@ export class DependenciesAspect implements AuditAspect {
                             return `- **${adv.module_name}** (${adv.severity}): ${adv.title}`;
                         }).join('\n');
                         details += `**Top Issues:**\n${list}`;
-                        if (advisories.length > 10) details += `\n...and ${advisories.length - 10} more.`;
+                        if (advisories.length > 10) details += `\n...and ${(advisories.length - 10).toString()} more.`;
                     } else if (auditOutput.vulnerabilities) {
                         // npm 7+ format
                         const vulnList = Object.entries(auditOutput.vulnerabilities)
@@ -74,18 +98,18 @@ export class DependenciesAspect implements AuditAspect {
                             });
                             
                         const list = vulnList.slice(0, 15).map(([name, v]) => {
-                            const vuln = v as { severity: string; via: string | Array<string | { title: string }> };
+                            const vuln = v as { severity: string; via: string | (string | { title: string })[] };
                             const via = Array.isArray(vuln.via) ? vuln.via.map((x: string | { title: string }) => typeof x === 'string' ? x : x.title).join(', ') : vuln.via;
                             return `- **${name}** [${vuln.severity.toUpperCase()}]: ${via}`;
                         }).join('\n');
                         
                         details += `**Top Vulnerabilities:**\n${list}`;
-                        if (vulnList.length > 15) details += `\n\n...and ${vulnList.length - 15} more.`;
+                        if (vulnList.length > 15) details += `\n\n...and ${(vulnList.length - 15).toString()} more.`;
                     }
 
                     issues.push({
                         severity: 'high',
-                        message: `Found ${totalVulns} security vulnerabilities`,
+                        message: `Found ${totalVulns.toString()} security vulnerabilities`,
                         details: details,
                         recommendation: 'Run `npm audit fix` to resolve vulnerabilities.'
                     });
@@ -105,7 +129,7 @@ export class DependenciesAspect implements AuditAspect {
          const err = error as { stdout?: string };
          if (err.stdout) {
              try {
-                 const outdated = JSON.parse(err.stdout);
+                 const outdated = JSON.parse(err.stdout) as Record<string, PackageInfo>;
                  const outdatedCount = Object.keys(outdated).length;
                  if (outdatedCount > 0) {
                      score -= Math.min(outdatedCount * 2, 30);
@@ -121,12 +145,12 @@ export class DependenciesAspect implements AuditAspect {
                      
                      let details = `**Top Outdated Packages:**\n${list}`;
                      if (outdatedCount > 20) {
-                         details += `\n\n...and ${outdatedCount - 20} more.`;
+                         details += `\n\n...and ${(outdatedCount - 20).toString()} more.`;
                      }
 
                      issues.push({
                          severity: 'medium',
-                         message: `Found ${outdatedCount} outdated packages`,
+                         message: `Found ${outdatedCount.toString()} outdated packages`,
                          details: details,
                          recommendation: 'Run `npm update` or check `npm outdated` for details.'
                      });

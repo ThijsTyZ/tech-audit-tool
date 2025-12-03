@@ -1,5 +1,9 @@
 import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
 
+interface PackageJson {
+  prettier?: unknown;
+}
+
 export class PrettierAspect implements AuditAspect {
   id = 'prettier';
   name = 'Prettier Configuration';
@@ -29,7 +33,7 @@ export class PrettierAspect implements AuditAspect {
     if (!foundConfig) {
       try {
         const pkgContent = await context.readFile('package.json');
-        const pkg = JSON.parse(pkgContent);
+        const pkg = JSON.parse(pkgContent) as PackageJson;
         if (pkg.prettier) {
           foundConfig = true;
         }

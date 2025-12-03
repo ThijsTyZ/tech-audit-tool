@@ -159,8 +159,8 @@ export class CommentedCodeAspect implements AuditAspect {
       score,
       summary: issues.length === 0 
         ? 'No commented-out code detected.' 
-        : `Found ${issues.length} instance(s) of commented-out code.`,
-      details: `Scanned ${sourceFiles.length} source files for commented-out code.`,
+        : `Found ${issues.length.toString()} instance(s) of commented-out code.`,
+      details: `Scanned ${sourceFiles.length.toString()} source files for commented-out code.`,
       issues
     };
   }

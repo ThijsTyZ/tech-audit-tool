@@ -10,7 +10,7 @@ export class AuditRunner {
   async run(context: AuditContext): Promise<AuditResult> {
     const results: AspectResult[] = [];
 
-    console.log(`Starting audit with ${this.aspects.length} aspects...`);
+    console.log(`Starting audit with ${this.aspects.length.toString()} aspects...`);
 
     for (const aspect of this.aspects) {
       try {

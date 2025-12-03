@@ -1,4 +1,17 @@
-import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+import { AuditAspect, AuditContext, AspectResult, AuditIssue, Severity } from '../types';
+
+interface ArchitectureRecommendation {
+  severity?: string;
+  message?: string;
+  details?: string;
+}
+
+interface ArchitectureAnalysisResult {
+  score?: number;
+  summary?: string;
+  architecturalStyle?: string;
+  recommendations?: ArchitectureRecommendation[];
+}
 
 export class ArchitectureAspect implements AuditAspect {
   id = 'architecture-analysis';
@@ -82,20 +95,24 @@ Focus on:
         throw new Error('No JSON found in AI response');
       }
 
-      const result = JSON.parse(jsonMatch[0]);
+      const result = JSON.parse(jsonMatch[0]) as ArchitectureAnalysisResult;
 
-      const issues: AuditIssue[] = (result.recommendations || []).map((rec: { severity?: string; message?: string; details?: string }) => ({
-        severity: rec.severity || 'medium',
+      const issues: AuditIssue[] = (result.recommendations || []).map((rec) => ({
+        severity: (rec.severity || 'medium') as Severity,
         message: rec.message || 'Architectural Recommendation',
-        recommendation: rec.details || rec.message
+        recommendation: rec.details || rec.message || 'No specific recommendation provided'
       }));
+
+      const score = result.score ?? 50;
+      const summary = result.summary ?? 'AI Analysis Complete';
+      const architecturalStyle = result.architecturalStyle ?? 'Unknown';
 
       return {
         aspectId: this.id,
         aspectName: this.name,
-        score: result.score || 50,
-        summary: result.summary || 'AI Analysis Complete',
-        details: `Architectural Style: ${result.architecturalStyle}\n\nAnalysis based on file structure and configuration files.`,
+        score,
+        summary,
+        details: `Architectural Style: ${architecturalStyle}\n\nAnalysis based on file structure and configuration files.`,
         issues
       };
 

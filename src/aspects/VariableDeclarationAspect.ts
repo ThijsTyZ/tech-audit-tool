@@ -124,13 +124,13 @@ export class VariableDeclarationAspect implements AuditAspect {
     const totalIssues = issues.length;
     if (totalIssues > 0) {
       const parts: string[] = [];
-      if (counts.var > 0) parts.push(`${counts.var} "var" declarations`);
-      if (counts.let > 0) parts.push(`${counts.let} "let" declarations`);
-      if (counts.negative > 0) parts.push(`${counts.negative} negative names`);
-      summary = `Found ${totalIssues} variable declaration issue(s): ${parts.join(', ')}`;
+      if (counts.var > 0) parts.push(`${counts.var.toString()} "var" declarations`);
+      if (counts.let > 0) parts.push(`${counts.let.toString()} "let" declarations`);
+      if (counts.negative > 0) parts.push(`${counts.negative.toString()} negative names`);
+      summary = `Found ${totalIssues.toString()} variable declaration issue(s): ${parts.join(', ')}`;
     }
 
-    const details = `Scanned ${sourceFiles.length} files for "var" and "let" usage.`;
+    const details = `Scanned ${sourceFiles.length.toString()} files for "var" and "let" usage.`;
 
     return {
       aspectId: this.id,

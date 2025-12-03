@@ -60,8 +60,8 @@ export class ComplexityAspect implements AuditAspect {
         if (criticalFiles.length > 0) {
             issues.push({
                 severity: 'high',
-                message: `Found ${criticalFiles.length} files with > 600 lines`,
-                details: criticalFiles.map(f => `- ${f.file} (${f.lines} lines)`).join('\n'),
+                message: `Found ${criticalFiles.length.toString()} files with > 600 lines`,
+                details: criticalFiles.map(f => `- ${f.file} (${f.lines.toString()} lines)`).join('\n'),
                 recommendation: 'Refactor these files into smaller components or modules.'
             });
         }
@@ -69,17 +69,17 @@ export class ComplexityAspect implements AuditAspect {
         if (largeFiles.length > 0) {
             issues.push({
                 severity: 'medium',
-                message: `Found ${largeFiles.length} files with > 300 lines`,
-                details: largeFiles.map(f => `- ${f.file} (${f.lines} lines)`).join('\n'),
+                message: `Found ${largeFiles.length.toString()} files with > 300 lines`,
+                details: largeFiles.map(f => `- ${f.file} (${f.lines.toString()} lines)`).join('\n'),
                 recommendation: 'Consider refactoring these files to improve maintainability.'
             });
         }
 
         details = 'Analyzed source files for line count complexity.\n\n';
         const allLargeFiles = [...criticalFiles, ...largeFiles].sort((a, b) => b.lines - a.lines);
-        details += '**Largest Files:**\n' + allLargeFiles.slice(0, 10).map(f => `- **${f.file}**: ${f.lines} lines`).join('\n');
+        details += '**Largest Files:**\n' + allLargeFiles.slice(0, 10).map(f => `- **${f.file}**: ${f.lines.toString()} lines`).join('\n');
         if (allLargeFiles.length > 10) {
-            details += `\n...and ${allLargeFiles.length - 10} more.`;
+            details += `\n...and ${(allLargeFiles.length - 10).toString()} more.`;
         }
     }
 

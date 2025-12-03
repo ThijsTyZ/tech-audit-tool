@@ -1,5 +1,11 @@
 import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
 
+interface DocumentationAnalysisResult {
+  score: number;
+  summary: string;
+  issues?: AuditIssue[];
+}
+
 export class DocumentationAspect implements AuditAspect {
   id = 'documentation';
   name = 'Documentation (AI)';
@@ -72,7 +78,7 @@ export class DocumentationAspect implements AuditAspect {
         jsonStr = jsonStr.substring(firstBrace, lastBrace + 1);
       }
 
-      const analysis = JSON.parse(jsonStr);
+      const analysis = JSON.parse(jsonStr) as DocumentationAnalysisResult;
 
       score = analysis.score;
       summary = analysis.summary;

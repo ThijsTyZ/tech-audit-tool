@@ -94,13 +94,13 @@ export class TodoCommentsAspect implements AuditAspect {
     if (issues.length > 0) {
       const parts: string[] = [];
       Object.entries(todosByType).forEach(([type, count]) => {
-        parts.push(`${count} ${type}`);
+        parts.push(`${count.toString()} ${type}`);
       });
-      summary = `Found ${issues.length} action item comment(s): ${parts.join(', ')}`;
+      summary = `Found ${issues.length.toString()} action item comment(s): ${parts.join(', ')}`;
     }
 
     // Build details
-    const details = `Scanned ${sourceFiles.length} source files for TODO, FIXME, HACK, XXX, BUG, and NOTE comments.`;
+    const details = `Scanned ${sourceFiles.length.toString()} source files for TODO, FIXME, HACK, XXX, BUG, and NOTE comments.`;
 
     return {
       aspectId: this.id,
