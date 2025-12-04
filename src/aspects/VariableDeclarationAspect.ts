@@ -25,7 +25,7 @@ export class VariableDeclarationAspect implements AuditAspect {
     const sourceFiles = context.files.filter(
       (file) =>
         !ig.ignores(file) &&
-        sourceExtensions.some((ext) => file.endsWith(ext)) &&
+        sourceExtensions.some((extension) => file.endsWith(extension)) &&
         !file.endsWith('.d.ts') &&
         !file.includes('.test.') &&
         !file.includes('.spec.') &&
@@ -44,8 +44,8 @@ export class VariableDeclarationAspect implements AuditAspect {
         const content = await context.readFile(file);
         const lines = content.split('\n');
 
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i];
+        for (let index = 0; index < lines.length; index++) {
+          const line = lines[index];
           if (!line) continue;
 
           const trimmed = line.trim();
@@ -66,7 +66,7 @@ export class VariableDeclarationAspect implements AuditAspect {
               severity: 'high',
               message: 'Usage of "var" detected',
               filePath: file,
-              line: i + 1,
+              line: index + 1,
               snippet: trimmed.substring(0, 100),
               recommendation:
                 'Avoid using "var". It has function scope and can lead to hoisting issues. Use "const" or "let" instead.',
@@ -88,7 +88,7 @@ export class VariableDeclarationAspect implements AuditAspect {
               severity: 'low',
               message: 'Usage of "let" detected',
               filePath: file,
-              line: i + 1,
+              line: index + 1,
               snippet: trimmed.substring(0, 100),
               recommendation:
                 'Prefer "const" over "let" unless the variable needs to be reassigned. Immutability leads to fewer bugs.',
@@ -121,14 +121,14 @@ export class VariableDeclarationAspect implements AuditAspect {
                 severity: 'low',
                 message: `Negative naming detected: "${name}"`,
                 filePath: file,
-                line: i + 1,
+                line: index + 1,
                 snippet: trimmed.substring(0, 100),
                 recommendation: `Avoid negative names like "${name}". Use positive naming (e.g., "isEnabled" instead of "isNotEnabled", "hasImage" instead of "noImage") to improve readability and avoid double negatives.`,
               });
             }
           }
         }
-      } catch (_e) {
+      } catch (_error) {
         // Ignore read errors
       }
     }

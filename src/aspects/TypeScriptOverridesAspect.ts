@@ -36,7 +36,7 @@ export class TypeScriptOverridesAspect implements AuditAspect {
     const sourceFiles = context.files.filter(
       (file) =>
         !ig.ignores(file) &&
-        sourceExtensions.some((ext) => file.endsWith(ext)) &&
+        sourceExtensions.some((extension) => file.endsWith(extension)) &&
         !file.endsWith('.d.ts') &&
         !file.includes('.test.') &&
         !file.includes('.spec.') &&
@@ -51,8 +51,8 @@ export class TypeScriptOverridesAspect implements AuditAspect {
         const content = await context.readFile(file);
         const lines = content.split('\n');
 
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i];
+        for (let index = 0; index < lines.length; index++) {
+          const line = lines[index];
           if (!line) continue;
 
           for (const { pattern, type, severity, penalty } of this.overridePatterns) {
@@ -61,16 +61,16 @@ export class TypeScriptOverridesAspect implements AuditAspect {
               score -= penalty;
 
               const currentLineContent = line.trim();
-              const nextLine = lines[i + 1];
+              const nextLine = lines[index + 1];
               const nextLineContent = nextLine ? nextLine.trim() : '(End of file)';
 
-              const contextSnippet = `Line ${(i + 1).toString()}: ${currentLineContent}\nLine ${(i + 2).toString()}: ${nextLineContent}`;
+              const contextSnippet = `Line ${(index + 1).toString()}: ${currentLineContent}\nLine ${(index + 2).toString()}: ${nextLineContent}`;
 
               issues.push({
                 severity,
                 message: `TypeScript override detected: ${type}`,
                 filePath: file,
-                line: i + 1,
+                line: index + 1,
                 snippet: currentLineContent.substring(0, 100),
                 details: `Context:\n\`\`\`typescript\n${contextSnippet}\n\`\`\``,
                 recommendation:
@@ -81,7 +81,7 @@ export class TypeScriptOverridesAspect implements AuditAspect {
             }
           }
         }
-      } catch (_e) {
+      } catch (_error) {
         // Ignore read errors
       }
     }

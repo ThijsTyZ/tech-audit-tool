@@ -107,7 +107,7 @@ export class HardcodedUrlAspect implements AuditAspect {
             }
           }
         }
-      } catch (_e) {
+      } catch (_error) {
         // Ignore read errors
       }
     }

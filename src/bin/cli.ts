@@ -48,8 +48,8 @@ program
       directory: string,
       options: { anthropicKey?: string; openaiKey?: string; provider?: string; output?: string },
     ) => {
-      const rootDir = path.resolve(process.cwd(), directory);
-      console.log(chalk.blue(`Initializing audit at: ${rootDir}`));
+      const rootDirectory = path.resolve(process.cwd(), directory);
+      console.log(chalk.blue(`Initializing audit at: ${rootDirectory}`));
 
       const anthropicKey = options.anthropicKey || process.env['ANTHROPIC_API_KEY'];
       const openaiKey = options.openaiKey || process.env['OPENAI_API_KEY'];
@@ -204,10 +204,14 @@ program
       // --- 1. Aspect Selection (Once for all projects) ---
       let selectedAspectIds: Array<string> = [];
 
-      const enabledAspectsEnv = process.env['ENABLED_ASPECTS'];
-      if (enabledAspectsEnv) {
-        const envAspects = enabledAspectsEnv.split(',').map((s) => s.trim().toLowerCase());
-        selectedAspectIds = envAspects.filter((id) => availableAspects.some((a) => a.id === id));
+      const enabledAspectsEnvironment = process.env['ENABLED_ASPECTS'];
+      if (enabledAspectsEnvironment) {
+        const environmentAspects = enabledAspectsEnvironment
+          .split(',')
+          .map((s) => s.trim().toLowerCase());
+        selectedAspectIds = environmentAspects.filter((id) =>
+          availableAspects.some((a) => a.id === id),
+        );
         if (selectedAspectIds.length === 0) {
           console.warn(
             chalk.yellow(
@@ -254,16 +258,19 @@ program
       }
       let rootPackageJson: PackageJson = {};
       try {
-        const rootPkgContent = await fs.readFile(path.join(rootDir, 'package.json'), 'utf-8');
-        rootPackageJson = JSON.parse(rootPkgContent) as PackageJson;
-      } catch (_e) {
+        const rootPackageContent = await fs.readFile(
+          path.join(rootDirectory, 'package.json'),
+          'utf-8',
+        );
+        rootPackageJson = JSON.parse(rootPackageContent) as PackageJson;
+      } catch (_error) {
         console.warn(chalk.yellow('Warning: Could not read root package.json'));
       }
 
       const rootProjectName = rootPackageJson.name || 'unknown-project';
       projectsToAudit.push({
         name: rootProjectName,
-        path: rootDir,
+        path: rootDirectory,
         isRoot: true,
       });
 
@@ -279,20 +286,20 @@ program
           p.endsWith('/') ? `${p}package.json` : `${p}/package.json`,
         );
 
-        const subProjectFiles = await fg(patterns, { cwd: rootDir, absolute: true });
+        const subProjectFiles = await fg(patterns, { cwd: rootDirectory, absolute: true });
 
         for (const file of subProjectFiles) {
           const subDir = path.dirname(file);
           try {
-            const pkgContent = await fs.readFile(file, 'utf-8');
-            const pkg = JSON.parse(pkgContent) as PackageJson;
+            const packageContent = await fs.readFile(file, 'utf-8');
+            const parsedPackage = JSON.parse(packageContent) as PackageJson;
             projectsToAudit.push({
-              name: pkg.name || path.basename(subDir),
+              name: parsedPackage.name || path.basename(subDir),
               path: subDir,
               isRoot: false,
               parentName: rootProjectName,
             });
-          } catch (_e) {
+          } catch (_error) {
             // Ignore invalid package.json
           }
         }
@@ -300,7 +307,7 @@ program
       }
 
       // --- 3. Execution Loop ---
-      const { ReportGenerator } = await import('../core/ReportGenerator');
+      const { reportGenerator } = await import('../core/ReportGenerator');
 
       for (const project of projectsToAudit) {
         console.log(
@@ -334,16 +341,16 @@ program
         console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
 
         // Generate Report
-        const reportContent = ReportGenerator.generateMarkdown(result);
+        const reportContent = reportGenerator.generateMarkdown(result);
 
         let outputFilename = options.output;
 
         // If output filename is provided and we have multiple projects, we can't use the same filename for all.
         // In that case, we append the project name.
         if (outputFilename && projectsToAudit.length > 1) {
-          const ext = path.extname(outputFilename);
-          const base = path.basename(outputFilename, ext);
-          outputFilename = `${base}-${project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase()}${ext}`;
+          const extension = path.extname(outputFilename);
+          const base = path.basename(outputFilename, extension);
+          outputFilename = `${base}-${project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase()}${extension}`;
         } else if (!outputFilename) {
           // Default naming convention with timestamp
           const now = new Date();
@@ -364,14 +371,14 @@ program
           }
         }
 
-        const reportsDir = path.resolve(process.cwd(), 'audit-reports');
+        const reportsDirectory = path.resolve(process.cwd(), 'audit-reports');
         try {
-          await fs.mkdir(reportsDir, { recursive: true });
-        } catch (_e) {
+          await fs.mkdir(reportsDirectory, { recursive: true });
+        } catch (_error) {
           // Ignore
         }
 
-        const outputPath = path.join(reportsDir, outputFilename);
+        const outputPath = path.join(reportsDirectory, outputFilename);
 
         let write = true;
         try {
@@ -389,7 +396,7 @@ program
             },
           ])) as { overwrite: boolean };
           write = overwrite;
-        } catch (_e) {
+        } catch (_error) {
           // File does not exist, proceed
         }
 

@@ -231,16 +231,16 @@ export class TypeScriptAspect implements AuditAspect {
           });
           summary += ` However, there are ${errorCount.toString()} compilation errors.`;
         }
-      } catch (_e) {
+      } catch (_error) {
         // If execution fails completely (e.g. npx not found), we might want to log it or ignore
         // For now, we'll just ignore execution failures that aren't compilation errors
       }
-    } catch (e) {
+    } catch (error) {
       score = 0;
       issues.push({
         severity: 'critical',
         message: 'Failed to parse tsconfig.json',
-        details: String(e),
+        details: String(error),
       });
     }
 

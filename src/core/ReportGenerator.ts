@@ -1,6 +1,6 @@
 import { AuditResult, Severity } from '../types';
 
-export const ReportGenerator = {
+export const reportGenerator = {
   generateMarkdown(result: AuditResult): string {
     const lines: Array<string> = [];
 

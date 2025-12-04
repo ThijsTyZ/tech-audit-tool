@@ -25,7 +25,7 @@ export class TypeScriptTypesAspect implements AuditAspect {
     const sourceFiles = context.files.filter(
       (file) =>
         !ig.ignores(file) &&
-        sourceExtensions.some((ext) => file.endsWith(ext)) &&
+        sourceExtensions.some((extension) => file.endsWith(extension)) &&
         !file.endsWith('.d.ts') &&
         !file.includes('.test.') &&
         !file.includes('.spec.') &&
@@ -44,8 +44,8 @@ export class TypeScriptTypesAspect implements AuditAspect {
         const content = await context.readFile(file);
         const lines = content.split('\n');
 
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i];
+        for (let index = 0; index < lines.length; index++) {
+          const line = lines[index];
           if (!line) continue;
 
           const trimmed = line.trim();
@@ -66,7 +66,7 @@ export class TypeScriptTypesAspect implements AuditAspect {
               severity: 'high',
               message: 'Usage of "any" type detected',
               filePath: file,
-              line: i + 1,
+              line: index + 1,
               snippet: trimmed.substring(0, 100),
               recommendation:
                 'Avoid using "any". It disables type checking. Use "unknown" or a specific type instead.',
@@ -88,7 +88,7 @@ export class TypeScriptTypesAspect implements AuditAspect {
               severity: 'medium',
               message: 'Usage of "object" type detected',
               filePath: file,
-              line: i + 1,
+              line: index + 1,
               snippet: trimmed.substring(0, 100),
               recommendation:
                 'The "object" type is too generic. Use "Record<string, unknown>" or define an interface/type for better type safety.',
@@ -110,14 +110,14 @@ export class TypeScriptTypesAspect implements AuditAspect {
               severity: 'medium',
               message: 'Usage of "Function" type detected',
               filePath: file,
-              line: i + 1,
+              line: index + 1,
               snippet: trimmed.substring(0, 100),
               recommendation:
                 'The "Function" type is unsafe as it accepts any arguments and returns any. Use a specific function signature like "() => void".',
             });
           }
         }
-      } catch (_e) {
+      } catch (_error) {
         // Ignore read errors
       }
     }

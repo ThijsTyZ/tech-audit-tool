@@ -11,7 +11,13 @@ export class SecretsAspect implements AuditAspect {
     // 1. Check for .env files that might be committed
     // Ideally we check if they are ignored by git, but for now we check if they exist
     // and if we can find a .gitignore that mentions them.
-    const envFiles = ['.env', '.env.local', '.env.development', '.env.test', '.env.production'];
+    const environmentFiles = [
+      '.env',
+      '.env.local',
+      '.env.development',
+      '.env.test',
+      '.env.production',
+    ];
     const gitIgnorePath = '.gitignore';
     let gitIgnoreContent = '';
 
@@ -19,25 +25,26 @@ export class SecretsAspect implements AuditAspect {
       if (await context.fileExists(gitIgnorePath)) {
         gitIgnoreContent = await context.readFile(gitIgnorePath);
       }
-    } catch (_e) {
+    } catch (_error) {
       // Ignore error reading .gitignore
     }
 
-    for (const envFile of envFiles) {
-      if (await context.fileExists(envFile)) {
+    for (const environmentFile of environmentFiles) {
+      if (await context.fileExists(environmentFile)) {
         // Check if mentioned in .gitignore
         // This is a naive check. A proper check would use `git check-ignore` or a glob parser.
         // But since we don't have git command access guaranteed or a glob parser library handy for this specific logic yet,
         // we'll do a simple string inclusion check.
-        const isIgnored = gitIgnoreContent.includes(envFile) || gitIgnoreContent.includes('.env*');
+        const isIgnored =
+          gitIgnoreContent.includes(environmentFile) || gitIgnoreContent.includes('.env*');
 
         if (!isIgnored) {
           score -= 20;
           issues.push({
             severity: 'high',
-            message: `Found ${envFile} which might not be ignored by git.`,
-            filePath: envFile,
-            recommendation: `Add ${envFile} to .gitignore to prevent committing secrets.`,
+            message: `Found ${environmentFile} which might not be ignored by git.`,
+            filePath: environmentFile,
+            recommendation: `Add ${environmentFile} to .gitignore to prevent committing secrets.`,
           });
         }
       }
@@ -97,7 +104,7 @@ export class SecretsAspect implements AuditAspect {
             }
           }
         }
-      } catch (_e) {
+      } catch (_error) {
         // Ignore read errors
       }
     }

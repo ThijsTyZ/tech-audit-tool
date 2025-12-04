@@ -65,8 +65,8 @@ export class DependenciesAspect implements AuditAspect {
         await execAsync('npm audit --json', { cwd: context.projectRoot });
       } catch (error: unknown) {
         try {
-          const err = error as { stdout?: string };
-          const auditOutput = JSON.parse(err.stdout || '{}') as NpmAuditOutput;
+          const caughtError = error as { stdout?: string };
+          const auditOutput = JSON.parse(caughtError.stdout || '{}') as NpmAuditOutput;
           if (auditOutput.metadata?.vulnerabilities) {
             const vulns = auditOutput.metadata.vulnerabilities;
             const totalVulns = vulns.total;
@@ -146,10 +146,10 @@ export class DependenciesAspect implements AuditAspect {
         // npm outdated returns exit code 1 if there are outdated packages
         await execAsync('npm outdated --json', { cwd: context.projectRoot });
       } catch (error: unknown) {
-        const err = error as { stdout?: string };
-        if (err.stdout) {
+        const caughtError = error as { stdout?: string };
+        if (caughtError.stdout) {
           try {
-            const outdated = JSON.parse(err.stdout) as Record<string, PackageInfo>;
+            const outdated = JSON.parse(caughtError.stdout) as Record<string, PackageInfo>;
             const outdatedCount = Object.keys(outdated).length;
             if (outdatedCount > 0) {
               score -= Math.min(outdatedCount * 2, 30);
@@ -157,8 +157,8 @@ export class DependenciesAspect implements AuditAspect {
               // Format detailed list
               const list = Object.entries(outdated)
                 .map(([name, info]) => {
-                  const pkg = info as { current: string; latest: string; wanted: string };
-                  return `- **${name}**: ${pkg.current} -> ${pkg.latest} (Wanted: ${pkg.wanted})`;
+                  const parsedPackage = info as { current: string; latest: string; wanted: string };
+                  return `- **${name}**: ${parsedPackage.current} -> ${parsedPackage.latest} (Wanted: ${parsedPackage.wanted})`;
                 })
                 .slice(0, 20)
                 .join('\n');

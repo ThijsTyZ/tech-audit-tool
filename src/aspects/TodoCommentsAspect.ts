@@ -35,7 +35,7 @@ export class TodoCommentsAspect implements AuditAspect {
     const sourceFiles = context.files.filter(
       (file) =>
         !ig.ignores(file) &&
-        sourceExtensions.some((ext) => file.endsWith(ext)) &&
+        sourceExtensions.some((extension) => file.endsWith(extension)) &&
         !file.endsWith('.d.ts') &&
         !file.includes('.test.') &&
         !file.includes('.spec.') &&
@@ -50,8 +50,8 @@ export class TodoCommentsAspect implements AuditAspect {
         const content = await context.readFile(file);
         const lines = content.split('\n');
 
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i];
+        for (let index = 0; index < lines.length; index++) {
+          const line = lines[index];
           if (!line) continue;
 
           // Check each action pattern
@@ -72,7 +72,7 @@ export class TodoCommentsAspect implements AuditAspect {
                 severity,
                 message: `${type} comment found`,
                 filePath: file,
-                line: i + 1,
+                line: index + 1,
                 snippet: line.trim().substring(0, 100),
                 details: comment,
                 recommendation: `Address the ${type} comment or remove it if no longer relevant.`,
@@ -82,7 +82,7 @@ export class TodoCommentsAspect implements AuditAspect {
             }
           }
         }
-      } catch (_e) {
+      } catch (_error) {
         // Ignore read errors
       }
     }

@@ -36,8 +36,8 @@ export class FileSystemAuditContext implements AuditContext {
     } catch (error: unknown) {
       // If the command fails (e.g. tsc finds errors), it throws.
       // We still want the output (stdout) if available, or the error message.
-      const err = error as { stdout?: string; message?: string };
-      return err.stdout || err.message || '';
+      const caughtError = error as { stdout?: string; message?: string };
+      return caughtError.stdout || caughtError.message || '';
     }
   }
 }

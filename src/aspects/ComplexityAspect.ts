@@ -27,7 +27,7 @@ export class ComplexityAspect implements AuditAspect {
     const sourceFiles = context.files.filter(
       (file) =>
         !ig.ignores(file) &&
-        sourceExtensions.some((ext) => file.endsWith(ext)) &&
+        sourceExtensions.some((extension) => file.endsWith(extension)) &&
         !file.endsWith('.d.ts') &&
         !file.includes('.test.') &&
         !file.includes('.spec.'),
@@ -48,7 +48,7 @@ export class ComplexityAspect implements AuditAspect {
           largeFiles.push({ file, lines });
           score -= 2;
         }
-      } catch (_e) {
+      } catch (_error) {
         // Ignore read errors
       }
     }

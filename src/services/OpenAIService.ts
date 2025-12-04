@@ -25,8 +25,8 @@ export class OpenAiService implements AiService {
 
       return response.choices[0]?.message.content || '';
     } catch (error: unknown) {
-      const err = error as { message?: string };
-      console.error('Error calling OpenAI API:', err.message);
+      const caughtError = error as { message?: string };
+      console.error('Error calling OpenAI API:', caughtError.message);
       throw new Error('Failed to generate AI response');
     }
   }

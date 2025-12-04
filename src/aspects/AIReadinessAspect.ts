@@ -20,11 +20,13 @@ export class AiReadinessAspect implements AuditAspect {
       {
         name: 'Cursor Configuration',
         weight: 30,
-        check: async (ctx) => {
+        check: async (subContext) => {
           // Check for .cursorrules file
-          const hasCursorRulesFile = await ctx.fileExists('.cursorrules');
+          const hasCursorRulesFile = await subContext.fileExists('.cursorrules');
           // Check for .cursor/rules folder with content
-          const hasCursorRulesFolder = ctx.files.some((f) => f.startsWith('.cursor/rules/'));
+          const hasCursorRulesFolder = subContext.files.some((file) =>
+            file.startsWith('.cursor/rules/'),
+          );
           return hasCursorRulesFile || hasCursorRulesFolder;
         },
         recommendation:
@@ -33,16 +35,16 @@ export class AiReadinessAspect implements AuditAspect {
       {
         name: 'Claude Configuration',
         weight: 20,
-        check: (ctx) => ctx.files.some((f) => f.startsWith('.claude/')),
+        check: (subContext) => subContext.files.some((file) => file.startsWith('.claude/')),
         recommendation: 'Add a .claude/ folder with configuration to guide Claude.',
       },
       {
         name: 'GitHub Copilot Instructions',
         weight: 25,
-        check: async (ctx) => {
+        check: async (subContext) => {
           return (
-            (await ctx.fileExists('.github/copilot-instructions.md')) ||
-            (await ctx.fileExists('copilot-instructions.md'))
+            (await subContext.fileExists('.github/copilot-instructions.md')) ||
+            (await subContext.fileExists('copilot-instructions.md'))
           );
         },
         recommendation: 'Add .github/copilot-instructions.md to guide GitHub Copilot.',
@@ -50,11 +52,11 @@ export class AiReadinessAspect implements AuditAspect {
       {
         name: 'AI Documentation',
         weight: 25,
-        check: async (ctx) => {
+        check: async (subContext) => {
           return (
-            (await ctx.fileExists('docs/ai.md')) ||
-            (await ctx.fileExists('AI.md')) ||
-            (await ctx.fileExists('docs/AI.md'))
+            (await subContext.fileExists('docs/ai.md')) ||
+            (await subContext.fileExists('AI.md')) ||
+            (await subContext.fileExists('docs/AI.md'))
           );
         },
         recommendation: 'Add an AI.md or docs/ai.md file to document AI usage and context.',

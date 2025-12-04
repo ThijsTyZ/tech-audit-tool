@@ -25,8 +25,8 @@ export class GitHooksAspect implements AuditAspect {
     let hookDetails = '';
 
     // Check for Husky
-    const hasHuskyDir = await context.fileExists('.husky');
-    if (hasHuskyDir) {
+    const hasHuskyDirectory = await context.fileExists('.husky');
+    if (hasHuskyDirectory) {
       foundHooks.push('Husky');
       hookDetails += '\n**Husky Hooks:**\n';
       // Find files in .husky
@@ -47,7 +47,7 @@ export class GitHooksAspect implements AuditAspect {
           const content = await context.readFile(file);
           const hookName = file.replace('.husky/', '');
           hookDetails += `\n***${hookName}***:\n\`\`\`bash\n${content.trim()}\n\`\`\`\n`;
-        } catch (_e) {
+        } catch (_error) {
           hookDetails += `\n***${file}***: _Could not read content_\n`;
         }
       }
@@ -60,7 +60,7 @@ export class GitHooksAspect implements AuditAspect {
       try {
         const content = await context.readFile(preCommitFile);
         hookDetails += `\n**pre-commit configuration**:\n\`\`\`yaml\n${content.trim()}\n\`\`\`\n`;
-      } catch (_e) {
+      } catch (_error) {
         // Ignore read errors
       }
     }
@@ -73,7 +73,7 @@ export class GitHooksAspect implements AuditAspect {
         try {
           const content = await context.readFile(file);
           hookDetails += `\n**Lefthook configuration** (${file}):\n\`\`\`yaml\n${content.trim()}\n\`\`\`\n`;
-        } catch (_e) {
+        } catch (_error) {
           // Ignore read errors
         }
         break; // Only read one
@@ -85,31 +85,31 @@ export class GitHooksAspect implements AuditAspect {
       const packageJsonContent = await context.readFile('package.json');
       const packageJson = JSON.parse(packageJsonContent) as PackageJson;
 
-      let hasPkgConfig = false;
-      let pkgDetails = '\n**package.json configuration:**\n';
+      let hasPackageConfig = false;
+      let packageDetails = '\n**package.json configuration:**\n';
 
       if (packageJson.husky) {
-        hasPkgConfig = true;
-        pkgDetails += `\n\`husky\` field:\n\`\`\`json\n${JSON.stringify(packageJson.husky, null, 2)}\n\`\`\`\n`;
+        hasPackageConfig = true;
+        packageDetails += `\n\`husky\` field:\n\`\`\`json\n${JSON.stringify(packageJson.husky, null, 2)}\n\`\`\`\n`;
       }
       if (packageJson.gitHooks) {
-        hasPkgConfig = true;
-        pkgDetails += `\n\`gitHooks\` field:\n\`\`\`json\n${JSON.stringify(packageJson.gitHooks, null, 2)}\n\`\`\`\n`;
+        hasPackageConfig = true;
+        packageDetails += `\n\`gitHooks\` field:\n\`\`\`json\n${JSON.stringify(packageJson.gitHooks, null, 2)}\n\`\`\`\n`;
       }
       if (
         packageJson.scripts &&
         packageJson.scripts.prepare &&
         packageJson.scripts.prepare.includes('husky')
       ) {
-        hasPkgConfig = true;
-        pkgDetails += `\n\`prepare\` script: \`${packageJson.scripts.prepare}\`\n`;
+        hasPackageConfig = true;
+        packageDetails += `\n\`prepare\` script: \`${packageJson.scripts.prepare}\`\n`;
       }
 
-      if (hasPkgConfig) {
+      if (hasPackageConfig) {
         foundHooks.push('package.json');
-        hookDetails += pkgDetails;
+        hookDetails += packageDetails;
       }
-    } catch (_e) {
+    } catch (_error) {
       // Ignore error
     }
 

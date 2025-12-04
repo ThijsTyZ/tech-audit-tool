@@ -34,9 +34,9 @@ export class EslintAspect implements AuditAspect {
     // Also check package.json for "eslintConfig"
     if (!foundConfig) {
       try {
-        const pkgContent = await context.readFile('package.json');
-        const pkg = JSON.parse(pkgContent) as PackageJson;
-        if (pkg.eslintConfig) {
+        const packageContent = await context.readFile('package.json');
+        const parsedPackage = JSON.parse(packageContent) as PackageJson;
+        if (parsedPackage.eslintConfig) {
           foundConfig = true;
         }
       } catch {
@@ -94,10 +94,10 @@ export class EslintAspect implements AuditAspect {
           issues,
         };
       }
-    } catch (e: unknown) {
+    } catch (error: unknown) {
       // If eslint fails (exit code 1 usually means errors), we check the output
-      const err = e as { stdout?: string; message?: string };
-      const output = err.stdout || err.message || '';
+      const caughtError = error as { stdout?: string; message?: string };
+      const output = caughtError.stdout || caughtError.message || '';
       if (output.includes('problem')) {
         const match = output.match(/(\d+) problems? \(/);
         const problemCount = match && match[1] ? parseInt(match[1], 10) : 1;

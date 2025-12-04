@@ -14,13 +14,14 @@ export class PipelineAspect implements AuditAspect {
     let hasPrCheck = false;
 
     // 1. Check for GitHub Actions
-    const githubWorkflowsDir = '.github/workflows';
-    if (await context.fileExists(githubWorkflowsDir)) {
+    const githubWorkflowsDirectory = '.github/workflows';
+    if (await context.fileExists(githubWorkflowsDirectory)) {
       // We need to list files in this directory.
       // Since context.files is a flat list of all files, we can filter it.
       const workflowFiles = context.files.filter(
         (f) =>
-          f.startsWith(githubWorkflowsDir + '/') && (f.endsWith('.yml') || f.endsWith('.yaml')),
+          f.startsWith(githubWorkflowsDirectory + '/') &&
+          (f.endsWith('.yml') || f.endsWith('.yaml')),
       );
 
       if (workflowFiles.length > 0) {
@@ -34,7 +35,7 @@ export class PipelineAspect implements AuditAspect {
               content.includes('pull_request:') || content.includes('pull_request');
             details += `- \`${file}\`: ${isPrTrigger ? '✅ PR Trigger found' : '⚠️ No explicit PR trigger found'}\n`;
             if (isPrTrigger) hasPrCheck = true;
-          } catch (_e) {
+          } catch (_error) {
             details += `- \`${file}\`: _Could not read content_\n`;
           }
         }
@@ -53,7 +54,7 @@ export class PipelineAspect implements AuditAspect {
           content.includes('pull-requests:') || content.includes('branches:'); // branches often used for PR-like flows
         details += `- \`${bitbucketFile}\`: ${hasPrDefinitions ? '✅ PR/Branch checks found' : '⚠️ No explicit PR/Branch checks found'}\n`;
         if (hasPrDefinitions) hasPrCheck = true;
-      } catch (_e) {
+      } catch (_error) {
         details += `- \`${bitbucketFile}\`: _Could not read content_\n`;
       }
     }

@@ -39,17 +39,17 @@ export class TestCoverageAspect implements AuditAspect {
         const total: CoverageData =
           coverage.total ||
           Object.values(coverage).reduce(
-            (acc: CoverageData, file: unknown) => {
+            (accumulator: CoverageData, file: unknown) => {
               const f = file as CoverageData;
-              acc.lines.total += f.lines.total;
-              acc.lines.covered += f.lines.covered;
-              acc.statements.total += f.statements.total;
-              acc.statements.covered += f.statements.covered;
-              acc.functions.total += f.functions.total;
-              acc.functions.covered += f.functions.covered;
-              acc.branches.total += f.branches.total;
-              acc.branches.covered += f.branches.covered;
-              return acc;
+              accumulator.lines.total += f.lines.total;
+              accumulator.lines.covered += f.lines.covered;
+              accumulator.statements.total += f.statements.total;
+              accumulator.statements.covered += f.statements.covered;
+              accumulator.functions.total += f.functions.total;
+              accumulator.functions.covered += f.functions.covered;
+              accumulator.branches.total += f.branches.total;
+              accumulator.branches.covered += f.branches.covered;
+              return accumulator;
             },
             {
               lines: { total: 0, covered: 0 },
@@ -96,7 +96,7 @@ export class TestCoverageAspect implements AuditAspect {
           details,
           issues,
         };
-      } catch (_e) {
+      } catch (_error) {
         details += `Found ${summaryPath} but failed to parse it.\n`;
       }
     }
@@ -143,7 +143,7 @@ export class TestCoverageAspect implements AuditAspect {
             issues,
           };
         }
-      } catch (_e) {
+      } catch (_error) {
         details += `Found ${lcovPath} but failed to parse it.\n`;
       }
     }
@@ -190,7 +190,7 @@ export class TestCoverageAspect implements AuditAspect {
         });
         details += 'No `test` script found in package.json.';
       }
-    } catch (_e) {
+    } catch (_error) {
       // Ignore
     }
 

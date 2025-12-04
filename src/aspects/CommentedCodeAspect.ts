@@ -40,7 +40,7 @@ export class CommentedCodeAspect implements AuditAspect {
     const sourceFiles = context.files.filter(
       (file) =>
         !ig.ignores(file) &&
-        sourceExtensions.some((ext) => file.endsWith(ext)) &&
+        sourceExtensions.some((extension) => file.endsWith(extension)) &&
         !file.endsWith('.d.ts') &&
         !file.includes('.test.') &&
         !file.includes('.spec.') &&
@@ -57,8 +57,8 @@ export class CommentedCodeAspect implements AuditAspect {
         let blockCommentStart = 0;
         let blockCommentLines: Array<string> = [];
 
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i];
+        for (let index = 0; index < lines.length; index++) {
+          const line = lines[index];
           if (!line) continue;
 
           const trimmed = line.trim();
@@ -69,19 +69,19 @@ export class CommentedCodeAspect implements AuditAspect {
             if (trimmed.includes('/**')) {
               // Find the end of JSDoc
               if (!trimmed.includes('*/')) {
-                let j = i + 1;
-                while (j < lines.length) {
-                  const nextLine = lines[j];
+                let lineIndex = index + 1;
+                while (lineIndex < lines.length) {
+                  const nextLine = lines[lineIndex];
                   if (!nextLine || nextLine.includes('*/')) break;
-                  j++;
+                  lineIndex++;
                 }
-                i = j; // Skip to end of JSDoc
+                index = lineIndex; // Skip to end of JSDoc
               }
               continue;
             }
 
             inBlockComment = true;
-            blockCommentStart = i + 1;
+            blockCommentStart = index + 1;
             blockCommentLines = [line];
 
             if (trimmed.includes('*/')) {
@@ -93,7 +93,7 @@ export class CommentedCodeAspect implements AuditAspect {
                   severity: 'low',
                   message: 'Commented-out code detected',
                   filePath: file,
-                  line: i + 1,
+                  line: index + 1,
                   snippet: trimmed.substring(0, 80),
                   recommendation:
                     'Remove commented-out code. Use version control to track old code.',
@@ -142,14 +142,14 @@ export class CommentedCodeAspect implements AuditAspect {
                 severity: 'low',
                 message: 'Commented-out code detected',
                 filePath: file,
-                line: i + 1,
+                line: index + 1,
                 snippet: trimmed.substring(0, 80),
                 recommendation: 'Remove commented-out code. Use version control to track old code.',
               });
             }
           }
         }
-      } catch (_e) {
+      } catch (_error) {
         // Ignore read errors
       }
     }
@@ -186,7 +186,7 @@ export class CommentedCodeAspect implements AuditAspect {
   }
 
   private isDocumentation(text: string): boolean {
-    const docPatterns = [
+    const documentPatterns = [
       /^TODO:/i,
       /^FIXME:/i,
       /^NOTE:/i,
@@ -199,6 +199,6 @@ export class CommentedCodeAspect implements AuditAspect {
       /^={3,}$/,
     ];
 
-    return docPatterns.some((pattern) => pattern.test(text.trim()));
+    return documentPatterns.some((pattern) => pattern.test(text.trim()));
   }
 }

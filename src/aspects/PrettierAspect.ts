@@ -32,9 +32,9 @@ export class PrettierAspect implements AuditAspect {
 
     if (!foundConfig) {
       try {
-        const pkgContent = await context.readFile('package.json');
-        const pkg = JSON.parse(pkgContent) as PackageJson;
-        if (pkg.prettier) {
+        const packageContent = await context.readFile('package.json');
+        const parsedPackage = JSON.parse(packageContent) as PackageJson;
+        if (parsedPackage.prettier) {
           foundConfig = true;
         }
       } catch {

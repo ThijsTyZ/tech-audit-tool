@@ -1,5 +1,7 @@
 import eslint from '@eslint/js';
 import tseslint from 'typescript-eslint';
+import eslintPluginPrettier from 'eslint-plugin-prettier/recommended';
+import eslintPluginUnicorn from 'eslint-plugin-unicorn';
 
 export default [
   eslint.configs.recommended,
@@ -63,7 +65,20 @@ export default [
           prefix: ['is', 'should', 'has', 'can', 'did', 'will', 'are'],
           filter: { regex: 'enabled|disabled|required|value|strict|checked|absolute|dot|recursive|default|overwrite', match: false },
         },
-      ]
+      ],
+      'unicorn/prevent-abbreviations': ['error', {
+        replacements: {
+          props: false,
+          ref: false,
+          params: false,
+        }
+      }]
+    },
+  },
+  eslintPluginPrettier,
+  {
+    plugins: {
+      unicorn: eslintPluginUnicorn,
     },
   },
   {

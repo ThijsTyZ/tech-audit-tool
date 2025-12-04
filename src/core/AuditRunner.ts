@@ -30,7 +30,7 @@ export class AuditRunner {
       }
     }
 
-    const totalScore = results.reduce((acc, r) => acc + r.score, 0);
+    const totalScore = results.reduce((accumulator, r) => accumulator + r.score, 0);
     const overallScore = this.aspects.length > 0 ? Math.round(totalScore / this.aspects.length) : 0;
 
     return {
