@@ -66,6 +66,7 @@ export default [
           filter: { regex: 'enabled|disabled|required|value|strict|checked|absolute|dot|recursive|default|overwrite', match: false },
         },
       ],
+      '@typescript-eslint/no-shadow': 'error',
       'unicorn/prevent-abbreviations': ['error', {
         replacements: {
           props: false,

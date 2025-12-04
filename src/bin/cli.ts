@@ -289,13 +289,13 @@ program
         const subProjectFiles = await fg(patterns, { cwd: rootDirectory, absolute: true });
 
         for (const file of subProjectFiles) {
-          const subDir = path.dirname(file);
+          const subDirectory = path.dirname(file);
           try {
             const packageContent = await fs.readFile(file, 'utf-8');
             const parsedPackage = JSON.parse(packageContent) as PackageJson;
             projectsToAudit.push({
-              name: parsedPackage.name || path.basename(subDir),
-              path: subDir,
+              name: parsedPackage.name || path.basename(subDirectory),
+              path: subDirectory,
               isRoot: false,
               parentName: rootProjectName,
             });
