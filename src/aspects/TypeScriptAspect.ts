@@ -1,5 +1,5 @@
 import JSON5 from 'json5';
-import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
 interface CompilerOptions {
   [key: string]: unknown;
@@ -14,7 +14,7 @@ export class TypeScriptAspect implements AuditAspect {
   id = 'typescript';
   name = 'TypeScript Configuration';
 
-  async run(context: AuditContext): Promise<AspectResult> {
+  public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
     let score = 100;
     let summary = 'TypeScript configuration looks good.';

@@ -26,20 +26,20 @@ export interface AuditResult {
   overallScore: number;
 }
 
-import { AiService } from '../services/AiService';
+import { type AiService } from '../services/AiService';
 
 export interface AuditContext {
   projectRoot: string;
   files: Array<string>; // List of all files in the project (respecting gitignore)
   aiService?: AiService | undefined;
   // Helper methods can be added here
-  readFile(path: string): Promise<string>;
-  fileExists(path: string): Promise<boolean>;
-  execCommand(command: string): Promise<string>;
+  readFile: (path: string) => Promise<string>;
+  fileExists: (path: string) => Promise<boolean>;
+  execCommand: (command: string) => Promise<string>;
 }
 
 export interface AuditAspect {
   id: string;
   name: string;
-  run(context: AuditContext): Promise<AspectResult>;
+  run: (context: AuditContext) => Promise<AspectResult>;
 }

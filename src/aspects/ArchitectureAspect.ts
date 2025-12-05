@@ -1,4 +1,10 @@
-import { AuditAspect, AuditContext, AspectResult, AuditIssue, Severity } from '../types';
+import {
+  type AuditAspect,
+  type AuditContext,
+  type AspectResult,
+  type AuditIssue,
+  type Severity,
+} from '../types';
 
 interface ArchitectureRecommendation {
   severity?: string;
@@ -17,7 +23,7 @@ export class ArchitectureAspect implements AuditAspect {
   id = 'architecture-analysis';
   name = 'Architecture Analysis (AI)';
 
-  async run(context: AuditContext): Promise<AspectResult> {
+  public async run(context: AuditContext): Promise<AspectResult> {
     if (!context.aiService) {
       return {
         aspectId: this.id,

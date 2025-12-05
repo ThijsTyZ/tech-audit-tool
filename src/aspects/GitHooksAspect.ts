@@ -1,4 +1,4 @@
-import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
 interface PackageJsonScripts {
   prepare?: string;
@@ -15,7 +15,7 @@ export class GitHooksAspect implements AuditAspect {
   id = 'git-hooks';
   name = 'Git Hooks';
 
-  async run(context: AuditContext): Promise<AspectResult> {
+  public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
     let score = 0;
     let summary = 'No git hooks found.';

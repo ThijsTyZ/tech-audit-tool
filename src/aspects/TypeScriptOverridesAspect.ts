@@ -1,4 +1,4 @@
-import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 import ignore from 'ignore';
 import fs from 'fs/promises';
 import path from 'path';
@@ -18,7 +18,7 @@ export class TypeScriptOverridesAspect implements AuditAspect {
     },
   ];
 
-  async run(context: AuditContext): Promise<AspectResult> {
+  public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
     let score = 100;
 

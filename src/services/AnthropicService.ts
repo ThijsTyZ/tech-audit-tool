@@ -1,16 +1,16 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { AiService } from './AiService';
+import { type AiService } from './AiService';
 
 export class AnthropicService implements AiService {
   private client: Anthropic;
 
-  constructor(apiKey: string) {
+  public constructor(apiKey: string) {
     this.client = new Anthropic({
       apiKey: apiKey,
     });
   }
 
-  async generate(prompt: string, systemPrompt?: string): Promise<string> {
+  public async generate(prompt: string, systemPrompt?: string): Promise<string> {
     const modelsToTry = [
       process.env['ANTHROPIC_MODEL'],
       'claude-3-haiku-20240307',

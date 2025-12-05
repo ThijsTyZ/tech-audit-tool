@@ -1,10 +1,10 @@
-import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
 export class PipelineAspect implements AuditAspect {
   id = 'pipeline';
   name = 'CI/CD Pipeline';
 
-  async run(context: AuditContext): Promise<AspectResult> {
+  public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
     let score = 0;
     let summary = 'No CI/CD pipeline configuration found.';

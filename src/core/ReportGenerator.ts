@@ -1,4 +1,4 @@
-import { AuditResult, Severity } from '../types';
+import { type AuditResult, type Severity } from '../types';
 
 export const reportGenerator = {
   generateMarkdown(result: AuditResult): string {

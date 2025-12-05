@@ -1,7 +1,7 @@
-import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
 interface ReadinessCheck {
-  name: string;
+  public readonly name: string;
   weight: number;
   check: (context: AuditContext) => Promise<boolean> | boolean;
   recommendation: string;
@@ -11,7 +11,7 @@ export class AiReadinessAspect implements AuditAspect {
   id = 'ai-readiness';
   name = 'AI Readiness';
 
-  async run(context: AuditContext): Promise<AspectResult> {
+  public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
     let score = 100;
     const details: Array<string> = [];

@@ -1,10 +1,10 @@
-import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
 export class TestCoverageAspect implements AuditAspect {
   id = 'test-coverage';
   name = 'Test Coverage';
 
-  async run(context: AuditContext): Promise<AspectResult> {
+  public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
     let score = 0;
     let summary = 'No test coverage report found.';

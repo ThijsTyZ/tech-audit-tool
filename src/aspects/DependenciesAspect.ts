@@ -1,6 +1,6 @@
 import { exec } from 'child_process';
 import { promisify } from 'util';
-import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
 const execAsync = promisify(exec);
 
@@ -32,7 +32,7 @@ export class DependenciesAspect implements AuditAspect {
   id = 'dependencies';
   name = 'Dependencies & Security';
 
-  async run(context: AuditContext): Promise<AspectResult> {
+  public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
     let score = 100;
     let summary = 'Dependencies look good.';

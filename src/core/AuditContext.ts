@@ -1,21 +1,21 @@
 import fs from 'fs/promises';
 import path from 'path';
-import { AuditContext } from '../types';
-import { AiService } from '../services/AiService';
+import { type AuditContext } from '../types';
+import { type AiService } from '../services/AiService';
 
 export class FileSystemAuditContext implements AuditContext {
-  constructor(
+  public constructor(
     public projectRoot: string,
     public files: Array<string>,
     public aiService?: AiService,
   ) {}
 
-  async readFile(filePath: string): Promise<string> {
+  public async readFile(filePath: string): Promise<string> {
     const fullPath = path.resolve(this.projectRoot, filePath);
     return fs.readFile(fullPath, 'utf-8');
   }
 
-  async fileExists(filePath: string): Promise<boolean> {
+  public async fileExists(filePath: string): Promise<boolean> {
     const fullPath = path.resolve(this.projectRoot, filePath);
     try {
       await fs.access(fullPath);
@@ -25,7 +25,7 @@ export class FileSystemAuditContext implements AuditContext {
     }
   }
 
-  async execCommand(command: string): Promise<string> {
+  public async execCommand(command: string): Promise<string> {
     const { exec } = await import('child_process');
     const { promisify } = await import('util');
     const execAsync = promisify(exec);

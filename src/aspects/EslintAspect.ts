@@ -1,4 +1,4 @@
-import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
 interface PackageJson {
   eslintConfig?: unknown;
@@ -8,7 +8,7 @@ export class EslintAspect implements AuditAspect {
   id = 'eslint';
   name = 'ESLint Configuration';
 
-  async run(context: AuditContext): Promise<AspectResult> {
+  public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
     let score = 100;
 

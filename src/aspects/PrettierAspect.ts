@@ -1,4 +1,4 @@
-import { AuditAspect, AuditContext, AspectResult, AuditIssue } from '../types';
+import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
 interface PackageJson {
   prettier?: unknown;
@@ -8,7 +8,7 @@ export class PrettierAspect implements AuditAspect {
   id = 'prettier';
   name = 'Prettier Configuration';
 
-  async run(context: AuditContext): Promise<AspectResult> {
+  public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
     const score = 100;
 
