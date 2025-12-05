@@ -96,11 +96,7 @@ export class GitHooksAspect implements AuditAspect {
         hasPackageConfig = true;
         packageDetails += `\n\`gitHooks\` field:\n\`\`\`json\n${JSON.stringify(packageJson.gitHooks, null, 2)}\n\`\`\`\n`;
       }
-      if (
-        packageJson.scripts &&
-        packageJson.scripts.prepare &&
-        packageJson.scripts.prepare.includes('husky')
-      ) {
+      if (packageJson.scripts?.prepare?.includes('husky')) {
         hasPackageConfig = true;
         packageDetails += `\n\`prepare\` script: \`${packageJson.scripts.prepare}\`\n`;
       }

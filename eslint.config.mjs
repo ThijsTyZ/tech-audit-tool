@@ -62,6 +62,16 @@ export default [
           requireDefaultForNonUnion: true,
         },
       ],
+      // Ultra-strict TypeScript rules
+      '@typescript-eslint/no-unsafe-argument': 'error',
+      '@typescript-eslint/no-unsafe-assignment': 'error',
+      '@typescript-eslint/no-unsafe-call': 'error',
+      '@typescript-eslint/no-unsafe-member-access': 'error',
+      '@typescript-eslint/no-unsafe-return': 'error',
+      '@typescript-eslint/strict-boolean-expressions': 'off', // Disabled - Too strict, requires explicit handling of every nullable in conditionals
+      '@typescript-eslint/prefer-nullish-coalescing': 'off', // Disabled - Would require 31 manual || to ?? conversions
+      '@typescript-eslint/prefer-optional-chain': 'error',
+      '@typescript-eslint/no-floating-promises': 'error',
       '@typescript-eslint/array-type': ['error', { default: 'generic' }],
       // Native ESLint Rules
       'accessor-pairs': 'error',

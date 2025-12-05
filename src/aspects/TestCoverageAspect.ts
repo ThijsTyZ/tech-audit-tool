@@ -152,11 +152,7 @@ export class TestCoverageAspect implements AuditAspect {
     try {
       const packageJsonContent = await context.readFile('package.json');
       const packageJson = JSON.parse(packageJsonContent) as { scripts?: Record<string, string> };
-      if (
-        packageJson.scripts &&
-        packageJson.scripts['test'] &&
-        packageJson.scripts['test'].includes('coverage')
-      ) {
+      if (packageJson.scripts?.['test']?.includes('coverage')) {
         // This block was part of the instruction, but it seems to be a partial snippet
         // and doesn't fit the original logic flow directly without more context.
         // The original logic was to check if a test script exists, then if coverage reports are missing.
