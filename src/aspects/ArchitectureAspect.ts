@@ -52,7 +52,7 @@ export class ArchitectureAspect implements AuditAspect {
           const content = await context.readFile(file);
           // Truncate large files
           const truncated =
-            content.length > 2000 ? content.substring(0, 2000) + '... (truncated)' : content;
+            content.length > 2000 ? `${content.substring(0, 2000)}... (truncated)` : content;
           configContent += `\n--- ${file} ---\n${truncated}\n`;
         } catch (_error) {
           // Ignore read errors

@@ -20,7 +20,7 @@ export class PipelineAspect implements AuditAspect {
       // Since context.files is a flat list of all files, we can filter it.
       const workflowFiles = context.files.filter(
         (f) =>
-          f.startsWith(githubWorkflowsDirectory + '/') &&
+          f.startsWith(`${githubWorkflowsDirectory}/`) &&
           (f.endsWith('.yml') || f.endsWith('.yaml')),
       );
 

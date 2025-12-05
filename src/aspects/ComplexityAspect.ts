@@ -78,12 +78,10 @@ export class ComplexityAspect implements AuditAspect {
 
       details = 'Analyzed source files for line count complexity.\n\n';
       const allLargeFiles = [...criticalFiles, ...largeFiles].sort((a, b) => b.lines - a.lines);
-      details +=
-        '**Largest Files:**\n' +
-        allLargeFiles
-          .slice(0, 10)
-          .map((f) => `- **${f.file}**: ${f.lines.toString()} lines`)
-          .join('\n');
+      details += `**Largest Files:**\n${allLargeFiles
+        .slice(0, 10)
+        .map((f) => `- **${f.file}**: ${f.lines.toString()} lines`)
+        .join('\n')}`;
       if (allLargeFiles.length > 10) {
         details += `\n...and ${(allLargeFiles.length - 10).toString()} more.`;
       }

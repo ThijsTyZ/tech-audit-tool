@@ -6,7 +6,7 @@ export class AnthropicService implements AiService {
 
   public constructor(apiKey: string) {
     this.client = new Anthropic({
-      apiKey: apiKey,
+      apiKey,
     });
   }
 
@@ -16,7 +16,7 @@ export class AnthropicService implements AiService {
       'claude-3-haiku-20240307',
       'claude-3-sonnet-20240229',
       'claude-2.1',
-    ].filter((m): m is string => !!m); // Filter out undefined/null
+    ].filter((m): m is string => Boolean(m)); // Filter out undefined/null
 
     // Remove duplicates
     const uniqueModels = [...new Set(modelsToTry)];
@@ -28,7 +28,7 @@ export class AnthropicService implements AiService {
         console.log(`Using Anthropic model: ${model}`);
 
         const message = await this.client.messages.create({
-          model: model,
+          model,
           max_tokens: 4096,
           messages: [{ role: 'user', content: prompt }],
           ...(systemPrompt ? { system: systemPrompt } : {}),

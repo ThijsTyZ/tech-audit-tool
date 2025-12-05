@@ -130,7 +130,7 @@ export class DependenciesAspect implements AuditAspect {
               issues.push({
                 severity: 'high',
                 message: `Found ${totalVulns.toString()} security vulnerabilities`,
-                details: details,
+                details,
                 recommendation: 'Run `npm audit fix` to resolve vulnerabilities.',
               });
             }
@@ -171,7 +171,7 @@ export class DependenciesAspect implements AuditAspect {
               issues.push({
                 severity: 'medium',
                 message: `Found ${outdatedCount.toString()} outdated packages`,
-                details: details,
+                details,
                 recommendation: 'Run `npm update` or check `npm outdated` for details.',
               });
             }

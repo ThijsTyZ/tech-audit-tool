@@ -6,7 +6,7 @@ export class OpenAiService implements AiService {
 
   public constructor(apiKey: string) {
     this.client = new OpenAI({
-      apiKey: apiKey,
+      apiKey,
     });
   }
 
@@ -16,7 +16,7 @@ export class OpenAiService implements AiService {
       console.log(`Using OpenAI model: ${model}`);
 
       const response = await this.client.chat.completions.create({
-        model: model,
+        model,
         messages: [
           { role: 'system', content: systemPrompt || 'You are a helpful assistant.' },
           { role: 'user', content: prompt },

@@ -258,10 +258,7 @@ program
       }
       let rootPackageJson: PackageJson = {};
       try {
-        const rootPackageContent = await fs.readFile(
-          path.join(rootDirectory, 'package.json'),
-          'utf-8',
-        );
+        const rootPackageContent = await fs.readFile(path.join(rootDirectory, 'package.json'));
         rootPackageJson = JSON.parse(rootPackageContent) as PackageJson;
       } catch (_error) {
         console.warn(chalk.yellow('Warning: Could not read root package.json'));
@@ -291,7 +288,7 @@ program
         for (const file of subProjectFiles) {
           const subDirectory = path.dirname(file);
           try {
-            const packageContent = await fs.readFile(file, 'utf-8');
+            const packageContent = await fs.readFile(file);
             const parsedPackage = JSON.parse(packageContent) as PackageJson;
             projectsToAudit.push({
               name: parsedPackage.name || path.basename(subDirectory),

@@ -64,8 +64,15 @@ export class TodoCommentsAspect implements AuditAspect {
               todosByType[type] = (todosByType[type] || 0) + 1;
 
               // Calculate score penalty based on severity
-              const penalty =
-                severity === 'high' ? 3 : severity === 'medium' ? 2 : severity === 'low' ? 1 : 0;
+              let penalty = 0;
+
+              if (severity === 'high') {
+                penalty = 3;
+              } else if (severity === 'medium') {
+                penalty = 2;
+              } else if (severity === 'low') {
+                penalty = 1;
+              }
               score -= penalty;
 
               issues.push({

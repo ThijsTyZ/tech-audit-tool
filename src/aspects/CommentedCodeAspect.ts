@@ -15,7 +15,7 @@ export class CommentedCodeAspect implements AuditAspect {
     /\b(import|export)\s+/,
     /\breturn\s+/,
     /\b(if|else|for|while|switch)\s*\(/,
-    /=>\s*{/,
+    /[=]>\s*{/,
     /\w+\s*\([^)]*\)\s*{/,
     /;\s*$/,
     /{\s*$/,
