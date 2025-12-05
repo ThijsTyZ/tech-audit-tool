@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { type AiService } from './AiService';
 
 export class AnthropicService implements AiService {
-  private client: Anthropic;
+  private readonly client: Anthropic;
 
   public constructor(apiKey: string) {
     this.client = new Anthropic({

@@ -86,7 +86,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
           // Check for regular "as" cast
           // We exclude "as const" as it is a good practice
           // We look for "as [Word]" but try to avoid false positives like "import * as ..."
-          const asMatch = line.match(/\bas\s+([a-zA-Z0-9_<>]+)/);
+          const asMatch = /\bas\s+([a-zA-Z0-9_<>]+)/.exec(line);
           if (asMatch) {
             const castType = asMatch[1];
             if (castType !== 'const' && !line.includes('import') && !line.includes('export')) {
@@ -107,7 +107,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
           // Check for angle bracket assertions <Type>
           // This is harder to regex reliably without parsing, but we can look for common patterns
           // e.g. <Type>variable
-          const angleMatch = line.match(/<([a-zA-Z0-9_]+)>\s*[a-zA-Z0-9_]+/);
+          const angleMatch = /<([a-zA-Z0-9_]+)>\s*[a-zA-Z0-9_]+/.exec(line);
           if (
             angleMatch &&
             !line.includes('React') &&

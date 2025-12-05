@@ -101,7 +101,7 @@ Focus on:
 
       // 4. Parse Response
       // Find JSON in the response (in case of extra text)
-      const jsonMatch = response.match(/\{[\s\S]*\}/);
+      const jsonMatch = /\{[\s\S]*\}/.exec(response);
       if (!jsonMatch) {
         throw new Error('No JSON found in AI response');
       }

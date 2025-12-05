@@ -7,7 +7,7 @@ export class TypeScriptOverridesAspect implements AuditAspect {
   public readonly id = 'typescript-overrides';
   public readonly name = 'TypeScript Overrides';
 
-  private overridePatterns = [
+  private readonly overridePatterns = [
     { pattern: /@ts-ignore/g, type: '@ts-ignore', severity: 'high' as const, penalty: 5 },
     { pattern: /@ts-nocheck/g, type: '@ts-nocheck', severity: 'critical' as const, penalty: 10 },
     {

@@ -28,12 +28,57 @@ export default [
       '@typescript-eslint/explicit-module-boundary-types': 'error',
       '@typescript-eslint/member-ordering': 'error',
       '@typescript-eslint/method-signature-style': ['error', 'property'],
-      '@typescript-eslint/no-unused-vars': ['error', {
-        'argsIgnorePattern': '^_',
-        'varsIgnorePattern': '^_',
-        'caughtErrorsIgnorePattern': '^_'
-      }],
+      '@typescript-eslint/no-confusing-void-expression': 'error',
+      '@typescript-eslint/no-misused-promises': [
+        'error',
+        { checksVoidReturn: { attributes: false } },
+      ],
+      '@typescript-eslint/no-redundant-type-constituents': 'error',
+      '@typescript-eslint/no-require-imports': 'error',
+      '@typescript-eslint/no-unnecessary-qualifier': 'error',
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        {
+          args: 'all',
+          argsIgnorePattern: '^_',
+          caughtErrors: 'all',
+          caughtErrorsIgnorePattern: '^_',
+          destructuredArrayIgnorePattern: '^_',
+          varsIgnorePattern: '^_',
+          ignoreRestSiblings: true,
+        },
+      ],
+      '@typescript-eslint/parameter-properties': ['error', { prefer: 'parameter-property' }],
+      '@typescript-eslint/prefer-enum-initializers': 'error',
+      '@typescript-eslint/prefer-readonly': 'error',
+      '@typescript-eslint/prefer-regexp-exec': 'error',
+      '@typescript-eslint/require-array-sort-compare': 'error',
+      '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
+      '@typescript-eslint/switch-exhaustiveness-check': [
+        'error',
+        {
+          allowDefaultCaseForExhaustiveSwitch: true,
+          considerDefaultExhaustiveForUnions: true,
+          requireDefaultForNonUnion: true,
+        },
+      ],
       '@typescript-eslint/array-type': ['error', { default: 'generic' }],
+      // Native ESLint Rules
+      'accessor-pairs': 'error',
+      'array-callback-return': 'error',
+      'arrow-body-style': ['error', 'as-needed'],
+      'camelcase': 'off', // Disabled - External APIs use snake_case
+      'curly': 'off',
+      'eqeqeq': 'error',
+      'class-methods-use-this': 'off', // Disabled - TypeScript handles this better
+      'consistent-return': 'off',
+      'default-case': 'error',
+      'default-case-last': 'error',
+      'default-param-last': 'error',
+      'dot-notation': 'off', // Disabled - Conflicts with noPropertyAccessFromIndexSignature
+      'func-style': ['error', 'declaration', { allowArrowFunctions: true }],
+      'grouped-accessor-pairs': ['error', 'getBeforeSet'],
+      'guard-for-in': 'error',
       '@typescript-eslint/naming-convention': [
         'error',
         {

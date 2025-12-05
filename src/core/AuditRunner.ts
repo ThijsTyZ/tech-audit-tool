@@ -1,7 +1,7 @@
 import { type AuditAspect, type AuditResult, type AspectResult, type AuditContext } from '../types';
 
 export class AuditRunner {
-  private aspects: Array<AuditAspect> = [];
+  private readonly aspects: Array<AuditAspect> = [];
 
   public registerAspect(aspect: AuditAspect): void {
     this.aspects.push(aspect);

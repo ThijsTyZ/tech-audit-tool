@@ -2,7 +2,7 @@ import OpenAI from 'openai';
 import { type AiService } from './AiService';
 
 export class OpenAiService implements AiService {
-  private client: OpenAI;
+  private readonly client: OpenAI;
 
   public constructor(apiKey: string) {
     this.client = new OpenAI({

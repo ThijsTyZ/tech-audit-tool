@@ -7,7 +7,7 @@ export class EslintOverridesAspect implements AuditAspect {
   public readonly id = 'eslint-overrides';
   public readonly name = 'ESLint Overrides';
 
-  private overridePatterns = [
+  private readonly overridePatterns = [
     {
       pattern: /\/\*\s*eslint-disable\s*\*\//g,
       type: 'eslint-disable (all)',

@@ -8,7 +8,7 @@ export class CommentedCodeAspect implements AuditAspect {
   public readonly name = 'Commented Code';
 
   // Patterns that indicate code rather than documentation
-  private codePatterns = [
+  private readonly codePatterns = [
     /\b(const|let|var)\s+\w+\s*=/,
     /\bfunction\s+\w+\s*\(/,
     /\b(class|interface|type)\s+\w+/,

@@ -8,7 +8,7 @@ export class TodoCommentsAspect implements AuditAspect {
   public readonly name = 'TODO Comments';
 
   // Action item patterns to detect
-  private actionPatterns = [
+  private readonly actionPatterns = [
     { pattern: /\/\/\s*TODO:?\s*(.+)/i, type: 'TODO', severity: 'low' as const },
     { pattern: /\/\/\s*FIXME:?\s*(.+)/i, type: 'FIXME', severity: 'medium' as const },
     { pattern: /\/\/\s*HACK:?\s*(.+)/i, type: 'HACK', severity: 'medium' as const },
