@@ -1,8 +1,8 @@
 import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
 export class TestCoverageAspect implements AuditAspect {
-  id = 'test-coverage';
-  name = 'Test Coverage';
+  public readonly id = 'test-coverage';
+  public readonly name = 'Test Coverage';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
@@ -31,8 +31,8 @@ export class TestCoverageAspect implements AuditAspect {
         }
 
         interface CoverageReport {
-          total?: CoverageData;
           [key: string]: CoverageData | undefined;
+          total?: CoverageData;
         }
 
         // Handle both flat and nested structures (total vs per file)

@@ -11,8 +11,8 @@ interface TsConfig {
 }
 
 export class TypeScriptAspect implements AuditAspect {
-  id = 'typescript';
-  name = 'TypeScript Configuration';
+  public readonly id = 'typescript';
+  public readonly name = 'TypeScript Configuration';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
@@ -45,7 +45,7 @@ export class TypeScriptAspect implements AuditAspect {
       const compilerOptions: CompilerOptions = config.compilerOptions || {};
 
       // Helper to check if a flag is enabled (considering 'strict' default)
-      const isEnabled = (option: string, strictDefault = true) => {
+      const isEnabled = (option: string, strictDefault = true): boolean => {
         if (compilerOptions[option] !== undefined) {
           return compilerOptions[option] === true;
         }

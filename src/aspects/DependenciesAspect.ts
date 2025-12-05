@@ -29,8 +29,8 @@ interface PackageInfo {
 }
 
 export class DependenciesAspect implements AuditAspect {
-  id = 'dependencies';
-  name = 'Dependencies & Security';
+  public readonly id = 'dependencies';
+  public readonly name = 'Dependencies & Security';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

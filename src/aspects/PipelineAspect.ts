@@ -1,8 +1,8 @@
 import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
 export class PipelineAspect implements AuditAspect {
-  id = 'pipeline';
-  name = 'CI/CD Pipeline';
+  public readonly id = 'pipeline';
+  public readonly name = 'CI/CD Pipeline';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

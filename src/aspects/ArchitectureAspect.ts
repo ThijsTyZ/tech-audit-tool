@@ -20,8 +20,8 @@ interface ArchitectureAnalysisResult {
 }
 
 export class ArchitectureAspect implements AuditAspect {
-  id = 'architecture-analysis';
-  name = 'Architecture Analysis (AI)';
+  public readonly id = 'architecture-analysis';
+  public readonly name = 'Architecture Analysis (AI)';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     if (!context.aiService) {

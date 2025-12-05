@@ -7,8 +7,8 @@ interface DocumentationAnalysisResult {
 }
 
 export class DocumentationAspect implements AuditAspect {
-  id = 'documentation';
-  name = 'Documentation (AI)';
+  public readonly id = 'documentation';
+  public readonly name = 'Documentation (AI)';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

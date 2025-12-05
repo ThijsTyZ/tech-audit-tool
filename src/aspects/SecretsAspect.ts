@@ -1,8 +1,8 @@
 import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
 export class SecretsAspect implements AuditAspect {
-  id = 'secrets';
-  name = 'Secrets & Security';
+  public readonly id = 'secrets';
+  public readonly name = 'Secrets & Security';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

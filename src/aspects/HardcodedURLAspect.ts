@@ -4,8 +4,8 @@ import fs from 'fs/promises';
 import path from 'path';
 
 export class HardcodedUrlAspect implements AuditAspect {
-  id = 'hardcoded-urls';
-  name = 'Hardcoded URLs';
+  public readonly id = 'hardcoded-urls';
+  public readonly name = 'Hardcoded URLs';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

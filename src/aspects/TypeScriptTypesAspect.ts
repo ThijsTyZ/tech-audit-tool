@@ -4,8 +4,8 @@ import fs from 'fs/promises';
 import path from 'path';
 
 export class TypeScriptTypesAspect implements AuditAspect {
-  id = 'typescript-types';
-  name = 'TypeScript Types';
+  public readonly id = 'typescript-types';
+  public readonly name = 'TypeScript Types';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

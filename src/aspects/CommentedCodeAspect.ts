@@ -4,8 +4,8 @@ import fs from 'fs/promises';
 import path from 'path';
 
 export class CommentedCodeAspect implements AuditAspect {
-  id = 'commented-code';
-  name = 'Commented Code';
+  public readonly id = 'commented-code';
+  public readonly name = 'Commented Code';
 
   // Patterns that indicate code rather than documentation
   private codePatterns = [

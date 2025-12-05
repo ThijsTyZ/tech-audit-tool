@@ -1,15 +1,15 @@
 import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
 interface ReadinessCheck {
-  public readonly name: string;
+  name: string;
   weight: number;
   check: (context: AuditContext) => Promise<boolean> | boolean;
   recommendation: string;
 }
 
 export class AiReadinessAspect implements AuditAspect {
-  id = 'ai-readiness';
-  name = 'AI Readiness';
+  public readonly id = 'ai-readiness';
+  public readonly name = 'AI Readiness';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
@@ -20,7 +20,7 @@ export class AiReadinessAspect implements AuditAspect {
       {
         name: 'Cursor Configuration',
         weight: 30,
-        check: async (subContext) => {
+        check: async (subContext): Promise<boolean> => {
           // Check for .cursorrules file
           const hasCursorRulesFile = await subContext.fileExists('.cursorrules');
           // Check for .cursor/rules folder with content
@@ -35,13 +35,14 @@ export class AiReadinessAspect implements AuditAspect {
       {
         name: 'Claude Configuration',
         weight: 20,
-        check: (subContext) => subContext.files.some((file) => file.startsWith('.claude/')),
+        check: (subContext): boolean =>
+          subContext.files.some((file) => file.startsWith('.claude/')),
         recommendation: 'Add a .claude/ folder with configuration to guide Claude.',
       },
       {
         name: 'GitHub Copilot Instructions',
         weight: 25,
-        check: async (subContext) => {
+        check: async (subContext): Promise<boolean> => {
           return (
             (await subContext.fileExists('.github/copilot-instructions.md')) ||
             (await subContext.fileExists('copilot-instructions.md'))
@@ -52,7 +53,7 @@ export class AiReadinessAspect implements AuditAspect {
       {
         name: 'AI Documentation',
         weight: 25,
-        check: async (subContext) => {
+        check: async (subContext): Promise<boolean> => {
           return (
             (await subContext.fileExists('docs/ai.md')) ||
             (await subContext.fileExists('AI.md')) ||

@@ -5,8 +5,8 @@ interface PackageJson {
 }
 
 export class PrettierAspect implements AuditAspect {
-  id = 'prettier';
-  name = 'Prettier Configuration';
+  public readonly id = 'prettier';
+  public readonly name = 'Prettier Configuration';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

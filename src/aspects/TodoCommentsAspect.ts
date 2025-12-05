@@ -4,8 +4,8 @@ import fs from 'fs/promises';
 import path from 'path';
 
 export class TodoCommentsAspect implements AuditAspect {
-  id = 'todo-comments';
-  name = 'TODO Comments';
+  public readonly id = 'todo-comments';
+  public readonly name = 'TODO Comments';
 
   // Action item patterns to detect
   private actionPatterns = [

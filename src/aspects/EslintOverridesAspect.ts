@@ -4,8 +4,8 @@ import fs from 'fs/promises';
 import path from 'path';
 
 export class EslintOverridesAspect implements AuditAspect {
-  id = 'eslint-overrides';
-  name = 'ESLint Overrides';
+  public readonly id = 'eslint-overrides';
+  public readonly name = 'ESLint Overrides';
 
   private overridePatterns = [
     {

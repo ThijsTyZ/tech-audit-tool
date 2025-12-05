@@ -4,8 +4,8 @@ import fs from 'fs/promises';
 import path from 'path';
 
 export class TypeScriptOverridesAspect implements AuditAspect {
-  id = 'typescript-overrides';
-  name = 'TypeScript Overrides';
+  public readonly id = 'typescript-overrides';
+  public readonly name = 'TypeScript Overrides';
 
   private overridePatterns = [
     { pattern: /@ts-ignore/g, type: '@ts-ignore', severity: 'high' as const, penalty: 5 },

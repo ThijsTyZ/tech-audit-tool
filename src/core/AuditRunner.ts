@@ -3,7 +3,7 @@ import { type AuditAspect, type AuditResult, type AspectResult, type AuditContex
 export class AuditRunner {
   private aspects: Array<AuditAspect> = [];
 
-  registerAspect(aspect: AuditAspect) {
+  public registerAspect(aspect: AuditAspect): void {
     this.aspects.push(aspect);
   }
 

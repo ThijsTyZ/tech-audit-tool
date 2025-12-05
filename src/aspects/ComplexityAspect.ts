@@ -4,8 +4,8 @@ import fs from 'fs/promises';
 import path from 'path';
 
 export class ComplexityAspect implements AuditAspect {
-  id = 'complexity';
-  name = 'Code Complexity';
+  public readonly id = 'complexity';
+  public readonly name = 'Code Complexity';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

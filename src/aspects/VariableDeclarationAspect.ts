@@ -4,8 +4,8 @@ import fs from 'fs/promises';
 import path from 'path';
 
 export class VariableDeclarationAspect implements AuditAspect {
-  id = 'variable-declaration';
-  name = 'Variable Declaration';
+  public readonly id = 'variable-declaration';
+  public readonly name = 'Variable Declaration';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

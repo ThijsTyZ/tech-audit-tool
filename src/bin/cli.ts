@@ -47,7 +47,7 @@ program
     async (
       directory: string,
       options: { anthropicKey?: string; openaiKey?: string; provider?: string; output?: string },
-    ) => {
+    ): Promise<void> => {
       const rootDirectory = path.resolve(process.cwd(), directory);
       console.log(chalk.blue(`Initializing audit at: ${rootDirectory}`));
 
@@ -80,115 +80,115 @@ program
           id: 'typescript',
           name: 'TypeScript Configuration',
           value: 'typescript',
-          create: () => new TypeScriptAspect(),
+          create: (): TypeScriptAspect => new TypeScriptAspect(),
         },
         {
           id: 'typescript-overrides',
           name: 'TypeScript Overrides',
           value: 'typescript-overrides',
-          create: () => new TypeScriptOverridesAspect(),
+          create: (): TypeScriptOverridesAspect => new TypeScriptOverridesAspect(),
         },
         {
           id: 'typescript-casting',
           name: 'TypeScript Casting',
           value: 'typescript-casting',
-          create: () => new TypeScriptCastingAspect(),
+          create: (): TypeScriptCastingAspect => new TypeScriptCastingAspect(),
         },
         {
           id: 'typescript-types',
           name: 'TypeScript Types',
           value: 'typescript-types',
-          create: () => new TypeScriptTypesAspect(),
+          create: (): TypeScriptTypesAspect => new TypeScriptTypesAspect(),
         },
         {
           id: 'variable-declaration',
           name: 'Variable Declaration',
           value: 'variable-declaration',
-          create: () => new VariableDeclarationAspect(),
+          create: (): VariableDeclarationAspect => new VariableDeclarationAspect(),
         },
         {
           id: 'eslint',
           name: 'ESLint Configuration',
           value: 'eslint',
-          create: () => new EslintAspect(),
+          create: (): EslintAspect => new EslintAspect(),
         },
         {
           id: 'eslint-overrides',
           name: 'ESLint Overrides',
           value: 'eslint-overrides',
-          create: () => new EslintOverridesAspect(),
+          create: (): EslintOverridesAspect => new EslintOverridesAspect(),
         },
         {
           id: 'prettier',
           name: 'Prettier Configuration',
           value: 'prettier',
-          create: () => new PrettierAspect(),
+          create: (): PrettierAspect => new PrettierAspect(),
         },
         {
           id: 'dependencies',
           name: 'Dependencies',
           value: 'dependencies',
-          create: () => new DependenciesAspect(),
+          create: (): DependenciesAspect => new DependenciesAspect(),
         },
         {
           id: 'git-hooks',
           name: 'Git Hooks',
           value: 'git-hooks',
-          create: () => new GitHooksAspect(),
+          create: (): GitHooksAspect => new GitHooksAspect(),
         },
         {
           id: 'complexity',
           name: 'Code Complexity',
           value: 'complexity',
-          create: () => new ComplexityAspect(),
+          create: (): ComplexityAspect => new ComplexityAspect(),
         },
         {
           id: 'commented-code',
           name: 'Commented Code',
           value: 'commented-code',
-          create: () => new CommentedCodeAspect(),
+          create: (): CommentedCodeAspect => new CommentedCodeAspect(),
         },
         {
           id: 'todo-comments',
           name: 'TODO Comments',
           value: 'todo-comments',
-          create: () => new TodoCommentsAspect(),
+          create: (): TodoCommentsAspect => new TodoCommentsAspect(),
         },
         {
           id: 'test-coverage',
           name: 'Test Coverage',
           value: 'test-coverage',
-          create: () => new TestCoverageAspect(),
+          create: (): TestCoverageAspect => new TestCoverageAspect(),
         },
         {
           id: 'pipeline',
           name: 'CI/CD Pipeline',
           value: 'pipeline',
-          create: () => new PipelineAspect(),
+          create: (): PipelineAspect => new PipelineAspect(),
         },
         {
           id: 'ai-readiness',
           name: 'AI Readiness',
           value: 'ai-readiness',
-          create: () => new AiReadinessAspect(),
+          create: (): AiReadinessAspect => new AiReadinessAspect(),
         },
         {
           id: 'secrets',
           name: 'Secrets & Security',
           value: 'secrets',
-          create: () => new SecretsAspect(),
+          create: (): SecretsAspect => new SecretsAspect(),
         },
         {
           id: 'hardcoded-urls',
           name: 'Hardcoded URLs',
           value: 'hardcoded-urls',
-          create: () => new HardcodedUrlAspect(),
+          create: (): HardcodedUrlAspect => new HardcodedUrlAspect(),
         },
         {
           id: 'architecture-analysis',
           name: 'Architecture Analysis (AI)',
           value: 'architecture-analysis',
-          create: () => new ArchitectureAspect(),
+          create: (): ArchitectureAspect => new ArchitectureAspect(),
         },
       ];
 
@@ -197,7 +197,7 @@ program
           id: 'documentation',
           name: 'Documentation (AI)',
           value: 'documentation',
-          create: () => new DocumentationAspect(),
+          create: (): DocumentationAspect => new DocumentationAspect(),
         });
       }
 
@@ -230,7 +230,7 @@ program
             name: 'aspects',
             message: 'Select aspects to audit:',
             choices: availableAspects.map((a) => ({ name: a.name, value: a.value, checked: true })),
-            validate: (answer: Array<string>) => {
+            validate: (answer: Array<string>): string | boolean => {
               if (answer.length < 1) return 'You must choose at least one aspect.';
               return true;
             },
