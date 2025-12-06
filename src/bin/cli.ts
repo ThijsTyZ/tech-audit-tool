@@ -29,6 +29,7 @@ import { FileSystemAuditContext } from '../core/AuditContext';
 import { AuditRunner } from '../core/AuditRunner';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAiService } from '../services/OpenAiService';
+import { type AuditAspect } from '../types';
 
 // Load environment variables
 dotenv.config();
@@ -76,120 +77,125 @@ program
       }
 
       // Define available aspects
-      const availableAspects = [
+      const availableAspects: Array<{
+        id: string;
+        name: string;
+        value: string;
+        create: () => AuditAspect;
+      }> = [
         {
           id: 'typescript',
           name: 'TypeScript Configuration',
           value: 'typescript',
-          create: (): TypeScriptAspect => new TypeScriptAspect(),
+          create: () => new TypeScriptAspect(),
         },
         {
           id: 'typescript-overrides',
           name: 'TypeScript Overrides',
           value: 'typescript-overrides',
-          create: (): TypeScriptOverridesAspect => new TypeScriptOverridesAspect(),
+          create: () => new TypeScriptOverridesAspect(),
         },
         {
           id: 'typescript-casting',
           name: 'TypeScript Casting',
           value: 'typescript-casting',
-          create: (): TypeScriptCastingAspect => new TypeScriptCastingAspect(),
+          create: () => new TypeScriptCastingAspect(),
         },
         {
           id: 'typescript-types',
           name: 'TypeScript Types',
           value: 'typescript-types',
-          create: (): TypeScriptTypesAspect => new TypeScriptTypesAspect(),
+          create: () => new TypeScriptTypesAspect(),
         },
         {
           id: 'variable-declaration',
           name: 'Variable Declaration',
           value: 'variable-declaration',
-          create: (): VariableDeclarationAspect => new VariableDeclarationAspect(),
+          create: () => new VariableDeclarationAspect(),
         },
         {
           id: 'eslint',
           name: 'ESLint Configuration',
           value: 'eslint',
-          create: (): EslintAspect => new EslintAspect(),
+          create: () => new EslintAspect(),
         },
         {
           id: 'eslint-overrides',
           name: 'ESLint Overrides',
           value: 'eslint-overrides',
-          create: (): EslintOverridesAspect => new EslintOverridesAspect(),
+          create: () => new EslintOverridesAspect(),
         },
         {
           id: 'prettier',
           name: 'Prettier Configuration',
           value: 'prettier',
-          create: (): PrettierAspect => new PrettierAspect(),
+          create: () => new PrettierAspect(),
         },
         {
           id: 'dependencies',
           name: 'Dependencies',
           value: 'dependencies',
-          create: (): DependenciesAspect => new DependenciesAspect(),
+          create: () => new DependenciesAspect(),
         },
         {
           id: 'git-hooks',
           name: 'Git Hooks',
           value: 'git-hooks',
-          create: (): GitHooksAspect => new GitHooksAspect(),
+          create: () => new GitHooksAspect(),
         },
         {
           id: 'complexity',
           name: 'Code Complexity',
           value: 'complexity',
-          create: (): ComplexityAspect => new ComplexityAspect(),
+          create: () => new ComplexityAspect(),
         },
         {
           id: 'commented-code',
           name: 'Commented Code',
           value: 'commented-code',
-          create: (): CommentedCodeAspect => new CommentedCodeAspect(),
+          create: () => new CommentedCodeAspect(),
         },
         {
           id: 'todo-comments',
           name: 'TODO Comments',
           value: 'todo-comments',
-          create: (): TodoCommentsAspect => new TodoCommentsAspect(),
+          create: () => new TodoCommentsAspect(),
         },
         {
           id: 'test-coverage',
           name: 'Test Coverage',
           value: 'test-coverage',
-          create: (): TestCoverageAspect => new TestCoverageAspect(),
+          create: () => new TestCoverageAspect(),
         },
         {
           id: 'pipeline',
           name: 'CI/CD Pipeline',
           value: 'pipeline',
-          create: (): PipelineAspect => new PipelineAspect(),
+          create: () => new PipelineAspect(),
         },
         {
           id: 'ai-readiness',
           name: 'AI Readiness',
           value: 'ai-readiness',
-          create: (): AiReadinessAspect => new AiReadinessAspect(),
+          create: () => new AiReadinessAspect(),
         },
         {
           id: 'secrets',
           name: 'Secrets & Security',
           value: 'secrets',
-          create: (): SecretsAspect => new SecretsAspect(),
+          create: () => new SecretsAspect(),
         },
         {
           id: 'hardcoded-urls',
           name: 'Hardcoded URLs',
           value: 'hardcoded-urls',
-          create: (): HardcodedUrlAspect => new HardcodedUrlAspect(),
+          create: () => new HardcodedUrlAspect(),
         },
         {
           id: 'architecture-analysis',
           name: 'Architecture Analysis (AI)',
           value: 'architecture-analysis',
-          create: (): ArchitectureAspect => new ArchitectureAspect(),
+          create: () => new ArchitectureAspect(),
         },
       ];
 
@@ -198,7 +204,7 @@ program
           id: 'documentation',
           name: 'Documentation (AI)',
           value: 'documentation',
-          create: (): DocumentationAspect => new DocumentationAspect(),
+          create: () => new DocumentationAspect(),
         });
       }
 
@@ -260,7 +266,7 @@ program
       let rootPackageJson: PackageJson = {};
       try {
         const rootPackageContent = await fs.readFile(path.join(rootDirectory, 'package.json'));
-        rootPackageJson = JSON.parse(rootPackageContent) as PackageJson;
+        rootPackageJson = JSON.parse(rootPackageContent.toString('utf-8')) as PackageJson;
       } catch (_error) {
         console.warn(chalk.yellow('Warning: Could not read root package.json'));
       }
@@ -290,7 +296,7 @@ program
           const subDirectory = path.dirname(file);
           try {
             const packageContent = await fs.readFile(file);
-            const parsedPackage = JSON.parse(packageContent) as PackageJson;
+            const parsedPackage = JSON.parse(packageContent.toString('utf-8')) as PackageJson;
             projectsToAudit.push({
               name: parsedPackage.name || path.basename(subDirectory),
               path: subDirectory,
