@@ -1,4 +1,5 @@
 import JSON5 from 'json5';
+
 import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
 interface CompilerOptions {

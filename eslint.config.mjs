@@ -2,6 +2,7 @@ import eslint from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import eslintPluginPrettier from 'eslint-plugin-prettier/recommended';
 import eslintPluginUnicorn from 'eslint-plugin-unicorn';
+import eslintPluginImport from 'eslint-plugin-import';
 
 export default [
   eslint.configs.recommended,
@@ -16,6 +17,10 @@ export default [
     },
   },
   {
+    plugins: {
+      unicorn: eslintPluginUnicorn,
+      import: eslintPluginImport,
+    },
     rules: {
       '@typescript-eslint/no-explicit-any': 'warn',
       '@typescript-eslint/consistent-type-exports': 'error',
@@ -167,6 +172,56 @@ export default [
       'strict': ['error', 'never'],
       'symbol-description': 'error',
       'yoda': 'error',
+      // Import Plugin Rules
+      'import/extensions': [
+        'error',
+        'never',
+        {
+          pattern: {
+            style: 'always',
+            svg: 'always',
+            test: 'always',
+            wav: 'always',
+            png: 'always',
+            gif: 'always',
+            resources: 'always',
+            json: 'always',
+          },
+        },
+      ],
+      'import/first': 'error',
+      'import/newline-after-import': 'error',
+      'import/no-absolute-path': 'off',
+      'import/no-cycle': 'error',
+      'import/no-default-export': 'error',
+      'import/no-deprecated': 'warn',
+      'import/no-duplicates': 'error',
+      'import/no-dynamic-require': 'error',
+      'import/no-extraneous-dependencies': 'error',
+      'import/no-import-module-exports': 'error',
+      'import/no-mutable-exports': 'error',
+      'import/no-named-as-default': 'off',
+      'import/no-named-as-default-member': 'off',
+      'import/no-named-default': 'error',
+      'import/no-relative-packages': 'error',
+      'import/no-self-import': 'error',
+      'import/no-unresolved': 'off',
+      'import/no-unused-modules': 'error',
+      'import/no-useless-path-segments': 'error',
+      'import/order': [
+        'error',
+        {
+          'newlines-between': 'always',
+          groups: [
+            ['builtin', 'external'],
+            ['internal'],
+            ['parent', 'sibling'],
+            ['index', 'object', 'type'],
+          ],
+          alphabetize: { order: 'asc', caseInsensitive: true },
+          distinctGroup: true,
+        },
+      ],
       '@typescript-eslint/naming-convention': [
         'error',
         {

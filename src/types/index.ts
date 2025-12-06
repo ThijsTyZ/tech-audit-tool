@@ -1,3 +1,5 @@
+import { type AiService } from '../services/AiService';
+
 export type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 
 export interface AuditIssue {
@@ -25,8 +27,6 @@ export interface AuditResult {
   aspects: Array<AspectResult>;
   overallScore: number;
 }
-
-import { type AiService } from '../services/AiService';
 
 export interface AuditContext {
   projectRoot: string;

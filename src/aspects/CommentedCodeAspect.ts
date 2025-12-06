@@ -1,7 +1,8 @@
-import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
-import ignore from 'ignore';
 import fs from 'fs/promises';
+import ignore from 'ignore';
 import path from 'path';
+
+import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
 export class CommentedCodeAspect implements AuditAspect {
   public readonly id = 'commented-code';

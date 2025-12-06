@@ -1,5 +1,6 @@
 import { exec } from 'child_process';
 import { promisify } from 'util';
+
 import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
 const execAsync = promisify(exec);

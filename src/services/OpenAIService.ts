@@ -1,4 +1,5 @@
 import OpenAI from 'openai';
+
 import { type AiService } from './AiService';
 
 export class OpenAiService implements AiService {
