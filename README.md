@@ -54,6 +54,36 @@ tech-audit .
 2.  Install dependencies: `npm install`
 3.  Build the project: `npm run build`
 
+### Coding Standards
+
+This project follows **ultra-strict** TypeScript and ESLint standards to ensure maximum code quality and type safety.
+
+📖 **Read the complete coding standards**: [`CODING_STANDARDS.md`](./CODING_STANDARDS.md)
+
+Key highlights:
+- ✅ Strict TypeScript with all compiler flags enabled
+- ✅ NO `any` types allowed
+- ✅ Explicit return types on all functions
+- ✅ 200+ ESLint rules enforced
+- ✅ Consistent code formatting with Prettier
+
+Before contributing:
+```bash
+npm run lint        # Check for lint errors
+npm run lint:fix    # Auto-fix lint issues
+npm run build       # Verify TypeScript compilation
+```
+
+### AI Tool Integration
+
+This project includes configuration files for AI coding assistants to ensure generated code follows our strict standards:
+
+- **Cursor IDE**: [`.cursorrules`](./.cursorrules)
+- **GitHub Copilot**: [`.github/copilot-instructions.md`](./.github/copilot-instructions.md)
+- **Claude/Gemini/ChatGPT**: [`.ai/instructions.md`](./.ai/instructions.md)
+
+All AI tools are configured to reference our coding standards and generate compliant code automatically.
+
 ### Running Tests
 
 (Tests are coming soon!)
