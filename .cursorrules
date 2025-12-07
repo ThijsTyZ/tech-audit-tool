@@ -1,0 +1,140 @@
+# Tech Audit Tool - AI Coding Assistant Rules
+
+You are working on the **Tech Audit Tool**, a TypeScript-based CLI application that performs comprehensive code quality audits.
+
+## CRITICAL: Follow Coding Standards
+
+**READ AND FOLLOW**: `CODING_STANDARDS.md` in the project root.
+
+This project enforces **ULTRA-STRICT** TypeScript and ESLint rules. All generated code must comply.
+
+## Key Requirements
+
+### TypeScript
+- **Strict mode enabled**: All strict flags are ON
+- **NO `any` types**: Use proper typing or `unknown` + type guards
+- **Explicit return types**: ALL functions must declare return types
+- **Explicit accessibility**: All class members need `public`, `private`, or `protected`
+- **Array syntax**: Use `Array<T>`, never `T[]`
+- **Type imports**: Use inline `type` keyword: `import { type MyType } from './module'`
+
+### Code Style
+- **Single quotes** for strings
+- **Semicolons** required
+- **Trailing commas** in all multi-line structures
+- **100 character** line limit
+- **2 spaces** indentation
+
+### Naming Conventions
+- **Variables/Functions**: `strictCamelCase` or `StrictPascalCase`
+- **Classes/Interfaces/Types**: `StrictPascalCase`
+- **Booleans**: Must use prefixes: `is`, `has`, `can`, `should`, `will`, `did`, `are`
+  - Example: `isValid`, `hasError`, `canExecute`
+- **Unused variables**: Prefix with `_` (e.g., `_error`, `_unusedParam`)
+
+### Imports
+Must be organized in 4 groups with blank lines between:
+1. Built-in & External (Node.js + npm packages)
+2. Internal (project imports from `src/`)
+3. Parent & Sibling (relative imports)
+4. Index, Object, Type
+
+**Alphabetically sorted** within each group.
+
+**No default exports** - use named exports only.
+
+### Code Quality
+- **No `var`**: Use `const` or `let` only
+- **Prefer `const`**: Default to const, use `let` only when reassignment needed
+- **No empty functions**: All functions need implementation
+- **No unused code**: Remove dead code
+- **Handle promises**: Always await or .catch()
+- **Strict equality**: Use `===` and `!==` only
+- **No nested ternary**: Avoid complex ternary operators
+- **Guard for-in**: Use `hasOwnProperty` checks
+
+### Forbidden Patterns
+- ❌ `any` type (use proper types or `unknown`)
+- ❌ `var` keyword
+- ❌ Default exports
+- ❌ `eval()` or `Function()` constructor
+- ❌ `==` or `!=` (use `===` or `!==`)
+- ❌ Nested ternary operators
+- ❌ Parameter reassignment
+- ❌ File extensions in imports (`.ts`, `.js`)
+
+## Project Structure
+
+```
+src/
+├── aspects/          # Individual audit aspects (checks)
+├── core/            # Core audit engine
+├── services/        # AI service integrations
+├── types/           # TypeScript type definitions
+└── bin/             # CLI entry point
+```
+
+## When Creating New Code
+
+1. **Read CODING_STANDARDS.md first**
+2. Check existing similar files for patterns
+3. Follow the established architecture
+4. Add proper JSDoc comments for public APIs
+5. Handle all error cases
+6. Add proper type definitions
+7. Run `npm run lint` to verify compliance
+
+## Common Patterns
+
+### Function Declaration
+```typescript
+// ✅ Good
+public async runAudit(context: AuditContext): Promise<AspectResult> {
+  // implementation
+}
+
+// ❌ Bad - missing return type and accessibility
+async runAudit(context: AuditContext) {
+  // implementation
+}
+```
+
+### Error Handling
+```typescript
+// ✅ Good
+try {
+  const result = await someOperation();
+  return result;
+} catch (error) {
+  // Handle or log error appropriately
+  throw new Error('Operation failed');
+}
+
+// ❌ Bad - ignored error
+try {
+  await someOperation();
+} catch (_error) {
+  // Silent failure
+}
+```
+
+### Type Imports
+```typescript
+// ✅ Good
+import { type AuditContext, type AspectResult } from '../types';
+import { AuditRunner } from '../core/AuditRunner';
+
+// ❌ Bad - not using inline type keyword
+import { AuditContext, AspectResult } from '../types';
+```
+
+## Testing & Verification
+
+Before submitting code:
+- Run `npm run lint` - Must pass with zero errors
+- Run `npm run build` - Must compile successfully
+- Test the CLI with `npm run audit`
+
+## Reference
+
+For complete details, see `CODING_STANDARDS.md` in the project root.
