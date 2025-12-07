@@ -33,11 +33,11 @@ export class AiReadinessAspect implements AuditAspect {
           'Add a .cursorrules file or a .cursor/rules/ folder with rules to guide Cursor.',
       },
       {
-        name: 'Claude Configuration',
+        name: 'AI Configuration',
         weight: 20,
         check: (subContext): boolean =>
-          subContext.files.some((file) => file.startsWith('.claude/')),
-        recommendation: 'Add a .claude/ folder with configuration to guide Claude.',
+          subContext.files.some((file) => file.startsWith('.claude/') || file.startsWith('.ai/')),
+        recommendation: 'Add a .ai/ or .claude/ folder with configuration to guide AI tools.',
       },
       {
         name: 'GitHub Copilot Instructions',
@@ -57,10 +57,13 @@ export class AiReadinessAspect implements AuditAspect {
           return (
             (await subContext.fileExists('docs/ai.md')) ||
             (await subContext.fileExists('AI.md')) ||
-            (await subContext.fileExists('docs/AI.md'))
+            (await subContext.fileExists('docs/AI.md')) ||
+            (await subContext.fileExists('.ai/README.md')) ||
+            (await subContext.fileExists('.ai/instructions.md'))
           );
         },
-        recommendation: 'Add an AI.md or docs/ai.md file to document AI usage and context.',
+        recommendation:
+          'Add an AI.md, docs/ai.md, or .ai/README.md file to document AI usage and context.',
       },
     ];
 

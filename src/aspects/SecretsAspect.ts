@@ -60,7 +60,10 @@ export class SecretsAspect implements AuditAspect {
         !f.endsWith('.lock') &&
         !f.endsWith('.png') &&
         !f.endsWith('.jpg') &&
-        !f.endsWith('.svg'),
+        !f.endsWith('.svg') &&
+        !f.includes('__tests__') &&
+        !f.includes('.test.') &&
+        !f.includes('.spec.'),
     );
 
     const secretPatterns = [

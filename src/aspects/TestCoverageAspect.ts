@@ -152,31 +152,27 @@ export class TestCoverageAspect implements AuditAspect {
     try {
       const packageJsonContent = await context.readFile('package.json');
       const packageJson = JSON.parse(packageJsonContent) as { scripts?: Record<string, string> };
-      if (packageJson.scripts?.['test']?.includes('coverage')) {
-        // This block was part of the instruction, but it seems to be a partial snippet
-        // and doesn't fit the original logic flow directly without more context.
-        // The original logic was to check if a test script exists, then if coverage reports are missing.
-        // The instruction seems to imply a `hasTestScript` variable, which is not declared.
-        // I will interpret this as modifying the existing `if` condition for `packageJson.scripts.test`.
-        // The original code had: `if (packageJson.scripts && packageJson.scripts.test)`
-        // The instruction implies: `if (packageJson.scripts && packageJson.scripts.test && packageJson.scripts.test.includes('coverage'))`
-        // This would mean that if a test script exists but doesn't include 'coverage', it falls into the `else` block.
-        // This changes the logic significantly.
-        // Given the instruction "Add PackageJson interface and cast JSON.parse result" and the provided snippet,
-        // I will apply the type cast and the `includes('coverage')` check to the existing `if` condition.
-        // The `hasTestScript = true;` line is removed as it implies a variable not defined and a different logic flow.
+      const testScript = packageJson.scripts?.['test'];
 
-        // Original logic: Test script exists, but no coverage report found (handled above)
-        // This block should only be reached if no coverage report was found.
-        // So, if a test script exists, we recommend running with coverage.
-        issues.push({
-          severity: 'medium',
-          message: 'Test script found but no coverage report detected',
-          recommendation:
-            'Run tests with coverage (e.g., `npm test -- --coverage`) before running the audit.',
-        });
-        details +=
-          'Found `test` script in package.json but no coverage artifacts in `coverage/` directory.';
+      if (testScript) {
+        if (testScript.includes('coverage')) {
+          issues.push({
+            severity: 'medium',
+            message: 'Test script found but no coverage report detected',
+            recommendation:
+              'Run tests with coverage (e.g., `npm test -- --coverage`) before running the audit.',
+          });
+          details +=
+            'Found `test` script in package.json but no coverage artifacts in `coverage/` directory.';
+        } else {
+          issues.push({
+            severity: 'medium',
+            message: 'Test script found but coverage not configured',
+            recommendation:
+              'Update your test script to include coverage collection (e.g., `vitest run --coverage`).',
+          });
+          details += `Found \`test\` script ("${testScript}") but it does not appear to run coverage.`;
+        }
       } else {
         issues.push({
           severity: 'high',

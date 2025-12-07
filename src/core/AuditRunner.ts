@@ -33,8 +33,19 @@ export class AuditRunner {
     const totalScore = results.reduce((accumulator, r) => accumulator + r.score, 0);
     const overallScore = this.aspects.length > 0 ? Math.round(totalScore / this.aspects.length) : 0;
 
+    let projectName = 'Unknown Project';
+    try {
+      const packageJsonContent = await context.readFile('package.json');
+      const packageJson = JSON.parse(packageJsonContent) as { name?: string };
+      if (packageJson.name) {
+        projectName = packageJson.name;
+      }
+    } catch (_error) {
+      // Ignore error if package.json doesn't exist or is invalid
+    }
+
     return {
-      projectName: 'Unknown Project', // TODO: Get from package.json
+      projectName,
       timestamp: new Date().toISOString(),
       aspects: results,
       overallScore,

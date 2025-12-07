@@ -46,7 +46,9 @@ export class CommentedCodeAspect implements AuditAspect {
         !file.includes('.test.') &&
         !file.includes('.spec.') &&
         !file.includes('.mock.') &&
-        !file.includes('.stories.'),
+        !file.includes('.stories.') &&
+        !file.endsWith('CommentedCodeAspect.ts') &&
+        !file.endsWith('HardcodedUrlAspect.ts'),
     );
 
     for (const file of sourceFiles) {
