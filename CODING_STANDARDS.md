@@ -302,6 +302,12 @@ We use `eslint-plugin-unicorn` for additional code quality:
 - **Prefer Event Target**: Use EventTarget over custom event emitters
 - **Prefer JSON Parse Buffer**: Parse buffers directly with `JSON.parse()`
 
+### Testing Standards
+
+- **Co-location**: Tests must be located next to the file they test (e.g., `src/foo/bar.ts` -> `src/foo/bar.test.ts`).
+- **No `__tests__` folders**: Do not use `__tests__` directories.
+- **Naming**: Test files must end with `.test.ts` or `.spec.ts`.
+
 ---
 
 ## Disabled Rules & Rationale

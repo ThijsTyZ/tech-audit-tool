@@ -1,20 +1,25 @@
-import { describe, it, expect, vi } from 'vitest';
-import { SecretsAspect } from '../SecretsAspect';
-import { AuditContext } from '../../types';
+import { describe, it, expect } from 'vitest';
+
+import { SecretsAspect } from './SecretsAspect';
+import { type AuditContext } from '../types';
 
 describe('SecretsAspect', () => {
   const aspect = new SecretsAspect();
 
-  const mockContext = (files: string[], fileContentMap: Record<string, string>): AuditContext => ({
-    projectRoot: '/test',
-    files,
-    readFile: async (path: string) => fileContentMap[path] || '',
-    fileExists: async (path: string) => !!fileContentMap[path],
-  } as any);
+  const mockContext = (
+    files: Array<string>,
+    fileContentMap: Record<string, string>,
+  ): AuditContext =>
+    ({
+      projectRoot: '/test',
+      files,
+      readFile: async (path: string) => Promise.resolve(fileContentMap[path] ?? ''),
+      fileExists: async (path: string) => Promise.resolve(Boolean(fileContentMap[path])),
+    }) as unknown as AuditContext;
 
   it('should detect AWS keys', async () => {
     const context = mockContext(['src/config.ts'], {
-      'src/config.ts': 'const key = "AKIAIOSFODNN7EXAMPLE";'
+      'src/config.ts': 'const key = "AKIAIOSFODNN7EXAMPLE";',
     });
 
     const result = await aspect.run(context);
@@ -25,7 +30,7 @@ describe('SecretsAspect', () => {
 
   it('should detect generic API keys', async () => {
     const context = mockContext(['src/api.ts'], {
-      'src/api.ts': 'const apiKey = "1234567890abcdef1234567890abcdef";'
+      'src/api.ts': 'const apiKey = "1234567890abcdef1234567890abcdef";',
     });
 
     const result = await aspect.run(context);
@@ -37,23 +42,23 @@ describe('SecretsAspect', () => {
   it('should detect unignored .env files', async () => {
     const context = mockContext(['.env', '.gitignore'], {
       '.env': 'SECRET=123',
-      '.gitignore': 'node_modules' // .env NOT ignored
+      '.gitignore': 'node_modules', // .env NOT ignored
     });
 
     const result = await aspect.run(context);
     expect(result.score).toBeLessThan(100);
-    expect(result.issues.some(i => i.message.includes('.env'))).toBe(true);
+    expect(result.issues.some((index) => index.message.includes('.env'))).toBe(true);
   });
 
   it('should ignore .env files if in .gitignore', async () => {
     const context = mockContext(['.env', '.gitignore'], {
       '.env': 'SECRET=123',
-      '.gitignore': 'node_modules\n.env' // .env ignored
+      '.gitignore': 'node_modules\n.env', // .env ignored
     });
 
     const result = await aspect.run(context);
     // Score might not be 100 if other checks run, but we check for specific issues
-    const envIssues = result.issues.filter(i => i.message.includes('.env'));
-    expect(envIssues).toHaveLength(0);
+    const environmentIssues = result.issues.filter((index) => index.message.includes('.env'));
+    expect(environmentIssues).toHaveLength(0);
   });
 });

@@ -294,6 +294,6 @@ export default [
     },
   },
   {
-    ignores: ['dist/', 'node_modules/', 'coverage/', 'audit-reports/', '**/__tests__/**', '**/*.test.ts', '**/*.spec.ts'],
+    ignores: ['dist/', 'node_modules/', 'coverage/', 'audit-reports/'],
   }
 ];

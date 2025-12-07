@@ -1,6 +1,4 @@
-import fs from 'fs/promises';
 import ignore from 'ignore';
-import path from 'path';
 
 import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
 
@@ -15,9 +13,10 @@ export class HardcodedUrlAspect implements AuditAspect {
     // Load .gitignore if it exists
     const ig = ignore();
     try {
-      const gitignorePath = path.join(context.projectRoot, '.gitignore');
-      const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
-      ig.add(gitignoreContent);
+      if (await context.fileExists('.gitignore')) {
+        const gitignoreContent = await context.readFile('.gitignore');
+        ig.add(gitignoreContent);
+      }
     } catch (_error) {
       // Ignore if .gitignore doesn't exist or can't be read
     }
@@ -82,7 +81,19 @@ export class HardcodedUrlAspect implements AuditAspect {
 
           // Remove inline comments before checking for URLs
           let codeOnly = line;
-          const inlineCommentIndex = line.indexOf('//');
+          let inlineCommentIndex = line.indexOf('//');
+
+          // Check if // is part of a URL protocol (http:// or https://)
+          while (inlineCommentIndex !== -1) {
+            if (inlineCommentIndex > 0 && line[inlineCommentIndex - 1] === ':') {
+              // It's likely a URL protocol, search for next //
+              inlineCommentIndex = line.indexOf('//', inlineCommentIndex + 2);
+            } else {
+              // It's a comment
+              break;
+            }
+          }
+
           if (inlineCommentIndex !== -1) {
             codeOnly = line.substring(0, inlineCommentIndex);
           }
