@@ -84,6 +84,30 @@ This project includes configuration files for AI coding assistants to ensure gen
 
 All AI tools are configured to reference our coding standards and generate compliant code automatically.
 
+### Git Hooks
+
+This project uses **Husky** and **lint-staged** to enforce coding standards through Git hooks:
+
+**Pre-commit Hook** (runs on staged files):
+- ✅ TypeScript type checking
+- ✅ Prettier formatting check
+- ✅ ESLint validation
+
+**Pre-push Hook** (runs on all files):
+- ✅ Complete TypeScript type checking
+- ✅ Full Prettier formatting check
+- ✅ Complete ESLint validation
+
+Hooks are automatically installed when running `npm install`. All checks must pass before commits and pushes are allowed.
+
+To run checks manually:
+```bash
+npm run type-check     # TypeScript type checking
+npm run format:check   # Prettier formatting check
+npm run lint           # ESLint validation
+npm run lint:fix       # Auto-fix ESLint issues
+```
+
 ### Running Tests
 
 (Tests are coming soon!)

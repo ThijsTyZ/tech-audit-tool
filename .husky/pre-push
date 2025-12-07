@@ -1,0 +1,30 @@
+#!/bin/sh
+# Pre-push hook: Run comprehensive checks on all files
+
+echo "🚀 Running pre-push checks..."
+
+# 1. Check formatting on all files
+echo "🎨 Checking formatting..."
+npm run format:check
+if [ $? -ne 0 ]; then
+  echo "❌ Formatting check failed. Run 'npm run format' to fix formatting issues."
+  exit 1
+fi
+
+# 2. Run type check
+echo "📝 Type checking..."
+npm run type-check
+if [ $? -ne 0 ]; then
+  echo "❌ TypeScript type check failed. Please fix type errors before pushing."
+  exit 1
+fi
+
+# 3. Run ESLint on all files
+echo "🔍 Linting all files..."
+npm run lint
+if [ $? -ne 0 ]; then
+  echo "❌ ESLint check failed. Run 'npm run lint:fix' to auto-fix or manually fix the issues."
+  exit 1
+fi
+
+echo "✅ All pre-push checks passed!"
