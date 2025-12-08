@@ -15,7 +15,9 @@ All code generation must strictly follow the coding standards documented in the 
 ## 🎯 Key Principles
 
 ### 1. Ultra-Strict TypeScript
+
 This project uses the **strictest possible TypeScript configuration**:
+
 - All strict compiler flags enabled
 - NO `any` types allowed (use proper types or `unknown`)
 - Explicit return types required on all functions
@@ -23,12 +25,14 @@ This project uses the **strictest possible TypeScript configuration**:
 - Array generic syntax: `Array<T>` instead of `T[]`
 
 ### 2. Code Quality
+
 - **Zero tolerance** for unused variables (except `_` prefixed)
 - **Zero tolerance** for unsafe type operations
 - **All promises** must be awaited or caught
 - **All function parameters** are immutable (no reassignment)
 
 ### 3. Modern JavaScript/TypeScript
+
 - Use `const` by default, `let` only when needed, **never `var`**
 - Arrow functions for callbacks
 - Template literals for strings
@@ -105,15 +109,15 @@ import type { AuditResult } from './types';
 
 ### Naming Conventions
 
-| Item | Convention | Example |
-|------|------------|---------|
-| Variables | camelCase | `userName`, `fileList` |
-| Functions | camelCase | `parseConfig`, `runAudit` |
-| Classes | PascalCase | `AuditRunner`, `TypeScriptAspect` |
-| Interfaces | PascalCase | `AuditContext`, `AspectResult` |
-| Types | PascalCase | `Severity`, `PackageJson` |
-| Booleans | Prefixed | `isValid`, `hasError`, `canExecute` |
-| Unused vars | `_` prefix | `_error`, `_unusedParam` |
+| Item        | Convention | Example                             |
+| ----------- | ---------- | ----------------------------------- |
+| Variables   | camelCase  | `userName`, `fileList`              |
+| Functions   | camelCase  | `parseConfig`, `runAudit`           |
+| Classes     | PascalCase | `AuditRunner`, `TypeScriptAspect`   |
+| Interfaces  | PascalCase | `AuditContext`, `AspectResult`      |
+| Types       | PascalCase | `Severity`, `PackageJson`           |
+| Booleans    | Prefixed   | `isValid`, `hasError`, `canExecute` |
+| Unused vars | `_` prefix | `_error`, `_unusedParam`            |
 
 ### Error Handling Pattern
 
@@ -155,6 +159,7 @@ function processData(data: any): string[] {
 ## 🚀 Common Tasks
 
 ### Running the Project
+
 ```bash
 npm run build        # Compile TypeScript
 npm run lint         # Check for lint errors
@@ -163,6 +168,7 @@ npm run audit        # Run the audit tool
 ```
 
 ### Before Committing Code
+
 1. ✅ Run `npm run lint` - must pass with **zero errors**
 2. ✅ Run `npm run build` - must compile successfully
 3. ✅ Test changes with `npm run audit`
@@ -170,10 +176,12 @@ npm run audit        # Run the audit tool
 ## 🔍 AI-Powered Aspects
 
 Some aspects use AI services (Anthropic Claude or OpenAI):
+
 - `ArchitectureAspect` - Analyzes project structure
 - `DocumentationAspect` - Evaluates README quality
 
 When creating AI-powered aspects:
+
 - Check for `context.aiService` availability
 - Handle AI errors gracefully
 - Parse AI responses robustly (extract JSON from markdown)
@@ -195,6 +203,7 @@ When creating AI-powered aspects:
 ## ✨ Remember
 
 When generating code for this project:
+
 1. **Check CODING_STANDARDS.md first**
 2. Follow existing patterns in similar files
 3. Maintain ultra-strict type safety

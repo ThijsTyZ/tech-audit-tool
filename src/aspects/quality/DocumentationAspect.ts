@@ -1,4 +1,9 @@
-import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
+import {
+  type AuditAspect,
+  type AuditContext,
+  type AspectResult,
+  type AuditIssue,
+} from '../../types';
 
 interface DocumentationAnalysisResult {
   score: number;

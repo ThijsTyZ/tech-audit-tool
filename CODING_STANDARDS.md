@@ -49,11 +49,11 @@ We use **Prettier** for consistent code formatting with the following configurat
 
 ```json
 {
-  "semi": true,                    // Always use semicolons
-  "trailingComma": "all",          // Trailing commas in all multi-line structures
-  "singleQuote": true,             // Use single quotes for strings
-  "printWidth": 100,               // Maximum line length of 100 characters
-  "tabWidth": 2                    // 2 spaces for indentation
+  "semi": true, // Always use semicolons
+  "trailingComma": "all", // Trailing commas in all multi-line structures
+  "singleQuote": true, // Use single quotes for strings
+  "printWidth": 100, // Maximum line length of 100 characters
+  "tabWidth": 2 // 2 spaces for indentation
 }
 ```
 
@@ -86,7 +86,6 @@ We enforce the highest level of type safety:
 - **Explicit Return Types Required**: All functions must declare their return type
   - `explicit-function-return-type`
   - `explicit-module-boundary-types`
-  
 - **Explicit Member Accessibility**: All class members must have `public`, `private`, or `protected`
   - `explicit-member-accessibility`
 
@@ -96,7 +95,6 @@ We enforce the highest level of type safety:
   ```typescript
   import { type MyType, myFunction } from './module';
   ```
-  
 - **Consistent Type Exports**: Export types consistently
   ```typescript
   export type { MyType };
@@ -118,6 +116,7 @@ We enforce the highest level of type safety:
 ### Unused Variables
 
 Variables prefixed with `_` are allowed for unused:
+
 ```typescript
 // ✅ Allowed - intentionally unused
 function example(_unusedParam: string): void {
@@ -155,13 +154,14 @@ try {
 
 - **Strict Equality**: Always use `===` and `!==` (never `==` or `!=`)
 - **No Else Return**: Remove unnecessary `else` after `return`
+
   ```typescript
   // ✅ Good
   if (condition) {
     return value;
   }
   return otherValue;
-  
+
   // ❌ Bad
   if (condition) {
     return value;
@@ -169,6 +169,7 @@ try {
     return otherValue;
   }
   ```
+
 - **Default Case**: Always include `default` case in switch statements
 - **Default Case Last**: Place default case at the end
 - **No Nested Ternary**: Avoid nested ternary operators
@@ -210,6 +211,7 @@ Imports must be organized in this order with blank lines between groups:
 **Alphabetically sorted within each group** (case-insensitive)
 
 Example:
+
 ```typescript
 // Group 1: Built-in & External
 import chalk from 'chalk';
@@ -252,15 +254,15 @@ We enforce strict naming conventions using `@typescript-eslint/naming-convention
 
 ### Specific Conventions
 
-| Type | Format | Examples |
-|------|--------|----------|
-| Variables | `strictCamelCase` or `StrictPascalCase` | `userName`, `FileReader` |
-| Functions | `strictCamelCase` or `StrictPascalCase` | `getUserName`, `ReadFile` |
-| Classes | `StrictPascalCase` | `AuditRunner`, `FileSystemContext` |
-| Interfaces | `StrictPascalCase` | `AuditContext`, `AuditAspect` |
-| Type Aliases | `StrictPascalCase` | `Severity`, `AuditResult` |
-| Enums | `StrictPascalCase` | `LogLevel`, `ErrorCode` |
-| Enum Members | `StrictPascalCase` | `NotFound`, `InvalidInput` |
+| Type         | Format                                  | Examples                           |
+| ------------ | --------------------------------------- | ---------------------------------- |
+| Variables    | `strictCamelCase` or `StrictPascalCase` | `userName`, `FileReader`           |
+| Functions    | `strictCamelCase` or `StrictPascalCase` | `getUserName`, `ReadFile`          |
+| Classes      | `StrictPascalCase`                      | `AuditRunner`, `FileSystemContext` |
+| Interfaces   | `StrictPascalCase`                      | `AuditContext`, `AuditAspect`      |
+| Type Aliases | `StrictPascalCase`                      | `Severity`, `AuditResult`          |
+| Enums        | `StrictPascalCase`                      | `LogLevel`, `ErrorCode`            |
+| Enum Members | `StrictPascalCase`                      | `NotFound`, `InvalidInput`         |
 
 ### Boolean Naming
 
@@ -270,6 +272,7 @@ Boolean properties must use specific prefixes:
 - Examples: `isValid`, `hasError`, `canExecute`, `shouldRetry`
 
 **Exceptions** (allowed without prefix):
+
 - `enabled`, `disabled`, `required`, `value`, `strict`, `checked`, `absolute`, `dot`, `recursive`, `default`, `overwrite`
 
 ### Object Properties
@@ -280,6 +283,7 @@ Boolean properties must use specific prefixes:
 ### File Naming
 
 Files must use either:
+
 - **camelCase**: `auditRunner.ts`
 - **PascalCase**: `AuditRunner.ts`
 
@@ -293,7 +297,6 @@ We use `eslint-plugin-unicorn` for additional code quality:
 
 - **Prevent Abbreviations**: Avoid cryptic abbreviations
   - Exceptions: `props`, `ref`, `params` (common React/function terms)
-  
 - **Custom Error Definition**: Errors must extend Error properly
 - **Filename Case**: Use camelCase or PascalCase for files
 - **No Unused Properties**: Object properties must be used
@@ -353,9 +356,10 @@ These coding standards ensure:
 ✅ **Consistency**: Automated formatting and naming conventions  
 ✅ **Maintainability**: Clear imports, explicit types, and organized code  
 ✅ **Modern Practices**: ES2020+ features, async/await, arrow functions  
-✅ **Quality**: No dead code, proper error handling, and defensive programming  
+✅ **Quality**: No dead code, proper error handling, and defensive programming
 
 All standards are automatically enforced through:
+
 - **TypeScript Compiler**: Type checking and compilation
 - **ESLint**: Code quality and style rules
 - **Prettier**: Consistent formatting

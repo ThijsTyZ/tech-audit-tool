@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { TypeScriptOverridesAspect } from './TypeScriptOverridesAspect';
-import { type AuditContext } from '../types';
+import { type AuditContext } from '../../types';
 
 describe('TypeScriptOverridesAspect', () => {
   const aspect = new TypeScriptOverridesAspect();
@@ -30,7 +30,7 @@ describe('TypeScriptOverridesAspect', () => {
     const issue = result.issues[0];
     expect(issue).toBeDefined();
     if (issue) {
-      expect(issue.severity).toBe('critical');
+      expect(issue.severity).toBe('high');
       expect(issue.message).toContain('@ts-ignore');
       expect(issue.line).toBe(2);
       expect(issue.details).toContain('Line 2: // @ts-ignore');

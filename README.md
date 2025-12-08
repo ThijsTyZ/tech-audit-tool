@@ -6,10 +6,10 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 Currently, the tool checks the following aspects:
 
--   **TypeScript Configuration**: Verifies the presence of `tsconfig.json` and ensures strict mode is enabled.
--   **ESLint Configuration**: Checks for proper ESLint setup to ensure code quality.
--   **Prettier Configuration**: Checks for Prettier configuration to ensure consistent code formatting.
--   **Dependencies & Security**: Analyzes `package.json` for outdated packages and known security vulnerabilities (using `npm audit` and `npm outdated`).
+- **TypeScript Configuration**: Verifies the presence of `tsconfig.json` and ensures strict mode is enabled.
+- **ESLint Configuration**: Checks for proper ESLint setup to ensure code quality.
+- **Prettier Configuration**: Checks for Prettier configuration to ensure consistent code formatting.
+- **Dependencies & Security**: Analyzes `package.json` for outdated packages and known security vulnerabilities (using `npm audit` and `npm outdated`).
 
 ## Installation
 
@@ -45,8 +45,8 @@ tech-audit .
 
 ### Prerequisites
 
--   Node.js (v14 or higher)
--   npm
+- Node.js (v14 or higher)
+- npm
 
 ### Setup
 
@@ -61,6 +61,7 @@ This project follows **ultra-strict** TypeScript and ESLint standards to ensure 
 📖 **Read the complete coding standards**: [`CODING_STANDARDS.md`](./CODING_STANDARDS.md)
 
 Key highlights:
+
 - ✅ Strict TypeScript with all compiler flags enabled
 - ✅ NO `any` types allowed
 - ✅ Explicit return types on all functions
@@ -68,6 +69,7 @@ Key highlights:
 - ✅ Consistent code formatting with Prettier
 
 Before contributing:
+
 ```bash
 npm run lint        # Check for lint errors
 npm run lint:fix    # Auto-fix lint issues
@@ -89,11 +91,13 @@ All AI tools are configured to reference our coding standards and generate compl
 This project uses **Husky** and **lint-staged** to enforce coding standards through Git hooks:
 
 **Pre-commit Hook** (runs on staged files):
+
 - ✅ TypeScript type checking
 - ✅ Prettier formatting check
 - ✅ ESLint validation
 
 **Pre-push Hook** (runs on all files):
+
 - ✅ Complete TypeScript type checking
 - ✅ Full Prettier formatting check
 - ✅ Complete ESLint validation
@@ -101,6 +105,7 @@ This project uses **Husky** and **lint-staged** to enforce coding standards thro
 Hooks are automatically installed when running `npm install`. All checks must pass before commits and pushes are allowed.
 
 To run checks manually:
+
 ```bash
 npm run type-check     # TypeScript type checking
 npm run format:check   # Prettier formatting check
@@ -114,8 +119,8 @@ npm run lint:fix       # Auto-fix ESLint issues
 
 ## Roadmap
 
--   [ ] AI Integration for architectural analysis
--   [ ] Support for more frameworks (React, Vue, Angular specific checks)
--   [ ] GitFlow analysis
--   [ ] Automated report generation (Markdown/HTML)
--   [ ] CI/CD integration (GitHub Actions)
+- [ ] AI Integration for architectural analysis
+- [ ] Support for more frameworks (React, Vue, Angular specific checks)
+- [ ] GitFlow analysis
+- [ ] Automated report generation (Markdown/HTML)
+- [ ] CI/CD integration (GitHub Actions)

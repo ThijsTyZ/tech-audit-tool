@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { HardcodedUrlAspect } from './HardcodedUrlAspect';
-import { type AuditContext } from '../types';
+import { type AuditContext } from '../../types';
 
 describe('HardcodedUrlAspect', () => {
   const aspect = new HardcodedUrlAspect();

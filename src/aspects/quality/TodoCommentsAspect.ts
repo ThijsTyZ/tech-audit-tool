@@ -2,7 +2,12 @@ import fs from 'fs/promises';
 import ignore from 'ignore';
 import path from 'path';
 
-import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
+import {
+  type AuditAspect,
+  type AuditContext,
+  type AspectResult,
+  type AuditIssue,
+} from '../../types';
 
 export class TodoCommentsAspect implements AuditAspect {
   public readonly id = 'todo-comments';

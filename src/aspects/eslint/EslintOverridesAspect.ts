@@ -2,18 +2,39 @@ import fs from 'fs/promises';
 import ignore from 'ignore';
 import path from 'path';
 
-import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
+import {
+  type AuditAspect,
+  type AuditContext,
+  type AspectResult,
+  type AuditIssue,
+} from '../../types';
 
-export class TypeScriptOverridesAspect implements AuditAspect {
-  public readonly id = 'typescript-overrides';
-  public readonly name = 'TypeScript Overrides';
+export class EslintOverridesAspect implements AuditAspect {
+  public readonly id = 'eslint-overrides';
+  public readonly name = 'ESLint Overrides';
 
   private readonly overridePatterns = [
-    { pattern: /@ts-ignore/g, type: '@ts-ignore', severity: 'high' as const, penalty: 5 },
-    { pattern: /@ts-nocheck/g, type: '@ts-nocheck', severity: 'critical' as const, penalty: 10 },
     {
-      pattern: /@ts-expect-error/g,
-      type: '@ts-expect-error',
+      pattern: /\/\*\s*eslint-disable\s*\*\//g,
+      type: 'eslint-disable (all)',
+      severity: 'critical' as const,
+      penalty: 10,
+    },
+    {
+      pattern: /\/\*\s*eslint-disable\s+(.+?)\s*\*\//g,
+      type: 'eslint-disable',
+      severity: 'high' as const,
+      penalty: 5,
+    },
+    {
+      pattern: /\/\/\s*eslint-disable-line/g,
+      type: 'eslint-disable-line',
+      severity: 'medium' as const,
+      penalty: 2,
+    },
+    {
+      pattern: /\/\/\s*eslint-disable-next-line/g,
+      type: 'eslint-disable-next-line',
       severity: 'medium' as const,
       penalty: 2,
     },
@@ -33,7 +54,7 @@ export class TypeScriptOverridesAspect implements AuditAspect {
       // Ignore if .gitignore doesn't exist or can't be read
     }
 
-    const sourceExtensions = ['.ts', '.tsx', '.vue', '.svelte']; // Only relevant for TS files
+    const sourceExtensions = ['.ts', '.js', '.tsx', '.jsx', '.vue', '.svelte'];
     const sourceFiles = context.files.filter(
       (file) =>
         !ig.ignores(file) &&
@@ -57,28 +78,30 @@ export class TypeScriptOverridesAspect implements AuditAspect {
           if (!line) continue;
 
           for (const { pattern, type, severity, penalty } of this.overridePatterns) {
-            if (line.match(pattern)) {
+            // Reset regex state
+            pattern.lastIndex = 0;
+
+            const match = pattern.exec(line);
+            if (match) {
+              const specificRule = match[1] ? ` (${match[1].trim()})` : '';
+              const issueType = type + specificRule;
+
               counts[type] = (counts[type] || 0) + 1;
               score -= penalty;
 
-              const currentLineContent = line.trim();
-              const nextLine = lines[index + 1];
-              const nextLineContent = nextLine ? nextLine.trim() : '(End of file)';
-
-              const contextSnippet = `Line ${(index + 1).toString()}: ${currentLineContent}\nLine ${(index + 2).toString()}: ${nextLineContent}`;
-
               issues.push({
                 severity,
-                message: `TypeScript override detected: ${type}`,
+                message: `ESLint override detected: ${issueType}`,
                 filePath: file,
                 line: index + 1,
-                snippet: currentLineContent.substring(0, 100),
-                details: `Context:\n\`\`\`typescript\n${contextSnippet}\n\`\`\``,
-                recommendation:
-                  type === '@ts-expect-error'
-                    ? 'Ensure there is a valid reason for expecting an error.'
-                    : `Avoid using ${type}. Fix the underlying type error instead.`,
+                snippet: line.trim().substring(0, 100),
+                recommendation: type.includes('(all)')
+                  ? 'Do not disable all ESLint rules for a file. Disable specific rules if necessary.'
+                  : 'Avoid disabling ESLint rules. Fix the underlying issue or configure the rule in .eslintrc.',
               });
+
+              // Only match one pattern per line to avoid duplicates (e.g. disable-line matches disable)
+              break;
             }
           }
         }
@@ -89,16 +112,16 @@ export class TypeScriptOverridesAspect implements AuditAspect {
 
     score = Math.max(0, score);
 
-    let summary = 'No TypeScript overrides found.';
+    let summary = 'No ESLint overrides found.';
     if (issues.length > 0) {
       const parts: Array<string> = [];
       Object.entries(counts).forEach(([type, count]) => {
         parts.push(`${count.toString()} ${type}`);
       });
-      summary = `Found ${issues.length.toString()} TypeScript override(s): ${parts.join(', ')}`;
+      summary = `Found ${issues.length.toString()} ESLint override(s): ${parts.join(', ')}`;
     }
 
-    const details = `Scanned ${sourceFiles.length.toString()} TypeScript files for @ts-ignore, @ts-nocheck, and @ts-expect-error.`;
+    const details = `Scanned ${sourceFiles.length.toString()} source files for ESLint disable comments.`;
 
     return {
       aspectId: this.id,

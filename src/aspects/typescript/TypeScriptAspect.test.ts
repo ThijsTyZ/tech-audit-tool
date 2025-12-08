@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { TypeScriptAspect } from './TypeScriptAspect';
-import { type AuditContext } from '../types';
+import { type AuditContext } from '../../types';
 
 describe('TypeScriptAspect', () => {
   const aspect = new TypeScriptAspect();
@@ -23,7 +23,7 @@ describe('TypeScriptAspect', () => {
     const context = mockContext([], {});
     const result = await aspect.run(context);
     expect(result.score).toBe(0);
-    expect(result.issues[0]?.message).toContain('tsconfig.json not found');
+    expect(result.issues[0]?.message).toBe('Missing tsconfig.json');
   });
 
   it('should return 100 score if strict is true and all extra flags are enabled', async () => {
@@ -116,7 +116,7 @@ describe('TypeScriptAspect', () => {
       ['tsconfig.json'],
       { 'tsconfig.json': JSON.stringify(tsconfig) },
       {
-        'tsc --noEmit':
+        'npx tsc --noEmit':
           'src/main.ts(1,1): error TS2322: Type "string" is not assignable to type "number".',
       },
     );

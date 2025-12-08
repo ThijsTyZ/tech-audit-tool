@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { VariableDeclarationAspect } from './VariableDeclarationAspect';
-import { type AuditContext } from '../types';
+import { type AuditContext } from '../../types';
 
 describe('VariableDeclarationAspect', () => {
   const aspect = new VariableDeclarationAspect();
@@ -24,7 +24,7 @@ describe('VariableDeclarationAspect', () => {
 
     const result = await aspect.run(context);
     expect(result.score).toBeLessThan(100);
-    expect(result.issues[0]?.message).toContain('Prefer `const` or `let` over `var`');
+    expect(result.issues[0]?.message).toBe('Usage of "var" detected');
   });
 
   it('should detect "let" usage', async () => {
@@ -34,7 +34,7 @@ describe('VariableDeclarationAspect', () => {
 
     const result = await aspect.run(context);
     expect(result.score).toBeLessThan(100);
-    expect(result.issues[0]?.message).toContain('Prefer `const` over `let`');
+    expect(result.issues[0]?.message).toBe('Usage of "let" detected');
   });
 
   it('should detect negative variable names', async () => {

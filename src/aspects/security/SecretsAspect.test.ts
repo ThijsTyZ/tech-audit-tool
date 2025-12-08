@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { SecretsAspect } from './SecretsAspect';
-import { type AuditContext } from '../types';
+import { type AuditContext } from '../../types';
 
 describe('SecretsAspect', () => {
   const aspect = new SecretsAspect();

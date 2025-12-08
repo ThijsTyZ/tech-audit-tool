@@ -4,7 +4,7 @@ import {
   type AspectResult,
   type AuditIssue,
   type Severity,
-} from '../types';
+} from '../../types';
 
 interface ArchitectureRecommendation {
   severity?: string;

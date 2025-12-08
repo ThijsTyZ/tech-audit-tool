@@ -1,6 +1,11 @@
 import ignore from 'ignore';
 
-import { type AuditAspect, type AuditContext, type AspectResult, type AuditIssue } from '../types';
+import {
+  type AuditAspect,
+  type AuditContext,
+  type AspectResult,
+  type AuditIssue,
+} from '../../types';
 
 export class HardcodedUrlAspect implements AuditAspect {
   public readonly id = 'hardcoded-urls';

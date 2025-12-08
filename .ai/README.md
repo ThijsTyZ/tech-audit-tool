@@ -9,6 +9,7 @@ This directory contains instructions for AI coding assistants to ensure they gen
 ## Purpose
 
 These instructions help AI assistants:
+
 - Understand the project architecture
 - Follow ultra-strict TypeScript and ESLint rules
 - Generate code that complies with `CODING_STANDARDS.md`
