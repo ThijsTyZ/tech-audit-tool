@@ -4,6 +4,7 @@ import eslintPluginPrettier from 'eslint-plugin-prettier/recommended';
 import eslintPluginUnicorn from 'eslint-plugin-unicorn';
 import eslintPluginImport from 'eslint-plugin-import';
 
+// eslint-disable-next-line import/no-default-export
 export default [
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,

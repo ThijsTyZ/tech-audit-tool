@@ -18,6 +18,6 @@
     "noPropertyAccessFromIndexSignature": true,
     "noEmit": true
   },
-  "include": ["src/**/*", "vitest.config.ts"],
+  "include": ["src/**/*", "vitest.config.ts", "eslint.config.mjs"],
   "exclude": ["node_modules"]
 }
