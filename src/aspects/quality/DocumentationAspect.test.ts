@@ -1,0 +1,80 @@
+import { describe, it, expect, vi, type Mock } from 'vitest';
+
+import { DocumentationAspect } from './DocumentationAspect';
+import { type AuditContext, type AiService } from '../../types';
+
+describe('DocumentationAspect', () => {
+  const aspect = new DocumentationAspect();
+
+  const mockAiService = {
+    generate: vi.fn(),
+  } as unknown as AiService;
+
+  const mockContext = (
+    files: Array<string>,
+    fileContentMap: Record<string, string> = {},
+    aiService?: AiService,
+  ): AuditContext =>
+    ({
+      projectRoot: '/test',
+      files,
+      readFile: async (path: string) => Promise.resolve(fileContentMap[path] ?? ''),
+      fileExists: async (path: string) => Promise.resolve(Boolean(fileContentMap[path])),
+      aiService,
+    }) as unknown as AuditContext;
+
+  it('should return score 0 if AI service is missing', async () => {
+    const context = mockContext([], {});
+    const result = await aspect.run(context);
+    expect(result.score).toBe(0);
+    expect(result.summary).toContain('skipped');
+  });
+
+  it('should return score 0 if README is missing', async () => {
+    const context = mockContext([], {}, mockAiService);
+    const result = await aspect.run(context);
+    expect(result.score).toBe(0);
+    expect(result.issues[0]?.message).toBe('Missing README.md');
+  });
+
+  it('should use AI service to analyze README', async () => {
+    const aiResponse = JSON.stringify({
+      score: 85,
+      summary: 'Good readme',
+      issues: [{ severity: 'low', message: 'Improve examples' }],
+    });
+
+    // Mock the AI response
+    (mockAiService.generate as Mock).mockResolvedValue(aiResponse);
+
+    const context = mockContext(
+      ['README.md'],
+      {
+        'README.md': '# Title\nDescription',
+      },
+      mockAiService,
+    );
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(85);
+    expect(result.summary).toBe('Good readme');
+    expect(result.issues).toHaveLength(1);
+    expect(mockAiService.generate).toHaveBeenCalled();
+  });
+
+  it('should handle AI service failure gracefully', async () => {
+    (mockAiService.generate as Mock).mockRejectedValue(new Error('AI Failed'));
+
+    const context = mockContext(
+      ['README.md'],
+      {
+        'README.md': '# Title',
+      },
+      mockAiService,
+    );
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(50);
+    expect(result.summary).toBe('AI Analysis failed.');
+  });
+});

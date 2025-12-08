@@ -1,5 +1,7 @@
 import { type AiService } from '../services/AiService';
 
+export { type AiService };
+
 export type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 
 export interface AuditIssue {

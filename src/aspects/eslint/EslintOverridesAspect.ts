@@ -29,8 +29,8 @@ export class EslintOverridesAspect implements AuditAspect {
     {
       pattern: /\/\/\s*eslint-disable-line/g,
       type: 'eslint-disable-line',
-      severity: 'medium' as const,
-      penalty: 2,
+      severity: 'high' as const,
+      penalty: 5,
     },
     {
       pattern: /\/\/\s*eslint-disable-next-line/g,
@@ -63,7 +63,9 @@ export class EslintOverridesAspect implements AuditAspect {
         !file.includes('.test.') &&
         !file.includes('.spec.') &&
         !file.includes('.mock.') &&
-        !file.includes('.stories.'),
+        !file.includes('.stories.') &&
+        !file.includes('node_modules') &&
+        !file.includes('dist'),
     );
 
     const counts: Record<string, number> = {};
