@@ -6,7 +6,7 @@
     "tech-audit": "./dist/bin/cli.js"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
     "start": "node dist/bin/cli.js",
     "dev": "ts-node src/bin/cli.ts",
     "lint": "eslint src",
@@ -15,7 +15,7 @@
     "format:check": "prettier --check '**/*.{js,jsx,ts,tsx,json,css,md,yml,yaml}' --ignore-path .prettierignore",
     "type-check": "tsc --noEmit",
     "audit": "ts-node src/bin/cli.ts",
-    "test": "vitest run",
+    "test": "vitest run --coverage",
     "prepare": "husky"
   },
   "keywords": [],
@@ -31,6 +31,7 @@
     "@types/node": "^24.10.1",
     "@typescript-eslint/eslint-plugin": "^8.47.0",
     "@typescript-eslint/parser": "^8.47.0",
+    "@vitest/coverage-v8": "^4.0.15",
     "eslint": "^9.39.1",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-import": "^2.32.0",
