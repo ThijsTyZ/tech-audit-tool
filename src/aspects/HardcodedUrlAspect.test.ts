@@ -25,7 +25,7 @@ describe('HardcodedUrlAspect', () => {
     const result = await aspect.run(context);
     expect(result.score).toBeLessThan(100);
     expect(result.issues).toHaveLength(1);
-    expect(result.issues[0].message).toContain('http://example.com');
+    expect(result.issues[0]?.message).toContain('http://example.com');
   });
 
   it('should detect https URLs', async () => {

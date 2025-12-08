@@ -25,7 +25,7 @@ describe('SecretsAspect', () => {
     const result = await aspect.run(context);
     expect(result.score).toBeLessThan(100);
     expect(result.issues).toHaveLength(1);
-    expect(result.issues[0].message).toContain('AWS Access Key');
+    expect(result.issues[0]?.message).toContain('AWS Access Key');
   });
 
   it('should detect generic API keys', async () => {
@@ -36,7 +36,7 @@ describe('SecretsAspect', () => {
     const result = await aspect.run(context);
     expect(result.score).toBeLessThan(100);
     expect(result.issues).toHaveLength(1);
-    expect(result.issues[0].message).toContain('Generic API Key');
+    expect(result.issues[0]?.message).toContain('Generic API Key');
   });
 
   it('should detect unignored .env files', async () => {
