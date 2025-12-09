@@ -9,6 +9,7 @@ import { AiReadinessAspect } from '../aspects/quality/AiReadinessAspect';
 import { CommentedCodeAspect } from '../aspects/quality/CommentedCodeAspect';
 import { ComplexityAspect } from '../aspects/quality/ComplexityAspect';
 import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
+import { NamingAnalysisAspect } from '../aspects/quality/NamingAnalysisAspect';
 import { PrettierAspect } from '../aspects/quality/PrettierAspect';
 import { StrictEslintAspect } from '../aspects/quality/StrictEslintAspect';
 import { TodoCommentsAspect } from '../aspects/quality/TodoCommentsAspect';
@@ -165,6 +166,12 @@ export const getAvailableAspects = (
       name: 'Documentation (AI)',
       value: 'documentation',
       create: () => new DocumentationAspect(),
+    });
+    aspects.push({
+      id: 'naming-analysis',
+      name: 'Naming Conventions (AI)',
+      value: 'naming-analysis',
+      create: () => new NamingAnalysisAspect(),
     });
   }
 
