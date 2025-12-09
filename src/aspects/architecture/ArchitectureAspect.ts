@@ -62,8 +62,16 @@ export class ArchitectureAspect implements AuditAspect {
 
     // 2. Construct Prompt
     const prompt = `
-You are a senior software architect specializing in frontend web development.
-Analyze the following project structure and configuration to provide an architectural assessment.
+You are a Super Senior Technical Director and Principal Software Architect with decades of experience in high-scale systems.
+Your job is to perform a BRUTALLY HONEST and CRITICAL architectural audit of the provided codebase context.
+Do not sugarcoat your findings. If something is garbage, say it (professionally). If a pattern will fail at scale, flag it immediately.
+
+Role:
+- You are NOT a junior developer being nice.
+- You ARE the gatekeeper of technical excellence.
+- You look for fundamental flaws, not just linting errors.
+
+Analyze the following project structure and configuration:
 
 Project File Tree:
 ${fileTree}
@@ -71,25 +79,29 @@ ${fileTree}
 Configuration Files:
 ${configContent}
 
-Please provide your response in the following JSON format:
+Objective:
+Identify ALL potential architectural risks, maintainability nightmares, and scalability bottlenecks.
+
+Focus specifically on:
+1. **Structural Integrity**: Is the folder structure logical or a mess? Is there tight coupling between unrelated modules?
+2. **Scalability**: Will this architecture crumble under load or when the team grows to 50 developers?
+3. **Dependency Risks**: Are there questionable package choices? Bloated dependencies?
+4. **Security**: Are there obvious security gaps in the configuration or structure?
+5. **Over/Under Engineering**: Is the solution too complex for the problem, or too naive?
+
+Provide your response in the following JSON format:
 {
-  "score": <number 0-100>,
-  "summary": "<short summary string>",
+  "score": <number 0-100, be strict, start at 100 and deduct heavily for flaws>,
+  "summary": "<critical high-level summary>",
   "architecturalStyle": "<description of the style>",
   "recommendations": [
     {
-      "severity": "high|medium|low",
-      "message": "<recommendation title>",
-      "details": "<detailed explanation>"
+      "severity": "critical|high|medium|low",
+      "message": "<direct, punchy title>",
+      "details": "<detailed analysis of WHY this is a problem and WHAT catastrophic failure it could lead to>"
     }
   ]
 }
-
-Focus on:
-1. Project structure organization.
-2. Technology stack choices (from package.json).
-3. Best practices for the detected framework/language.
-4. Potential scalability or maintainability issues.
 `;
 
     try {
