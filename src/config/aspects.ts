@@ -10,6 +10,7 @@ import { CommentedCodeAspect } from '../aspects/quality/CommentedCodeAspect';
 import { ComplexityAspect } from '../aspects/quality/ComplexityAspect';
 import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
 import { PrettierAspect } from '../aspects/quality/PrettierAspect';
+import { StrictEslintAspect } from '../aspects/quality/StrictEslintAspect';
 import { TodoCommentsAspect } from '../aspects/quality/TodoCommentsAspect';
 import { VariableDeclarationAspect } from '../aspects/quality/VariableDeclarationAspect';
 import { HardcodedUrlAspect } from '../aspects/security/HardcodedUrlAspect';
@@ -67,6 +68,12 @@ const availableAspects: ReadonlyArray<{
     name: 'ESLint Overrides',
     value: 'eslint-overrides',
     create: () => new EslintOverridesAspect(),
+  },
+  {
+    id: 'strict-eslint',
+    name: 'Strict ESLint Audit',
+    value: 'strict-eslint',
+    create: () => new StrictEslintAspect(),
   },
   {
     id: 'prettier',
