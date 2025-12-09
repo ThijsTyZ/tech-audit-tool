@@ -31,6 +31,7 @@ This project enforces **ULTRA-STRICT** TypeScript and ESLint rules. All generate
 - **Booleans**: Must use prefixes: `is`, `has`, `can`, `should`, `will`, `did`, `are`
   - Example: `isValid`, `hasError`, `canExecute`
 - **Unused variables**: Prefix with `_` (e.g., `_error`, `_unusedParam`)
+- **No Abbreviations**: Do NOT use abbreviations (e.g. usage of `err`, `idx`, `val` is strictly forbidden). Use full names like `error`, `index`, `value`.
 
 ### Imports
 Must be organized in 4 groups with blank lines between:
@@ -62,6 +63,7 @@ Must be organized in 4 groups with blank lines between:
 - ❌ Nested ternary operators
 - ❌ Parameter reassignment
 - ❌ File extensions in imports (`.ts`, `.js`)
+- ❌ Abbreviations (use full names: `error` not `err`)
 
 ## Project Structure
 

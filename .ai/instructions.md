@@ -118,6 +118,7 @@ import type { AuditResult } from './types';
 | Types       | PascalCase | `Severity`, `PackageJson`           |
 | Booleans    | Prefixed   | `isValid`, `hasError`, `canExecute` |
 | Unused vars | `_` prefix | `_error`, `_unusedParam`            |
+| Abbreviations| Forbidden  | Use `index`, `error`, `request`     |
 
 ### Error Handling Pattern
 
