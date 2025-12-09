@@ -8,7 +8,7 @@ import eslintPluginImport from 'eslint-plugin-import';
 export default [
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
-  ...tseslint.configs.stylistic,
+  ...tseslint.configs.stylisticTypeChecked,
   {
     languageOptions: {
       parserOptions: {
