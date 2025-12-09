@@ -1,13 +1,20 @@
 import eslint from '@eslint/js';
-import tseslint from 'typescript-eslint';
 import unicorn from 'eslint-plugin-unicorn';
+import tseslint from 'typescript-eslint';
 
-export default tseslint.config(
+// eslint-disable-next-line import/no-default-export
+export default [
   eslint.configs.recommended,
-  ...tseslint.configs.strict,
-  ...tseslint.configs.stylistic,
-  unicorn.configs['flat/recommended'],
+  ...tseslint.configs.strictTypeChecked,
+  ...tseslint.configs.stylisticTypeChecked,
+  unicorn.configs.recommended,
   {
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
     rules: {
       'no-console': 'warn',
       'unicorn/filename-case': [
@@ -23,6 +30,6 @@ export default tseslint.config(
     },
   },
   {
-      ignores: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.git/**']
-  }
-);
+    ignores: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.git/**'],
+  },
+];

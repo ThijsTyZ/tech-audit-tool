@@ -6,7 +6,7 @@
     "tech-audit": "./dist/bin/cli.js"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && mkdir -p dist/configs && cp src/configs/strictEslint.config.mjs dist/configs/",
     "start": "node dist/bin/cli.js",
     "dev": "ts-node src/bin/cli.ts",
     "lint": "eslint src",

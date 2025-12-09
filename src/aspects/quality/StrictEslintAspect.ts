@@ -18,7 +18,7 @@ export class StrictEslintAspect implements AuditAspect {
 
     // Path to our strict config file
     // In CommonJS, __dirname is available
-    const configPath = path.resolve(__dirname, '../../configs/strict-eslint.config.mjs');
+    const configPath = path.resolve(__dirname, '../../configs/strictEslint.config.mjs');
 
     try {
       const eslint = new ESLint({
