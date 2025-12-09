@@ -38,6 +38,7 @@ This project uses the **strictest possible TypeScript configuration**:
 - Template literals for strings
 - Destructuring where appropriate
 - Spread operators over `.apply()`
+- **Prettier**: All code must be formatted with Prettier. Run `npm run format` after generating code.
 
 ## 🏗️ Project Architecture
 
@@ -109,16 +110,16 @@ import type { AuditResult } from './types';
 
 ### Naming Conventions
 
-| Item        | Convention | Example                             |
-| ----------- | ---------- | ----------------------------------- |
-| Variables   | camelCase  | `userName`, `fileList`              |
-| Functions   | camelCase  | `parseConfig`, `runAudit`           |
-| Classes     | PascalCase | `AuditRunner`, `TypeScriptAspect`   |
-| Interfaces  | PascalCase | `AuditContext`, `AspectResult`      |
-| Types       | PascalCase | `Severity`, `PackageJson`           |
-| Booleans    | Prefixed   | `isValid`, `hasError`, `canExecute` |
-| Unused vars | `_` prefix | `_error`, `_unusedParam`            |
-| Abbreviations| Forbidden  | Use `index`, `error`, `request`     |
+| Item          | Convention | Example                             |
+| ------------- | ---------- | ----------------------------------- |
+| Variables     | camelCase  | `userName`, `fileList`              |
+| Functions     | camelCase  | `parseConfig`, `runAudit`           |
+| Classes       | PascalCase | `AuditRunner`, `TypeScriptAspect`   |
+| Interfaces    | PascalCase | `AuditContext`, `AspectResult`      |
+| Types         | PascalCase | `Severity`, `PackageJson`           |
+| Booleans      | Prefixed   | `isValid`, `hasError`, `canExecute` |
+| Unused vars   | `_` prefix | `_error`, `_unusedParam`            |
+| Abbreviations | Forbidden  | Use `index`, `error`, `request`     |
 
 ### Error Handling Pattern
 
@@ -165,6 +166,9 @@ function processData(data: any): string[] {
 npm run build        # Compile TypeScript
 npm run lint         # Check for lint errors
 npm run lint:fix     # Auto-fix lint issues
+npm run lint         # Check for lint errors
+npm run lint:fix     # Auto-fix lint issues
+npm run format       # Auto-fix Prettier formatting
 npm run audit        # Run the audit tool
 ```
 
