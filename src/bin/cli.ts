@@ -174,7 +174,15 @@ program
         // Scan for files in this project
         const files = await fg(['**/*'], {
           cwd: project.path,
-          ignore: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.git/**'],
+          ignore: [
+            '**/node_modules/**',
+            '**/dist/**',
+            '**/build/**',
+            '**/.git/**',
+            '**/coverage/**',
+            '**/.idea/**',
+            '**/.vscode/**',
+          ],
           dot: true,
         });
 
