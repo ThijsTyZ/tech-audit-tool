@@ -1,3 +1,4 @@
+import { recommendedRules, reactRecommendedRules } from './RecommendedRules';
 import {
   type AuditAspect,
   type AuditContext,
@@ -7,6 +8,8 @@ import {
 
 interface PackageJson {
   eslintConfig?: unknown;
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
 }
 
 export class EslintAspect implements AuditAspect {
@@ -37,16 +40,15 @@ export class EslintAspect implements AuditAspect {
     }
 
     // Also check package.json for "eslintConfig"
-    if (!foundConfig) {
-      try {
-        const packageContent = await context.readFile('package.json');
-        const parsedPackage = JSON.parse(packageContent) as PackageJson;
-        if (parsedPackage.eslintConfig) {
-          foundConfig = true;
-        }
-      } catch {
-        // Ignore package.json errors here
+    let packageJson: PackageJson | undefined;
+    try {
+      const packageContent = await context.readFile('package.json');
+      packageJson = JSON.parse(packageContent) as PackageJson;
+      if (packageJson.eslintConfig) {
+        foundConfig = true;
       }
+    } catch {
+      // Ignore package.json errors here
     }
 
     if (!foundConfig) {
@@ -89,15 +91,6 @@ export class EslintAspect implements AuditAspect {
           details: `Found ${problemCount.toString()} ESLint issues.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
           recommendation: 'Fix the ESLint issues in the project.',
         });
-
-        return {
-          aspectId: this.id,
-          aspectName: this.name,
-          score,
-          summary: `ESLint is configured, but found ${problemCount.toString()} issues.`,
-          details: 'Found ESLint configuration file, but linting failed.',
-          issues,
-        };
       }
     } catch (error: unknown) {
       // If eslint fails (exit code 1 usually means errors), we check the output
@@ -116,26 +109,114 @@ export class EslintAspect implements AuditAspect {
           details: `Found ${problemCount.toString()} ESLint issues.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
           recommendation: 'Fix the ESLint issues in the project.',
         });
-
-        return {
-          aspectId: this.id,
-          aspectName: this.name,
-          score,
-          summary: `ESLint is configured, but found ${problemCount.toString()} issues.`,
-          details: 'Found ESLint configuration file, but linting failed.',
-          issues,
-        };
       }
       // If it failed for other reasons (e.g. npx not found), ignore for now
     }
+
+    // Check against recommended rules
+    await this.checkRecommendedRules(context, issues, packageJson);
+
+    // Recalculate score based on new issues (if any)
+    const ruleIssues = issues.filter((index) => index.message.includes('Rule mismatch'));
+    score -= ruleIssues.length * 2; // Deduct 2 points per missing rule
+    if (score < 0) score = 0;
 
     return {
       aspectId: this.id,
       aspectName: this.name,
       score,
-      summary: 'ESLint is configured and passing.',
-      details: 'Found ESLint configuration file and no linting issues.',
+      summary:
+        issues.length === 0
+          ? 'ESLint is configured and passing.'
+          : `ESLint configured, but found ${issues.length} issues.`,
+      details:
+        issues.length === 0
+          ? 'Found ESLint configuration file and no linting issues.'
+          : `Found ESLint configuration, but detected linting errors or rule mismatches.`,
       issues,
     };
+  }
+
+  private async checkRecommendedRules(
+    context: AuditContext,
+    issues: Array<AuditIssue>,
+    packageJson?: PackageJson,
+  ): Promise<void> {
+    try {
+      // Get effective config for a representative file (e.g., src/index.ts or src/App.tsx)
+      // We try to guess a file that likely exists
+      const testFiles = [
+        'src/index.ts',
+        'src/main.ts',
+        'src/App.tsx',
+        'src/index.tsx',
+        'src/bin/cli.ts',
+        'index.js',
+      ];
+      let targetFile = '';
+      for (const file of testFiles) {
+        if (await context.fileExists(file)) {
+          targetFile = file;
+          break;
+        }
+      }
+
+      if (!targetFile) {
+        // Can't run print-config reliably without a target file
+        return;
+      }
+
+      const configOutput = await context.execCommand(`npx eslint --print-config ${targetFile}`);
+      const config = JSON.parse(configOutput) as { rules?: Record<string, unknown> };
+      const effectiveRules = config.rules || {};
+
+      const dependencies = {
+        ...(packageJson?.dependencies || {}),
+        ...(packageJson?.devDependencies || {}),
+      };
+      const isReact = Boolean(dependencies['react'] || dependencies['react-dom']);
+
+      const rulesToCheck = { ...recommendedRules };
+      if (isReact) {
+        Object.assign(rulesToCheck, reactRecommendedRules);
+      }
+
+      for (const [ruleName, recommendedValue] of Object.entries(rulesToCheck)) {
+        const effectiveValue = effectiveRules[ruleName];
+
+        // Normalize rule values for comparison
+        // ESLint rules can be "off", "warn", "error", 0, 1, 2, or [level, options]
+        const normalizeLevel = (value: unknown): string => {
+          if (value === undefined) return 'off';
+          if (Array.isArray(value)) return normalizeLevel(value[0]);
+          if (value === 0 || value === 'off') return 'off';
+          if (value === 1 || value === 'warn') return 'warn';
+          if (value === 2 || value === 'error') return 'error';
+          return 'off';
+        };
+
+        const recommendedLevel = normalizeLevel(recommendedValue);
+        const effectiveLevel = normalizeLevel(effectiveValue);
+
+        // We only care if effective level is weaker than recommended
+        // order: off < warn < error
+        const strength = { off: 0, warn: 1, error: 2 };
+
+        if (
+          strength[effectiveLevel as keyof typeof strength] <
+          strength[recommendedLevel as keyof typeof strength]
+        ) {
+          issues.push({
+            severity: 'low', // Mark as low for now to avoid failing audits too aggressively
+            message: `Rule mismatch: ${ruleName}`,
+            details: `Expected '${recommendedLevel}' but found '${effectiveLevel}'.`,
+            recommendation: `Enable strict rule: "${ruleName}": ${JSON.stringify(recommendedValue)}`,
+          });
+        }
+      }
+    } catch (_error) {
+      // Failed to check rules, maybe eslint --print-config failed
+      // Just ignore silently or maybe log debug
+    }
   }
 }
