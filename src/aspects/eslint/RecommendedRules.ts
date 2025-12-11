@@ -89,7 +89,7 @@ export const recommendedRules: Record<string, unknown> = {
   'import/no-named-default': 'error',
   'import/no-self-import': 'error',
   'import/no-unresolved': 'error',
-  'job/no-useless-path-segments': 'error',
+  'import/no-useless-path-segments': 'error',
   'jsx-a11y/aria-role': 'error',
   'jsx-a11y/click-events-have-key-events': 'warn',
   'jsx-a11y/interactive-supports-focus': 'warn',
