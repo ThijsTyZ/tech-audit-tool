@@ -72,23 +72,27 @@ export class EslintAspect implements AuditAspect {
     try {
       // We use --max-warnings=0 to treat warnings as errors for the purpose of the check,
       // or we just parse the output. Let's just run it and see what happens.
-      // We assume eslint is available via npx or in node_modules
-      const output = await context.execCommand('npx eslint . --max-warnings=0');
+      // We use a formatter (json) to parse reliably if possible, but standard human readable is fine too if regex is robust.
+      // Let's stick to standard output parsing for now as we did before, but safer.
+      const output = await context.execCommand('npx eslint .');
 
-      // If output contains "problem" (standard eslint output summary), it likely has issues
-      // Example output: "✖ 2 problems (2 errors, 0 warnings)"
-      if (output.includes('problem') && (output.includes('error') || output.includes('warning'))) {
-        // Extract error/warning count roughly
-        const match = /(\d+) problems? \(/.exec(output);
-        const problemCount = match?.[1] ? parseInt(match[1], 10) : 1;
+      // Check for "problem" summary line: "✖ 5 problems (2 errors, 3 warnings)"
+      if (output.includes('problem')) {
+        const errorMatch = /(\d+) errors?/.exec(output);
+        const warningMatch = /(\d+) warnings?/.exec(output);
 
-        score -= Math.min(30, problemCount * 2); // Deduct up to 30 points
+        const errorCount = errorMatch?.[1] ? parseInt(errorMatch[1], 10) : 0;
+        const warningCount = warningMatch?.[1] ? parseInt(warningMatch[1], 10) : 0;
+
+        const totalDeduction = Math.min(30, errorCount * 2 + warningCount);
+        score -= totalDeduction;
+
         if (score < 0) score = 0;
 
         issues.push({
           severity: 'medium',
           message: 'ESLint issues found',
-          details: `Found ${problemCount.toString()} ESLint issues.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
+          details: `Found ${errorCount} errors and ${warningCount} warnings.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
           recommendation: 'Fix the ESLint issues in the project.',
         });
       }
@@ -96,29 +100,76 @@ export class EslintAspect implements AuditAspect {
       // If eslint fails (exit code 1 usually means errors), we check the output
       const caughtError = error as { stdout?: string; message?: string };
       const output = caughtError.stdout || caughtError.message || '';
-      if (output.includes('problem')) {
-        const match = /(\d+) problems? \(/.exec(output);
-        const problemCount = match?.[1] ? parseInt(match[1], 10) : 1;
 
-        score -= Math.min(30, problemCount * 2);
+      if (output.includes('problem')) {
+        const errorMatch = /(\d+) errors?/.exec(output);
+        const warningMatch = /(\d+) warnings?/.exec(output);
+
+        const errorCount = errorMatch?.[1] ? parseInt(errorMatch[1], 10) : 0;
+        const warningCount = warningMatch?.[1] ? parseInt(warningMatch[1], 10) : 0;
+
+        const totalDeduction = Math.min(30, errorCount * 2 + warningCount);
+        score -= totalDeduction;
+
         if (score < 0) score = 0;
 
         issues.push({
           severity: 'medium',
           message: 'ESLint issues found',
-          details: `Found ${problemCount.toString()} ESLint issues.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
+          details: `Found ${errorCount} errors and ${warningCount} warnings.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
           recommendation: 'Fix the ESLint issues in the project.',
         });
       }
-      // If it failed for other reasons (e.g. npx not found), ignore for now
     }
 
     // Check against recommended rules
     await this.checkRecommendedRules(context, issues, packageJson);
 
     // Recalculate score based on new issues (if any)
-    const ruleIssues = issues.filter((index) => index.message.includes('Rule mismatch'));
-    score -= ruleIssues.length * 2; // Deduct 2 points per missing rule
+    // We already added issues for rule mismatches in checkRecommendedRules, but we didn't deduct score yet.
+    // Actually, let's filter them out here and deduct based on their severity/recommendation.
+    // The previous implementation added them to 'issues' but deducted score blindly: 2 per issue.
+    // Now we want to inspect the rule type.
+
+    // Optimization: We can just let checkRecommendedRules return the deduction amount?
+    // Or simpler: Iterate over issues that start with "Rule mismatch" and parse detail?
+    // Better: Helper function checkRecommendedRules returns score deduction.
+    // But checkRecommendedRules signature is void currently.
+
+    // Let's iterate issues. Ideally checkRecommendedRules attaches metadata.
+    // We can use the 'details' or look up the rule again? No, looking up is hard.
+    // Let's peek at the message or details.
+
+    const ruleIssues = issues.filter((issue) => issue.message.startsWith('Rule mismatch'));
+    for (const issue of ruleIssues) {
+      // We know we put "Enable strict rule: "ruleName": "error"/"warn"" in recommendation,
+      // OR we can rely on the fact that we set the *severity* of the issue itself?
+      // Currently we set severity: 'low' for all mismatches.
+
+      // Let's parse the recommendation or just check the rule map again?
+      // Checking rule map again is safer if we have valid rule names in message.
+      // Message: "Rule mismatch: rule-name"
+      // const ruleName = issue.message.replace('Rule mismatch: ', '');
+
+      // Find expected severity from our recommendedRules map?
+      // We have to reconstruct rulesToCheck to be sure (react vs non-react).
+      // This is getting duplicated logic.
+
+      // Alternative: Update checkRecommendedRules to return the calculated penalty.
+      // I cannot easily change the signature in this replace block without changing the interface usage if it's external?
+      // It's a private method, so I can change it. But I am editing a block inside run().
+
+      // Let's try to infer from the text in the issue we created?
+      // In checkRecommendedRules, I will update it to include the expected level in the issue text clearly.
+      // It says: "Expected 'error' but found 'warn'".
+      // Regex time.
+      if (issue.details?.includes("Expected 'error'")) {
+        score -= 2;
+      } else {
+        score -= 1; // "Expected 'warn'"
+      }
+    }
+
     if (score < 0) score = 0;
 
     return {
