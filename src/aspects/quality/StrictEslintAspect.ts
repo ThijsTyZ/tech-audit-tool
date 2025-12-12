@@ -3,16 +3,17 @@ import { ESLint, type Linter } from 'eslint';
 import importPlugin from 'eslint-plugin-import';
 import prettierPlugin from 'eslint-plugin-prettier';
 import unicornPlugin from 'eslint-plugin-unicorn';
+import fs from 'fs';
 import path from 'path';
 import tseslint from 'typescript-eslint';
 
 import {
+  type AspectResult,
   type AuditAspect,
   type AuditContext,
-  type AspectResult,
   type AuditIssue,
 } from '../../types';
-import { recommendedRules, reactRecommendedRules } from '../eslint/RecommendedRules';
+import { reactRecommendedRules, recommendedRules } from '../eslint/RecommendedRules';
 
 // Extract the expected Plugin type from Linter.Config
 type EslintPlugin = NonNullable<NonNullable<Linter.Config['plugins']>['string']>;
@@ -48,26 +49,6 @@ export class StrictEslintAspect implements AuditAspect {
     }
 
     // Filter out rules for plugins we don't handle explicitly if needed
-    // But we are importing unicorn, import, prettier, so we should be good.
-    // We might need to handle jsx-a11y and react plugins if we don't import them?
-    // We didn't import eslint-plugin-react or jsx-a11y in this file imports above!
-    // If the project doesn't include them, and we try to use rules, it might warn/fail if we don't define the plugin.
-    // However, we can't easily import them if they are not dependencies of *our* tool.
-    // Wait, recommendedRules has 'react/...' rules.
-    // If strict audit runs on a React project, we want those rules.
-    // But we need the plugin definition.
-    // If our tool (tech-audit-tool) doesn't have eslint-plugin-react installed, we can't load it.
-    // Check package.json of the tool: it does NOT have eslint-plugin-react.
-    // So we MUST filter out React/JSX rules if we can't load the plugin, otherwise ESLint will crash/complain about missing rule definition likely.
-
-    // Actually, flat config is stricter. If rule exists but plugin not defined -> error?
-    // Or just ignored?
-    // Let's filter out react/jsx rules for now since we can't load the plugin (unless we install it).
-    // The user asked to run "with our recommended eslint rules".
-    // If we can't run react rules, we should probably mention it or fix deps.
-    // BUT, I can't install deps now without user approval/instruction?
-    // I will filter them out for safety to ensure the audit runs roughly.
-
     const safeRules = Object.entries(rules).reduce<Record<string, unknown>>(
       (accumulator, [key, value]) => {
         if (
@@ -85,36 +66,43 @@ export class StrictEslintAspect implements AuditAspect {
       {},
     );
 
+    // Create a temporary empty config file to isolate our check from the project's config
+    const temporaryConfigPath = path.resolve(
+      __dirname,
+      `temp-strict-eslint-${Date.now()}.config.mjs`,
+    );
+    fs.writeFileSync(temporaryConfigPath, 'export default [];');
+
     try {
       const eslint = new ESLint({
-        baseConfig: {
-          languageOptions: {
-            parser,
-            parserOptions: {
-              project: './tsconfig.json', // Assume tsconfig is at root
-              tsconfigRootDir: process.cwd(),
+        // Point to empty config to ignore project's own config
+        overrideConfigFile: temporaryConfigPath,
+        overrideConfig: [
+          {
+            languageOptions: {
+              parser,
+              parserOptions: {
+                project: './tsconfig.json', // Assume tsconfig is at root
+                tsconfigRootDir: process.cwd(),
+              },
+              globals: {
+                console: 'readonly',
+                process: 'readonly',
+              },
             },
-            globals: {
-              console: 'readonly',
-              process: 'readonly',
+            plugins: {
+              '@typescript-eslint': tseslint.plugin as unknown as EslintPlugin,
+              import: importPlugin as unknown as EslintPlugin,
+              unicorn: unicornPlugin as unknown as EslintPlugin,
+              prettier: prettierPlugin as unknown as EslintPlugin,
             },
+            rules: safeRules as Linter.RulesRecord,
           },
-          plugins: {
-            '@typescript-eslint': tseslint.plugin as unknown as EslintPlugin,
-            import: importPlugin as unknown as EslintPlugin,
-            unicorn: unicornPlugin as unknown as EslintPlugin,
-            prettier: prettierPlugin as unknown as EslintPlugin,
+          {
+            files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx'],
           },
-          rules: safeRules as Linter.RulesRecord,
-        },
-        overrideConfig: {
-          files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx'],
-        },
-        // We use the tool's CWD to assume plugins are loadable, but we target the project CWD?
-        // Actually AuditContext usually runs in project CWD.
-        // So require() should find plugins from tool if tool calls require?
-        // But if tool is installed globally or linked, require might fail if not careful.
-        // Since we import them at top level content, they are loaded. We pass the objects. This is SAFE.
+        ],
+        // Use default CWD (project root usually)
       });
 
       const results = await eslint.lintFiles(['**/*.{js,mjs,cjs,ts,mts,cts,tsx,jsx}']);
@@ -176,6 +164,10 @@ export class StrictEslintAspect implements AuditAspect {
         details: `Error: ${(error as Error).message}\nStack: ${(error as Error).stack}`,
         issues: [],
       };
+    } finally {
+      if (fs.existsSync(temporaryConfigPath)) {
+        fs.unlinkSync(temporaryConfigPath);
+      }
     }
   }
 }
