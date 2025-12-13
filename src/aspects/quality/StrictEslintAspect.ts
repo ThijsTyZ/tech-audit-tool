@@ -77,9 +77,9 @@ export class StrictEslintAspect implements AuditAspect {
       {},
     );
 
-    // Create a temporary ESLint flat config file
+    // Create a temporary ESLint flat config file in the project directory
     const temporaryConfigPath = path.join(
-      process.cwd(),
+      context.projectRoot,
       `eslint.config.strict-audit-${Date.now()}.mjs`,
     );
 
@@ -147,7 +147,7 @@ export default [
       let output: string;
       try {
         output = execSync(eslintCommand, {
-          cwd: process.cwd(),
+          cwd: context.projectRoot,
           encoding: 'utf-8',
           maxBuffer: 10 * 1024 * 1024, // 10MB buffer
         });
@@ -184,31 +184,28 @@ export default [
         warningCount += result.warningCount;
 
         for (const message of result.messages) {
-          // Capture a few top issues
-          if (issues.length < 10) {
-            const relativePath = path.relative(process.cwd(), result.filePath);
+          const relativePath = path.relative(context.projectRoot, result.filePath);
 
-            // Try to read the source line
-            let sourceLine = '';
-            try {
-              const fileContent = fs.readFileSync(result.filePath, 'utf-8');
-              const lines = fileContent.split('\n');
-              if (message.line > 0 && message.line <= lines.length) {
-                sourceLine = lines[message.line - 1]?.trim() || '';
-              }
-            } catch {
-              // If we can't read the file, that's okay
+          // Try to read the source line
+          let sourceLine = '';
+          try {
+            const fileContent = fs.readFileSync(result.filePath, 'utf-8');
+            const lines = fileContent.split('\n');
+            if (message.line > 0 && message.line <= lines.length) {
+              sourceLine = lines[message.line - 1]?.trim() || '';
             }
-
-            const sourceLineInfo = sourceLine ? `\nCode: ${sourceLine}` : '';
-
-            issues.push({
-              severity: message.severity === 2 ? 'medium' : 'low',
-              message: `[Strict] ${message.message}`,
-              details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${message.line}:${message.column}${sourceLineInfo}`,
-              recommendation: 'Fix code to adhere to strict standards.',
-            });
+          } catch {
+            // If we can't read the file, that's okay
           }
+
+          const sourceLineInfo = sourceLine ? `\nCode: ${sourceLine}` : '';
+
+          issues.push({
+            severity: message.severity === 2 ? 'medium' : 'low',
+            message: `[Strict] ${message.message}`,
+            details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${message.line}:${message.column}${sourceLineInfo}`,
+            recommendation: 'Fix code to adhere to strict standards.',
+          });
         }
       }
 
@@ -219,14 +216,7 @@ export default [
         score -= deduction;
       }
 
-      // Summary
-      if (totalIssues > issues.length) {
-        issues.push({
-          severity: 'low',
-          message: `... and ${totalIssues - issues.length} more issues hidden.`,
-          recommendation: 'Run full lint locally.',
-        });
-      }
+      // All issues are now included in the report
 
       return {
         aspectId: this.id,
