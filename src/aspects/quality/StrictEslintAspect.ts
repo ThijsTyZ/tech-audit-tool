@@ -107,8 +107,26 @@ export default [
     fs.writeFileSync(temporaryConfigPath, configContent);
 
     try {
-      // Run ESLint as a subprocess
-      const eslintCommand = `npx eslint --config ${temporaryConfigPath} --format json "**/*.{js,mjs,cjs,ts,mts,cts,tsx,jsx}" 2>&1 || true`;
+      // Run ESLint as a subprocess with ignore patterns for build/generated folders
+      const ignorePatterns = [
+        'dist',
+        'build',
+        'coverage',
+        'node_modules',
+        '.next',
+        'out',
+        '.cache',
+        '.turbo',
+        '.vercel',
+        'public/build',
+        '*.min.js',
+        '*.bundle.js',
+      ];
+
+      const ignoreFlags = ignorePatterns
+        .map((pattern) => `--ignore-pattern "${pattern}"`)
+        .join(' ');
+      const eslintCommand = `npx eslint --config ${temporaryConfigPath} ${ignoreFlags} --format json "**/*.{js,mjs,cjs,ts,mts,cts,tsx,jsx}" 2>&1 || true`;
 
       let output: string;
       try {
