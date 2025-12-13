@@ -187,10 +187,25 @@ export default [
           // Capture a few top issues
           if (issues.length < 10) {
             const relativePath = path.relative(process.cwd(), result.filePath);
+
+            // Try to read the source line
+            let sourceLine = '';
+            try {
+              const fileContent = fs.readFileSync(result.filePath, 'utf-8');
+              const lines = fileContent.split('\n');
+              if (message.line > 0 && message.line <= lines.length) {
+                sourceLine = lines[message.line - 1]?.trim() || '';
+              }
+            } catch {
+              // If we can't read the file, that's okay
+            }
+
+            const sourceLineInfo = sourceLine ? `\nCode: ${sourceLine}` : '';
+
             issues.push({
               severity: message.severity === 2 ? 'medium' : 'low',
               message: `[Strict] ${message.message}`,
-              details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${message.line}:${message.column}`,
+              details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${message.line}:${message.column}${sourceLineInfo}`,
               recommendation: 'Fix code to adhere to strict standards.',
             });
           }
