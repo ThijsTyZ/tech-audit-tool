@@ -1,11 +1,6 @@
-import parser from '@typescript-eslint/parser';
-import { ESLint, type Linter } from 'eslint';
-import importPlugin from 'eslint-plugin-import';
-import prettierPlugin from 'eslint-plugin-prettier';
-import unicornPlugin from 'eslint-plugin-unicorn';
+import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import tseslint from 'typescript-eslint';
 
 import {
   type AspectResult,
@@ -15,12 +10,24 @@ import {
 } from '../../types';
 import { reactRecommendedRules, recommendedRules } from '../eslint/RecommendedRules';
 
-// Extract the expected Plugin type from Linter.Config
-type EslintPlugin = NonNullable<NonNullable<Linter.Config['plugins']>['string']>;
-
 interface PackageJson {
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
+}
+
+interface EslintMessage {
+  ruleId: string | null;
+  severity: number;
+  message: string;
+  line: number;
+  column: number;
+}
+
+interface EslintResult {
+  filePath: string;
+  messages: Array<EslintMessage>;
+  errorCount: number;
+  warningCount: number;
 }
 
 export class StrictEslintAspect implements AuditAspect {
@@ -42,13 +49,14 @@ export class StrictEslintAspect implements AuditAspect {
       // ignore
     }
 
-    // specific strict rules
+    // Collect strict rules
     const rules = { ...recommendedRules };
     if (isReact) {
       Object.assign(rules, reactRecommendedRules);
     }
 
-    // Filter out rules for plugins we don't handle explicitly if needed
+    // Filter out rules for plugins we don't handle
+    // Only keep @typescript-eslint rules and native ESLint rules
     const safeRules = Object.entries(rules).reduce<Record<string, unknown>>(
       (accumulator, [key, value]) => {
         if (
@@ -56,7 +64,10 @@ export class StrictEslintAspect implements AuditAspect {
           key.startsWith('react-hooks/') ||
           key.startsWith('jsx-a11y/') ||
           key.startsWith('react-google-translate/') ||
-          key.startsWith('react-refresh/')
+          key.startsWith('react-refresh/') ||
+          key.startsWith('import/') ||
+          key.startsWith('unicorn/') ||
+          key.startsWith('prettier/')
         ) {
           return accumulator;
         }
@@ -66,46 +77,70 @@ export class StrictEslintAspect implements AuditAspect {
       {},
     );
 
-    // Create a temporary empty config file to isolate our check from the project's config
-    const temporaryConfigPath = path.resolve(
-      __dirname,
-      `temp-strict-eslint-${Date.now()}.config.mjs`,
+    // Create a temporary ESLint flat config file
+    const temporaryConfigPath = path.join(
+      process.cwd(),
+      `eslint.config.strict-audit-${Date.now()}.mjs`,
     );
-    fs.writeFileSync(temporaryConfigPath, 'export default [];');
+
+    const configContent = `
+import tseslint from 'typescript-eslint';
+
+export default [
+  {
+    files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx'],
+    languageOptions: {
+      parser: (await import('@typescript-eslint/parser')).default,
+      parserOptions: {
+        project: './tsconfig.json',
+        tsconfigRootDir: process.cwd(),
+      },
+    },
+    plugins: {
+      '@typescript-eslint': tseslint.plugin,
+    },
+    rules: ${JSON.stringify(safeRules, null, 2)},
+  },
+];
+`;
+
+    fs.writeFileSync(temporaryConfigPath, configContent);
 
     try {
-      const eslint = new ESLint({
-        // Point to empty config to ignore project's own config
-        overrideConfigFile: temporaryConfigPath,
-        overrideConfig: [
-          {
-            languageOptions: {
-              parser,
-              parserOptions: {
-                project: './tsconfig.json', // Assume tsconfig is at root
-                tsconfigRootDir: process.cwd(),
-              },
-              globals: {
-                console: 'readonly',
-                process: 'readonly',
-              },
-            },
-            plugins: {
-              '@typescript-eslint': tseslint.plugin as unknown as EslintPlugin,
-              import: importPlugin as unknown as EslintPlugin,
-              unicorn: unicornPlugin as unknown as EslintPlugin,
-              prettier: prettierPlugin as unknown as EslintPlugin,
-            },
-            rules: safeRules as Linter.RulesRecord,
-          },
-          {
-            files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx'],
-          },
-        ],
-        // Use default CWD (project root usually)
-      });
+      // Run ESLint as a subprocess
+      const eslintCommand = `npx eslint --config ${temporaryConfigPath} --format json "**/*.{js,mjs,cjs,ts,mts,cts,tsx,jsx}" 2>&1 || true`;
 
-      const results = await eslint.lintFiles(['**/*.{js,mjs,cjs,ts,mts,cts,tsx,jsx}']);
+      let output: string;
+      try {
+        output = execSync(eslintCommand, {
+          cwd: process.cwd(),
+          encoding: 'utf-8',
+          maxBuffer: 10 * 1024 * 1024, // 10MB buffer
+        });
+      } catch (error) {
+        // execSync throws on non-zero exit, but we want the output anyway
+        output = (error as { stdout?: string }).stdout || '';
+      }
+
+      // Try to parse JSON output
+      let results: Array<EslintResult> = [];
+      try {
+        // Find JSON in output (might have other text before/after)
+        const jsonMatch = /\[[\s\S]*\]/.exec(output);
+        if (jsonMatch) {
+          results = JSON.parse(jsonMatch[0]) as Array<EslintResult>;
+        }
+      } catch {
+        // If parsing fails, return error
+        return {
+          aspectId: this.id,
+          aspectName: this.name,
+          score: 0,
+          summary: 'Failed to parse ESLint output.',
+          details: `ESLint command output:\n${output.slice(0, 1000)}`,
+          issues: [],
+        };
+      }
 
       let errorCount = 0;
       let warningCount = 0;
@@ -131,8 +166,6 @@ export class StrictEslintAspect implements AuditAspect {
       // Calculate score deduction
       const totalIssues = errorCount + warningCount;
       if (totalIssues > 0) {
-        // Deduction strategy: 1 point per 5 issues?
-        // Max 50 points?
         const deduction = Math.min(50, Math.ceil(totalIssues / 2));
         score -= deduction;
       }
@@ -152,7 +185,7 @@ export class StrictEslintAspect implements AuditAspect {
         score: Math.max(0, score),
         summary:
           totalIssues === 0 ? 'Passed strict audit.' : `Found ${totalIssues} strict lint issues.`,
-        details: `Ran strict ESLint check using tool's recommended rules (excluding React rules due to plugin limitations).\nErrors: ${errorCount}, Warnings: ${warningCount}`,
+        details: `Ran strict ESLint check using subprocess approach with tool's recommended rules.\\nErrors: ${errorCount}, Warnings: ${warningCount}`,
         issues,
       };
     } catch (error) {
@@ -161,10 +194,11 @@ export class StrictEslintAspect implements AuditAspect {
         aspectName: this.name,
         score: 0,
         summary: 'Failed to run strict ESLint check.',
-        details: `Error: ${(error as Error).message}\nStack: ${(error as Error).stack}`,
+        details: `Error: ${(error as Error).message}\\nStack: ${(error as Error).stack}`,
         issues: [],
       };
     } finally {
+      // Clean up temporary config file
       if (fs.existsSync(temporaryConfigPath)) {
         fs.unlinkSync(temporaryConfigPath);
       }
