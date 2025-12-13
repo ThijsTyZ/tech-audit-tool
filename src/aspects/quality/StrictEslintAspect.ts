@@ -107,8 +107,21 @@ export default [
     fs.writeFileSync(temporaryConfigPath, configContent);
 
     try {
-      // Run ESLint as a subprocess with ignore patterns for build/generated folders
-      const ignorePatterns = [
+      // Read .gitignore file if it exists and parse ignore patterns
+      let gitignorePatterns: Array<string> = [];
+      try {
+        const gitignoreContent = await context.readFile('.gitignore');
+        gitignorePatterns = gitignoreContent
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line && !line.startsWith('#')) // Remove empty lines and comments
+          .filter((line) => !line.startsWith('!')); // Remove negation patterns (ESLint doesn't support them well)
+      } catch {
+        // .gitignore doesn't exist or can't be read, that's okay
+      }
+
+      // Default ignore patterns for common build/generated folders
+      const defaultIgnorePatterns = [
         'dist',
         'build',
         'coverage',
@@ -123,7 +136,10 @@ export default [
         '*.bundle.js',
       ];
 
-      const ignoreFlags = ignorePatterns
+      // Merge gitignore patterns with defaults, removing duplicates
+      const allIgnorePatterns = [...new Set([...defaultIgnorePatterns, ...gitignorePatterns])];
+
+      const ignoreFlags = allIgnorePatterns
         .map((pattern) => `--ignore-pattern "${pattern}"`)
         .join(' ');
       const eslintCommand = `npx eslint --config ${temporaryConfigPath} ${ignoreFlags} --format json "**/*.{js,mjs,cjs,ts,mts,cts,tsx,jsx}" 2>&1 || true`;
