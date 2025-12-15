@@ -1,6 +1,7 @@
-import { execSync } from 'child_process';
+import { ESLint } from 'eslint';
 import fs from 'fs';
 import path from 'path';
+import tseslint from 'typescript-eslint';
 
 import {
   type AspectResult,
@@ -15,21 +16,6 @@ interface PackageJson {
   devDependencies?: Record<string, string>;
 }
 
-interface EslintMessage {
-  ruleId: string | null;
-  severity: number;
-  message: string;
-  line: number;
-  column: number;
-}
-
-interface EslintResult {
-  filePath: string;
-  messages: Array<EslintMessage>;
-  errorCount: number;
-  warningCount: number;
-}
-
 export class StrictEslintAspect implements AuditAspect {
   public readonly id = 'strict-eslint';
   public readonly name = 'Strict ESLint Audit';
@@ -38,144 +24,159 @@ export class StrictEslintAspect implements AuditAspect {
     const issues: Array<AuditIssue> = [];
     let score = 100;
 
-    // Detect React
-    let isReact = false;
     try {
-      const packageContent = await context.readFile('package.json');
-      const packageJson = JSON.parse(packageContent) as PackageJson;
-      const deps = { ...packageJson.dependencies, ...packageJson.devDependencies };
-      isReact = Boolean(deps['react'] || deps['react-dom']);
-    } catch {
-      // ignore
-    }
+      // Detect React
+      let isReact = false;
+      try {
+        const packageContent = await context.readFile('package.json');
+        const packageJson = JSON.parse(packageContent) as PackageJson;
+        const dependencies = { ...packageJson.dependencies, ...packageJson.devDependencies };
+        isReact = Boolean(dependencies['react'] || dependencies['react-dom']);
+      } catch {
+        // ignore
+      }
 
-    // Collect strict rules
-    const rules = { ...recommendedRules };
-    if (isReact) {
-      Object.assign(rules, reactRecommendedRules);
-    }
+      // Combine rules
+      const rules = { ...recommendedRules };
+      if (isReact) {
+        Object.assign(rules, reactRecommendedRules);
+      }
 
-    // Filter out rules for plugins we don't handle
-    // Only keep @typescript-eslint rules and native ESLint rules
-    const safeRules = Object.entries(rules).reduce<Record<string, unknown>>(
-      (accumulator, [key, value]) => {
-        if (
-          key.startsWith('react/') ||
-          key.startsWith('react-hooks/') ||
-          key.startsWith('jsx-a11y/') ||
-          key.startsWith('react-google-translate/') ||
-          key.startsWith('react-refresh/') ||
-          key.startsWith('import/') ||
-          key.startsWith('unicorn/') ||
-          key.startsWith('prettier/')
-        ) {
+      // List of type-aware rules that require parserOptions.project
+      const typeAwareRules = [
+        '@typescript-eslint/await-thenable',
+        '@typescript-eslint/no-base-to-string',
+        '@typescript-eslint/no-confusing-void-expression',
+        '@typescript-eslint/no-floating-promises',
+        '@typescript-eslint/no-misused-promises',
+        '@typescript-eslint/no-unnecessary-boolean-literal-compare',
+        '@typescript-eslint/no-unnecessary-condition',
+        '@typescript-eslint/no-unnecessary-template-expression',
+        '@typescript-eslint/no-unnecessary-type-arguments',
+        '@typescript-eslint/no-unnecessary-type-assertion',
+        '@typescript-eslint/no-unsafe-argument',
+        '@typescript-eslint/no-unsafe-assignment',
+        '@typescript-eslint/no-unsafe-call',
+        '@typescript-eslint/no-unsafe-enum-comparison',
+        '@typescript-eslint/no-unsafe-member-access',
+        '@typescript-eslint/no-unsafe-return',
+        '@typescript-eslint/non-nullable-type-assertion-style',
+        '@typescript-eslint/prefer-includes',
+        '@typescript-eslint/prefer-nullish-coalescing',
+        '@typescript-eslint/prefer-readonly',
+        '@typescript-eslint/prefer-reduce-type-parameter',
+        '@typescript-eslint/prefer-regexp-exec',
+        '@typescript-eslint/prefer-string-starts-ends-with',
+        '@typescript-eslint/require-array-sort-compare',
+        '@typescript-eslint/require-await',
+        '@typescript-eslint/restrict-plus-operands',
+        '@typescript-eslint/restrict-template-expressions',
+        '@typescript-eslint/unbound-method',
+      ];
+
+      // Filter out rules for plugins we don't handle AND type-aware rules
+      const safeRules = Object.entries(rules).reduce<Record<string, unknown>>(
+        (accumulator, [key, value]) => {
+          if (
+            key.startsWith('react/') ||
+            key.startsWith('react-hooks/') ||
+            key.startsWith('jsx-a11y/') ||
+            key.startsWith('react-google-translate/') ||
+            key.startsWith('react-refresh/') ||
+            key.startsWith('import/') ||
+            key.startsWith('unicorn/') ||
+            key.startsWith('prettier/') ||
+            typeAwareRules.includes(key)
+          ) {
+            return accumulator;
+          }
+          accumulator[key] = value;
           return accumulator;
-        }
-        accumulator[key] = value;
-        return accumulator;
-      },
-      {},
-    );
+        },
+        {},
+      );
 
-    // Create a temporary ESLint flat config file in the project directory
-    const temporaryConfigPath = path.join(
-      context.projectRoot,
-      `eslint.config.strict-audit-${Date.now()}.mjs`,
-    );
-
-    const configContent = `
-import tseslint from 'typescript-eslint';
-
-export default [
-  {
-    files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx'],
-    languageOptions: {
-      parser: (await import('@typescript-eslint/parser')).default,
-      parserOptions: {
-        project: './tsconfig.json',
-        tsconfigRootDir: process.cwd(),
-      },
-    },
-    plugins: {
-      '@typescript-eslint': tseslint.plugin,
-    },
-    rules: ${JSON.stringify(safeRules, null, 2)},
-  },
-];
-`;
-
-    fs.writeFileSync(temporaryConfigPath, configContent);
-
-    try {
-      // Read .gitignore file if it exists and parse ignore patterns
+      // Read .gitignore patterns
       let gitignorePatterns: Array<string> = [];
       try {
-        const gitignoreContent = await context.readFile('.gitignore');
-        gitignorePatterns = gitignoreContent
-          .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line && !line.startsWith('#')) // Remove empty lines and comments
-          .filter((line) => !line.startsWith('!')); // Remove negation patterns (ESLint doesn't support them well)
+        const gitignorePath = path.join(context.projectRoot, '.gitignore');
+        if (fs.existsSync(gitignorePath)) {
+          const gitignoreContent = fs.readFileSync(gitignorePath, 'utf-8');
+          gitignorePatterns = gitignoreContent
+            .split('\n')
+            .map((line) => line.trim())
+            .filter((line) => line && !line.startsWith('#') && !line.startsWith('!'));
+        }
       } catch {
         // .gitignore doesn't exist or can't be read, that's okay
       }
 
-      // Default ignore patterns for common build/generated folders
+      // Default ignore patterns
       const defaultIgnorePatterns = [
-        'dist',
-        'build',
-        'coverage',
-        'node_modules',
-        '.next',
-        'out',
-        '.cache',
-        '.turbo',
-        '.vercel',
-        'public/build',
-        '*.min.js',
-        '*.bundle.js',
+        '**/node_modules/**',
+        '**/dist/**',
+        '**/build/**',
+        '**/coverage/**',
+        '**/.next/**',
+        '**/out/**',
+        '**/.cache/**',
+        '**/.turbo/**',
+        '**/.vercel/**',
+        '**/public/build/**',
+        '**/.storybook/**',
+        '**/.vscode/**',
+        '**/.idea/**',
+        '**/.github/**',
+        '**/.husky/**',
+        '**/.git/**',
+        '**/__mocks__/**',
+        '**/__tests__/**',
+        '**/__snapshots__/**',
+        '**/*.test.ts',
+        '**/*.test.tsx',
+        '**/*.test.js',
+        '**/*.test.jsx',
+        '**/*.spec.ts',
+        '**/*.spec.tsx',
+        '**/*.spec.js',
+        '**/*.spec.jsx',
+        '**/*.min.js',
+        '**/*.bundle.js',
       ];
 
-      // Merge gitignore patterns with defaults, removing duplicates
+      // Merge patterns
       const allIgnorePatterns = [...new Set([...defaultIgnorePatterns, ...gitignorePatterns])];
 
-      const ignoreFlags = allIgnorePatterns
-        .map((pattern) => `--ignore-pattern "${pattern}"`)
-        .join(' ');
-      const eslintCommand = `npx eslint --config ${temporaryConfigPath} ${ignoreFlags} --format json "**/*.{js,mjs,cjs,ts,mts,cts,tsx,jsx}" 2>&1 || true`;
+      // Create ESLint instance with programmatic API
+      const eslint = new ESLint({
+        cwd: context.projectRoot,
+        baseConfig: {
+          files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
+          languageOptions: {
+            parser: tseslint.parser,
+            parserOptions: {
+              ecmaVersion: 'latest',
+              sourceType: 'module',
+              ecmaFeatures: {
+                jsx: true,
+              },
+            },
+          },
+          plugins: {
+            '@typescript-eslint': tseslint.plugin,
+          },
+          rules: safeRules,
+        },
+        overrideConfig: {
+          ignorePatterns: allIgnorePatterns,
+        },
+        useEslintrc: false,
+      });
 
-      let output: string;
-      try {
-        output = execSync(eslintCommand, {
-          cwd: context.projectRoot,
-          encoding: 'utf-8',
-          maxBuffer: 10 * 1024 * 1024, // 10MB buffer
-        });
-      } catch (error) {
-        // execSync throws on non-zero exit, but we want the output anyway
-        output = (error as { stdout?: string }).stdout || '';
-      }
+      // Lint all files
+      const results = await eslint.lintFiles('.');
 
-      // Try to parse JSON output
-      let results: Array<EslintResult> = [];
-      try {
-        // Find JSON in output (might have other text before/after)
-        const jsonMatch = /\[[\s\S]*\]/.exec(output);
-        if (jsonMatch) {
-          results = JSON.parse(jsonMatch[0]) as Array<EslintResult>;
-        }
-      } catch {
-        // If parsing fails, return error
-        return {
-          aspectId: this.id,
-          aspectName: this.name,
-          score: 0,
-          summary: 'Failed to parse ESLint output.',
-          details: `ESLint command output:\n${output.slice(0, 1000)}`,
-          issues: [],
-        };
-      }
-
+      // Process results
       let errorCount = 0;
       let warningCount = 0;
 
@@ -212,11 +213,9 @@ export default [
       // Calculate score deduction
       const totalIssues = errorCount + warningCount;
       if (totalIssues > 0) {
-        const deduction = Math.min(50, Math.ceil(totalIssues / 2));
-        score -= deduction;
+        const deduction = Math.min(100, totalIssues * 2);
+        score = Math.max(0, score - deduction);
       }
-
-      // All issues are now included in the report
 
       return {
         aspectId: this.id,
@@ -224,7 +223,7 @@ export default [
         score: Math.max(0, score),
         summary:
           totalIssues === 0 ? 'Passed strict audit.' : `Found ${totalIssues} strict lint issues.`,
-        details: `Ran strict ESLint check using subprocess approach with tool's recommended rules.\\nErrors: ${errorCount}, Warnings: ${warningCount}`,
+        details: `Ran strict ESLint check using programmatic API with tool's recommended rules.\\nErrors: ${errorCount}, Warnings: ${warningCount}`,
         issues,
       };
     } catch (error) {
@@ -236,11 +235,6 @@ export default [
         details: `Error: ${(error as Error).message}\\nStack: ${(error as Error).stack}`,
         issues: [],
       };
-    } finally {
-      // Clean up temporary config file
-      if (fs.existsSync(temporaryConfigPath)) {
-        fs.unlinkSync(temporaryConfigPath);
-      }
     }
   }
 }
