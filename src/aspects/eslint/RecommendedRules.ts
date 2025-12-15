@@ -31,7 +31,7 @@ export const recommendedRules: Record<string, unknown> = {
   '@typescript-eslint/no-unnecessary-type-arguments': 'warn',
   '@typescript-eslint/no-unnecessary-type-assertion': 'warn',
   '@typescript-eslint/no-unnecessary-type-constraint': 'warn',
-  '@typescript-eslint/no-unnecessary-type-conversion': 'warn',
+  // '@typescript-eslint/no-unnecessary-type-conversion': 'warn', // Removed: doesn't exist in all typescript-eslint versions
   '@typescript-eslint/no-unnecessary-type-parameters': 'warn',
   '@typescript-eslint/no-unsafe-argument': 'error',
   '@typescript-eslint/no-unsafe-assignment': 'error',
