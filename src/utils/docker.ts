@@ -1,5 +1,4 @@
 import { execSync } from 'child_process';
-import fs from 'fs';
 import path from 'path';
 
 export interface DockerOptions {
@@ -34,15 +33,12 @@ export function isDockerRunning(): boolean {
 /**
  * Build Docker image for ESLint audit
  */
-export function buildDockerImage(
-  dockerfilePath: string,
-  imageName: string = 'eslint-audit:latest',
-): void {
-  const dockerDir = path.dirname(dockerfilePath);
+export function buildDockerImage(dockerfilePath: string, imageName = 'eslint-audit:latest'): void {
+  const dockerDirectory = path.dirname(dockerfilePath);
 
   try {
     console.log(`Building Docker image: ${imageName}...`);
-    execSync(`docker build -t ${imageName} -f ${dockerfilePath} ${dockerDir}`, {
+    execSync(`docker build -t ${imageName} -f ${dockerfilePath} ${dockerDirectory}`, {
       stdio: 'inherit',
     });
     console.log(`Docker image built successfully: ${imageName}`);
@@ -69,11 +65,11 @@ export function imageExists(imageName: string): boolean {
 export function runDockerContainer(
   imageName: string,
   projectPath: string,
-  envVars: Record<string, string> = {},
+  environmentVariables: Record<string, string> = {},
 ): string {
   try {
     // Build environment variable flags
-    const envFlags = Object.entries(envVars)
+    const environmentFlags = Object.entries(environmentVariables)
       .map(([key, value]) => {
         // Escape value for shell by wrapping in single quotes and escaping any single quotes
         const escapedValue = value.replace(/'/g, "'\\''");
@@ -81,7 +77,12 @@ export function runDockerContainer(
       })
       .join(' ');
 
-    const command = ['docker run --rm', envFlags, `-v "${projectPath}:/project:ro"`, imageName]
+    const command = [
+      'docker run --rm',
+      environmentFlags,
+      `-v "${projectPath}:/project:ro"`,
+      imageName,
+    ]
       .filter(Boolean)
       .join(' ');
 
@@ -102,10 +103,7 @@ export function runDockerContainer(
 /**
  * Ensure Docker image is built and ready
  */
-export function ensureDockerImage(
-  dockerfilePath: string,
-  imageName: string = 'eslint-audit:latest',
-): void {
+export function ensureDockerImage(dockerfilePath: string, imageName = 'eslint-audit:latest'): void {
   if (!isDockerAvailable()) {
     throw new Error(
       'Docker is not installed. Please install Docker from https://www.docker.com/get-started',
