@@ -119,12 +119,23 @@ export class StrictEslintAspect implements AuditAspect {
         warningCount += result.warningCount;
 
         for (const message of result.messages) {
-          const relativePath = path.relative(context.projectRoot, result.filePath);
+          // Map Docker path to host path
+          // Docker path is usually /project/path/to/file or sometimes just relative path/to/file
+          let hostFilePath = result.filePath;
+          if (hostFilePath.startsWith('/project/')) {
+            hostFilePath = path.join(context.projectRoot, hostFilePath.replace('/project/', ''));
+          } else if (hostFilePath.startsWith('/project')) {
+            hostFilePath = path.join(context.projectRoot, hostFilePath.replace('/project', ''));
+          } else if (!path.isAbsolute(hostFilePath)) {
+            hostFilePath = path.join(context.projectRoot, hostFilePath);
+          }
+
+          const relativePath = path.relative(context.projectRoot, hostFilePath);
 
           // Try to read the source line
           let sourceLine = '';
           try {
-            const fileContent = fs.readFileSync(result.filePath, 'utf-8');
+            const fileContent = fs.readFileSync(hostFilePath, 'utf-8');
             const lines = fileContent.split('\n');
             if (message.line > 0 && message.line <= lines.length) {
               sourceLine = lines[message.line - 1]?.trim() || '';
@@ -133,7 +144,7 @@ export class StrictEslintAspect implements AuditAspect {
             // If we can't read the file, that's okay
           }
 
-          const sourceLineInfo = sourceLine ? `\nCode: ${sourceLine}` : '';
+          const sourceLineInfo = sourceLine ? `\nCode: \`${sourceLine}\`` : '';
 
           issues.push({
             severity: message.severity === 2 ? 'medium' : 'low',
