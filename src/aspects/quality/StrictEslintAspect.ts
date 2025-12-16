@@ -10,11 +10,6 @@ import {
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { syntaxBasedRules } from '../eslint/SyntaxBasedRules';
 
-interface PackageJson {
-  dependencies?: Record<string, string>;
-  devDependencies?: Record<string, string>;
-}
-
 interface EslintMessage {
   ruleId: string | null;
   severity: number;
@@ -49,7 +44,7 @@ export class StrictEslintAspect implements AuditAspect {
       try {
         const gitignorePath = path.join(context.projectRoot, '.gitignore');
         if (fs.existsSync(gitignorePath)) {
-          const gitignoreContent = fs.readFileSync(gitignorePath, 'utf-8');
+          const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf-8');
           gitignorePatterns = gitignoreContent
             .split('\n')
             .map((line) => line.trim())
@@ -100,12 +95,16 @@ export class StrictEslintAspect implements AuditAspect {
       ensureDockerImage(dockerfilePath, this.dockerImageName);
 
       // Run ESLint in Docker container with environment variables
-      const envVars = {
+      const environmentVariables = {
         ESLINT_RULES: JSON.stringify(rules),
         ESLINT_IGNORE_PATTERNS: JSON.stringify(allIgnorePatterns),
       };
 
-      const output = runDockerContainer(this.dockerImageName, context.projectRoot, envVars);
+      const output = runDockerContainer(
+        this.dockerImageName,
+        context.projectRoot,
+        environmentVariables,
+      );
 
       // Parse results
       const results = JSON.parse(output) as Array<EslintResult>;
