@@ -1,0 +1,122 @@
+import { execSync } from 'child_process';
+import fs from 'fs';
+import path from 'path';
+
+export interface DockerOptions {
+  imageName?: string;
+  containerName?: string;
+}
+
+/**
+ * Check if Docker is available on the system
+ */
+export function isDockerAvailable(): boolean {
+  try {
+    execSync('docker --version', { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Check if Docker daemon is running
+ */
+export function isDockerRunning(): boolean {
+  try {
+    execSync('docker info', { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Build Docker image for ESLint audit
+ */
+export function buildDockerImage(
+  dockerfilePath: string,
+  imageName: string = 'eslint-audit:latest',
+): void {
+  const dockerDir = path.dirname(dockerfilePath);
+
+  try {
+    console.log(`Building Docker image: ${imageName}...`);
+    execSync(`docker build -t ${imageName} -f ${dockerfilePath} ${dockerDir}`, {
+      stdio: 'inherit',
+    });
+    console.log(`Docker image built successfully: ${imageName}`);
+  } catch (error) {
+    throw new Error(`Failed to build Docker image: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * Check if Docker image exists
+ */
+export function imageExists(imageName: string): boolean {
+  try {
+    execSync(`docker image inspect ${imageName}`, { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Run Docker container and return output
+ */
+export function runDockerContainer(
+  imageName: string,
+  projectPath: string,
+  envVars: Record<string, string> = {},
+): string {
+  try {
+    // Build environment variable flags
+    const envFlags = Object.entries(envVars)
+      .map(([key, value]) => {
+        // Escape value for shell by wrapping in single quotes and escaping any single quotes
+        const escapedValue = value.replace(/'/g, "'\\''");
+        return `-e ${key}='${escapedValue}'`;
+      })
+      .join(' ');
+
+    const command = ['docker run --rm', envFlags, `-v "${projectPath}:/project:ro"`, imageName]
+      .filter(Boolean)
+      .join(' ');
+
+    const output = execSync(command, {
+      encoding: 'utf-8',
+      maxBuffer: 50 * 1024 * 1024, // 50MB buffer
+    });
+
+    return output;
+  } catch (error) {
+    const execError = error as { stdout?: string; stderr?: string; message: string };
+    throw new Error(
+      `Docker container failed: ${execError.message}\nStdout: ${execError.stdout || ''}\nStderr: ${execError.stderr || ''}`,
+    );
+  }
+}
+
+/**
+ * Ensure Docker image is built and ready
+ */
+export function ensureDockerImage(
+  dockerfilePath: string,
+  imageName: string = 'eslint-audit:latest',
+): void {
+  if (!isDockerAvailable()) {
+    throw new Error(
+      'Docker is not installed. Please install Docker from https://www.docker.com/get-started',
+    );
+  }
+
+  if (!isDockerRunning()) {
+    throw new Error('Docker daemon is not running. Please start Docker and try again.');
+  }
+
+  if (!imageExists(imageName)) {
+    buildDockerImage(dockerfilePath, imageName);
+  }
+}

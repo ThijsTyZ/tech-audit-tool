@@ -1,7 +1,5 @@
-import { ESLint } from 'eslint';
 import fs from 'fs';
 import path from 'path';
-import tseslint from 'typescript-eslint';
 
 import {
   type AspectResult,
@@ -9,92 +7,42 @@ import {
   type AuditContext,
   type AuditIssue,
 } from '../../types';
-import { reactRecommendedRules, recommendedRules } from '../eslint/RecommendedRules';
+import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
+import { syntaxBasedRules } from '../eslint/SyntaxBasedRules';
 
 interface PackageJson {
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
 }
 
+interface EslintMessage {
+  ruleId: string | null;
+  severity: number;
+  message: string;
+  line: number;
+  column: number;
+}
+
+interface EslintResult {
+  filePath: string;
+  messages: Array<EslintMessage>;
+  errorCount: number;
+  warningCount: number;
+}
+
 export class StrictEslintAspect implements AuditAspect {
   public readonly id = 'strict-eslint';
   public readonly name = 'Strict ESLint Audit';
+
+  private readonly dockerImageName = 'eslint-audit:latest';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
     let score = 100;
 
     try {
-      // Detect React
-      let isReact = false;
-      try {
-        const packageContent = await context.readFile('package.json');
-        const packageJson = JSON.parse(packageContent) as PackageJson;
-        const dependencies = { ...packageJson.dependencies, ...packageJson.devDependencies };
-        isReact = Boolean(dependencies['react'] || dependencies['react-dom']);
-      } catch {
-        // ignore
-      }
-
-      // Combine rules
-      const rules = { ...recommendedRules };
-      if (isReact) {
-        Object.assign(rules, reactRecommendedRules);
-      }
-
-      // List of type-aware rules that require parserOptions.project
-      const typeAwareRules = [
-        '@typescript-eslint/await-thenable',
-        '@typescript-eslint/no-base-to-string',
-        '@typescript-eslint/no-confusing-void-expression',
-        '@typescript-eslint/no-floating-promises',
-        '@typescript-eslint/no-misused-promises',
-        '@typescript-eslint/no-unnecessary-boolean-literal-compare',
-        '@typescript-eslint/no-unnecessary-condition',
-        '@typescript-eslint/no-unnecessary-template-expression',
-        '@typescript-eslint/no-unnecessary-type-arguments',
-        '@typescript-eslint/no-unnecessary-type-assertion',
-        '@typescript-eslint/no-unsafe-argument',
-        '@typescript-eslint/no-unsafe-assignment',
-        '@typescript-eslint/no-unsafe-call',
-        '@typescript-eslint/no-unsafe-enum-comparison',
-        '@typescript-eslint/no-unsafe-member-access',
-        '@typescript-eslint/no-unsafe-return',
-        '@typescript-eslint/non-nullable-type-assertion-style',
-        '@typescript-eslint/prefer-includes',
-        '@typescript-eslint/prefer-nullish-coalescing',
-        '@typescript-eslint/prefer-readonly',
-        '@typescript-eslint/prefer-reduce-type-parameter',
-        '@typescript-eslint/prefer-regexp-exec',
-        '@typescript-eslint/prefer-string-starts-ends-with',
-        '@typescript-eslint/require-array-sort-compare',
-        '@typescript-eslint/require-await',
-        '@typescript-eslint/restrict-plus-operands',
-        '@typescript-eslint/restrict-template-expressions',
-        '@typescript-eslint/unbound-method',
-      ];
-
-      // Filter out rules for plugins we don't handle AND type-aware rules
-      const safeRules = Object.entries(rules).reduce<Record<string, unknown>>(
-        (accumulator, [key, value]) => {
-          if (
-            key.startsWith('react/') ||
-            key.startsWith('react-hooks/') ||
-            key.startsWith('jsx-a11y/') ||
-            key.startsWith('react-google-translate/') ||
-            key.startsWith('react-refresh/') ||
-            key.startsWith('import/') ||
-            key.startsWith('unicorn/') ||
-            key.startsWith('prettier/') ||
-            typeAwareRules.includes(key)
-          ) {
-            return accumulator;
-          }
-          accumulator[key] = value;
-          return accumulator;
-        },
-        {},
-      );
+      // Use syntax-based rules only (no type-aware rules, no plugin rules)
+      const rules = { ...syntaxBasedRules };
 
       // Read .gitignore patterns
       let gitignorePatterns: Array<string> = [];
@@ -147,34 +95,20 @@ export class StrictEslintAspect implements AuditAspect {
       // Merge patterns
       const allIgnorePatterns = [...new Set([...defaultIgnorePatterns, ...gitignorePatterns])];
 
-      // Create ESLint instance with programmatic API
-      const eslint = new ESLint({
-        cwd: context.projectRoot,
-        baseConfig: {
-          files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
-          languageOptions: {
-            parser: tseslint.parser,
-            parserOptions: {
-              ecmaVersion: 'latest',
-              sourceType: 'module',
-              ecmaFeatures: {
-                jsx: true,
-              },
-            },
-          },
-          plugins: {
-            '@typescript-eslint': tseslint.plugin,
-          },
-          rules: safeRules,
-        },
-        overrideConfig: {
-          ignorePatterns: allIgnorePatterns,
-        },
-        useEslintrc: false,
-      });
+      // Ensure Docker image is built
+      const dockerfilePath = path.join(__dirname, '../../../docker/Dockerfile');
+      ensureDockerImage(dockerfilePath, this.dockerImageName);
 
-      // Lint all files
-      const results = await eslint.lintFiles('.');
+      // Run ESLint in Docker container with environment variables
+      const envVars = {
+        ESLINT_RULES: JSON.stringify(rules),
+        ESLINT_IGNORE_PATTERNS: JSON.stringify(allIgnorePatterns),
+      };
+
+      const output = runDockerContainer(this.dockerImageName, context.projectRoot, envVars);
+
+      // Parse results
+      const results = JSON.parse(output) as Array<EslintResult>;
 
       // Process results
       let errorCount = 0;
@@ -223,7 +157,7 @@ export class StrictEslintAspect implements AuditAspect {
         score: Math.max(0, score),
         summary:
           totalIssues === 0 ? 'Passed strict audit.' : `Found ${totalIssues} strict lint issues.`,
-        details: `Ran strict ESLint check using programmatic API with tool's recommended rules.\\nErrors: ${errorCount}, Warnings: ${warningCount}`,
+        details: `Ran strict ESLint check using Docker with tool's recommended rules.\\nErrors: ${errorCount}, Warnings: ${warningCount}`,
         issues,
       };
     } catch (error) {
