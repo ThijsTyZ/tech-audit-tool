@@ -9,6 +9,7 @@ import {
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { syntaxBasedRules } from '../eslint/SyntaxBasedRules';
+import { typeAwareRules } from '../eslint/TypeAwareRules';
 
 interface EslintMessage {
   ruleId: string | null;
@@ -36,8 +37,8 @@ export class StrictEslintAspect implements AuditAspect {
     let score = 100;
 
     try {
-      // Use syntax-based rules only (no type-aware rules, no plugin rules)
-      const rules = { ...syntaxBasedRules };
+      // Use syntax-based rules AND type-aware rules for testing
+      const rules = { ...syntaxBasedRules, ...typeAwareRules };
 
       // Read .gitignore patterns
       let gitignorePatterns: Array<string> = [];

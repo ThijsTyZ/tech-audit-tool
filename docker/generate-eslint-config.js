@@ -55,6 +55,11 @@ async function runESLint() {
           parserOptions: {
             ecmaVersion: 'latest',
             sourceType: 'module',
+            projectService: {
+              allowDefaultProject: ['*.js', '*.cjs', '*.mjs', '*.ts', '*.tsx'],
+              defaultProject: 'tsconfig.json',
+            },
+            tsconfigRootDir: '/project',
             ecmaFeatures: {
               jsx: true,
             },
