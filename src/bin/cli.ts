@@ -10,6 +10,7 @@ import { FileSystemAuditContext } from '../core/AuditContext';
 import { AuditRunner } from '../core/AuditRunner';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAiService } from '../services/OpenAiService';
+import { addProjectToHistory, getProjectChoices } from '../utils/projectHistory';
 
 // Load environment variables
 dotenv.config();
@@ -20,17 +21,68 @@ program
   .name('tech-audit')
   .description('AI-powered tech audit tool for frontend projects')
   .version('1.0.0')
-  .argument('[directory]', 'Directory to audit', '.')
+  .argument('[directory]', 'Directory to audit')
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--provider <provider>', 'AI Provider (anthropic or openai)')
   .option('--output <file>', 'Output report filename')
   .action(
     async (
-      directory: string,
+      directory: string | undefined,
       options: { anthropicKey?: string; openaiKey?: string; provider?: string; output?: string },
     ): Promise<void> => {
-      const rootDirectory = path.resolve(process.cwd(), directory);
+      let rootDirectory: string;
+
+      // If no directory provided, show project history selection
+      if (!directory) {
+        const inquirerModule = await import('inquirer');
+        const inquirer = inquirerModule.default;
+
+        const historyChoices = getProjectChoices();
+        const choices = [
+          ...historyChoices,
+          { name: '[Enter new path manually]', value: '__manual__' },
+        ];
+
+        if (choices.length === 1) {
+          // No history, ask for manual input
+          const { manualPath } = (await inquirer.prompt([
+            {
+              type: 'input',
+              name: 'manualPath',
+              message: 'Enter project directory path:',
+              default: '.',
+            },
+          ])) as { manualPath: string };
+          rootDirectory = path.resolve(process.cwd(), manualPath);
+        } else {
+          const { selectedPath } = (await inquirer.prompt([
+            {
+              type: 'list',
+              name: 'selectedPath',
+              message: 'Select a project to audit:',
+              choices,
+            },
+          ])) as { selectedPath: string };
+
+          if (selectedPath === '__manual__') {
+            const { manualPath } = (await inquirer.prompt([
+              {
+                type: 'input',
+                name: 'manualPath',
+                message: 'Enter project directory path:',
+                default: '.',
+              },
+            ])) as { manualPath: string };
+            rootDirectory = path.resolve(process.cwd(), manualPath);
+          } else {
+            rootDirectory = selectedPath;
+          }
+        }
+      } else {
+        rootDirectory = path.resolve(process.cwd(), directory);
+      }
+
       console.log(chalk.blue(`Initializing audit at: ${rootDirectory}`));
 
       const anthropicKey = options.anthropicKey || process.env['ANTHROPIC_API_KEY'];
@@ -283,6 +335,11 @@ program
         if (write) {
           await fs.writeFile(outputPath, reportContent);
           console.log(chalk.green(`Report saved to: ${outputPath}`));
+
+          // Add root project to history for future quick access
+          if (project.isRoot) {
+            addProjectToHistory(project.path, project.name);
+          }
         } else {
           console.log(chalk.yellow(`Report generation cancelled for ${project.name}.`));
         }
