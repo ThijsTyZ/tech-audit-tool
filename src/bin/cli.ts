@@ -207,13 +207,14 @@ program
         const reportContent = reportGenerator.generateMarkdown(result);
 
         let outputFilename = options.output;
+        const safeProjectName = project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase();
 
         // If output filename is provided and we have multiple projects, we can't use the same filename for all.
         // In that case, we append the project name.
         if (outputFilename && projectsToAudit.length > 1) {
           const extension = path.extname(outputFilename);
           const base = path.basename(outputFilename, extension);
-          outputFilename = `${base}-${project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase()}${extension}`;
+          outputFilename = `${base}-${safeProjectName}${extension}`;
         } else if (!outputFilename) {
           // Default naming convention with timestamp
           const now = new Date();
@@ -223,7 +224,6 @@ program
             .replace(/\..+/, '') // delete the dot and everything after
             .replace(/:/g, ''); // remove colons
 
-          const safeProjectName = project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase();
           if (project.isRoot) {
             outputFilename = `${safeProjectName}-audit-${timestamp}.md`;
           } else {
@@ -234,7 +234,24 @@ program
           }
         }
 
-        const reportsDirectory = path.resolve(process.cwd(), 'audit-reports');
+        // Determine report directory structure
+        // Root project: audit-reports/project-name/
+        // Sub-project: audit-reports/parent-name/sub-project-name/
+        let reportsDirectory: string;
+        if (project.isRoot) {
+          reportsDirectory = path.resolve(process.cwd(), 'audit-reports', safeProjectName);
+        } else {
+          const safeParentName = (project.parentName || 'root')
+            .replace(/[^a-z0-9]/gi, '-')
+            .toLowerCase();
+          reportsDirectory = path.resolve(
+            process.cwd(),
+            'audit-reports',
+            safeParentName,
+            safeProjectName,
+          );
+        }
+
         try {
           await fs.mkdir(reportsDirectory, { recursive: true });
         } catch (_error) {
