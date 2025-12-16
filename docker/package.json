@@ -1,0 +1,11 @@
+{
+  "name": "eslint-audit-docker",
+  "version": "1.0.0",
+  "description": "ESLint audit Docker container dependencies",
+  "dependencies": {
+    "eslint": "^9.39.1",
+    "@typescript-eslint/parser": "^8.47.0",
+    "@typescript-eslint/eslint-plugin": "^8.47.0",
+    "typescript-eslint": "^8.48.1"
+  }
+}
