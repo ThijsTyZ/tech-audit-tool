@@ -91,90 +91,118 @@ export class ArchitectureAspect implements AuditAspect {
 You are an experienced Software Architect conducting a balanced technical assessment.
 
 IMPORTANT CALIBRATION:
-- Most professional codebases score 70-85 (this is GOOD, not bad)
+- Most professional codebases score 70-85 (this is GOOD)
 - Only score below 60 if there are SERIOUS architectural flaws
-- A score of 65 suggests major problems, but this is a well-structured Node.js CLI tool
-- Recognize and REWARD modern patterns, don't penalize them
+- Score 85-95 for well-designed systems following best practices
+- Recognize and REWARD good patterns, don't just look for problems
 
-Analyze this TypeScript CLI tool project:
+Analyze the following project:
 
-SOURCE CODE (excludes node_modules, dist, coverage, audit-reports):
+SOURCE CODE FILES:
 ${fileTree}
 
-Configuration:
+KEY CONFIGURATION:
 ${configContent}
 
-RECOGNIZE These POSITIVE Patterns:
+EVALUATION FRAMEWORK:
 
-✅ **Aspect-Oriented Design**
-Pattern: src/aspects/[domain]/[Aspect]Aspect.ts
-Why it's GOOD: Easy to add new audits without modifying existing code (Open/Closed Principle)
-Example in this project: aspects/quality/, aspects/eslint/, aspects/ai/
+1. **Project Organization** (0-25 points)
+   GOOD indicators:
+   - Clear separation by feature/domain/module (NOT just by file type like /controllers, /models)
+   - Consistent naming conventions
+   - Logical folder hierarchy
+   
+   BAD indicators:
+   - Everything in one folder
+   - Unclear purpose of directories
+   - Mix of concerns in single folders
 
-✅ **Plugin Architecture**  
-Pattern: Core runner + pluggable aspects registered via getAvailableAspects()
-Why it's GOOD: Extensible, testable, loosely coupled
-Example: AuditRunner accepts any AuditAspect implementation
+2. **Modularity & Coupling** (0-25 points)
+   GOOD indicators:
+   - Features can be added by creating new files, not editing many existing ones
+   - Clear module boundaries
+   - Dependencies flow in one direction
+   - Plugin/adapter patterns for extensibility
+   
+   BAD indicators:
+   - Circular dependencies visible in structure
+   - Everything depends on everything
+   - No clear extension points
 
-✅ **Clear Layering**
-Pattern: bin/ (CLI) → core/ (engine) → aspects/ (plugins) → services/ (external)
-Why it's GOOD: Dependency flow is one-directional, easy to understand
+3. **Dependency Management** (0-25 points)
+   Evaluate dependencies based on PROJECT TYPE:
+   - Web frontend: React/Vue/Angular + build tools = normal
+   - Backend API: Express/Fastify + database clients = normal
+   - CLI tool: commander/inquirer/chalk = normal
+   - Library: Minimal dependencies = good
+   
+   Only flag if you see:
+   - Clearly UNUSED dependencies
+   - Multiple libraries doing the same thing
+   - OUTDATED major versions (check package.json dates if visible)
 
-✅ **Appropriate Dependencies**
-For a CLI + AI audit tool, expect: commander, inquirer, chalk, openai, anthropic, eslint, typescript
-These are NOT bloat, they're appropriate tools
+4. **Technical Configuration** (0-25 points)
+   TypeScript projects should have:
+   - Strict mode enabled
+   - Modern compiler options
+   
+   All projects should have:
+   - Linting setup (ESLint, Biome, etc.)
+   - Clear build/dev scripts
+   - Appropriate tooling for project type
 
-EVALUATION CHECKLIST:
+SCORING GUIDELINES:
+- Start at 80 (assume competent developers)
+- ADD points (+5 each) for:
+  - Excellent separation of concerns
+  - Clear plugin/extension architecture
+  - Innovative use of patterns
+  - Very strict TypeScript config
+  
+- SUBTRACT points (-10 to -20 each) for:
+  - Fundamental architectural issues (will cause scaling problems)
+  - Missing critical configuration (no TypeScript strict mode in TS project)
+  - Obvious security risks in dependencies
+  - Tight coupling that will hinder maintenance
 
-1. **Modularity** (0-25 points)
-   - Are aspects independent? ✅ Yes = 20-25 pts
-   - Can I add a new aspect without editing 10 files? ✅ Yes = bonus
-   - Is src/ organized by domain/feature? ✅ Yes = good
+COMMON PATTERNS TO RECOGNIZE AS POSITIVE:
+✅ Domain/Feature-based folders (e.g., /features, /modules, /domains)
+✅ Layered architecture (e.g., /api, /business, /data)
+✅ Plugin/Aspect/Adapter patterns for extensibility
+✅ Modular monolith or microservices structure
+✅ Clean separation of concerns
 
-2. **Dependencies** (0-25 points)
-   - Are they appropriate for project type? CLI tools need: commander, inquirer, chalk
-   - Any security vulnerabilities visible? No = 20-25 pts
-   - Only deduct if you see UNUSED or DANGEROUS dependencies
+AVOID THESE MISTAKES:
+❌ Don't penalize single-binary CLI tools as "monolithic"
+❌ Don't flag appropriate dependencies as "bloat"
+❌ Don't expect microservices for small projects
+❌ Don't penalize lack of over-engineering in simple tools
 
-3. **Configuration** (0-25 points)
-   - TypeScript strict mode? ✅ = 20 pts
-   - ESLint configured? ✅ = +5 pts
-   - Modern tsconfig? ✅ = +5pts
-
-4. **Extensibility** (0-25 points)
-   - Can features be added via new files (not edits)? ✅ = 20-25 pts
-   - Clear extension points? ✅ = bonus
-
-SCORING FORMULA:
-- Start at 85 (assume competent team)
-- Aspect pattern recognized? +5 pts
-- Strict TypeScript? +5 pts
-- Clear layering? +5 pts
-- SUBTRACT only for: tight coupling, missing critical config, inappropriate dependencies
-
-Common Mistakes to AVOID:
-❌ Don't call it "monolithic" - CLI tools are single binaries, that's correct
-❌ Don't call it "tightly coupled" if aspects/ are separate files
-❌ Don't flag dependencies like "chalk" or "commander" as bloat in a CLI tool
-❌ Don't penalize having config files - tsconfig.json, eslint.config.mjs are EXPECTED
-
-Expected Score Range: 80-90 for this type of well-structured CLI tool.
+PROJECT TYPE CONTEXT:
+Determine what this likely is based on dependencies and structure, then evaluate appropriately:
+- CLI tool → Should be modular, good error handling, clear commands
+- Web app → Should have proper layering, component organization
+- Library → Should have minimal dependencies, clear API, good docs
+- Backend API → Should have routes/controllers/services separation
 
 Provide response as JSON:
 {
-  "score": <number 0-100, be REALISTIC - 80-90 is normal for good code>,
-  "summary": "<1-2 sentence balanced assessment>",
-  "architecturalStyle": "<e.g., 'Aspect-oriented plugin architecture' or 'Modular monolith CLI'>",
+  "score": <number 0-100, be REALISTIC - 75-85 is normal for solid code>,
+  "summary": "<1-2 sentences: balanced assessment of overall quality>",
+  "architecturalStyle": "<e.g., 'Feature-based modular architecture', 'Layered monolith', 'Plugin-based system'>",
   "recommendations": [
     {
       "severity": "critical|high|medium|low",
-      "message": "<specific, actionable>",
-      "details": "<explain context, why it matters, how to improve>"
+      "message": "<specific, actionable recommendation>",
+      "details": "<explain the issue, why it matters for THIS project type, and how to improve>"
     }
   ]
 }
 
-FINAL REMINDER: If you see clean aspect separation + proper TypeScript + appropriate dependencies, score 85+.
+FINAL REMINDER: 
+- 70-85 = solid, professional code
+- 85-95 = excellent architecture
+- Only score <60 if there are REAL problems that will cause issues
 `;
 
     try {
