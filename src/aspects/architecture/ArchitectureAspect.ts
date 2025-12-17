@@ -1,3 +1,5 @@
+import ignore from 'ignore';
+
 import {
   type AuditAspect,
   type AuditContext,
@@ -36,20 +38,34 @@ export class ArchitectureAspect implements AuditAspect {
       };
     }
 
-    // 1. Gather Context
-    // Build a file tree excluding generated/build artifacts
+    // 1. Gather Context - Use .gitignore for filtering
+    const ignoreInstance = ignore();
+
+    // Read .gitignore if it exists
+    try {
+      if (await context.fileExists('.gitignore')) {
+        const gitignoreContent = await context.readFile('.gitignore');
+        ignoreInstance.add(gitignoreContent);
+      }
+    } catch {
+      // .gitignore doesn't exist or can't be read, continue with defaults
+    }
+
+    // Always exclude these common build/generated directories
+    ignoreInstance.add([
+      'node_modules',
+      'dist',
+      'build',
+      '.git',
+      'coverage',
+      '.cache',
+      '.turbo',
+      '.next',
+    ]);
+
+    // Build a file tree using gitignore patterns
     const fileTree = context.files
-      .filter(
-        (f) =>
-          !f.includes('node_modules') &&
-          !f.includes('dist') &&
-          !f.includes('.git') &&
-          !f.includes('coverage') &&
-          !f.includes('audit-reports') && // Exclude generated audit reports
-          !f.includes('.cache') &&
-          !f.includes('.turbo') &&
-          !f.includes('build'),
-      )
+      .filter((file) => !ignoreInstance.ignores(file))
       .slice(0, 200) // Limit to 200 files to avoid token limits
       .join('\n');
 
