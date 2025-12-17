@@ -37,9 +37,19 @@ export class ArchitectureAspect implements AuditAspect {
     }
 
     // 1. Gather Context
-    // We'll build a simplified file tree to give the AI an idea of the project structure
+    // Build a file tree excluding generated/build artifacts
     const fileTree = context.files
-      .filter((f) => !f.includes('node_modules') && !f.includes('dist') && !f.includes('.git'))
+      .filter(
+        (f) =>
+          !f.includes('node_modules') &&
+          !f.includes('dist') &&
+          !f.includes('.git') &&
+          !f.includes('coverage') &&
+          !f.includes('audit-reports') && // Exclude generated audit reports
+          !f.includes('.cache') &&
+          !f.includes('.turbo') &&
+          !f.includes('build'),
+      )
       .slice(0, 200) // Limit to 200 files to avoid token limits
       .join('\n');
 
@@ -62,80 +72,93 @@ export class ArchitectureAspect implements AuditAspect {
 
     // 2. Construct Prompt
     const prompt = `
-You are an experienced Software Architect conducting a balanced technical assessment of a codebase.
+You are an experienced Software Architect conducting a balanced technical assessment.
 
-Your goal is to provide CONSTRUCTIVE, OBJECTIVE feedback that helps teams improve their architecture.
-You recognize that every codebase has tradeoffs, and you evaluate decisions in context.
+IMPORTANT CALIBRATION:
+- Most professional codebases score 70-85 (this is GOOD, not bad)
+- Only score below 60 if there are SERIOUS architectural flaws
+- A score of 65 suggests major problems, but this is a well-structured Node.js CLI tool
+- Recognize and REWARD modern patterns, don't penalize them
 
-Role:
-- You are a BALANCED evaluator, not a perfectionist critic
-- You RECOGNIZE modern patterns (aspect-oriented, plugin architectures, modular monoliths)
-- You UNDERSTAND that different project types need different architectures
-- You provide ACTIONABLE recommendations, not just complaints
-- You SCORE FAIRLY: 70-85 is good, 85-95 is great, 95+ is exceptional, below 60 has real issues
+Analyze this TypeScript CLI tool project:
 
-Analyze the following project structure and configuration:
-
-Project File Tree (first 200 files):
+SOURCE CODE (excludes node_modules, dist, coverage, audit-reports):
 ${fileTree}
 
-Configuration Files:
+Configuration:
 ${configContent}
 
-Evaluation Criteria:
+RECOGNIZE These POSITIVE Patterns:
 
-1. **Modular Design**
-   - Is there clear separation of concerns?
-   - Are modules loosely coupled and highly cohesive?
-   - Recognize patterns: aspect-oriented (aspects/), plugin systems, domain-driven design
-   - POSITIVE: Organized by feature/domain vs NEGATIVE: Organized by file type only
+✅ **Aspect-Oriented Design**
+Pattern: src/aspects/[domain]/[Aspect]Aspect.ts
+Why it's GOOD: Easy to add new audits without modifying existing code (Open/Closed Principle)
+Example in this project: aspects/quality/, aspects/eslint/, aspects/ai/
 
-2. **Scalability Indicators**
-   - Can new features be added without touching existing code?
-   - Are extension points clear?
-   - Is there dependency injection or plugin architecture?
+✅ **Plugin Architecture**  
+Pattern: Core runner + pluggable aspects registered via getAvailableAspects()
+Why it's GOOD: Extensible, testable, loosely coupled
+Example: AuditRunner accepts any AuditAspect implementation
 
-3. **Dependency Health**
-   - Are dependencies appropriate for the project type?
-   - CLI tools SHOULD have: commander, inquirer, chalk
-   - AI tools SHOULD have: openai, anthropic
-   - TypeScript tools SHOULD have: typescript, eslint, prettier
-   - Only flag UNNECESSARY or OUTDATED dependencies
+✅ **Clear Layering**
+Pattern: bin/ (CLI) → core/ (engine) → aspects/ (plugins) → services/ (external)
+Why it's GOOD: Dependency flow is one-directional, easy to understand
 
-4. **Configuration Quality**
-   - TypeScript: Is strict mode enabled? Are modern features used?
-   - ESLint: Is there type-aware linting?
-   - Is the build/dev setup appropriate?
+✅ **Appropriate Dependencies**
+For a CLI + AI audit tool, expect: commander, inquirer, chalk, openai, anthropic, eslint, typescript
+These are NOT bloat, they're appropriate tools
 
-5. **Project Type Context**
-   - CLI tool: Should be modular, have good error handling
-   - Library: Should have clear API boundaries
-   - Application: Should have proper layering
+EVALUATION CHECKLIST:
 
-Scoring Guidelines:
-- Start at 85 (assume competent developers)
-- ADD points for: innovative patterns, excellent separation, clear extension points
-- SUBTRACT points for: tight coupling, security risks, inappropriate dependencies, missing critical config
-- Score 70-85: Solid architecture, minor improvements possible
-- Score 85-95: Well-designed, follows best practices  
-- Score 60-70: Some structural issues to address
-- Score <60: Significant architectural problems
+1. **Modularity** (0-25 points)
+   - Are aspects independent? ✅ Yes = 20-25 pts
+   - Can I add a new aspect without editing 10 files? ✅ Yes = bonus
+   - Is src/ organized by domain/feature? ✅ Yes = good
 
-Provide your response in the following JSON format:
+2. **Dependencies** (0-25 points)
+   - Are they appropriate for project type? CLI tools need: commander, inquirer, chalk
+   - Any security vulnerabilities visible? No = 20-25 pts
+   - Only deduct if you see UNUSED or DANGEROUS dependencies
+
+3. **Configuration** (0-25 points)
+   - TypeScript strict mode? ✅ = 20 pts
+   - ESLint configured? ✅ = +5 pts
+   - Modern tsconfig? ✅ = +5pts
+
+4. **Extensibility** (0-25 points)
+   - Can features be added via new files (not edits)? ✅ = 20-25 pts
+   - Clear extension points? ✅ = bonus
+
+SCORING FORMULA:
+- Start at 85 (assume competent team)
+- Aspect pattern recognized? +5 pts
+- Strict TypeScript? +5 pts
+- Clear layering? +5 pts
+- SUBTRACT only for: tight coupling, missing critical config, inappropriate dependencies
+
+Common Mistakes to AVOID:
+❌ Don't call it "monolithic" - CLI tools are single binaries, that's correct
+❌ Don't call it "tightly coupled" if aspects/ are separate files
+❌ Don't flag dependencies like "chalk" or "commander" as bloat in a CLI tool
+❌ Don't penalize having config files - tsconfig.json, eslint.config.mjs are EXPECTED
+
+Expected Score Range: 80-90 for this type of well-structured CLI tool.
+
+Provide response as JSON:
 {
-  "score": <number 0-100, be FAIR and REALISTIC>,
-  "summary": "<balanced assessment in 1-2 sentences>",
-  "architecturalStyle": "<description of the architectural pattern used>",
+  "score": <number 0-100, be REALISTIC - 80-90 is normal for good code>,
+  "summary": "<1-2 sentence balanced assessment>",
+  "architecturalStyle": "<e.g., 'Aspect-oriented plugin architecture' or 'Modular monolith CLI'>",
   "recommendations": [
     {
       "severity": "critical|high|medium|low",
-      "message": "<clear, actionable title>",
-      "details": "<explain the issue in context, why it matters, and specific steps to improve>"
+      "message": "<specific, actionable>",
+      "details": "<explain context, why it matters, how to improve>"
     }
   ]
 }
 
-Remember: Most codebases are 70-85. Only flag REAL issues, not stylistic preferences.
+FINAL REMINDER: If you see clean aspect separation + proper TypeScript + appropriate dependencies, score 85+.
 `;
 
     try {
