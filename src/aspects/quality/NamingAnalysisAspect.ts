@@ -48,15 +48,16 @@ export class NamingAnalysisAspect implements AuditAspect {
         !f.endsWith('.d.ts'),
     );
 
-    // Take up to 15 files, prefer shorter paths (root/core files)
-    const sortedFiles = sourceFiles.sort((a, b) => a.length - b.length).slice(0, 15);
+    // Take up to 10 files (reduced from 15 to prevent response truncation)
+    // Prefer shorter paths (root/core files)
+    const sortedFiles = sourceFiles.sort((a, b) => a.length - b.length).slice(0, 10);
 
     let codeSample = '';
     for (const file of sortedFiles) {
       try {
         const content = await context.readFile(file);
-        // Truncate per file to avoid huge payload
-        const truncated = content.length > 2000 ? `${content.substring(0, 2000)}...` : content;
+        // Truncate per file to avoid huge payload (reduced from 2000 to 1500)
+        const truncated = content.length > 1500 ? `${content.substring(0, 1500)}...` : content;
         codeSample += `\n--- File: ${file} ---\n${truncated}\n`;
       } catch (_error) {
         // ignore
@@ -107,12 +108,13 @@ Output a JSON object with this format:
 
 Only report names that are genuinely improvable. Do not report standard things like 'i' in loops unless used inappropriately.
 Focus on exported functions, classes, and major variables.
+Keep explanations concise to avoid response truncation.
 `;
 
     try {
       const response = await context.aiService.generate(
         prompt,
-        'You are a critical code reviewer. Output only valid JSON, no trailing commas.',
+        'You are a critical code reviewer. Output only valid JSON, no trailing commas. Keep explanations brief.',
       );
 
       // Find JSON in response
@@ -126,6 +128,21 @@ Focus on exported functions, classes, and major variables.
       // Clean up common JSON issues from AI responses
       // Remove trailing commas before closing brackets/braces
       jsonString = jsonString.replace(/,(\s*[}\]])/g, '$1');
+
+      // Check if JSON is complete (balanced braces and brackets)
+      const openBraces = (jsonString.match(/\{/g) || []).length;
+      const closeBraces = (jsonString.match(/\}/g) || []).length;
+      const openBrackets = (jsonString.match(/\[/g) || []).length;
+      const closeBrackets = (jsonString.match(/\]/g) || []).length;
+
+      if (openBraces !== closeBraces || openBrackets !== closeBrackets) {
+        console.error('Incomplete JSON detected from AI');
+        console.error(`Open braces: ${openBraces}, Close braces: ${closeBraces}`);
+        console.error(`Open brackets: ${openBrackets}, Close brackets: ${closeBrackets}`);
+        console.error('JSON preview:', jsonString.substring(0, 500));
+        console.error('JSON end:', jsonString.substring(Math.max(0, jsonString.length - 200)));
+        throw new Error('Incomplete JSON from AI - response may have been truncated');
+      }
 
       // Try to parse
       let result: NamingAnalysisResult;
