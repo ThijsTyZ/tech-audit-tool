@@ -90,6 +90,32 @@ export class ArchitectureAspect implements AuditAspect {
     // Get all non-ignored files
     const allFiles = context.files.filter((file) => !ignoreInstance.ignores(file));
 
+    // Filter out images and media files (not useful for architecture analysis)
+    const isMediaFile = (file: string): boolean => {
+      const mediaExtensions = [
+        '.png',
+        '.jpg',
+        '.jpeg',
+        '.gif',
+        '.svg',
+        '.webp',
+        '.ico',
+        '.mp4',
+        '.webm',
+        '.mp3',
+        '.wav',
+        '.pdf',
+        '.woff',
+        '.woff2',
+        '.ttf',
+        '.eot',
+        '.otf',
+      ];
+      return mediaExtensions.some((extension) => file.toLowerCase().endsWith(extension));
+    };
+
+    const codeFiles = allFiles.filter((file) => !isMediaFile(file));
+
     // Smart prioritization: analyze important files first
     const prioritizeFile = (file: string): number => {
       // Priority 1: Configuration files (highest priority)
@@ -285,9 +311,9 @@ OUTPUT: Valid JSON only, no markdown, no extra text.
 
       // Build list of analyzed files for transparency
       const fileListSummary =
-        filesToAnalyze.length < allFiles.length
-          ? `Analyzed ${filesToAnalyze.length.toString()} of ${allFiles.length.toString()} files (prioritized: config files first, then src/, then tests).`
-          : `All ${filesToAnalyze.length.toString()} files analyzed.`;
+        filesToAnalyze.length < codeFiles.length
+          ? `Analyzed ${filesToAnalyze.length.toString()} of ${codeFiles.length.toString()} code files (prioritized: config files first, then src/, then tests). Excluded ${(allFiles.length - codeFiles.length).toString()} media files.`
+          : `All ${filesToAnalyze.length.toString()} code files analyzed.`;
 
       // Format detailed analysis
       let detailedSection = '';
