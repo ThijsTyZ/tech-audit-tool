@@ -14,10 +14,34 @@ interface ArchitectureRecommendation {
   details?: string;
 }
 
+interface DetailedAnalysis {
+  techStack?: {
+    frontend?: Array<string>;
+    backend?: Array<string>;
+    database?: Array<string>;
+    buildTools?: Array<string>;
+    otherTools?: Array<string>;
+  };
+  designPatterns?: Array<{
+    pattern?: string;
+    location?: string;
+    example?: string;
+    assessment?: string;
+  }>;
+  architecturalLayers?: Array<{
+    layer?: string;
+    location?: string;
+    technologies?: Array<string>;
+    quality?: string;
+  }>;
+  keyObservations?: Array<string>;
+}
+
 interface ArchitectureAnalysisResult {
   score?: number;
   summary?: string;
   architecturalStyle?: string;
+  detailedAnalysis?: DetailedAnalysis;
   recommendations?: Array<ArchitectureRecommendation>;
 }
 
@@ -98,7 +122,7 @@ export class ArchitectureAspect implements AuditAspect {
     };
 
     // Sort files by priority, then take up to 500
-    const sortedFiles = allFiles.sort((a, b) => prioritizeFile(a) - prioritizeFile(b));
+    const sortedFiles = codeFiles.sort((a, b) => prioritizeFile(a) - prioritizeFile(b));
     const filesToAnalyze = sortedFiles.slice(0, 500);
 
     // Build file tree
@@ -123,13 +147,15 @@ export class ArchitectureAspect implements AuditAspect {
 
     // 2. Construct Prompt
     const prompt = `
-You are an experienced Software Architect conducting a balanced technical assessment.
+You are an experienced Software Architect conducting a DETAILED technical assessment.
 
-IMPORTANT CALIBRATION:
-- Most professional codebases score 70-85 (this is GOOD)
-- Only score below 60 if there are SERIOUS architectural flaws
-- Score 85-95 for well-designed systems following best practices
-- Recognize and REWARD good patterns, don't just look for problems
+Your task is to provide a COMPREHENSIVE architectural analysis, not just a summary.
+
+IMPORTANT:
+- Be SPECIFIC: Name exact libraries, frameworks, patterns used
+- Provide CODE EXAMPLES from the actual files you see
+- Explain WHY certain patterns are used and their benefits/drawbacks
+- This should be a technical deep-dive, not a surface-level review
 
 Analyze the following project:
 
@@ -139,105 +165,95 @@ ${fileTree}
 KEY CONFIGURATION:
 ${configContent}
 
-EVALUATION FRAMEWORK:
+REQUIRED OUTPUT FORMAT:
 
-1. **Project Organization** (0-25 points)
-   GOOD indicators:
-   - Clear separation by feature/domain/module (NOT just by file type like /controllers, /models)
-   - Consistent naming conventions
-   - Logical folder hierarchy
-   
-   BAD indicators:
-   - Everything in one folder
-   - Unclear purpose of directories
-   - Mix of concerns in single folders
+You MUST provide a detailed analysis in the following JSON structure:
 
-2. **Modularity & Coupling** (0-25 points)
-   GOOD indicators:
-   - Features can be added by creating new files, not editing many existing ones
-   - Clear module boundaries
-   - Dependencies flow in one direction
-   - Plugin/adapter patterns for extensibility
-   
-   BAD indicators:
-   - Circular dependencies visible in structure
-   - Everything depends on everything
-   - No clear extension points
-
-3. **Dependency Management** (0-25 points)
-   Evaluate dependencies based on PROJECT TYPE:
-   - Web frontend: React/Vue/Angular + build tools = normal
-   - Backend API: Express/Fastify + database clients = normal
-   - CLI tool: commander/inquirer/chalk = normal
-   - Library: Minimal dependencies = good
-   
-   Only flag if you see:
-   - Clearly UNUSED dependencies
-   - Multiple libraries doing the same thing
-   - OUTDATED major versions (check package.json dates if visible)
-
-4. **Technical Configuration** (0-25 points)
-   TypeScript projects should have:
-   - Strict mode enabled
-   - Modern compiler options
-   
-   All projects should have:
-   - Linting setup (ESLint, Biome, etc.)
-   - Clear build/dev scripts
-   - Appropriate tooling for project type
-
-SCORING GUIDELINES:
-- Start at 80 (assume competent developers)
-- ADD points (+5 each) for:
-  - Excellent separation of concerns
-  - Clear plugin/extension architecture
-  - Innovative use of patterns
-  - Very strict TypeScript config
-  
-- SUBTRACT points (-10 to -20 each) for:
-  - Fundamental architectural issues (will cause scaling problems)
-  - Missing critical configuration (no TypeScript strict mode in TS project)
-  - Obvious security risks in dependencies
-  - Tight coupling that will hinder maintenance
-
-COMMON PATTERNS TO RECOGNIZE AS POSITIVE:
-✅ Domain/Feature-based folders (e.g., /features, /modules, /domains)
-✅ Layered architecture (e.g., /api, /business, /data)
-✅ Plugin/Aspect/Adapter patterns for extensibility
-✅ Modular monolith or microservices structure
-✅ Clean separation of concerns
-
-AVOID THESE MISTAKES:
-❌ Don't penalize single-binary CLI tools as "monolithic"
-❌ Don't flag appropriate dependencies as "bloat"
-❌ Don't expect microservices for small projects
-❌ Don't penalize lack of over-engineering in simple tools
-
-PROJECT TYPE CONTEXT:
-Determine what this likely is based on dependencies and structure, then evaluate appropriately:
-- CLI tool → Should be modular, good error handling, clear commands
-- Web app → Should have proper layering, component organization
-- Library → Should have minimal dependencies, clear API, good docs
-- Backend API → Should have routes/controllers/services separation
-
-Provide response as JSON:
 {
-  "score": <number 0-100, be REALISTIC - 75-85 is normal for solid code>,
-  "summary": "<1-2 sentences: balanced assessment of overall quality>",
-  "architecturalStyle": "<e.g., 'Feature-based modular architecture', 'Layered monolith', 'Plugin-based system'>",
+  "score": <number 0-100>,
+  "summary": "<1-2 sentence high-level verdict>",
+  "architecturalStyle": "<e.g., 'Next.js-based React application with server-side rendering'>",
+  "detailedAnalysis": {
+    "techStack": {
+      "frontend": ["library names with versions if visible"],
+      "backend": ["framework names"],
+      "database": ["database tech"],
+      "buildTools": ["webpack, vite, etc."],
+      "otherTools": ["testing frameworks, etc."]
+    },
+    "designPatterns": [
+      {
+        "pattern": "<pattern name, e.g., 'Repository Pattern'>",
+        "location": "<where it's used, e.g., 'src/repositories/'>",
+        "example": "<actual code snippet or file reference>",
+        "assessment": "<why it's good/bad here>"
+      }
+    ],
+    "architecturalLayers": [
+      {
+        "layer": "<e.g., 'Presentation Layer'>",
+        "location": "<directory structure>",
+        "technologies": ["React", "TailwindCSS"],
+        "quality": "<assessment of this layer>"
+      }
+    ],
+    "keyObservations": [
+      "<Specific technical observation with evidence>",
+      "<e.g., 'Uses React Context for state management (src/contexts/AppContext.tsx) - good for small apps but may not scale'>"
+    ]
+  },
   "recommendations": [
     {
       "severity": "critical|high|medium|low",
-      "message": "<specific, actionable recommendation>",
-      "details": "<explain the issue, why it matters for THIS project type, and how to improve>"
+      "message": "<specific recommendation>",
+      "details": "<detailed explanation with code references>"
     }
   ]
 }
 
-FINAL REMINDER: 
-- 70-85 = solid, professional code
-- 85-95 = excellent architecture
-- Only score <60 if there are REAL problems that will cause issues
+ANALYSIS REQUIREMENTS:
+
+1. **Tech Stack Identification** (REQUIRED)
+   Look at package.json dependencies and identify:
+   - Frontend frameworks (React, Vue, Angular, Svelte, etc.)
+   - State management (Redux, Zustand, MobX, Context API)
+   - Backend frameworks (Express, Fastify, NestJS, Next.js API routes)
+   - Database libraries (Prisma, TypeORM, Mongoose)
+   - Build tools (Webpack, Vite, Turbopack, esbuild)
+   - Testing frameworks (Jest, Vitest, Playwright, Cypress)
+   - UI libraries (MUI, Ant Design, Chakra, shadcn/ui)
+
+2. **Design Patterns Discovery** (REQUIRED)
+   Identify from file structure:
+   - Repository pattern (*/repositories/, */repos/)
+   - Service pattern (*/services/)
+   - Controller pattern (*/controllers/, */api/)
+   - Factory pattern (*/factories/)
+   - Observer pattern (observable, Subject classes)
+   - Dependency injection (constructors, providers)
+   - HOC pattern (withAuth, withLayout)
+   - Hooks pattern (use*, custom hooks)
+
+3. **Architectural Layers** (REQUIRED)
+   Describe the layering:
+   - How is the app organized? (by feature? by layer?)
+   - Clear separation of concerns?
+   - Data flow direction?
+
+4. **Code Examples** (REQUIRED)
+   Reference actual files:
+   - "State management via Redux store in src/store/index.ts"
+   - "API routes follow RESTful pattern in pages/api/"
+   - "Component composition in src/components/common/"
+
+SCORING (be realistic 70-85 is normal):
+- 90-100: Exceptional architecture, industry best practices
+- 80-89: Strong architecture, well-designed
+- 70-79: Solid, professional code with minor issues  
+- 60-69: Some architectural concerns
+- <60: Serious problems
+
+OUTPUT: Valid JSON only, no markdown, no extra text.
 `;
 
     try {
@@ -265,12 +281,71 @@ FINAL REMINDER:
       const score = result.score ?? 50;
       const summary = result.summary ?? 'AI Analysis Complete';
       const architecturalStyle = result.architecturalStyle ?? 'Unknown';
+      const detailedAnalysis = result.detailedAnalysis;
 
       // Build list of analyzed files for transparency
       const fileListSummary =
         filesToAnalyze.length < allFiles.length
           ? `Analyzed ${filesToAnalyze.length.toString()} of ${allFiles.length.toString()} files (prioritized: config files first, then src/, then tests).`
           : `All ${filesToAnalyze.length.toString()} files analyzed.`;
+
+      // Format detailed analysis
+      let detailedSection = '';
+      if (detailedAnalysis) {
+        detailedSection = '\n\n## Detailed Technical Analysis\n\n';
+
+        // Tech Stack
+        if (detailedAnalysis.techStack) {
+          const stack = detailedAnalysis.techStack;
+          detailedSection += '### Technology Stack\n\n';
+          if (stack.frontend && stack.frontend.length > 0)
+            detailedSection += `**Frontend:** ${stack.frontend.join(', ')}\n`;
+          if (stack.backend && stack.backend.length > 0)
+            detailedSection += `**Backend:** ${stack.backend.join(', ')}\n`;
+          if (stack.database && stack.database.length > 0)
+            detailedSection += `**Database:** ${stack.database.join(', ')}\n`;
+          if (stack.buildTools && stack.buildTools.length > 0)
+            detailedSection += `**Build Tools:** ${stack.buildTools.join(', ')}\n`;
+          if (stack.otherTools && stack.otherTools.length > 0)
+            detailedSection += `**Other Tools:** ${stack.otherTools.join(', ')}\n`;
+        }
+
+        // Design Patterns
+        if (detailedAnalysis.designPatterns && detailedAnalysis.designPatterns.length > 0) {
+          detailedSection += '\n### Design Patterns\n\n';
+          for (const pattern of detailedAnalysis.designPatterns) {
+            detailedSection += `**${pattern.pattern || 'Pattern'}**\n`;
+            if (pattern.location) detailedSection += `- Location: \`${pattern.location}\`\n`;
+            if (pattern.example) detailedSection += `- Example: ${pattern.example}\n`;
+            if (pattern.assessment) detailedSection += `- Assessment: ${pattern.assessment}\n`;
+            detailedSection += '\n';
+          }
+        }
+
+        // Architectural Layers
+        if (
+          detailedAnalysis.architecturalLayers &&
+          detailedAnalysis.architecturalLayers.length > 0
+        ) {
+          detailedSection += '### Architectural Layers\n\n';
+          for (const layer of detailedAnalysis.architecturalLayers) {
+            detailedSection += `**${layer.layer || 'Layer'}**\n`;
+            if (layer.location) detailedSection += `- Location: \`${layer.location}\`\n`;
+            if (layer.technologies && layer.technologies.length > 0)
+              detailedSection += `- Technologies: ${layer.technologies.join(', ')}\n`;
+            if (layer.quality) detailedSection += `- Quality: ${layer.quality}\n`;
+            detailedSection += '\n';
+          }
+        }
+
+        // Key Observations
+        if (detailedAnalysis.keyObservations && detailedAnalysis.keyObservations.length > 0) {
+          detailedSection += '### Key Observations\n\n';
+          for (const obs of detailedAnalysis.keyObservations) {
+            detailedSection += `- ${obs}\n`;
+          }
+        }
+      }
 
       return {
         aspectId: this.id,
@@ -279,7 +354,7 @@ FINAL REMINDER:
         summary,
         details: `Architectural Style: ${architecturalStyle}
 
-${fileListSummary}
+${fileListSummary}${detailedSection}
 
 Files analyzed:
 ${filesToAnalyze.map((f) => `- ${f}`).join('\n')}
