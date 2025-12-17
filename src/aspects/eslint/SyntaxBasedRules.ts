@@ -60,4 +60,7 @@ export const syntaxBasedRules: Record<string, unknown> = {
   // Switch statement correctness
   'default-case': 'warn',
   'default-case-last': 'error',
+
+  // Commented code detection
+  'no-commented-code/no-commented-code': 'error',
 };

@@ -3,6 +3,7 @@ import tseslint from 'typescript-eslint';
 import eslintPluginPrettier from 'eslint-plugin-prettier/recommended';
 import eslintPluginUnicorn from 'eslint-plugin-unicorn';
 import eslintPluginImport from 'eslint-plugin-import';
+import eslintPluginNoCommentedCode from 'eslint-plugin-no-commented-code';
 
 // eslint-disable-next-line import/no-default-export
 export default [
@@ -24,6 +25,7 @@ export default [
     plugins: {
       unicorn: eslintPluginUnicorn,
       import: eslintPluginImport,
+      'no-commented-code': eslintPluginNoCommentedCode,
     },
     rules: {
       '@typescript-eslint/no-explicit-any': 'warn',
@@ -215,17 +217,13 @@ export default [
       'import/order': [
         'error',
         {
+          groups: [['builtin', 'external'], 'internal', ['parent', 'sibling', 'index']],
           'newlines-between': 'always',
-          groups: [
-            ['builtin', 'external'],
-            ['internal'],
-            ['parent', 'sibling'],
-            ['index', 'object', 'type'],
-          ],
           alphabetize: { order: 'asc', caseInsensitive: true },
-          distinctGroup: true,
         },
       ],
+      // No Commented Code Plugin
+      'no-commented-code/no-commented-code': 'error',
       '@typescript-eslint/naming-convention': [
         'error',
         {

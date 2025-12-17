@@ -68,22 +68,11 @@ export class DependenciesAspect implements AuditAspect {
         // In the CLI implementation (AuditRunner.ts), execCommand uses child_process.exec() and rejects on error.
         // However, npm audit returns JSON even on failure. The CLI wrapper usually returns stdout even on error if we handle it right?
         // Let's check AuditContext definition. It just says execCommand returns Promise<string>.
-        // Ideally, we want stdout even if it failed.
-        // If the real execCommand throws on non-zero exit code, we need to catch it and check for stdout property on error?
-        // Or if AuditRunner implementation is robust.
-        // Let's look at AuditRunner implementation later potentially.
-        // For now, let's assume standard behavior: throwing on error.
-
         await context.execCommand('npm audit --json');
       } catch (error: unknown) {
         try {
           // If execCommand throws, we hope it attaches stdout to the error object like child_process does
           const caughtError = error as { stdout?: string };
-          // const _output = caughtError.stdout ? caughtError.stdout : String(error); // Fallback might not work if error is just message
-
-          // Try parsing stdout from error or just try to parse the error message if it contained the JSON?
-          // Actually, exec usually puts stdout in the error object.
-
           const auditOutput = JSON.parse(caughtError.stdout || '{}') as NpmAuditOutput;
           if (auditOutput.metadata?.vulnerabilities) {
             const vulns = auditOutput.metadata.vulnerabilities;

@@ -39,8 +39,9 @@ try {
 
 async function runESLint() {
   try {
-    // Import typescript-eslint
+    // Import typescript-eslint and no-commented-code plugin
     const tseslint = require('typescript-eslint');
+    const noCommentedCode = require('eslint-plugin-no-commented-code');
 
     // Create ESLint instance
     const eslint = new ESLint({
@@ -67,6 +68,7 @@ async function runESLint() {
         },
         plugins: {
           '@typescript-eslint': tseslint.plugin,
+          'no-commented-code': noCommentedCode,
         },
         rules: rules,
       },
