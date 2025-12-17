@@ -3,12 +3,18 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type Severity,
 } from '../../types';
 
 interface DocumentationAnalysisResult {
-  score: number;
-  summary: string;
-  issues?: Array<AuditIssue>;
+  score?: number;
+  summary?: string;
+  findings?: Array<string>;
+  recommendations?: Array<{
+    severity?: string;
+    title?: string;
+    description?: string;
+  }>;
 }
 
 export class DocumentationAspect implements AuditAspect {
@@ -16,11 +22,6 @@ export class DocumentationAspect implements AuditAspect {
   public readonly name = 'Documentation (AI)';
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    const issues: Array<AuditIssue> = [];
-    let score = 100;
-    let summary = 'Documentation analysis skipped (No AI Service).';
-    let details = 'AI Service is required for this aspect.';
-
     if (!context.aiService) {
       return {
         aspectId: this.id,
@@ -53,59 +54,81 @@ export class DocumentationAspect implements AuditAspect {
       };
     }
 
+    const prompt = `You are an expert technical writer and software architect. 
+Review the provided README file for a frontend project.
+Evaluate it based on:
+1. Clarity of purpose (What does the project do?)
+2. Installation instructions (How to run it?)
+3. Usage examples
+4. Completeness
+
+Return a JSON object with the following structure:
+{
+  "score": number (0-100),
+  "summary": "One sentence summary",
+  "findings": ["Finding 1", "Finding 2"],
+  "recommendations": [
+     { "severity": "low"|"medium"|"high", "title": "Issue title", "description": "How to fix" }
+  ]
+}
+
+README Content:
+${readmeContent}`;
+
     try {
-      const systemPrompt = `You are an expert technical writer and software architect. 
-      Review the provided README file for a frontend project.
-      Evaluate it based on:
-      1. Clarity of purpose (What does the project do?)
-      2. Installation instructions (How to run it?)
-      3. Usage examples
-      4. Completeness
-      
-      Return a JSON object with the following structure:
-      {
-        "score": number (0-100),
-        "summary": "One sentence summary",
-        "issues": [
-           { "severity": "low"|"medium"|"high", "message": "Issue description", "recommendation": "How to fix" }
-        ]
-      }
-      Only return the JSON.`;
+      const response = await context.aiService.generate(
+        prompt,
+        'You are a documentation expert. Output only valid JSON, no trailing commas.',
+      );
 
-      const response = await context.aiService.generate(readmeContent, systemPrompt);
-
-      // Robust JSON extraction
-      let jsonString = response.trim();
-      const firstBrace = jsonString.indexOf('{');
-      const lastBrace = jsonString.lastIndexOf('}');
-
-      if (firstBrace !== -1 && lastBrace !== -1) {
-        jsonString = jsonString.substring(firstBrace, lastBrace + 1);
+      // Find JSON in response
+      const jsonMatch = /\{[\s\S]*\}/.exec(response);
+      if (!jsonMatch) {
+        throw new Error('No JSON found in AI response');
       }
 
-      const analysis = JSON.parse(jsonString) as DocumentationAnalysisResult;
+      let jsonString = jsonMatch[0];
 
-      score = analysis.score;
-      summary = analysis.summary;
-      details = 'AI analysis of README.md';
+      // Clean up common JSON issues from AI responses
+      // Remove trailing commas before closing brackets/braces
+      jsonString = jsonString.replace(/,(\s*[}\]])/g, '$1');
 
-      if (analysis.issues && Array.isArray(analysis.issues)) {
-        issues.push(...analysis.issues);
+      // Try to parse
+      let result: DocumentationAnalysisResult;
+      try {
+        result = JSON.parse(jsonString) as DocumentationAnalysisResult;
+      } catch (parseError) {
+        // If parsing fails, log the problematic JSON for debugging
+        console.error('Failed to parse JSON from AI:', jsonString.substring(0, 500));
+        throw new Error(
+          `Invalid JSON from AI: ${parseError instanceof Error ? parseError.message : String(parseError)}`,
+        );
       }
+
+      const issues: Array<AuditIssue> = (result.recommendations || []).map((rec) => ({
+        severity: (rec.severity || 'medium') as Severity,
+        message: rec.title || 'Documentation recommendation',
+        recommendation: rec.description || 'No specific recommendation',
+      }));
+
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: result.score ?? 50,
+        summary: result.summary || 'Documentation Analysis Complete',
+        details: `Key Findings:\n${(result.findings || []).join('\n')}`,
+        issues,
+      };
     } catch (error) {
       console.error('AI Analysis failed:', error);
-      score = 50;
-      summary = 'AI Analysis failed.';
-      issues.push({ severity: 'low', message: 'Could not analyze documentation with AI' });
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 0,
+        summary: 'AI Analysis Failed',
+        details: `Error: ${error instanceof Error ? error.message : String(error)}`,
+        issues: [],
+      };
     }
-
-    return {
-      aspectId: this.id,
-      aspectName: this.name,
-      score,
-      summary,
-      details,
-      issues,
-    };
   }
 }
