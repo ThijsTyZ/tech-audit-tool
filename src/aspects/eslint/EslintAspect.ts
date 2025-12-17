@@ -143,22 +143,6 @@ export class EslintAspect implements AuditAspect {
     const ruleIssues = issues.filter((issue) => issue.message.startsWith('Rule mismatch'));
     for (const issue of ruleIssues) {
       // We know we put "Enable strict rule: "ruleName": "error"/"warn"" in recommendation,
-      // OR we can rely on the fact that we set the *severity* of the issue itself?
-      // Currently we set severity: 'low' for all mismatches.
-
-      // Let's parse the recommendation or just check the rule map again?
-      // Checking rule map again is safer if we have valid rule names in message.
-      // Message: "Rule mismatch: rule-name"
-      // const ruleName = issue.message.replace('Rule mismatch: ', '');
-
-      // Find expected severity from our recommendedRules map?
-      // We have to reconstruct rulesToCheck to be sure (react vs non-react).
-      // This is getting duplicated logic.
-
-      // Alternative: Update checkRecommendedRules to return the calculated penalty.
-      // I cannot easily change the signature in this replace block without changing the interface usage if it's external?
-      // It's a private method, so I can change it. But I am editing a block inside run().
-
       // Let's try to infer from the text in the issue we created?
       // In checkRecommendedRules, I will update it to include the expected level in the issue text clearly.
       // It says: "Expected 'error' but found 'warn'".

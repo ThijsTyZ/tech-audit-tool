@@ -57,9 +57,6 @@ export class VariableDeclarationAspect implements AuditAspect {
           const trimmed = line.trim();
           if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
 
-          // Check for "var"
-          // We look for "var" at the start of the line or after a semicolon/brace
-          // Regex: (^|[\s;{}])var\s+
           if (
             /(^|[\s;{}])var\s+/.test(line) &&
             !line.includes("'") &&
@@ -80,8 +77,6 @@ export class VariableDeclarationAspect implements AuditAspect {
             continue;
           }
 
-          // Check for "let"
-          // Similar regex for let
           if (
             /(^|[\s;{}])let\s+/.test(line) &&
             !line.includes("'") &&
@@ -101,15 +96,9 @@ export class VariableDeclarationAspect implements AuditAspect {
             });
           }
 
-          // Check for negative variable/function names
-          // Regex to find words starting with no, not, isNot followed by a capital letter
-          // We look for declarations: const noX, let noX, var noX, function noX, (noX) =>, { noX }
-          // This is a simple regex-based check and might have false positives/negatives compared to AST
           const negativeRegex = /\b(no|not|isNot)[A-Z][a-zA-Z0-9]*\b/g;
           let match;
           while ((match = negativeRegex.exec(line)) !== null) {
-            // Filter out some common false positives if needed, or context checks
-            // Ensure it's likely a declaration or usage
             const name = match[0];
 
             // Simple heuristic: check if it's part of a declaration pattern
