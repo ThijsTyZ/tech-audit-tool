@@ -112,15 +112,32 @@ Focus on exported functions, classes, and major variables.
     try {
       const response = await context.aiService.generate(
         prompt,
-        'You are a critical code reviewer. Output only JSON.',
+        'You are a critical code reviewer. Output only valid JSON, no trailing commas.',
       );
 
+      // Find JSON in response
       const jsonMatch = /\{[\s\S]*\}/.exec(response);
       if (!jsonMatch) {
-        throw new Error('No JSON found in response');
+        throw new Error('No JSON found in AI response');
       }
 
-      const result = JSON.parse(jsonMatch[0]) as NamingAnalysisResult;
+      let jsonString = jsonMatch[0];
+
+      // Clean up common JSON issues from AI responses
+      // Remove trailing commas before closing brackets/braces
+      jsonString = jsonString.replace(/,(\s*[}\]])/g, '$1');
+
+      // Try to parse
+      let result: NamingAnalysisResult;
+      try {
+        result = JSON.parse(jsonString) as NamingAnalysisResult;
+      } catch (parseError) {
+        // If parsing fails, log the problematic JSON for debugging
+        console.error('Failed to parse JSON from AI:', jsonString.substring(0, 500));
+        throw new Error(
+          `Invalid JSON from AI: ${parseError instanceof Error ? parseError.message : String(parseError)}`,
+        );
+      }
 
       const issues: Array<AuditIssue> = (result.issues || []).map((issue) => ({
         severity: (issue.severity?.toLowerCase() || 'medium') as Severity,
