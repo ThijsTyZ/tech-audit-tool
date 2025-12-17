@@ -173,113 +173,121 @@ export class ArchitectureAspect implements AuditAspect {
 
     // 2. Construct Prompt
     const prompt = `
-You are an experienced Software Architect conducting a DETAILED technical assessment.
+You are an experienced Software Architect conducting a DETAILED, EVIDENCE-BASED technical assessment.
 
-Your task is to provide a COMPREHENSIVE architectural analysis, not just a summary.
+CRITICAL RULES TO PREVENT ERRORS:
+1. NEVER guess or assume - only state what you can PROVE from the files
+2. If package.json lists a dependency but there's no evidence it's used → DON'T mention it
+3. VERIFY your claims against the file structure before stating them
+4. If unsure → say "unclear from available files" instead of guessing
 
-IMPORTANT:
-- Be SPECIFIC: Name exact libraries, frameworks, patterns used
-- Provide CODE EXAMPLES from the actual files you see
-- Explain WHY certain patterns are used and their benefits/drawbacks
-- This should be a technical deep-dive, not a surface-level review
+EXAMPLE OF WRONG ANALYSIS:
+❌ "Uses Next.js with server-side rendering" (but only vite.config.ts exists, no next.config.js)
+❌ "Backend: Express" (but Express is just in package.json, no server files visible)
+
+EXAMPLE OF CORRECT ANALYSIS:
+✅ "Uses Vite for build tooling (vite.config.ts present)"
+✅ "React application with client-side routing via React Router (src/App.tsx shows BrowserRouter)"
 
 Analyze the following project:
 
-SOURCE CODE FILES:
+SOURCE CODE FILES (first 500):
 ${fileTree}
 
 KEY CONFIGURATION:
 ${configContent}
 
-REQUIRED OUTPUT FORMAT:
-
-You MUST provide a detailed analysis in the following JSON structure:
+REQUIRED OUTPUT - JSON ONLY:
 
 {
   "score": <number 0-100>,
-  "summary": "<1-2 sentence high-level verdict>",
-  "architecturalStyle": "<e.g., 'Next.js-based React application with server-side rendering'>",
+  "summary": "<1-2 sentence evidence-based verdict>",
+  "architecturalStyle": "<PROVEN style based on actual files, e.g., 'Vite-based React SPA with client-side routing'>",
   "detailedAnalysis": {
     "techStack": {
-      "frontend": ["library names with versions if visible"],
-      "backend": ["framework names"],
-      "database": ["database tech"],
-      "buildTools": ["webpack, vite, etc."],
-      "otherTools": ["testing frameworks, etc."]
+      "frontend": ["React 18.2.0 (package.json + JSX files in src/)"],
+      "backend": ["None - client-side only (no API routes visible)"],
+      "database": ["PostgreSQL via REST calls (dataProvider.ts)"],
+      "buildTools": ["Vite 3.1.0 (vite.config.ts present)"],
+      "otherTools": ["Jest, Vitest (test files visible)"]
     },
     "designPatterns": [
       {
-        "pattern": "<pattern name, e.g., 'Repository Pattern'>",
-        "location": "<where it's used, e.g., 'src/repositories/'>",
-        "example": "<actual code snippet or file reference>",
-        "assessment": "<why it's good/bad here>"
+        "pattern": "Custom Hooks Pattern",
+        "location": "src/hooks/",
+        "example": "useBoolean.ts, useDebouncedValue.ts - 20+ custom hooks",
+        "assessment": "Excellent code reuse, follows React conventions"
       }
     ],
     "architecturalLayers": [
       {
-        "layer": "<e.g., 'Presentation Layer'>",
-        "location": "<directory structure>",
-        "technologies": ["React", "TailwindCSS"],
-        "quality": "<assessment of this layer>"
+        "layer": "Presentation Layer",
+        "location": "src/ui/, src/components/",
+        "technologies": ["React", "Material-UI (MUI imports visible)"],
+        "quality": "Well-organized component structure"
       }
     ],
     "keyObservations": [
-      "<Specific technical observation with evidence>",
-      "<e.g., 'Uses React Context for state management (src/contexts/AppContext.tsx) - good for small apps but may not scale'>"
+      "State management via Zustand (src/data/store.ts) - lightweight, suitable for this scale",
+      "Data fetching via custom dataProvider (src/data/provider/) - abstraction over REST API"
     ]
   },
-  "recommendations": [
-    {
-      "severity": "critical|high|medium|low",
-      "message": "<specific recommendation>",
-      "details": "<detailed explanation with code references>"
-    }
-  ]
+  "recommendations": [...]
 }
 
-ANALYSIS REQUIREMENTS:
+EVIDENCE REQUIREMENTS:
 
-1. **Tech Stack Identification** (REQUIRED)
-   Look at package.json dependencies and identify:
-   - Frontend frameworks (React, Vue, Angular, Svelte, etc.)
-   - State management (Redux, Zustand, MobX, Context API)
-   - Backend frameworks (Express, Fastify, NestJS, Next.js API routes)
-   - Database libraries (Prisma, TypeORM, Mongoose)
-   - Build tools (Webpack, Vite, Turbopack, esbuild)
-   - Testing frameworks (Jest, Vitest, Playwright, Cypress)
-   - UI libraries (MUI, Ant Design, Chakra, shadcn/ui)
+1. **Build Tool Identification** (CRITICAL - COMMON ERROR SOURCE)
+   VERIFY with config files:
+   - Vite → vite.config.ts/js must exist
+   - Next.js → next.config.js must exist + pages/ or app/ directory
+   - Create React App → react-scripts in package.json
+   - Webpack → webpack.config.js must exist
+   
+   ❌ WRONG: "Next.js" when only seeing it in package.json
+   ✅ RIGHT: "Vite (vite.config.ts present, no Next.js config)"
 
-2. **Design Patterns Discovery** (REQUIRED)
-   Identify from file structure:
-   - Repository pattern (*/repositories/, */repos/)
-   - Service pattern (*/services/)
-   - Controller pattern (*/controllers/, */api/)
-   - Factory pattern (*/factories/)
-   - Observer pattern (observable, Subject classes)
-   - Dependency injection (constructors, providers)
-   - HOC pattern (withAuth, withLayout)
-   - Hooks pattern (use*, custom hooks)
+2. **Frontend Framework**
+   VERIFY with actual code:
+   - React → .jsx/.tsx files + React imports
+   - Vue → .vue files
+   - Svelte → .svelte files
+   
+   State the VERSION from package.json if visible
 
-3. **Architectural Layers** (REQUIRED)
-   Describe the layering:
-   - How is the app organized? (by feature? by layer?)
-   - Clear separation of concerns?
-   - Data flow direction?
+3. **Backend/API**
+   ONLY state if you see PROOF:
+   - Express → server.js/index.js with Express setup
+   - Next.js API → pages/api/ or app/api/ directory
+   - None → If no server files visible, say "Client-side only"
+   
+   ❌ WRONG: Guessing "Express backend" from package.json
+   ✅ RIGHT: "No backend visible - appears to be SPA calling external API"
 
-4. **Code Examples** (REQUIRED)
-   Reference actual files:
-   - "State management via Redux store in src/store/index.ts"
-   - "API routes follow RESTful pattern in pages/api/"
-   - "Component composition in src/components/common/"
+4. **Design Patterns**
+   REFERENCE actual files:
+   - ✅ "Repository pattern in src/repositories/ (UserRepository.ts, ProductRepository.ts)"
+   - ❌ "Uses Repository pattern" (without file evidence)
 
-SCORING (be realistic 70-85 is normal):
-- 90-100: Exceptional architecture, industry best practices
-- 80-89: Strong architecture, well-designed
-- 70-79: Solid, professional code with minor issues  
-- 60-69: Some architectural concerns
-- <60: Serious problems
+5. **State Management**
+   VERIFY the approach:
+   - Look for store files, Context providers, Redux setup
+   - Reference the actual files: "Zustand store at src/store.ts"
 
-OUTPUT: Valid JSON only, no markdown, no extra text.
+ANTI-HALLUCINATION CHECKLIST:
+Before stating ANYTHING, ask yourself:
+□ Did I see a config file proving this? (for build tools)
+□ Did I see actual code files proving this? (for frameworks)
+□ Is this in package.json BUT NOT used in code? (skip if yes)
+□ Am I contradicting myself? (e.g., saying both Vite AND Next.js)
+
+SCORING (realistic):
+- 85-95: Excellent, proven best practices
+- 75-84: Good structure with minor issues
+- 65-74: Decent but some concerns
+- <65: Significant problems
+
+OUTPUT: Valid JSON only, no markdown.
 `;
 
     try {
