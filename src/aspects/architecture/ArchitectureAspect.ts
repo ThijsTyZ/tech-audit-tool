@@ -231,12 +231,29 @@ FINAL REMINDER:
       const summary = result.summary ?? 'AI Analysis Complete';
       const architecturalStyle = result.architecturalStyle ?? 'Unknown';
 
+      // Build list of analyzed files for transparency
+      const analyzedFiles = context.files
+        .filter((file) => !ignoreInstance.ignores(file))
+        .slice(0, 200);
+
+      const fileListSummary =
+        analyzedFiles.length < 200
+          ? `All ${analyzedFiles.length.toString()} files analyzed.`
+          : `First 200 of ${context.files.filter((file) => !ignoreInstance.ignores(file)).length.toString()} files analyzed (token limit).`;
+
       return {
         aspectId: this.id,
         aspectName: this.name,
         score,
         summary,
-        details: `Architectural Style: ${architecturalStyle}\n\nAnalysis based on file structure and configuration files.`,
+        details: `Architectural Style: ${architecturalStyle}
+
+${fileListSummary}
+
+Files analyzed:
+${analyzedFiles.map((f) => `- ${f}`).join('\n')}
+
+Analysis based on file structure and configuration files.`,
         issues,
       };
     } catch (error) {
