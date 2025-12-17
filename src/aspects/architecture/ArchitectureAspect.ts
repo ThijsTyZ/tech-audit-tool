@@ -63,11 +63,46 @@ export class ArchitectureAspect implements AuditAspect {
       '.next',
     ]);
 
-    // Build a file tree using gitignore patterns
-    const fileTree = context.files
-      .filter((file) => !ignoreInstance.ignores(file))
-      .slice(0, 200) // Limit to 200 files to avoid token limits
-      .join('\n');
+    // Get all non-ignored files
+    const allFiles = context.files.filter((file) => !ignoreInstance.ignores(file));
+
+    // Smart prioritization: analyze important files first
+    const prioritizeFile = (file: string): number => {
+      // Priority 1: Configuration files (highest priority)
+      if (
+        file.endsWith('package.json') ||
+        file.endsWith('tsconfig.json') ||
+        file.endsWith('eslint.config.mjs') ||
+        file.endsWith('eslint.config.js') ||
+        file.endsWith('.eslintrc.js') ||
+        file.endsWith('.eslintrc.json') ||
+        file.endsWith('vite.config.ts') ||
+        file.endsWith('webpack.config.js') ||
+        file.endsWith('README.md')
+      ) {
+        return 1;
+      }
+
+      // Priority 2: Source code files
+      if (file.includes('/src/') && !file.includes('.test.') && !file.includes('.spec.')) {
+        return 2;
+      }
+
+      // Priority 3: Other non-test files
+      if (!file.includes('.test.') && !file.includes('.spec.') && !file.includes('/__tests__/')) {
+        return 3;
+      }
+
+      // Priority 4: Test files (lowest priority, still included)
+      return 4;
+    };
+
+    // Sort files by priority, then take up to 500
+    const sortedFiles = allFiles.sort((a, b) => prioritizeFile(a) - prioritizeFile(b));
+    const filesToAnalyze = sortedFiles.slice(0, 500);
+
+    // Build file tree
+    const fileTree = filesToAnalyze.join('\n');
 
     // Read key config files
     let configContent = '';
@@ -232,14 +267,10 @@ FINAL REMINDER:
       const architecturalStyle = result.architecturalStyle ?? 'Unknown';
 
       // Build list of analyzed files for transparency
-      const analyzedFiles = context.files
-        .filter((file) => !ignoreInstance.ignores(file))
-        .slice(0, 200);
-
       const fileListSummary =
-        analyzedFiles.length < 200
-          ? `All ${analyzedFiles.length.toString()} files analyzed.`
-          : `First 200 of ${context.files.filter((file) => !ignoreInstance.ignores(file)).length.toString()} files analyzed (token limit).`;
+        filesToAnalyze.length < allFiles.length
+          ? `Analyzed ${filesToAnalyze.length.toString()} of ${allFiles.length.toString()} files (prioritized: config files first, then src/, then tests).`
+          : `All ${filesToAnalyze.length.toString()} files analyzed.`;
 
       return {
         aspectId: this.id,
@@ -251,7 +282,7 @@ FINAL REMINDER:
 ${fileListSummary}
 
 Files analyzed:
-${analyzedFiles.map((f) => `- ${f}`).join('\n')}
+${filesToAnalyze.map((f) => `- ${f}`).join('\n')}
 
 Analysis based on file structure and configuration files.`,
         issues,
