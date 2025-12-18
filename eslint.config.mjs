@@ -4,12 +4,14 @@ import eslintPluginPrettier from 'eslint-plugin-prettier/recommended';
 import eslintPluginUnicorn from 'eslint-plugin-unicorn';
 import eslintPluginImport from 'eslint-plugin-import';
 import eslintPluginNoCommentedCode from 'eslint-plugin-no-commented-code';
+import eslintPluginSonarjs from 'eslint-plugin-sonarjs';
 
 // eslint-disable-next-line import/no-default-export
 export default [
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   ...tseslint.configs.stylisticTypeChecked,
+  eslintPluginSonarjs.configs.recommended,
   {
     languageOptions: {
       parserOptions: {
@@ -287,6 +289,26 @@ export default [
       'unicorn/prefer-event-target': 'error',
       'unicorn/prefer-json-parse-buffer': 'error',
       'unicorn/require-post-message-target-origin': 'error',
+      // SonarJS Overrides for this project
+      'sonarjs/cognitive-complexity': ['warn', 25],
+      'sonarjs/no-ignored-exceptions': 'warn',
+      'sonarjs/no-nested-functions': 'warn',
+      'sonarjs/no-identical-functions': 'warn',
+      'sonarjs/no-clear-text-protocols': 'warn',
+      'sonarjs/os-command': 'warn',
+      'sonarjs/no-os-command-from-path': 'warn',
+      'sonarjs/slow-regex': 'warn',
+      'sonarjs/duplicates-in-character-class': 'warn',
+      'sonarjs/prefer-regexp-exec': 'warn',
+      'sonarjs/function-return-type': 'warn',
+      'sonarjs/no-nested-template-literals': 'warn',
+      'sonarjs/no-misleading-array-reverse': 'warn',
+      'sonarjs/prefer-single-boolean-return': 'warn',
+      'sonarjs/concise-regex': 'warn',
+      'sonarjs/updated-loop-counter': 'warn',
+      'sonarjs/no-all-duplicated-branches': 'warn',
+      'sonarjs/duplicates-in-character-class': 'warn',
+      'sonarjs/single-char-in-character-classes': 'warn',
     },
   },
   eslintPluginPrettier,

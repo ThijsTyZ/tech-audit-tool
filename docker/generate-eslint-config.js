@@ -42,6 +42,7 @@ async function runESLint() {
     // Import typescript-eslint and no-commented-code plugin
     const tseslint = require('typescript-eslint');
     const noCommentedCode = require('eslint-plugin-no-commented-code');
+    const sonarjs = require('eslint-plugin-sonarjs');
 
     // Create ESLint instance
     const eslint = new ESLint({
@@ -69,6 +70,7 @@ async function runESLint() {
         plugins: {
           '@typescript-eslint': tseslint.plugin,
           'no-commented-code': noCommentedCode,
+          'sonarjs': sonarjs,
         },
         rules: rules,
       },
