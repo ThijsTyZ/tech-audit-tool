@@ -26,6 +26,7 @@
     "@types/inquirer": "^9.0.9",
     "@vitest/coverage-v8": "^4.0.15",
     "eslint-plugin-no-commented-code": "^1.0.10",
+    "eslint-plugin-sonarjs": "^3.0.5",
     "husky": "^9.1.7",
     "lint-staged": "^16.2.7",
     "prettier": "^3.6.2",
