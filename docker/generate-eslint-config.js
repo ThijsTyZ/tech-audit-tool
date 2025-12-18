@@ -70,7 +70,7 @@ async function runESLint() {
         plugins: {
           '@typescript-eslint': tseslint.plugin,
           'no-commented-code': noCommentedCode,
-          'sonarjs': sonarjs,
+          sonarjs: sonarjs,
         },
         rules: rules,
       },
