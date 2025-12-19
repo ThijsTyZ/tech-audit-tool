@@ -43,6 +43,14 @@ async function runESLint() {
   const configPath = path.join('/tmp', 'generated-eslint.config.mjs');
 
   try {
+    const hasTsConfig = fs.existsSync('/project/tsconfig.json');
+    const hasJsConfig = fs.existsSync('/project/jsconfig.json');
+    const defaultProject = hasTsConfig
+      ? 'tsconfig.json'
+      : hasJsConfig
+        ? 'jsconfig.json'
+        : undefined;
+
     // Generate the config file content
     const configContent = `
 import tseslint from '/audit/node_modules/typescript-eslint/dist/index.js';
@@ -61,7 +69,7 @@ export default [
         sourceType: 'module',
         projectService: {
           allowDefaultProject: ['*.js', '*.cjs', '*.mjs', '*.ts', '*.tsx'],
-          defaultProject: 'tsconfig.json',
+          ${defaultProject ? `defaultProject: '${defaultProject}',` : ''}
         },
         tsconfigRootDir: '/project',
         ecmaFeatures: {
