@@ -107,6 +107,8 @@ export default [
     );
     process.stderr.write(`[DEBUG] Config: ${configPath}\n`);
 
+    const startTime = Date.now();
+
     const child = spawn(eslintPath, args, {
       cwd: '/project',
       env: { ...process.env, NODE_PATH: '/audit/node_modules' },
@@ -114,9 +116,13 @@ export default [
 
     // Heartbeat to show we are still alive
     const heartbeat = setInterval(() => {
-      process.stderr.write(
-        `[DEBUG] Audit still in progress... (${new Date().toLocaleTimeString()})\n`,
-      );
+      const elapsedMs = Date.now() - startTime;
+      const minutes = Math.floor(elapsedMs / 60_000);
+      const seconds = Math.floor((elapsedMs % 60_000) / 1000);
+      const duration = `${minutes}m ${seconds}s`;
+
+      const timeStr = new Date().toLocaleTimeString('nl-NL', { hour12: false });
+      process.stderr.write(`[DEBUG] Audit still in progress... (${timeStr}, duration: ${duration})\n`);
     }, 30_000);
 
     let stdout = '';
