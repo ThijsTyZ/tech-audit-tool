@@ -102,7 +102,9 @@ export default [
       '/tmp/.eslintcache',
     ];
 
-    process.stderr.write(`[DEBUG] Starting ESLint with ${ignorePatterns.length} ignore patterns...\n`);
+    process.stderr.write(
+      `[DEBUG] Starting ESLint with ${ignorePatterns.length} ignore patterns...\n`,
+    );
     process.stderr.write(`[DEBUG] Config: ${configPath}\n`);
 
     const child = spawn(eslintPath, args, {
@@ -112,7 +114,9 @@ export default [
 
     // Heartbeat to show we are still alive
     const heartbeat = setInterval(() => {
-      process.stderr.write(`[DEBUG] Audit still in progress... (${new Date().toLocaleTimeString()})\n`);
+      process.stderr.write(
+        `[DEBUG] Audit still in progress... (${new Date().toLocaleTimeString()})\n`,
+      );
     }, 30_000);
 
     let stdout = '';
