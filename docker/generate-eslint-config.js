@@ -43,8 +43,11 @@ async function runESLint() {
   const configPath = path.join('/tmp', 'generated-eslint.config.mjs');
 
   try {
-    const hasTsConfig = fs.existsSync('/project/tsconfig.json');
-    const hasJsConfig = fs.existsSync('/project/jsconfig.json');
+    const subProjectPath = process.env.ESLINT_SUBPROJECT_PATH || '.';
+    const workingDir = path.resolve('/project', subProjectPath);
+
+    const hasTsConfig = fs.existsSync(path.join(workingDir, 'tsconfig.json'));
+    const hasJsConfig = fs.existsSync(path.join(workingDir, 'jsconfig.json'));
     const defaultProject = hasTsConfig
       ? 'tsconfig.json'
       : hasJsConfig
@@ -94,6 +97,13 @@ import eslintPluginReactHooks from '/audit/node_modules/eslint-plugin-react-hook
 
 export default [
   {
+    ignores: ${JSON.stringify(ignorePatterns, null, 2)},
+  },
+  // SonarJS Recommended rules
+  ...(sonarjs.configs && sonarjs.configs.recommended ? 
+      (Array.isArray(sonarjs.configs.recommended) ? sonarjs.configs.recommended : [sonarjs.configs.recommended]) 
+      : []),
+  {
     files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
     languageOptions: {
       parser: tseslint.parser,
@@ -105,7 +115,7 @@ export default [
           defaultProject: '${fallbackTsConfigPath}',
           maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 1000,
         },
-        tsconfigRootDir: '/project',
+        tsconfigRootDir: '${workingDir}',
         ecmaFeatures: {
           jsx: true,
         },
@@ -124,9 +134,6 @@ export default [
       react: { version: 'detect' }
     },
     rules: ${JSON.stringify(rules, null, 2)},
-  },
-  {
-    ignores: ${JSON.stringify(ignorePatterns, null, 2)},
   }
 ];
 `;
@@ -157,7 +164,7 @@ export default [
     const startTime = Date.now();
 
     const child = spawn(eslintPath, args, {
-      cwd: '/project',
+      cwd: workingDir,
       env: {
         ...process.env,
         NODE_PATH: '/audit/node_modules',

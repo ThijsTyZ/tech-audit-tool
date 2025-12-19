@@ -33,132 +33,35 @@ export class StrictEslintAspect implements AuditAspect {
   private readonly dockerImageName = 'eslint-audit:latest';
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    const issues: Array<AuditIssue> = [];
     let score = 100;
 
     try {
       // Use syntax-based rules AND type-aware rules for testing
       const rules = { ...syntaxBasedRules, ...typeAwareRules };
 
-      // Read .gitignore patterns
-      let gitignorePatterns: Array<string> = [];
-      try {
-        const gitignorePath = path.join(context.projectRoot, '.gitignore');
-        if (fs.existsSync(gitignorePath)) {
-          const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf-8');
-          gitignorePatterns = gitignoreContent
-            .split('\n')
-            .map((line) => line.trim())
-            .filter((line) => line && !line.startsWith('#') && !line.startsWith('!'));
-        }
-      } catch {
-        // .gitignore doesn't exist or can't be read, that's okay
-      }
-
-      // Default ignore patterns
-      const defaultIgnorePatterns = [
-        '**/node_modules/**',
-        '**/dist/**',
-        '**/build/**',
-        '**/coverage/**',
-        '**/.next/**',
-        '**/out/**',
-        '**/.cache/**',
-        '**/.turbo/**',
-        '**/.vercel/**',
-        '**/public/build/**',
-        '**/.storybook/**',
-        '**/.vscode/**',
-        '**/.idea/**',
-        '**/.github/**',
-        '**/.husky/**',
-        '**/.git/**',
-        '**/__mocks__/**',
-        '**/__tests__/**',
-        '**/__snapshots__/**',
-        '**/*.test.ts',
-        '**/*.test.tsx',
-        '**/*.test.js',
-        '**/*.test.jsx',
-        '**/*.spec.ts',
-        '**/*.spec.tsx',
-        '**/*.spec.js',
-        '**/*.spec.jsx',
-        '**/*.min.js',
-        '**/*.bundle.js',
-      ];
-
-      // Monorepo sub-project isolation
-      const workspaceIgnorePatterns = (context.workspacePaths || []).map((p) => `${p}/**`);
-
-      // Merge patterns
-      const allIgnorePatterns = [
-        ...new Set([...defaultIgnorePatterns, ...gitignorePatterns, ...workspaceIgnorePatterns]),
-      ];
+      const allIgnorePatterns = await this.getIgnorePatterns(context);
 
       // Ensure Docker image is built
       const dockerfilePath = path.join(__dirname, '../../../docker/Dockerfile');
       ensureDockerImage(dockerfilePath, this.dockerImageName);
 
+      const mountRoot = context.monorepoRoot || context.projectRoot;
+      const subProjectPath = path.relative(mountRoot, context.projectRoot);
+
       // Run ESLint in Docker container with environment variables
       const environmentVariables = {
         ESLINT_RULES: JSON.stringify(rules),
         ESLINT_IGNORE_PATTERNS: JSON.stringify(allIgnorePatterns),
+        ESLINT_SUBPROJECT_PATH: subProjectPath || '.',
       };
 
-      const output = runDockerContainer(
-        this.dockerImageName,
-        context.projectRoot,
-        environmentVariables,
-      );
+      const output = runDockerContainer(this.dockerImageName, mountRoot, environmentVariables);
 
       // Parse results
       const results = JSON.parse(output) as Array<EslintResult>;
 
       // Process results
-      let errorCount = 0;
-      let warningCount = 0;
-
-      for (const result of results) {
-        errorCount += result.errorCount;
-        warningCount += result.warningCount;
-
-        for (const message of result.messages) {
-          // Map Docker path to host path
-          // Docker path is usually /project/path/to/file or sometimes just relative path/to/file
-          let hostFilePath = result.filePath;
-          if (hostFilePath.startsWith('/project/')) {
-            hostFilePath = path.join(context.projectRoot, hostFilePath.replace('/project/', ''));
-          } else if (hostFilePath.startsWith('/project')) {
-            hostFilePath = path.join(context.projectRoot, hostFilePath.replace('/project', ''));
-          } else if (!path.isAbsolute(hostFilePath)) {
-            hostFilePath = path.join(context.projectRoot, hostFilePath);
-          }
-
-          const relativePath = path.relative(context.projectRoot, hostFilePath);
-
-          // Try to read the source line
-          let sourceLine = '';
-          try {
-            const fileContent = fs.readFileSync(hostFilePath, 'utf-8');
-            const lines = fileContent.split('\n');
-            if (message.line > 0 && message.line <= lines.length) {
-              sourceLine = lines[message.line - 1]?.trim() || '';
-            }
-          } catch {
-            // If we can't read the file, that's okay
-          }
-
-          const sourceLineInfo = sourceLine ? `\nCode: \`${sourceLine}\`` : '';
-
-          issues.push({
-            severity: message.severity === 2 ? 'medium' : 'low',
-            message: `[Strict] ${message.message}`,
-            details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${message.line}:${message.column}${sourceLineInfo}`,
-            recommendation: 'Fix code to adhere to strict standards.',
-          });
-        }
-      }
+      const { issues, errorCount, warningCount } = this.processResults(context, results, mountRoot);
 
       // Calculate score deduction
       const totalIssues = errorCount + warningCount;
@@ -186,5 +89,123 @@ export class StrictEslintAspect implements AuditAspect {
         issues: [],
       };
     }
+  }
+  private async getIgnorePatterns(context: AuditContext): Promise<Array<string>> {
+    const { projectRoot } = context;
+    let gitignorePatterns: Array<string> = [];
+    try {
+      const gitignorePath = path.join(projectRoot, '.gitignore');
+      if (fs.existsSync(gitignorePath)) {
+        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf-8');
+        gitignorePatterns = gitignoreContent
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line && !line.startsWith('#') && !line.startsWith('!'));
+      }
+    } catch {
+      // .gitignore doesn't exist or can't be read, that's okay
+    }
+
+    // Default ignore patterns
+    const defaultIgnorePatterns = [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/build/**',
+      '**/coverage/**',
+      '**/.next/**',
+      '**/out/**',
+      '**/.cache/**',
+      '**/.turbo/**',
+      '**/.vercel/**',
+      '**/public/build/**',
+      '**/.storybook/**',
+      '**/.vscode/**',
+      '**/.idea/**',
+      '**/.github/**',
+      '**/.husky/**',
+      '**/.git/**',
+      '**/__mocks__/**',
+      '**/__tests__/**',
+      '**/__snapshots__/**',
+      '**/*.test.ts',
+      '**/*.test.tsx',
+      '**/*.test.js',
+      '**/*.test.jsx',
+      '**/*.spec.ts',
+      '**/*.spec.tsx',
+      '**/*.spec.js',
+      '**/*.spec.jsx',
+      '**/*.min.js',
+      '**/*.bundle.js',
+    ];
+
+    // Monorepo sub-project isolation
+    const workspaceIgnorePatterns = (context.workspacePaths || []).map((p) => `${p}/**`);
+
+    return [
+      ...new Set([...defaultIgnorePatterns, ...gitignorePatterns, ...workspaceIgnorePatterns]),
+    ];
+  }
+
+  private processResults(
+    context: AuditContext,
+    results: Array<EslintResult>,
+    mountRoot: string,
+  ): { issues: Array<AuditIssue>; errorCount: number; warningCount: number } {
+    const issues: Array<AuditIssue> = [];
+    let errorCount = 0;
+    let warningCount = 0;
+
+    for (const result of results) {
+      errorCount += result.errorCount;
+      warningCount += result.warningCount;
+
+      for (const message of result.messages) {
+        issues.push(this.mapMessageToIssue(context, result.filePath, message, mountRoot));
+      }
+    }
+
+    return { issues, errorCount, warningCount };
+  }
+
+  private mapMessageToIssue(
+    context: AuditContext,
+    filePath: string,
+    message: EslintMessage,
+    mountRoot: string,
+  ): AuditIssue {
+    // Map Docker path to host path
+    let hostFilePath = filePath;
+
+    if (hostFilePath.startsWith('/project/')) {
+      hostFilePath = path.join(mountRoot, hostFilePath.replace('/project/', ''));
+    } else if (hostFilePath.startsWith('/project')) {
+      hostFilePath = path.join(mountRoot, hostFilePath.replace('/project', ''));
+    } else if (!path.isAbsolute(hostFilePath)) {
+      hostFilePath = path.join(context.projectRoot, hostFilePath);
+    }
+
+    const relativePath = path.relative(context.projectRoot, hostFilePath);
+
+    // Try to read the source line
+    let sourceLine = '';
+    try {
+      const fileContent = fs.readFileSync(hostFilePath, 'utf-8');
+      const lines = fileContent.split('\n');
+      if (message.line > 0 && message.line <= lines.length) {
+        sourceLine = lines[message.line - 1]?.trim() || '';
+      }
+    } catch {
+      // If we can't read the file, that's okay
+    }
+
+    const sourceLineInfo = sourceLine ? `\nCode: \`${sourceLine}\`` : '';
+
+    return {
+      severity: message.severity === 2 ? 'medium' : 'low',
+      message: `[Strict] ${message.message}`,
+      details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${message.line}:${message.column}${sourceLineInfo}`,
+      recommendation: 'Fix code to adhere to strict standards.',
+    };
   }
 }
