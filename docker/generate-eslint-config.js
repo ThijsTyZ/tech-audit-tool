@@ -102,10 +102,18 @@ export default [
       '/tmp/.eslintcache',
     ];
 
+    process.stderr.write(`[DEBUG] Starting ESLint with ${ignorePatterns.length} ignore patterns...\n`);
+    process.stderr.write(`[DEBUG] Config: ${configPath}\n`);
+
     const child = spawn(eslintPath, args, {
       cwd: '/project',
       env: { ...process.env, NODE_PATH: '/audit/node_modules' },
     });
+
+    // Heartbeat to show we are still alive
+    const heartbeat = setInterval(() => {
+      process.stderr.write(`[DEBUG] Audit still in progress... (${new Date().toLocaleTimeString()})\n`);
+    }, 30_000);
 
     let stdout = '';
     let stderr = '';
@@ -115,13 +123,18 @@ export default [
     });
 
     child.stderr.on('data', (data) => {
-      stderr += data;
+      const msg = data.toString();
+      stderr += msg;
+      // Stream stderr to the host in real-time for debugging
+      process.stderr.write(msg);
     });
 
     child.on('close', (code) => {
+      clearInterval(heartbeat);
       // ESLint exit codes: 0 (no errors), 1 (errors), 2 (generic error)
       // We only want to fail if it's a generic error (code 2) or if stdout is empty
       if (code === 2 || (!stdout && stderr)) {
+        process.stderr.write(`[DEBUG] ESLint failed with code ${code}\n`);
         console.error(
           JSON.stringify({
             error: true,
