@@ -204,6 +204,7 @@ async function discoverProjects(rootDirectory: string): Promise<Array<ProjectInf
     const rootPackageContent = await fs.readFile(path.join(rootDirectory, 'package.json'));
     rootPackageJson = JSON.parse(rootPackageContent.toString('utf-8')) as PackageJson;
   } catch (error) {
+    // Ignore error if package.json is missing, just log a warning
     console.debug('Could not read root package.json:', error);
     console.warn(chalk.yellow('Warning: Could not read root package.json'));
   }
