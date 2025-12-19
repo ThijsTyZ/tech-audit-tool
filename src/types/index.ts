@@ -33,6 +33,7 @@ export interface AuditResult {
 export interface AuditContext {
   projectRoot: string;
   files: Array<string>; // List of all files in the project (respecting gitignore)
+  workspacePaths?: Array<string> | undefined; // Relative paths to sub-projects in a monorepo
   aiService?: AiService | undefined;
   // Helper methods can be added here
   readFile: (path: string) => Promise<string>;
