@@ -11,6 +11,7 @@ import { ComplexityAspect } from '../aspects/quality/ComplexityAspect';
 import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
 import { NamingAnalysisAspect } from '../aspects/quality/NamingAnalysisAspect';
 import { PrettierAspect } from '../aspects/quality/PrettierAspect';
+import { SonarJsAspect } from '../aspects/quality/SonarJsAspect';
 import { StrictEslintAspect } from '../aspects/quality/StrictEslintAspect';
 import { TodoCommentsAspect } from '../aspects/quality/TodoCommentsAspect';
 import { VariableDeclarationAspect } from '../aspects/quality/VariableDeclarationAspect';
@@ -75,6 +76,12 @@ const availableAspects: ReadonlyArray<{
     name: 'Strict ESLint Audit',
     value: 'strict-eslint',
     create: () => new StrictEslintAspect(),
+  },
+  {
+    id: 'sonarjs',
+    name: 'SonarJS Analysis',
+    value: 'sonarjs',
+    create: () => new SonarJsAspect(),
   },
   {
     id: 'prettier',
