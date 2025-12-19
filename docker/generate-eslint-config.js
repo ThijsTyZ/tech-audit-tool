@@ -51,6 +51,37 @@ async function runESLint() {
         ? 'jsconfig.json'
         : undefined;
 
+    // Create a fallback tsconfig that includes everything to ensure stray files can be parsed
+    const fallbackTsConfigPath = path.join('/tmp', 'tsconfig.audit.json');
+    const fallbackTsConfig = {
+      compilerOptions: {
+        allowJs: true,
+        checkJs: true,
+        noEmit: true,
+        esModuleInterop: true,
+        skipLibCheck: true,
+        target: 'ESNext',
+        module: 'ESNext',
+        moduleResolution: 'node',
+        jsx: 'react-jsx',
+        lib: ['ESNext', 'DOM'],
+      },
+      include: ['/project/**/*'],
+    };
+    fs.writeFileSync(fallbackTsConfigPath, JSON.stringify(fallbackTsConfig, null, 2));
+
+    const exts = '{js,cjs,mjs,ts,tsx,jsx}';
+    const allowDefaultProject = [
+      `*.${exts}`,
+      `*/*.${exts}`,
+      `*/*/*.${exts}`,
+      `*/*/*/*.${exts}`,
+      `*/*/*/*/*.${exts}`,
+      `*/*/*/*/*/*.${exts}`,
+      `*/*/*/*/*/*/*.${exts}`,
+      `*/*/*/*/*/*/*/*.${exts}`,
+    ];
+
     // Generate the config file content
     const configContent = `
 import tseslint from '/audit/node_modules/typescript-eslint/dist/index.js';
@@ -58,6 +89,8 @@ import noCommentedCode from '/audit/node_modules/eslint-plugin-no-commented-code
 import sonarjs from '/audit/node_modules/eslint-plugin-sonarjs/cjs/plugin.js';
 import eslintPluginImport from '/audit/node_modules/eslint-plugin-import/lib/index.js';
 import eslintPluginUnicorn from '/audit/node_modules/eslint-plugin-unicorn/index.js';
+import eslintPluginReact from '/audit/node_modules/eslint-plugin-react/index.js';
+import eslintPluginReactHooks from '/audit/node_modules/eslint-plugin-react-hooks/index.js';
 
 export default [
   {
@@ -68,8 +101,9 @@ export default [
         ecmaVersion: 'latest',
         sourceType: 'module',
         projectService: {
-          allowDefaultProject: ['**/*.js', '**/*.cjs', '**/*.mjs', '**/*.ts', '**/*.tsx'],
-          ${defaultProject ? `defaultProject: '${defaultProject}',` : ''}
+          allowDefaultProject: ${JSON.stringify(allowDefaultProject)},
+          defaultProject: '${fallbackTsConfigPath}',
+          maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 1000,
         },
         tsconfigRootDir: '/project',
         ecmaFeatures: {
@@ -83,6 +117,11 @@ export default [
       'sonarjs': sonarjs,
       'import': eslintPluginImport,
       'unicorn': eslintPluginUnicorn,
+      'react': eslintPluginReact,
+      'react-hooks': eslintPluginReactHooks,
+    },
+    settings: {
+      react: { version: 'detect' }
     },
     rules: ${JSON.stringify(rules, null, 2)},
   },
