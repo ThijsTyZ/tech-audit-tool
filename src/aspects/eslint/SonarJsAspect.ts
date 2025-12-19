@@ -42,21 +42,21 @@ export class SonarJsAspect implements AuditAspect {
       const dockerfilePath = path.join(__dirname, '../../../docker/Dockerfile');
       ensureDockerImage(dockerfilePath, this.dockerImageName);
 
+      const mountRoot = context.monorepoRoot || context.projectRoot;
+      const subProjectPath = path.relative(mountRoot, context.projectRoot);
+
       // Run ESLint in Docker container with environment variables
       const environmentVariables = {
         ESLINT_RULES: JSON.stringify(rules),
         ESLINT_IGNORE_PATTERNS: JSON.stringify(ignorePatterns),
+        ESLINT_SUBPROJECT_PATH: subProjectPath || '.',
       };
 
       console.log(
         `[SonarJS] Starting analysis for ${context.projectRoot}... (This may take a while)`,
       );
 
-      const output = runDockerContainer(
-        this.dockerImageName,
-        context.projectRoot,
-        environmentVariables,
-      );
+      const output = runDockerContainer(this.dockerImageName, mountRoot, environmentVariables);
 
       // Parse and process results
       const results = JSON.parse(output) as Array<EslintResult>;
@@ -169,7 +169,10 @@ export class SonarJsAspect implements AuditAspect {
           continue;
         }
 
-        if (message.severity === 2) {
+        // Keep parsing errors in the report but mark them clearly
+        if (!message.ruleId) {
+          warningCount++;
+        } else if (message.severity === 2) {
           errorCount++;
         } else {
           warningCount++;
@@ -189,10 +192,15 @@ export class SonarJsAspect implements AuditAspect {
   ): AuditIssue {
     // Map Docker path to host path
     let hostFilePath = filePath;
+    const mountRoot = context.monorepoRoot || context.projectRoot;
+
     if (hostFilePath.startsWith('/project/')) {
-      hostFilePath = path.join(context.projectRoot, hostFilePath.replace('/project/', ''));
+      hostFilePath = path.join(mountRoot, hostFilePath.replace('/project/', ''));
     } else if (hostFilePath.startsWith('/project')) {
-      hostFilePath = path.join(context.projectRoot, hostFilePath.replace('/project', ''));
+      hostFilePath = path.join(mountRoot, hostFilePath.replace('/project', ''));
+    } else if (hostFilePath.startsWith('/')) {
+      // If it's another absolute path in the container, it's probably a temporary file or internal
+      // Leave it as is or try to map if it's in /tmp
     } else if (!path.isAbsolute(hostFilePath)) {
       hostFilePath = path.join(context.projectRoot, hostFilePath);
     }

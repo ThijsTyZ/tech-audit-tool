@@ -10,6 +10,7 @@ export class FileSystemAuditContext implements AuditContext {
     public files: Array<string>,
     public workspacePaths?: Array<string>,
     public aiService?: AiService,
+    public monorepoRoot?: string,
   ) {}
 
   public async readFile(filePath: string): Promise<string> {

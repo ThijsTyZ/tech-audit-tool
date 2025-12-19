@@ -32,6 +32,7 @@ export interface AuditResult {
 
 export interface AuditContext {
   projectRoot: string;
+  monorepoRoot?: string | undefined; // Root directory of the monorepo (if applicable)
   files: Array<string>; // List of all files in the project (respecting gitignore)
   workspacePaths?: Array<string> | undefined; // Relative paths to sub-projects in a monorepo
   aiService?: AiService | undefined;
