@@ -1,4 +1,4 @@
-import { type AuditResult, type Severity } from '../types';
+import { type AuditResult, type Severity, type AspectResult, type AuditIssue } from '../types';
 
 export const reportGenerator = {
   generateMarkdown(result: AuditResult): string {
@@ -6,64 +6,83 @@ export const reportGenerator = {
 
     // Header
     lines.push(`# Tech Audit Report: ${result.projectName}`);
-    lines.push(`**Date:** ${new Date(result.timestamp).toLocaleString()}`);
+
+    // Date (Handling potential local ISO string without Z)
+    const dateDisplay = result.timestamp.endsWith('Z')
+      ? new Date(result.timestamp).toLocaleString()
+      : result.timestamp.replace('T', ' ').split('.')[0];
+
+    lines.push(`**Date:** ${dateDisplay}`);
     lines.push(`**Overall Score:** ${result.overallScore.toString()}/100`);
     lines.push('');
 
     // Summary Table
+    this.addSummaryTable(lines, result.aspects);
+
+    // Detailed Results
+    lines.push('## Detailed Results');
+    for (const aspect of result.aspects) {
+      this.addAspectSection(lines, aspect);
+    }
+
+    return lines.join('\n');
+  },
+
+  addSummaryTable(lines: Array<string>, aspects: Array<AspectResult>): void {
     lines.push('## Summary');
     lines.push('| Aspect | Score | Issues |');
     lines.push('|---|---|---|');
-    for (const aspect of result.aspects) {
+    for (const aspect of aspects) {
       lines.push(
         `| ${aspect.aspectName} | ${aspect.score.toString()}/100 | ${aspect.issues.length.toString()} |`,
       );
     }
     lines.push('');
+  },
 
-    // Detailed Results
-    lines.push('## Detailed Results');
+  addAspectSection(lines: Array<string>, aspect: AspectResult): void {
+    lines.push(`### ${aspect.aspectName} (${aspect.score.toString()}/100)`);
+    lines.push(aspect.summary);
+    lines.push('');
 
-    for (const aspect of result.aspects) {
-      lines.push(`### ${aspect.aspectName} (${aspect.score.toString()}/100)`);
-      lines.push(aspect.summary);
-      lines.push('');
-
-      if (aspect.details) {
-        lines.push('**Details:**');
-        lines.push(aspect.details);
-        lines.push('');
-      }
-
-      if (aspect.issues.length > 0) {
-        lines.push('#### Issues');
-        for (const issue of aspect.issues) {
-          const icon = this.getSeverityIcon(issue.severity);
-          lines.push(`- ${icon} **[${issue.severity.toUpperCase()}]** ${issue.message}`);
-          if (issue.filePath) {
-            lines.push(
-              `  - File: \`${issue.filePath}\`${issue.line ? `:${issue.line.toString()}` : ''}`,
-            );
-          }
-          if (issue.details) {
-            // Indent details for better readability
-            const indentedDetails = issue.details
-              .split('\n')
-              .map((line) => `    ${line}`)
-              .join('\n');
-            lines.push(`  - Details:\n${indentedDetails}`);
-          }
-          if (issue.recommendation) {
-            lines.push(`  - Recommendation: ${issue.recommendation}`);
-          }
-        }
-        lines.push('');
-      }
-      lines.push('---');
+    if (aspect.details) {
+      lines.push('**Details:**');
+      lines.push(aspect.details);
       lines.push('');
     }
 
-    return lines.join('\n');
+    if (aspect.issues.length > 0) {
+      lines.push('#### Issues');
+      for (const issue of aspect.issues) {
+        this.addIssueItem(lines, issue);
+      }
+      lines.push('');
+    }
+    lines.push('---');
+    lines.push('');
+  },
+
+  addIssueItem(lines: Array<string>, issue: AuditIssue): void {
+    const icon = this.getSeverityIcon(issue.severity);
+    lines.push(`- ${icon} **[${issue.severity.toUpperCase()}]** ${issue.message}`);
+
+    if (issue.filePath) {
+      const lineSuffix = issue.line !== undefined ? `:${issue.line.toString()}` : '';
+      lines.push(`  - File: \`${issue.filePath}\`${lineSuffix}`);
+    }
+
+    if (issue.details) {
+      // Indent details for better readability
+      const indentedDetails = issue.details
+        .split('\n')
+        .map((line: string) => `    ${line}`)
+        .join('\n');
+      lines.push(`  - Details:\n${indentedDetails}`);
+    }
+
+    if (issue.recommendation) {
+      lines.push(`  - Recommendation: ${issue.recommendation}`);
+    }
   },
 
   getSeverityIcon(severity: Severity): string {
