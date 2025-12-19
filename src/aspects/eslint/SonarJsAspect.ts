@@ -45,6 +45,10 @@ export class SonarJsAspect implements AuditAspect {
       const mountRoot = context.monorepoRoot || context.projectRoot;
       const subProjectPath = path.relative(mountRoot, context.projectRoot);
 
+      console.debug(`[SonarJsAspect] mountRoot: ${mountRoot}`);
+      console.debug(`[SonarJsAspect] projectRoot: ${context.projectRoot}`);
+      console.debug(`[SonarJsAspect] subProjectPath: ${subProjectPath || '.'}`);
+
       // Run ESLint in Docker container with environment variables
       const environmentVariables = {
         ESLINT_RULES: JSON.stringify(rules),

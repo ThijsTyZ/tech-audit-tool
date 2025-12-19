@@ -69,9 +69,12 @@ async function runESLint() {
         jsx: 'react-jsx',
         lib: ['ESNext', 'DOM'],
       },
-      include: ['/project/**/*'],
+      include: ['**/*'],
     };
     fs.writeFileSync(fallbackTsConfigPath, JSON.stringify(fallbackTsConfig, null, 2));
+
+    process.stderr.write(`[DEBUG] Working directory: ${workingDir}\n`);
+    process.stderr.write(`[DEBUG] Sub-project path: ${subProjectPath}\n`);
 
     const exts = '{js,cjs,mjs,ts,tsx,jsx}';
     const allowDefaultProject = [
