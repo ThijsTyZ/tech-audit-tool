@@ -44,9 +44,13 @@ export class AuditRunner {
       // Ignore error if package.json doesn't exist or is invalid
     }
 
+    const now = new Date();
+    const offset = now.getTimezoneOffset() * 60_000;
+    const localIsoTime = new Date(now.getTime() - offset).toISOString().slice(0, -1);
+
     return {
       projectName,
-      timestamp: new Date().toISOString(),
+      timestamp: localIsoTime,
       aspects: results,
       overallScore,
     };
