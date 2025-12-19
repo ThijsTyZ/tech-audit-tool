@@ -122,7 +122,7 @@ export default [
       env: {
         ...process.env,
         NODE_PATH: '/audit/node_modules',
-        NODE_OPTIONS: '--max-old-space-size=2048',
+        NODE_OPTIONS: '--max-old-space-size=3072',
       },
     });
 

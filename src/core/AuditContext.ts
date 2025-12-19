@@ -8,6 +8,7 @@ export class FileSystemAuditContext implements AuditContext {
   public constructor(
     public projectRoot: string,
     public files: Array<string>,
+    public workspacePaths?: Array<string>,
     public aiService?: AiService,
   ) {}
 

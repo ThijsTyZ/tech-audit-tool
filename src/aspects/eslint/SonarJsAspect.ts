@@ -36,7 +36,7 @@ export class SonarJsAspect implements AuditAspect {
       // Use ONLY sonarjs rules
       const rules = sonarJsRules;
 
-      const ignorePatterns = await this.getIgnorePatterns(context.projectRoot);
+      const ignorePatterns = await this.getIgnorePatterns(context);
 
       // Ensure Docker image is built
       const dockerfilePath = path.join(__dirname, '../../../docker/Dockerfile');
@@ -90,7 +90,8 @@ export class SonarJsAspect implements AuditAspect {
     }
   }
 
-  private async getIgnorePatterns(projectRoot: string): Promise<Array<string>> {
+  private async getIgnorePatterns(context: AuditContext): Promise<Array<string>> {
+    const { projectRoot } = context;
     let gitignorePatterns: Array<string> = [];
     try {
       const gitignorePath = path.join(projectRoot, '.gitignore');
@@ -138,7 +139,12 @@ export class SonarJsAspect implements AuditAspect {
       '**/*.bundle.js',
     ];
 
-    return [...new Set([...defaultIgnorePatterns, ...gitignorePatterns])];
+    // Monorepo sub-project isolation
+    const workspaceIgnorePatterns = (context.workspacePaths || []).map((p) => `${p}/**`);
+
+    return [
+      ...new Set([...defaultIgnorePatterns, ...gitignorePatterns, ...workspaceIgnorePatterns]),
+    ];
   }
 
   private processResults(

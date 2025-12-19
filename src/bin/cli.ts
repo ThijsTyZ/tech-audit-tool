@@ -223,6 +223,13 @@ program
           ),
         );
 
+        // When auditing root, ignore sub-project directories
+        const subProjectIgnorePatterns = project.isRoot
+          ? projectsToAudit
+              .filter((p) => !p.isRoot)
+              .map((p) => `${path.relative(project.path, p.path)}/**`)
+          : [];
+
         // Scan for files in this project
         const files = await fg(['**/*'], {
           cwd: project.path,
@@ -234,11 +241,17 @@ program
             '**/coverage/**',
             '**/.idea/**',
             '**/.vscode/**',
+            ...subProjectIgnorePatterns,
           ],
           dot: true,
         });
 
-        const context = new FileSystemAuditContext(project.path, files, aiService);
+        // For root project in a monorepo, pass workspace paths to context so they can be ignored by aspects
+        const workspacePaths = project.isRoot
+          ? projectsToAudit.filter((p) => !p.isRoot).map((p) => path.relative(project.path, p.path))
+          : [];
+
+        const context = new FileSystemAuditContext(project.path, files, workspacePaths, aiService);
         const runner = new AuditRunner();
 
         // Register selected aspects

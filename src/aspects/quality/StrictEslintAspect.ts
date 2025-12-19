@@ -88,8 +88,13 @@ export class StrictEslintAspect implements AuditAspect {
         '**/*.bundle.js',
       ];
 
+      // Monorepo sub-project isolation
+      const workspaceIgnorePatterns = (context.workspacePaths || []).map((p) => `${p}/**`);
+
       // Merge patterns
-      const allIgnorePatterns = [...new Set([...defaultIgnorePatterns, ...gitignorePatterns])];
+      const allIgnorePatterns = [
+        ...new Set([...defaultIgnorePatterns, ...gitignorePatterns, ...workspaceIgnorePatterns]),
+      ];
 
       // Ensure Docker image is built
       const dockerfilePath = path.join(__dirname, '../../../docker/Dockerfile');
