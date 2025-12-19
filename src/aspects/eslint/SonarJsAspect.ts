@@ -198,10 +198,14 @@ export class SonarJsAspect implements AuditAspect {
 
     const sourceLineInfo = sourceLine ? `\nCode: \`${sourceLine}\`` : '';
 
+    const line = message.line || 0;
+    const column = message.column || 0;
+    const locationInfo = line > 0 ? `${line}:${column}` : 'unknown location';
+
     return {
       severity: message.severity === 2 ? 'medium' : 'low',
       message: `[SonarJS] ${message.message}`,
-      details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${message.line}:${message.column}${sourceLineInfo}`,
+      details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${locationInfo}${sourceLineInfo}`,
       recommendation: 'Refactor code to resolve SonarJS finding.',
     };
   }
