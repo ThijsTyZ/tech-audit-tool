@@ -122,7 +122,9 @@ export default [
       const duration = `${minutes}m ${seconds}s`;
 
       const timeStr = new Date().toLocaleTimeString('nl-NL', { hour12: false });
-      process.stderr.write(`[DEBUG] Audit still in progress... (${timeStr}, duration: ${duration})\n`);
+      process.stderr.write(
+        `[DEBUG] Audit still in progress... (${timeStr}, duration: ${duration})\n`,
+      );
     }, 30_000);
 
     let stdout = '';
