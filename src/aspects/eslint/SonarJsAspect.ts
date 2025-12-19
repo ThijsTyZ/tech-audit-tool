@@ -156,10 +156,25 @@ export class SonarJsAspect implements AuditAspect {
     let warningCount = 0;
 
     for (const result of results) {
-      errorCount += result.errorCount;
-      warningCount += result.warningCount;
-
       for (const message of result.messages) {
+        // Skip meta-parsing errors from typescript-eslint project service
+        // These are configuration warnings, not actual code issues
+        if (
+          !message.ruleId &&
+          (message.message.includes(
+            'included by allowDefaultProject but also was found in the project service',
+          ) ||
+            message.message.includes('matched the default project'))
+        ) {
+          continue;
+        }
+
+        if (message.severity === 2) {
+          errorCount++;
+        } else {
+          warningCount++;
+        }
+
         issues.push(this.mapMessageToIssue(context, result.filePath, message));
       }
     }
