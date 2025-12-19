@@ -268,13 +268,16 @@ program
           const base = path.basename(outputFilename, extension);
           outputFilename = `${base}-${safeProjectName}${extension}`;
         } else if (!outputFilename) {
-          // Default naming convention with timestamp
+          // Default naming convention with local timestamp
           const now = new Date();
-          const timestamp = now
-            .toISOString()
-            .replace(/T/, '-') // replace T with a dash
-            .replace(/\..+/, '') // delete the dot and everything after
-            .replace(/:/g, ''); // remove colons
+          const year = now.getFullYear();
+          const month = (now.getMonth() + 1).toString().padStart(2, '0');
+          const day = now.getDate().toString().padStart(2, '0');
+          const hours = now.getHours().toString().padStart(2, '0');
+          const minutes = now.getMinutes().toString().padStart(2, '0');
+          const seconds = now.getSeconds().toString().padStart(2, '0');
+
+          const timestamp = `${year.toString()}-${month}-${day}-${hours}${minutes}${seconds}`;
 
           if (project.isRoot) {
             outputFilename = `${safeProjectName}-audit-${timestamp}.md`;
