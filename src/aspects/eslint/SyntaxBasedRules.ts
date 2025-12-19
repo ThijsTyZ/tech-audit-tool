@@ -63,26 +63,4 @@ export const syntaxBasedRules: Record<string, unknown> = {
 
   // Commented code detection
   'no-commented-code/no-commented-code': 'error',
-
-  // SonarJS Rules (Recommended for bugs and quality)
-  'sonarjs/no-all-duplicated-branches': 'error',
-  'sonarjs/no-element-overwrite': 'error',
-  'sonarjs/no-extra-arguments': 'error',
-  'sonarjs/no-identical-conditions': 'error',
-  'sonarjs/no-identical-expressions': 'error',
-  'sonarjs/no-use-of-empty-return-value': 'error',
-  'sonarjs/no-collapsible-if': 'error',
-  'sonarjs/no-collection-size-mischeck': 'error',
-  'sonarjs/no-duplicated-branches': 'error',
-  'sonarjs/no-gratuitous-expressions': 'error',
-  'sonarjs/no-identical-functions': 'error',
-  'sonarjs/no-inverted-boolean-check': 'error',
-  'sonarjs/no-redundant-boolean': 'error',
-  'sonarjs/no-redundant-jump': 'error',
-  'sonarjs/no-same-line-conditional': 'error',
-  'sonarjs/no-unused-collection': 'error',
-  'sonarjs/prefer-immediate-return': 'error',
-  'sonarjs/prefer-object-literal': 'error',
-  'sonarjs/prefer-single-boolean-return': 'error',
-  'sonarjs/prefer-while': 'error',
 };
