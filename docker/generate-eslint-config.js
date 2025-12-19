@@ -119,7 +119,22 @@ export default [
 
     const child = spawn(eslintPath, args, {
       cwd: '/project',
-      env: { ...process.env, NODE_PATH: '/audit/node_modules' },
+      env: {
+        ...process.env,
+        NODE_PATH: '/audit/node_modules',
+        NODE_OPTIONS: '--max-old-space-size=4096',
+      },
+    });
+
+    child.on('error', (err) => {
+      console.error(
+        JSON.stringify({
+          error: true,
+          message: `Failed to start ESLint: ${err.message}`,
+          stack: err.stack,
+        }),
+      );
+      process.exit(1);
     });
 
     // Heartbeat to show we are still alive
@@ -149,17 +164,19 @@ export default [
       process.stderr.write(msg);
     });
 
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       clearInterval(heartbeat);
       // ESLint exit codes: 0 (no errors), 1 (errors), 2 (generic error)
       // We only want to fail if it's a generic error (code 2) or if stdout is empty
-      if (code === 2 || (!stdout && stderr)) {
-        process.stderr.write(`[DEBUG] ESLint failed with code ${code}\n`);
+      if ((code !== 0 && code !== 1) || (!stdout && stderr) || (!stdout && !stderr)) {
+        process.stderr.write(`[DEBUG] ESLint failed with code ${code} and signal ${signal}\n`);
         console.error(
           JSON.stringify({
             error: true,
-            message: stderr || `ESLint exited with code ${code}`,
+            message: stderr || `ESLint exited with code ${code} and signal ${signal}`,
             stdout: stdout,
+            code: code,
+            signal: signal,
           }),
         );
         process.exit(1);
