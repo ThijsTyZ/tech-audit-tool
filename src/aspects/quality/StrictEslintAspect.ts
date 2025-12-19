@@ -137,6 +137,10 @@ export class StrictEslintAspect implements AuditAspect {
       '**/*.spec.jsx',
       '**/*.min.js',
       '**/*.bundle.js',
+      '**/archived/**',
+      '**/reports/**',
+      '**/notebook/**',
+      '**/import/**',
     ];
 
     // Monorepo sub-project isolation
