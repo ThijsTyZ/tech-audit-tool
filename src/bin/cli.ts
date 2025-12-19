@@ -287,9 +287,9 @@ async function auditProject(
     dot: true,
   });
 
-  const workspacePaths = project.isRoot
-    ? allProjects.filter((p) => !p.isRoot).map((p) => path.relative(project.path, p.path))
-    : [];
+  const workspacePaths = allProjects
+    .filter((p) => p.path !== project.path)
+    .map((p) => path.relative(project.path, p.path));
 
   const context = new FileSystemAuditContext(
     project.path,
