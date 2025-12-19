@@ -37,53 +37,116 @@ try {
   process.exit(1);
 }
 
-async function runESLint() {
-  try {
-    // Import typescript-eslint and no-commented-code plugin
-    const tseslint = require('typescript-eslint');
-    const noCommentedCode = require('eslint-plugin-no-commented-code');
-    const sonarjs = require('eslint-plugin-sonarjs');
+const { spawn } = require('child_process');
 
-    // Create ESLint instance
-    const eslint = new ESLint({
+async function runESLint() {
+  const configPath = path.join('/tmp', 'generated-eslint.config.mjs');
+
+  try {
+    // Generate the config file content
+    const configContent = `
+import tseslint from '/audit/node_modules/typescript-eslint/dist/index.js';
+import noCommentedCode from '/audit/node_modules/eslint-plugin-no-commented-code/index.js';
+import sonarjs from '/audit/node_modules/eslint-plugin-sonarjs/cjs/plugin.js';
+import eslintPluginImport from '/audit/node_modules/eslint-plugin-import/lib/index.js';
+import eslintPluginUnicorn from '/audit/node_modules/eslint-plugin-unicorn/index.js';
+
+export default [
+  {
+    files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
+    languageOptions: {
+      parser: tseslint.parser,
+      parserOptions: {
+        ecmaVersion: 'latest',
+        sourceType: 'module',
+        projectService: {
+          allowDefaultProject: ['*.js', '*.cjs', '*.mjs', '*.ts', '*.tsx'],
+          defaultProject: 'tsconfig.json',
+        },
+        tsconfigRootDir: '/project',
+        ecmaFeatures: {
+          jsx: true,
+        },
+      },
+    },
+    plugins: {
+      '@typescript-eslint': tseslint.plugin,
+      'no-commented-code': noCommentedCode,
+      'sonarjs': sonarjs,
+      'import': eslintPluginImport,
+      'unicorn': eslintPluginUnicorn,
+    },
+    rules: ${JSON.stringify(rules, null, 2)},
+  },
+  {
+    ignores: ${JSON.stringify(ignorePatterns, null, 2)},
+  }
+];
+`;
+
+    fs.writeFileSync(configPath, configContent);
+
+    // Run ESLint via CLI to support --parallel
+    // We use /audit/node_modules/.bin/eslint to ensure we use the container's eslint
+    const eslintPath = '/audit/node_modules/.bin/eslint';
+    const args = [
+      '.',
+      '--config', configPath,
+      '--format', 'json',
+      '--concurrency', 'auto',
+      '--cache',
+      '--cache-location', '/tmp/.eslintcache'
+    ];
+
+    const child = spawn(eslintPath, args, {
       cwd: '/project',
-      overrideConfigFile: true,
-      cache: true,
-      cacheLocation: '/tmp/.eslintcache', // Use writable tmp directory for cache
-      baseConfig: {
-        files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
-        languageOptions: {
-          parser: tseslint.parser,
-          parserOptions: {
-            ecmaVersion: 'latest',
-            sourceType: 'module',
-            projectService: {
-              allowDefaultProject: ['*.js', '*.cjs', '*.mjs', '*.ts', '*.tsx'],
-              defaultProject: 'tsconfig.json',
-            },
-            tsconfigRootDir: '/project',
-            ecmaFeatures: {
-              jsx: true,
-            },
-          },
-        },
-        plugins: {
-          '@typescript-eslint': tseslint.plugin,
-          'no-commented-code': noCommentedCode,
-          sonarjs: sonarjs,
-        },
-        rules: rules,
-      },
-      overrideConfig: {
-        ignores: ignorePatterns,
-      },
+      env: { ...process.env, NODE_PATH: '/audit/node_modules' }
     });
 
-    // Lint all files
-    const results = await eslint.lintFiles('.');
+    let stdout = '';
+    let stderr = '';
 
-    // Output results as JSON
-    console.log(JSON.stringify(results, null, 2));
+    child.stdout.on('data', (data) => {
+      stdout += data;
+    });
+
+    child.stderr.on('data', (data) => {
+      stderr += data;
+    });
+
+    child.on('close', (code) => {
+      // ESLint exit codes: 0 (no errors), 1 (errors), 2 (generic error)
+      // We only want to fail if it's a generic error (code 2) or if stdout is empty
+      if (code === 2 || (!stdout && stderr)) {
+        console.error(JSON.stringify({
+          error: true,
+          message: stderr || `ESLint exited with code ${code}`,
+          stdout: stdout
+        }));
+        process.exit(1);
+      }
+
+      try {
+        // ESLint might output some warnings/info before the JSON
+        // We look for the first [ and last ] to extract the JSON array
+        const start = stdout.indexOf('[');
+        const end = stdout.lastIndexOf(']');
+        if (start === -1 || end === -1) {
+          throw new Error('No JSON output found');
+        }
+        const jsonOutput = stdout.substring(start, end + 1);
+        console.log(jsonOutput);
+      } catch (e) {
+        console.error(JSON.stringify({
+          error: true,
+          message: `Failed to parse ESLint output: ${e.message}`,
+          stdout: stdout,
+          stderr: stderr
+        }));
+        process.exit(1);
+      }
+    });
+
   } catch (error) {
     console.error(
       JSON.stringify({
