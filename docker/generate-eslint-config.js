@@ -91,16 +91,20 @@ export default [
     const eslintPath = '/audit/node_modules/.bin/eslint';
     const args = [
       '.',
-      '--config', configPath,
-      '--format', 'json',
-      '--concurrency', 'auto',
+      '--config',
+      configPath,
+      '--format',
+      'json',
+      '--concurrency',
+      'auto',
       '--cache',
-      '--cache-location', '/tmp/.eslintcache'
+      '--cache-location',
+      '/tmp/.eslintcache',
     ];
 
     const child = spawn(eslintPath, args, {
       cwd: '/project',
-      env: { ...process.env, NODE_PATH: '/audit/node_modules' }
+      env: { ...process.env, NODE_PATH: '/audit/node_modules' },
     });
 
     let stdout = '';
@@ -118,11 +122,13 @@ export default [
       // ESLint exit codes: 0 (no errors), 1 (errors), 2 (generic error)
       // We only want to fail if it's a generic error (code 2) or if stdout is empty
       if (code === 2 || (!stdout && stderr)) {
-        console.error(JSON.stringify({
-          error: true,
-          message: stderr || `ESLint exited with code ${code}`,
-          stdout: stdout
-        }));
+        console.error(
+          JSON.stringify({
+            error: true,
+            message: stderr || `ESLint exited with code ${code}`,
+            stdout: stdout,
+          }),
+        );
         process.exit(1);
       }
 
@@ -137,16 +143,17 @@ export default [
         const jsonOutput = stdout.substring(start, end + 1);
         console.log(jsonOutput);
       } catch (e) {
-        console.error(JSON.stringify({
-          error: true,
-          message: `Failed to parse ESLint output: ${e.message}`,
-          stdout: stdout,
-          stderr: stderr
-        }));
+        console.error(
+          JSON.stringify({
+            error: true,
+            message: `Failed to parse ESLint output: ${e.message}`,
+            stdout: stdout,
+            stderr: stderr,
+          }),
+        );
         process.exit(1);
       }
     });
-
   } catch (error) {
     console.error(
       JSON.stringify({
