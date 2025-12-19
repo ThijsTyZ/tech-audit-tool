@@ -104,7 +104,7 @@ export default [
       '--format',
       'json',
       '--concurrency',
-      'auto',
+      '1',
       '--cache',
       '--cache-location',
       '/tmp/.eslintcache',
@@ -122,7 +122,7 @@ export default [
       env: {
         ...process.env,
         NODE_PATH: '/audit/node_modules',
-        NODE_OPTIONS: '--max-old-space-size=4096',
+        NODE_OPTIONS: '--max-old-space-size=2048',
       },
     });
 
