@@ -68,7 +68,7 @@ export default [
         ecmaVersion: 'latest',
         sourceType: 'module',
         projectService: {
-          allowDefaultProject: ['*.js', '*.cjs', '*.mjs', '*.ts', '*.tsx'],
+          allowDefaultProject: ['**/*.js', '**/*.cjs', '**/*.mjs', '**/*.ts', '**/*.tsx'],
           ${defaultProject ? `defaultProject: '${defaultProject}',` : ''}
         },
         tsconfigRootDir: '/project',
