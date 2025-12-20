@@ -69,7 +69,7 @@ async function runESLint() {
         jsx: 'react-jsx',
         lib: ['ESNext', 'DOM'],
       },
-      include: ['**/*'],
+      include: ['/project/**/*'],
     };
     fs.writeFileSync(fallbackTsConfigPath, JSON.stringify(fallbackTsConfig, null, 2));
 
@@ -90,6 +90,7 @@ async function runESLint() {
 
     // Generate the config file content
     const configContent = `
+import eslint from '/audit/node_modules/@eslint/js/src/index.js';
 import tseslint from '/audit/node_modules/typescript-eslint/dist/index.js';
 import noCommentedCode from '/audit/node_modules/eslint-plugin-no-commented-code/index.js';
 import sonarjs from '/audit/node_modules/eslint-plugin-sonarjs/cjs/plugin.js';
@@ -99,19 +100,23 @@ import eslintPluginReact from '/audit/node_modules/eslint-plugin-react/index.js'
 import eslintPluginReactHooks from '/audit/node_modules/eslint-plugin-react-hooks/index.js';
 
 export default tseslint.config(
-  tseslint.configs.base,
+  // Base recommended configs
+  eslint.configs.recommended,
+  ...tseslint.configs.recommended,
+  sonarjs.configs.recommended,
+  
   {
     ignores: ${JSON.stringify(ignorePatterns, null, 2)},
   },
   {
     files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
     languageOptions: {
+      parser: tseslint.parser,
       parserOptions: {
         ecmaVersion: 'latest',
         sourceType: 'module',
         projectService: {
-          allowDefaultProject: ${JSON.stringify(allowDefaultProject)},
-          defaultProject: '${fallbackTsConfigPath}',
+          defaultProject: '${hasTsConfig ? './tsconfig.json' : fallbackTsConfigPath}',
           maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 1000,
         },
         tsconfigRootDir: '${workingDir}',
@@ -121,9 +126,9 @@ export default tseslint.config(
       },
     },
     plugins: {
-      '@typescript-eslint': tseslint.plugin,
+      // NOTE: We don't redefine 'sonarjs' or '@typescript-eslint' here to avoid collision
+      // as they are already in the recommended configs above.
       'no-commented-code': noCommentedCode,
-      'sonarjs': sonarjs.default || sonarjs,
       'import': eslintPluginImport,
       'unicorn': eslintPluginUnicorn,
       'react': eslintPluginReact,
@@ -132,7 +137,16 @@ export default tseslint.config(
     settings: {
       react: { version: 'detect' }
     },
-    rules: ${JSON.stringify(rules, null, 2)},
+    rules: {
+      ...${JSON.stringify(rules, null, 2)},
+    },
+  },
+  {
+    // Ensure .ts files use the TS parser even if they are matched by other configs
+    files: ['**/*.ts', '**/*.tsx'],
+    languageOptions: {
+      parser: tseslint.parser,
+    }
   }
 );
 `;

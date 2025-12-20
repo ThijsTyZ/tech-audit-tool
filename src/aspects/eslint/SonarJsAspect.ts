@@ -168,6 +168,11 @@ export class SonarJsAspect implements AuditAspect {
 
     for (const result of results) {
       for (const message of result.messages) {
+        // Skip issues that are not from sonarjs
+        if (message.ruleId && !message.ruleId.startsWith('sonarjs/')) {
+          continue;
+        }
+
         // Skip meta-parsing errors from typescript-eslint project service
         // These are configuration warnings, not actual code issues
         if (
