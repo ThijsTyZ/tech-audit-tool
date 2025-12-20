@@ -1,3 +1,4 @@
+import chalk from 'chalk';
 import fs from 'fs';
 import path from 'path';
 
@@ -83,12 +84,14 @@ export class SonarJsAspect implements AuditAspect {
         issues,
       };
     } catch (error) {
+      const errorMessage = (error as Error).message;
+      console.error(chalk.red(`[SonarJS] Analysis failed: ${errorMessage}`));
       return {
         aspectId: this.id,
         aspectName: this.name,
         score: 0,
-        summary: 'Failed to run SonarJS analysis.',
-        details: `Error: ${(error as Error).message}\nStack: ${(error as Error).stack}`,
+        summary: `Error: SonarJS analysis failed.`,
+        details: `Error: ${errorMessage}\nStack: ${(error as Error).stack}`,
         issues: [],
       };
     }

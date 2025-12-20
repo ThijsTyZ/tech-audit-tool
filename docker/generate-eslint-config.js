@@ -98,18 +98,14 @@ import eslintPluginUnicorn from '/audit/node_modules/eslint-plugin-unicorn/index
 import eslintPluginReact from '/audit/node_modules/eslint-plugin-react/index.js';
 import eslintPluginReactHooks from '/audit/node_modules/eslint-plugin-react-hooks/index.js';
 
-export default [
+export default tseslint.config(
+  tseslint.configs.base,
   {
     ignores: ${JSON.stringify(ignorePatterns, null, 2)},
   },
-  // SonarJS Recommended rules
-  ...(sonarjs.configs && sonarjs.configs.recommended ? 
-      (Array.isArray(sonarjs.configs.recommended) ? sonarjs.configs.recommended : [sonarjs.configs.recommended]) 
-      : []),
   {
     files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
     languageOptions: {
-      parser: tseslint.parser,
       parserOptions: {
         ecmaVersion: 'latest',
         sourceType: 'module',
@@ -127,7 +123,7 @@ export default [
     plugins: {
       '@typescript-eslint': tseslint.plugin,
       'no-commented-code': noCommentedCode,
-      'sonarjs': sonarjs,
+      'sonarjs': sonarjs.default || sonarjs,
       'import': eslintPluginImport,
       'unicorn': eslintPluginUnicorn,
       'react': eslintPluginReact,
@@ -138,7 +134,7 @@ export default [
     },
     rules: ${JSON.stringify(rules, null, 2)},
   }
-];
+);
 `;
 
     fs.writeFileSync(configPath, configContent);

@@ -6,7 +6,7 @@
     "tech-audit": "./dist/bin/cli.js"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && mkdir -p dist/configs dist/docker && cp src/configs/strictEslint.config.mjs dist/configs/ && cp docker/* dist/docker/",
+    "build": "tsc -p tsconfig.build.json && mkdir -p dist/configs dist/docker && cp src/configs/strictEslint.config.mjs dist/configs/ && cp docker/* dist/docker/ && cp package.json package-lock.json* dist/docker/",
     "start": "node dist/bin/cli.js",
     "dev": "ts-node src/bin/cli.ts",
     "lint": "eslint src",
@@ -25,8 +25,6 @@
   "devDependencies": {
     "@types/inquirer": "^9.0.9",
     "@vitest/coverage-v8": "^4.0.15",
-    "eslint-plugin-no-commented-code": "^1.0.10",
-    "eslint-plugin-sonarjs": "^3.0.5",
     "husky": "^9.1.7",
     "lint-staged": "^16.2.7",
     "prettier": "^3.6.2",
@@ -43,7 +41,9 @@
     "eslint": "^9.39.1",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-import": "^2.32.0",
+    "eslint-plugin-no-commented-code": "^1.0.10",
     "eslint-plugin-prettier": "^5.5.4",
+    "eslint-plugin-sonarjs": "^3.0.5",
     "eslint-plugin-unicorn": "^62.0.0",
     "fast-glob": "^3.3.3",
     "ignore": "^7.0.5",

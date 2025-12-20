@@ -7,7 +7,7 @@ WORKDIR /audit
 COPY package.json package-lock.json* ./
 
 # Install dependencies
-RUN npm install --production
+RUN npm install --production --ignore-scripts
 
 # Copy the ESLint config generator script
 COPY generate-eslint-config.js ./
