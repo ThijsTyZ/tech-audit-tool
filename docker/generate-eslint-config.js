@@ -48,7 +48,9 @@ async function runESLint() {
 
     if (!fs.existsSync(workingDir)) {
       process.stderr.write(`[ERROR] Working directory does not exist: ${workingDir}\n`);
-      process.stderr.write(`[DEBUG] Contents of /project:\n${fs.readdirSync('/project').join('\n')}\n`);
+      process.stderr.write(
+        `[DEBUG] Contents of /project:\n${fs.readdirSync('/project').join('\n')}\n`,
+      );
       process.exit(1);
     }
 
