@@ -89,7 +89,7 @@ export function runDockerContainer(
     const output = execSync(command, {
       encoding: 'utf-8',
       maxBuffer: 50 * 1024 * 1024, // 50MB buffer
-      stdio: ['ignore', 'pipe', 'inherit'],
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
 
     return output;

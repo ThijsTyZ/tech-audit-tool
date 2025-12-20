@@ -46,6 +46,12 @@ async function runESLint() {
     const subProjectPath = process.env.ESLINT_SUBPROJECT_PATH || '.';
     const workingDir = path.resolve('/project', subProjectPath);
 
+    if (!fs.existsSync(workingDir)) {
+      process.stderr.write(`[ERROR] Working directory does not exist: ${workingDir}\n`);
+      process.stderr.write(`[DEBUG] Contents of /project:\n${fs.readdirSync('/project').join('\n')}\n`);
+      process.exit(1);
+    }
+
     const hasTsConfig = fs.existsSync(path.join(workingDir, 'tsconfig.json'));
     const hasJsConfig = fs.existsSync(path.join(workingDir, 'jsconfig.json'));
     const defaultProject = hasTsConfig
@@ -88,6 +94,16 @@ async function runESLint() {
       `*/*/*/*/*/*/*/*.${exts}`,
     ];
 
+    // Resolve ignore patterns to absolute paths in the container
+    // This is necessary because the config file is in /tmp, so relative patterns would be wrong
+    const resolvedIgnorePatterns = ignorePatterns.map((pattern) => {
+      if (pattern.startsWith('!') || pattern.startsWith('**/')) {
+        return pattern;
+      }
+      // Resolve relative patterns against the working directory
+      return path.resolve(workingDir, pattern);
+    });
+
     // Generate the config file content
     const configContent = `
 import eslint from '/audit/node_modules/@eslint/js/src/index.js';
@@ -106,7 +122,7 @@ export default tseslint.config(
   sonarjs.configs.recommended,
   
   {
-    ignores: ${JSON.stringify(ignorePatterns, null, 2)},
+    ignores: ${JSON.stringify(resolvedIgnorePatterns, null, 2)},
   },
   {
     files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
