@@ -20,4 +20,25 @@ export const sonarJsRules: Record<string, unknown> = {
   'sonarjs/prefer-object-literal': 'error',
   'sonarjs/prefer-single-boolean-return': 'error',
   'sonarjs/prefer-while': 'error',
+
+  // Quality and Complexity
+  'sonarjs/cognitive-complexity': ['error', 15],
+  'sonarjs/no-ignored-exceptions': 'error',
+  'sonarjs/no-nested-functions': 'error',
+  'sonarjs/function-return-type': 'error',
+  'sonarjs/no-nested-template-literals': 'error',
+
+  // Security and OS
+  'sonarjs/no-clear-text-protocols': 'error',
+  'sonarjs/os-command': 'error',
+  'sonarjs/no-os-command-from-path': 'error',
+
+  // Regex and Collections
+  'sonarjs/slow-regex': 'error',
+  'sonarjs/duplicates-in-character-class': 'error',
+  'sonarjs/prefer-regexp-exec': 'error',
+  'sonarjs/concise-regex': 'error',
+  'sonarjs/no-misleading-array-reverse': 'error',
+  'sonarjs/updated-loop-counter': 'error',
+  'sonarjs/single-char-in-character-classes': 'error',
 };
