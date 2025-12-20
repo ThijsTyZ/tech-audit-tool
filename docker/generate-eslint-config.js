@@ -98,13 +98,23 @@ async function runESLint() {
 
     // Resolve ignore patterns to absolute paths in the container
     // This is necessary because the config file is in /tmp, so relative patterns would be wrong
-    const resolvedIgnorePatterns = ignorePatterns.map((pattern) => {
-      if (pattern.startsWith('!') || pattern.startsWith('**/')) {
-        return pattern;
-      }
-      // Resolve relative patterns against the working directory
-      return path.resolve(workingDir, pattern);
-    });
+    const resolvedIgnorePatterns = ignorePatterns
+      .map((pattern) => {
+        if (pattern.startsWith('!') || pattern.startsWith('**/')) {
+          return pattern;
+        }
+        // Resolve relative patterns against the working directory
+        const resolved = path.resolve(workingDir, pattern);
+
+        // If the resolved path is EQUAL to or a PARENT of workingDir, skip it
+        // (e.g., if we are in apps/ui and pattern is ../../)
+        if (workingDir.startsWith(resolved) && resolved !== workingDir && resolved !== '/project') {
+          return null;
+        }
+
+        return resolved;
+      })
+      .filter(Boolean);
 
     // Generate the config file content
     const configContent = `
@@ -199,7 +209,7 @@ export default tseslint.config(
       env: {
         ...process.env,
         NODE_PATH: '/audit/node_modules',
-        NODE_OPTIONS: '--max-old-space-size=4096',
+        NODE_OPTIONS: '--max-old-space-size=8192',
       },
     });
 

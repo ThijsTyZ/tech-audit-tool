@@ -104,7 +104,11 @@ export function runDockerContainer(
 /**
  * Ensure Docker image is built and ready
  */
-export function ensureDockerImage(dockerfilePath: string, imageName = 'eslint-audit:latest'): void {
+export function ensureDockerImage(
+  dockerfilePath: string,
+  imageName = 'eslint-audit:latest',
+  force = false,
+): void {
   if (!isDockerAvailable()) {
     throw new Error(
       'Docker is not installed. Please install Docker from https://www.docker.com/get-started',
@@ -115,7 +119,7 @@ export function ensureDockerImage(dockerfilePath: string, imageName = 'eslint-au
     throw new Error('Docker daemon is not running. Please start Docker and try again.');
   }
 
-  if (!imageExists(imageName)) {
+  if (force || !imageExists(imageName)) {
     buildDockerImage(dockerfilePath, imageName);
   }
 }
