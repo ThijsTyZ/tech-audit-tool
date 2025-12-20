@@ -204,9 +204,13 @@ async function discoverProjects(rootDirectory: string): Promise<Array<ProjectInf
     const rootPackageContent = await fs.readFile(path.join(rootDirectory, 'package.json'));
     rootPackageJson = JSON.parse(rootPackageContent.toString('utf-8')) as PackageJson;
   } catch (error) {
-    // Ignore error if package.json is missing, just log a warning
-    console.debug('Could not read root package.json:', error);
-    console.warn(chalk.yellow('Warning: Could not read root package.json'));
+    // Only log warning if package.json is missing, don't leak stack trace for expected path
+    if ((error as { code?: string }).code === 'ENOENT') {
+      console.warn(chalk.yellow('Warning: Could not read root package.json'));
+    } else {
+      console.debug('Could not read root package.json:', error);
+      console.warn(chalk.yellow('Warning: Failed to parse root package.json'));
+    }
   }
 
   const rootProjectName = rootPackageJson.name || 'unknown-project';
@@ -341,7 +345,10 @@ async function auditProject(
     ])) as { overwrite: boolean };
     write = overwrite;
   } catch (error) {
-    console.debug(`${outputPath} does not exist, proceeding...`, error);
+    // Silent for ENOENT, it's the expected path when report doesn't exist
+    if ((error as { code?: string }).code !== 'ENOENT') {
+      console.debug(`Unexpected error accessing ${outputPath}:`, error);
+    }
   }
 
   if (write) {
