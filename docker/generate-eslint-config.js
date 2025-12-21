@@ -131,6 +131,7 @@ import eslintComments from '/audit/node_modules/@eslint-community/eslint-plugin-
 import eslintPluginDeprecate from '/audit/node_modules/eslint-plugin-deprecate/dist/index.js';
 import eslintPluginVue from '/audit/node_modules/eslint-plugin-vue/lib/index.js';
 import vueParser from '/audit/node_modules/vue-eslint-parser/index.js';
+import eslintPluginVuejsAccessibility from '/audit/node_modules/eslint-plugin-vuejs-accessibility/dist/index.js';
 
 export default tseslint.config(
   // Base recommended configs
@@ -170,6 +171,7 @@ export default tseslint.config(
       'eslint-comments': eslintComments,
       'deprecate': eslintPluginDeprecate,
       'vue': eslintPluginVue,
+      'vuejs-accessibility': eslintPluginVuejsAccessibility,
     },
     settings: {
       react: { version: 'detect' }

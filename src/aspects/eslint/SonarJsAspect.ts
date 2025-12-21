@@ -30,7 +30,7 @@ export class SonarJsAspect implements AuditAspect {
   public readonly id = 'sonarjs';
   public readonly name = 'SonarJS Analysis';
 
-  private readonly dockerImageName = 'eslint-audit:v1.3.0';
+  private readonly dockerImageName = 'eslint-audit:v1.4.1';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     try {
