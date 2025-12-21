@@ -142,7 +142,6 @@ export default tseslint.config(
     ignores: ${JSON.stringify(resolvedIgnorePatterns, null, 2)},
   },
   {
-  {
     files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs', '**/*.vue'],
     languageOptions: {
       parser: tseslint.parser,
