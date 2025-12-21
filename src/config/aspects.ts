@@ -3,6 +3,7 @@ import { DependenciesAspect } from '../aspects/architecture/DependenciesAspect';
 import { EslintAspect } from '../aspects/eslint/EslintAspect';
 import { EslintOverridesAspect } from '../aspects/eslint/EslintOverridesAspect';
 import { SonarJsAspect } from '../aspects/eslint/SonarJsAspect';
+import { VueEslintAspect } from '../aspects/eslint/VueEslintAspect';
 import { GitHooksAspect } from '../aspects/process/GitHooksAspect';
 import { PipelineAspect } from '../aspects/process/PipelineAspect';
 import { TestCoverageAspect } from '../aspects/process/TestCoverageAspect';
@@ -82,6 +83,12 @@ const availableAspects: ReadonlyArray<{
     name: 'SonarJS Analysis',
     value: 'sonarjs',
     create: () => new SonarJsAspect(),
+  },
+  {
+    id: 'vue-eslint',
+    name: 'Vue ESLint Analysis',
+    value: 'vue-eslint',
+    create: () => new VueEslintAspect(),
   },
   {
     id: 'prettier',

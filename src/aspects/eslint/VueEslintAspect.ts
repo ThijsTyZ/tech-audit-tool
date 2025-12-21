@@ -1,0 +1,204 @@
+import chalk from 'chalk';
+import fs from 'fs';
+import path from 'path';
+
+import { vueEslintRules } from './VueEslintRules';
+import {
+  type AspectResult,
+  type AuditAspect,
+  type AuditContext,
+  type AuditIssue,
+} from '../../types';
+import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
+
+interface EslintMessage {
+  ruleId: string | null;
+  severity: number;
+  message: string;
+  line: number;
+  column: number;
+}
+
+interface EslintResult {
+  filePath: string;
+  messages: Array<EslintMessage>;
+  errorCount: number;
+  warningCount: number;
+}
+
+export class VueEslintAspect implements AuditAspect {
+  public readonly id = 'vue-eslint';
+  public readonly name = 'Vue ESLint Analysis';
+
+  private readonly dockerImageName = 'eslint-audit:v1.1.0';
+
+  public async run(context: AuditContext): Promise<AspectResult> {
+    try {
+      // Use ONLY vue rules
+      const rules = vueEslintRules;
+
+      const ignorePatterns = await this.getIgnorePatterns(context);
+
+      // Ensure Docker image is built
+      const dockerfilePath = path.join(__dirname, '../../../docker/Dockerfile');
+      ensureDockerImage(dockerfilePath, this.dockerImageName);
+
+      const mountRoot = context.monorepoRoot || context.projectRoot;
+      const subProjectPath = path.relative(mountRoot, context.projectRoot);
+
+      // Run ESLint in Docker container with environment variables
+      const environmentVariables = {
+        ESLINT_RULES: JSON.stringify(rules),
+        ESLINT_IGNORE_PATTERNS: JSON.stringify(ignorePatterns),
+        ESLINT_SUBPROJECT_PATH: subProjectPath || '.',
+      };
+
+      console.log(`[VueESLint] Starting analysis for ${context.projectRoot}...`);
+
+      const output = runDockerContainer(this.dockerImageName, mountRoot, environmentVariables);
+
+      // Parse and process results
+      const results = JSON.parse(output) as Array<EslintResult>;
+      const { issues, errorCount, warningCount } = this.processResults(context, results);
+
+      // Calculate score deduction
+      const totalIssues = errorCount + warningCount;
+      const deduction = Math.min(100, totalIssues * 2);
+      const score = Math.max(0, 100 - deduction);
+
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score,
+        summary:
+          totalIssues === 0
+            ? 'No Vue ESLint issues found.'
+            : `Found ${totalIssues.toString()} Vue ESLint issues.`,
+        details: `Ran Vue-specific ESLint analysis using Docker.\nErrors: ${errorCount.toString()}, Warnings: ${warningCount.toString()}`,
+        issues,
+      };
+    } catch (error) {
+      const errorMessage = (error as Error).message;
+      console.error(chalk.red(`[VueESLint] Analysis failed: ${errorMessage}`));
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 0,
+        summary: `Error: Vue ESLint analysis failed.`,
+        details: `Error: ${errorMessage}\nStack: ${(error as Error).stack}`,
+        issues: [],
+      };
+    }
+  }
+
+  private async getIgnorePatterns(context: AuditContext): Promise<Array<string>> {
+    const { projectRoot } = context;
+    let gitignorePatterns: Array<string> = [];
+    try {
+      const gitignorePath = path.join(projectRoot, '.gitignore');
+      if (fs.existsSync(gitignorePath)) {
+        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf-8');
+        gitignorePatterns = gitignoreContent
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line && !line.startsWith('#') && !line.startsWith('!'));
+      }
+    } catch {
+      // .gitignore doesn't exist or can't be read, that's okay
+    }
+
+    // Default ignore patterns
+    const defaultIgnorePatterns = [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/build/**',
+      '**/coverage/**',
+      '**/.next/**',
+      '**/out/**',
+      '**/.cache/**',
+      '**/.turbo/**',
+      '**/.vercel/**',
+    ];
+
+    // Monorepo sub-project isolation
+    const workspaceIgnorePatterns = (context.workspacePaths || []).map((p) => `${p}/**`);
+
+    return [
+      ...new Set([...defaultIgnorePatterns, ...gitignorePatterns, ...workspaceIgnorePatterns]),
+    ];
+  }
+
+  private processResults(
+    context: AuditContext,
+    results: Array<EslintResult>,
+  ): { issues: Array<AuditIssue>; errorCount: number; warningCount: number } {
+    const issues: Array<AuditIssue> = [];
+    let errorCount = 0;
+    let warningCount = 0;
+
+    for (const result of results) {
+      for (const message of result.messages) {
+        // Skip issues that are not from eslint-plugin-vue
+        if (message.ruleId && !message.ruleId.startsWith('vue/')) {
+          continue;
+        }
+
+        if (message.severity === 2) {
+          errorCount++;
+        } else {
+          warningCount++;
+        }
+
+        issues.push(this.mapMessageToIssue(context, result.filePath, message));
+      }
+    }
+
+    return { issues, errorCount, warningCount };
+  }
+
+  private mapMessageToIssue(
+    context: AuditContext,
+    filePath: string,
+    message: EslintMessage,
+  ): AuditIssue {
+    // Map Docker path to host path
+    let hostFilePath = filePath;
+    const mountRoot = context.monorepoRoot || context.projectRoot;
+
+    if (hostFilePath.startsWith('/project/')) {
+      hostFilePath = path.join(mountRoot, hostFilePath.replace('/project/', ''));
+    } else if (hostFilePath.startsWith('/project')) {
+      hostFilePath = path.join(mountRoot, hostFilePath.replace('/project', ''));
+    } else if (!path.isAbsolute(hostFilePath)) {
+      hostFilePath = path.join(context.projectRoot, hostFilePath);
+    }
+
+    const relativePath = path.relative(context.projectRoot, hostFilePath);
+
+    // Try to read the source line
+    let sourceLine = '';
+    try {
+      if (fs.existsSync(hostFilePath)) {
+        const fileContent = fs.readFileSync(hostFilePath, 'utf-8');
+        const lines = fileContent.split('\n');
+        if (message.line > 0 && message.line <= lines.length) {
+          sourceLine = lines[message.line - 1]?.trim() || '';
+        }
+      }
+    } catch {
+      // If we can't read the file, that's okay
+    }
+
+    const sourceLineInfo = sourceLine ? `\nCode: \`${sourceLine}\`` : '';
+    const line = message.line || 0;
+    const column = message.column || 0;
+    const locationInfo = line > 0 ? `${line}:${column}` : 'unknown location';
+
+    return {
+      severity: message.severity === 2 ? 'medium' : 'low',
+      message: `[Vue] ${message.message}`,
+      details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${locationInfo}${sourceLineInfo}`,
+      recommendation: 'Fix the reported Vue ESLint issue.',
+    };
+  }
+}
