@@ -84,7 +84,7 @@ async function runESLint() {
     process.stderr.write(`[DEBUG] Working directory: ${workingDir}\n`);
     process.stderr.write(`[DEBUG] Sub-project path: ${subProjectPath}\n`);
 
-    const exts = '{js,cjs,mjs,ts,tsx,jsx}';
+    const exts = '{js,cjs,mjs,ts,tsx,jsx,vue}';
     const allowDefaultProject = [
       `*.${exts}`,
       `*/*.${exts}`,
@@ -129,6 +129,8 @@ import eslintPluginReactHooks from '/audit/node_modules/eslint-plugin-react-hook
 import eslintPluginPromise from '/audit/node_modules/eslint-plugin-promise/index.js';
 import eslintComments from '/audit/node_modules/@eslint-community/eslint-plugin-eslint-comments/index.js';
 import eslintPluginDeprecate from '/audit/node_modules/eslint-plugin-deprecate/dist/index.js';
+import eslintPluginVue from '/audit/node_modules/eslint-plugin-vue/lib/index.js';
+import vueParser from '/audit/node_modules/vue-eslint-parser/index.js';
 
 export default tseslint.config(
   // Base recommended configs
@@ -140,7 +142,8 @@ export default tseslint.config(
     ignores: ${JSON.stringify(resolvedIgnorePatterns, null, 2)},
   },
   {
-    files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
+  {
+    files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs', '**/*.vue'],
     languageOptions: {
       parser: tseslint.parser,
       parserOptions: {
@@ -167,12 +170,33 @@ export default tseslint.config(
       'promise': eslintPluginPromise,
       'eslint-comments': eslintComments,
       'deprecate': eslintPluginDeprecate,
+      'vue': eslintPluginVue,
     },
     settings: {
       react: { version: 'detect' }
     },
     rules: {
       ...${JSON.stringify(rules, null, 2)},
+    },
+  },
+  {
+    // Vue specific configuration
+    files: ['**/*.vue'],
+    languageOptions: {
+      parser: vueParser,
+      parserOptions: {
+        parser: tseslint.parser,
+        ecmaVersion: 'latest',
+        sourceType: 'module',
+        tsconfigRootDir: '${workingDir}',
+        projectService: {
+          defaultProject: '${hasTsConfig ? './tsconfig.json' : fallbackTsConfigPath}',
+        },
+        extraFileExtensions: ['.vue'],
+        ecmaFeatures: {
+          jsx: true,
+        },
+      },
     },
   },
   {
