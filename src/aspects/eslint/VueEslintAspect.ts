@@ -34,6 +34,20 @@ export class VueEslintAspect implements AuditAspect {
 
   public async run(context: AuditContext): Promise<AspectResult> {
     try {
+      const isVueProject = await this.detectVue(context);
+
+      if (!isVueProject) {
+        return {
+          aspectId: this.id,
+          aspectName: this.name,
+          score: 100,
+          summary: 'Vue not found in this project. Skipping analysis.',
+          details:
+            'No Vue dependency found in package.json and no .vue files found in project root.',
+          issues: [],
+        };
+      }
+
       // Use ONLY vue rules
       const rules = vueEslintRules;
 
@@ -200,5 +214,27 @@ export class VueEslintAspect implements AuditAspect {
       details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${locationInfo}${sourceLineInfo}`,
       recommendation: 'Fix the reported Vue ESLint issue.',
     };
+  }
+
+  private async detectVue(context: AuditContext): Promise<boolean> {
+    // Check if any .vue files exist in the file list
+    const hasVueFiles = context.files.some((file) => file.endsWith('.vue'));
+    if (hasVueFiles) return true;
+
+    // Check package.json for vue dependency
+    try {
+      if (await context.fileExists('package.json')) {
+        const content = await context.readFile('package.json');
+        const pkg = JSON.parse(content);
+        const hasVueDep =
+          (pkg.dependencies && pkg.dependencies.vue) ||
+          (pkg.devDependencies && pkg.devDependencies.vue);
+        if (hasVueDep) return true;
+      }
+    } catch {
+      // Ignore parsing errors
+    }
+
+    return false;
   }
 }
