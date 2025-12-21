@@ -126,6 +126,9 @@ import eslintPluginImport from '/audit/node_modules/eslint-plugin-import/lib/ind
 import eslintPluginUnicorn from '/audit/node_modules/eslint-plugin-unicorn/index.js';
 import eslintPluginReact from '/audit/node_modules/eslint-plugin-react/index.js';
 import eslintPluginReactHooks from '/audit/node_modules/eslint-plugin-react-hooks/index.js';
+import eslintPluginPromise from '/audit/node_modules/eslint-plugin-promise/index.js';
+import eslintComments from '/audit/node_modules/@eslint-community/eslint-plugin-eslint-comments/index.js';
+import eslintPluginDeprecate from '/audit/node_modules/eslint-plugin-deprecate/dist/index.js';
 
 export default tseslint.config(
   // Base recommended configs
@@ -161,6 +164,9 @@ export default tseslint.config(
       'unicorn': eslintPluginUnicorn,
       'react': eslintPluginReact,
       'react-hooks': eslintPluginReactHooks,
+      'promise': eslintPluginPromise,
+      'eslint-comments': eslintComments,
+      'deprecate': eslintPluginDeprecate,
     },
     settings: {
       react: { version: 'detect' }
