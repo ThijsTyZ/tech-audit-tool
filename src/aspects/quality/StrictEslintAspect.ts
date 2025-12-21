@@ -8,6 +8,7 @@ import {
   type AuditIssue,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
+import { pluginRules } from '../eslint/PluginRules';
 import { syntaxBasedRules } from '../eslint/SyntaxBasedRules';
 import { typeAwareRules } from '../eslint/TypeAwareRules';
 
@@ -30,14 +31,14 @@ export class StrictEslintAspect implements AuditAspect {
   public readonly id = 'strict-eslint';
   public readonly name = 'Strict ESLint Audit';
 
-  private readonly dockerImageName = 'eslint-audit:latest';
+  private readonly dockerImageName = 'eslint-audit:v1.2.9';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     let score = 100;
 
     try {
-      // Use syntax-based rules AND type-aware rules for testing
-      const rules = { ...syntaxBasedRules, ...typeAwareRules };
+      // Use syntax-based rules, type-aware rules, AND plugin-based rules
+      const rules = { ...syntaxBasedRules, ...typeAwareRules, ...pluginRules };
 
       const allIgnorePatterns = await this.getIgnorePatterns(context);
 
