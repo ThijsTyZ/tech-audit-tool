@@ -30,7 +30,7 @@ export class VueEslintAspect implements AuditAspect {
   public readonly id = 'vue-eslint';
   public readonly name = 'Vue ESLint Analysis';
 
-  private readonly dockerImageName = 'eslint-audit:v1.3.0';
+  private readonly dockerImageName = 'eslint-audit:v1.4.1';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     try {
@@ -225,10 +225,13 @@ export class VueEslintAspect implements AuditAspect {
     try {
       if (await context.fileExists('package.json')) {
         const content = await context.readFile('package.json');
-        const pkg = JSON.parse(content);
-        const hasVueDep =
-          (pkg.dependencies && pkg.dependencies.vue) ||
-          (pkg.devDependencies && pkg.devDependencies.vue);
+        const packageData = JSON.parse(content) as {
+          dependencies?: Record<string, string>;
+          devDependencies?: Record<string, string>;
+        };
+        const hasVueDep = Boolean(
+          packageData.dependencies?.['vue'] || packageData.devDependencies?.['vue'],
+        );
         if (hasVueDep) return true;
       }
     } catch {

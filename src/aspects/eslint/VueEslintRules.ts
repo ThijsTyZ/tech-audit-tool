@@ -85,4 +85,26 @@ export const vueEslintRules: Record<string, unknown> = {
   'vue/no-v-html': 'off', // Decision: allow v-html but use with caution
   'vue/order-in-components': 'warn',
   'vue/this-in-template': 'error',
+
+  // Vue Accessibility (eslint-plugin-vuejs-accessibility)
+  'vuejs-accessibility/alt-text': 'error',
+  'vuejs-accessibility/anchor-has-content': 'error',
+  'vuejs-accessibility/aria-props': 'error',
+  'vuejs-accessibility/aria-role': 'error',
+  'vuejs-accessibility/aria-unsupported-elements': 'error',
+  'vuejs-accessibility/click-events-have-key-events': 'warn',
+  'vuejs-accessibility/form-control-has-label': 'error',
+  'vuejs-accessibility/heading-has-content': 'error',
+  'vuejs-accessibility/iframe-has-title': 'error',
+  'vuejs-accessibility/interactive-supports-focus': 'warn',
+  'vuejs-accessibility/label-has-for': 'error',
+  'vuejs-accessibility/media-has-caption': 'warn',
+  'vuejs-accessibility/mouse-events-have-key-events': 'warn',
+  'vuejs-accessibility/no-access-key': 'error',
+  'vuejs-accessibility/no-autofocus': 'warn',
+  'vuejs-accessibility/no-distracting-elements': 'error',
+  'vuejs-accessibility/no-onchange': 'warn',
+  'vuejs-accessibility/no-redundant-roles': 'error',
+  'vuejs-accessibility/role-has-required-aria-props': 'error',
+  'vuejs-accessibility/tabindex-no-positive': 'error',
 };
