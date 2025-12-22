@@ -107,4 +107,12 @@ export const vueEslintRules: Record<string, unknown> = {
   'vuejs-accessibility/no-redundant-roles': 'error',
   'vuejs-accessibility/role-has-required-aria-props': 'error',
   'vuejs-accessibility/tabindex-no-positive': 'error',
+
+  // Vue Scoped CSS (eslint-plugin-vue-scoped-css)
+  'vue-scoped-css/no-deprecated-deep-combinator': 'error',
+  'vue-scoped-css/no-parsing-error': 'error',
+  'vue-scoped-css/no-unused-selector': 'warn',
+  'vue-scoped-css/no-unused-keyframes': 'warn',
+  'vue-scoped-css/require-scoped': 'error',
+  'vue-scoped-css/require-selector-used-inside': 'warn',
 };
