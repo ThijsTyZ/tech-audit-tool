@@ -5,6 +5,7 @@ import {
   type AuditIssue,
   type Severity,
 } from '../../types';
+import { fileFilters } from '../../utils/fileFilters';
 
 interface NamingIssue {
   name: string;
@@ -42,10 +43,7 @@ export class NamingAnalysisAspect implements AuditAspect {
     const sourceFiles = context.files.filter(
       (f) =>
         (f.endsWith('.ts') || f.endsWith('.tsx') || f.endsWith('.js') || f.endsWith('.jsx')) &&
-        !f.includes('test') &&
-        !f.includes('spec') &&
-        !f.includes('node_modules') &&
-        !f.endsWith('.d.ts'),
+        fileFilters.isSourceFile(f),
     );
 
     // Take up to 10 files (reduced from 15 to prevent response truncation)
