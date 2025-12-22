@@ -8,6 +8,7 @@ import {
   type AspectResult,
   type AuditIssue,
 } from '../../types';
+import { fileFilters } from '../../utils/fileFilters';
 
 export class ComplexityAspect implements AuditAspect {
   public readonly id = 'complexity';
@@ -34,9 +35,7 @@ export class ComplexityAspect implements AuditAspect {
       (file) =>
         !ig.ignores(file) &&
         sourceExtensions.some((extension) => file.endsWith(extension)) &&
-        !file.endsWith('.d.ts') &&
-        !file.includes('.test.') &&
-        !file.includes('.spec.'),
+        fileFilters.isSourceFile(file),
     );
 
     const largeFiles: Array<{ file: string; lines: number }> = [];

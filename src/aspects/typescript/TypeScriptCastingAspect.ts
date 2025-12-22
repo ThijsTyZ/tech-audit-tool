@@ -8,6 +8,7 @@ import {
   type AspectResult,
   type AuditIssue,
 } from '../../types';
+import { fileFilters } from '../../utils/fileFilters';
 
 export class TypeScriptCastingAspect implements AuditAspect {
   public readonly id = 'typescript-casting';
@@ -32,11 +33,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
       (file) =>
         !ig.ignores(file) &&
         sourceExtensions.some((extension) => file.endsWith(extension)) &&
-        !file.endsWith('.d.ts') &&
-        !file.includes('.test.') &&
-        !file.includes('.spec.') &&
-        !file.includes('.mock.') &&
-        !file.includes('.stories.'),
+        fileFilters.isSourceFile(file),
     );
 
     const counts = {

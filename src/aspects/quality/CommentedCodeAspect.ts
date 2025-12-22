@@ -8,6 +8,7 @@ import {
   type AspectResult,
   type AuditIssue,
 } from '../../types';
+import { fileFilters } from '../../utils/fileFilters';
 
 export class CommentedCodeAspect implements AuditAspect {
   public readonly id = 'commented-code';
@@ -47,11 +48,7 @@ export class CommentedCodeAspect implements AuditAspect {
       (file) =>
         !ig.ignores(file) &&
         sourceExtensions.some((extension) => file.endsWith(extension)) &&
-        !file.endsWith('.d.ts') &&
-        !file.includes('.test.') &&
-        !file.includes('.spec.') &&
-        !file.includes('.mock.') &&
-        !file.includes('.stories.') &&
+        fileFilters.isSourceFile(file) &&
         !file.endsWith('CommentedCodeAspect.ts') &&
         !file.endsWith('HardcodedUrlAspect.ts'),
     );
