@@ -31,7 +31,7 @@ export class StrictEslintAspect implements AuditAspect {
   public readonly id = 'strict-eslint';
   public readonly name = 'Strict ESLint Audit';
 
-  private readonly dockerImageName = 'eslint-audit:v1.4.2';
+  private readonly dockerImageName = 'eslint-audit:v1.4.3';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     let score = 100;

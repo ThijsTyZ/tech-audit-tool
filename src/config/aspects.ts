@@ -2,6 +2,7 @@ import { ArchitectureAspect } from '../aspects/architecture/ArchitectureAspect';
 import { DependenciesAspect } from '../aspects/architecture/DependenciesAspect';
 import { EslintAspect } from '../aspects/eslint/EslintAspect';
 import { EslintOverridesAspect } from '../aspects/eslint/EslintOverridesAspect';
+import { ReactEslintAspect } from '../aspects/eslint/ReactEslintAspect';
 import { SonarJsAspect } from '../aspects/eslint/SonarJsAspect';
 import { VueEslintAspect } from '../aspects/eslint/VueEslintAspect';
 import { GitHooksAspect } from '../aspects/process/GitHooksAspect';
@@ -89,6 +90,12 @@ const availableAspects: ReadonlyArray<{
     name: 'Vue ESLint Analysis',
     value: 'vue-eslint',
     create: () => new VueEslintAspect(),
+  },
+  {
+    id: 'react-eslint',
+    name: 'React ESLint Analysis',
+    value: 'react-eslint',
+    create: () => new ReactEslintAspect(),
   },
   {
     id: 'prettier',
