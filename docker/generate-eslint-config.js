@@ -133,6 +133,7 @@ import eslintPluginVue from '/audit/node_modules/eslint-plugin-vue/lib/index.js'
 import vueParser from '/audit/node_modules/vue-eslint-parser/index.js';
 import eslintPluginVuejsAccessibility from '/audit/node_modules/eslint-plugin-vuejs-accessibility/dist/index.js';
 import eslintPluginVueScopedCss from '/audit/node_modules/eslint-plugin-vue-scoped-css/dist/index.js';
+import eslintPluginJsxA11y from '/audit/node_modules/eslint-plugin-jsx-a11y/lib/index.js';
 
 export default tseslint.config(
   // Base recommended configs
@@ -174,6 +175,7 @@ export default tseslint.config(
       'vue': eslintPluginVue,
       'vuejs-accessibility': eslintPluginVuejsAccessibility,
       'vue-scoped-css': eslintPluginVueScopedCss,
+      'jsx-a11y': eslintPluginJsxA11y,
     },
     settings: {
       react: { version: 'detect' }
