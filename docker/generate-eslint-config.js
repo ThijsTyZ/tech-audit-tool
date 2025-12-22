@@ -134,6 +134,8 @@ import vueParser from '/audit/node_modules/vue-eslint-parser/index.js';
 import eslintPluginVuejsAccessibility from '/audit/node_modules/eslint-plugin-vuejs-accessibility/dist/index.js';
 import eslintPluginVueScopedCss from '/audit/node_modules/eslint-plugin-vue-scoped-css/dist/index.js';
 import eslintPluginJsxA11y from '/audit/node_modules/eslint-plugin-jsx-a11y/lib/index.js';
+import eslintPluginLodash from '/audit/node_modules/eslint-plugin-lodash/lib/index.js';
+import eslintPluginYouDontNeedLodashUnderscore from '/audit/node_modules/eslint-plugin-you-dont-need-lodash-underscore/index.js';
 
 export default tseslint.config(
   // Base recommended configs
@@ -176,6 +178,8 @@ export default tseslint.config(
       'vuejs-accessibility': eslintPluginVuejsAccessibility,
       'vue-scoped-css': eslintPluginVueScopedCss,
       'jsx-a11y': eslintPluginJsxA11y,
+      'lodash': eslintPluginLodash,
+      'you-dont-need-lodash-underscore': eslintPluginYouDontNeedLodashUnderscore,
     },
     settings: {
       react: { version: 'detect' }
