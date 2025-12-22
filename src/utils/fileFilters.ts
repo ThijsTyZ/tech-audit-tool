@@ -47,6 +47,7 @@ export const fileFilters = {
       'build',
       'coverage',
       'public',
+      'docs',
       'vendor',
       'external',
       'third_party',
