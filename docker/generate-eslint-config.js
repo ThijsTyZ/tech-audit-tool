@@ -137,15 +137,14 @@ import vueParser from '/audit/node_modules/vue-eslint-parser/index.js';
 import eslintPluginVuejsAccessibility from '/audit/node_modules/eslint-plugin-vuejs-accessibility/dist/index.js';
 import eslintPluginVueScopedCss from '/audit/node_modules/eslint-plugin-vue-scoped-css/dist/index.js';
 import eslintPluginJsxA11y from '/audit/node_modules/eslint-plugin-jsx-a11y/lib/index.js';
-import eslintPluginCodeComplete from '/audit/node_modules/eslint-plugin-code-complete/dist/index.js';
 import { fixupPluginRules } from '/audit/node_modules/@eslint/compat/dist/esm/index.js';
 
 const eslintPluginLodash = fixupPluginRules(require('/audit/node_modules/eslint-plugin-lodash/src/index.js'));
 const eslintPluginYouDontNeedLodashUnder = fixupPluginRules(require('/audit/node_modules/eslint-plugin-you-dont-need-lodash-underscore/index.js'));
+const eslintPluginCodeCompleteFixed = fixupPluginRules(require('/audit/node_modules/eslint-plugin-code-complete/dist/index.js'));
 const eslintPluginReactHooksFixed = fixupPluginRules(eslintPluginReactHooks);
 const eslintPluginPromiseFixed = fixupPluginRules(eslintPluginPromise);
 const eslintPluginDeprecateFixed = fixupPluginRules(eslintPluginDeprecate);
-const eslintPluginCodeCompleteFixed = fixupPluginRules(eslintPluginCodeComplete);
 
 export default tseslint.config(
   // Base recommended configs
