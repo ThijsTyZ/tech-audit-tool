@@ -2,6 +2,7 @@ import { ArchitectureAspect } from '../aspects/architecture/ArchitectureAspect';
 import { DependenciesAspect } from '../aspects/architecture/DependenciesAspect';
 import { EslintAspect } from '../aspects/eslint/EslintAspect';
 import { EslintOverridesAspect } from '../aspects/eslint/EslintOverridesAspect';
+import { LodashEslintAspect } from '../aspects/eslint/LodashEslintAspect';
 import { ReactEslintAspect } from '../aspects/eslint/ReactEslintAspect';
 import { SonarJsAspect } from '../aspects/eslint/SonarJsAspect';
 import { VueEslintAspect } from '../aspects/eslint/VueEslintAspect';
@@ -96,6 +97,12 @@ const availableAspects: ReadonlyArray<{
     name: 'React ESLint Analysis',
     value: 'react-eslint',
     create: () => new ReactEslintAspect(),
+  },
+  {
+    id: 'lodash-eslint',
+    name: 'Lodash ESLint Analysis',
+    value: 'lodash-eslint',
+    create: () => new LodashEslintAspect(),
   },
   {
     id: 'prettier',
