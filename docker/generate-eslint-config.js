@@ -118,6 +118,9 @@ async function runESLint() {
 
     // Generate the config file content
     const configContent = `
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
+
 import eslint from '/audit/node_modules/@eslint/js/src/index.js';
 import tseslint from '/audit/node_modules/typescript-eslint/dist/index.js';
 import noCommentedCode from '/audit/node_modules/eslint-plugin-no-commented-code/index.js';
@@ -134,8 +137,13 @@ import vueParser from '/audit/node_modules/vue-eslint-parser/index.js';
 import eslintPluginVuejsAccessibility from '/audit/node_modules/eslint-plugin-vuejs-accessibility/dist/index.js';
 import eslintPluginVueScopedCss from '/audit/node_modules/eslint-plugin-vue-scoped-css/dist/index.js';
 import eslintPluginJsxA11y from '/audit/node_modules/eslint-plugin-jsx-a11y/lib/index.js';
-import eslintPluginLodash from '/audit/node_modules/eslint-plugin-lodash/lib/index.js';
-import eslintPluginYouDontNeedLodashUnderscore from '/audit/node_modules/eslint-plugin-you-dont-need-lodash-underscore/index.js';
+import { fixupPluginRules } from '/audit/node_modules/@eslint/compat/dist/esm/index.js';
+
+const eslintPluginLodash = fixupPluginRules(require('/audit/node_modules/eslint-plugin-lodash/src/index.js'));
+const eslintPluginYouDontNeedLodashUnder = fixupPluginRules(require('/audit/node_modules/eslint-plugin-you-dont-need-lodash-underscore/index.js'));
+const eslintPluginReactHooksFixed = fixupPluginRules(eslintPluginReactHooks);
+const eslintPluginPromiseFixed = fixupPluginRules(eslintPluginPromise);
+const eslintPluginDeprecateFixed = fixupPluginRules(eslintPluginDeprecate);
 
 export default tseslint.config(
   // Base recommended configs
@@ -170,16 +178,16 @@ export default tseslint.config(
       'import': eslintPluginImport,
       'unicorn': eslintPluginUnicorn,
       'react': eslintPluginReact,
-      'react-hooks': eslintPluginReactHooks,
-      'promise': eslintPluginPromise,
+      'react-hooks': eslintPluginReactHooksFixed,
+      'promise': eslintPluginPromiseFixed,
       'eslint-comments': eslintComments,
-      'deprecate': eslintPluginDeprecate,
+      'deprecate': eslintPluginDeprecateFixed,
       'vue': eslintPluginVue,
       'vuejs-accessibility': eslintPluginVuejsAccessibility,
       'vue-scoped-css': eslintPluginVueScopedCss,
       'jsx-a11y': eslintPluginJsxA11y,
       'lodash': eslintPluginLodash,
-      'you-dont-need-lodash-underscore': eslintPluginYouDontNeedLodashUnderscore,
+      'you-dont-need-lodash-underscore': eslintPluginYouDontNeedLodashUnder,
     },
     settings: {
       react: { version: 'detect' }

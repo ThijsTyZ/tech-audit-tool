@@ -29,7 +29,7 @@ export class LodashEslintAspect implements AuditAspect {
   public readonly id = 'lodash-eslint';
   public readonly name = 'Lodash ESLint Analysis';
 
-  private readonly dockerImageName = 'eslint-audit:v1.4.4';
+  private readonly dockerImageName = 'eslint-audit:v1.4.17';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     try {
@@ -40,7 +40,8 @@ export class LodashEslintAspect implements AuditAspect {
           aspectName: this.name,
           score: 100,
           summary: 'Lodash not found in this project. Skipping analysis.',
-          details: 'No lodash, lodash-es, or underscore dependency was found in package.json.',
+          details:
+            'No lodash, lodash-es, or underscore dependency was found in package.json and no import patterns were detected in source files.',
           issues: [],
         };
       }
@@ -187,23 +188,25 @@ export class LodashEslintAspect implements AuditAspect {
           devDependencies?: Record<string, string>;
         };
         const deps = { ...packageData.dependencies, ...packageData.devDependencies };
+        console.log(`[LodashESLint] Checking dependencies in package.json...`);
         if (deps['lodash'] || deps['lodash-es'] || deps['underscore']) {
+          console.log(`[LodashESLint] Found Lodash/Underscore dependency in package.json.`);
           return true;
         }
+      } else {
+        console.log(`[LodashESLint] No package.json found in ${context.projectRoot}.`);
       }
-    } catch {
-      // Ignore
+    } catch (error) {
+      console.log(`[LodashESLint] Error reading package.json: ${String(error)}`);
     }
 
     // 2. Fallback: check for common Lodash/Underscore import patterns in JS/TS files
     const lodashImportPatterns = [
-      /import\s+.*\s+from\s+['"]lodash['"]/, // eslint-disable-line sonarjs/slow-regex
-      /import\s+.*\s+from\s+['"]lodash-es['"]/, // eslint-disable-line sonarjs/slow-regex
-      /import\s+.*\s+from\s+['"]underscore['"]/, // eslint-disable-line sonarjs/slow-regex
+      /['"]lodash(-es)?['"]/, // Matches any import/require of 'lodash' or 'lodash-es'
+      /['"]underscore['"]/,
+      /['"]lodash\/.*['"]/, // Partial imports e.g., import 'lodash/map'
       /require\(['"]lodash['"]\)/,
-      /require\(['"]lodash-es['"]\)/,
-      /require\(['"]underscore['"]\)/,
-      /import\s+['"]lodash\/.*['"]/, // Partial imports
+      /import\s+(_|lodash)\s+from/, // Traditional underscore/lodash import
     ];
 
     const sourceFiles = context.files.filter(
@@ -211,11 +214,16 @@ export class LodashEslintAspect implements AuditAspect {
         file.endsWith('.ts') ||
         file.endsWith('.tsx') ||
         file.endsWith('.js') ||
-        file.endsWith('.jsx'),
+        file.endsWith('.jsx') ||
+        file.endsWith('.vue'),
+    );
+
+    console.log(
+      `[LodashESLint] Checking ${sourceFiles.length.toString()} source files for import patterns...`,
     );
 
     // Check a sample of files for performance
-    const sampleSize = Math.min(sourceFiles.length, 50);
+    const sampleSize = Math.min(sourceFiles.length, 200); // Further increased sample size
     for (let index = 0; index < sampleSize; index++) {
       const file = sourceFiles[index];
       if (!file) continue;
@@ -223,6 +231,7 @@ export class LodashEslintAspect implements AuditAspect {
       try {
         const content = await context.readFile(file);
         if (lodashImportPatterns.some((pattern) => pattern.test(content))) {
+          console.log(`[LodashESLint] Found Lodash import pattern in ${file}.`);
           return true;
         }
       } catch {
@@ -230,6 +239,7 @@ export class LodashEslintAspect implements AuditAspect {
       }
     }
 
+    console.log(`[LodashESLint] Lodash not detected in ${context.projectRoot}.`);
     return false;
   }
 }

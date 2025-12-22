@@ -29,7 +29,7 @@ export class ReactEslintAspect implements AuditAspect {
   public readonly id = 'react-eslint';
   public readonly name = 'React ESLint Analysis';
 
-  private readonly dockerImageName = 'eslint-audit:v1.4.4';
+  private readonly dockerImageName = 'eslint-audit:v1.4.17';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     try {
