@@ -1,0 +1,110 @@
+import path from 'path';
+import {
+  type AuditAspect,
+  type AspectResult,
+  type AuditContext,
+  type AuditIssue,
+} from '../../types';
+import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
+import { codeCompleteRules } from './CodeCompleteRules';
+
+export interface EslintResult {
+  filePath: string;
+  messages: Array<{
+    ruleId: string;
+    severity: number;
+    message: string;
+    line: number;
+    column: number;
+  }>;
+}
+
+export class CodeCompleteAspect implements AuditAspect {
+  public readonly id = 'code-complete';
+  public readonly name = 'Code Complete Analysis';
+
+  private readonly dockerImageName = 'eslint-audit:v1.4.18';
+
+  public async run(context: AuditContext): Promise<AspectResult> {
+    try {
+      console.log(`[CodeComplete] Starting analysis for ${context.projectRoot}...`);
+
+      const dockerfilePath = path.join(__dirname, '../../../docker/Dockerfile');
+      ensureDockerImage(dockerfilePath, this.dockerImageName);
+
+      const mountRoot = context.monorepoRoot || context.projectRoot;
+      const subProjectPath = path.relative(mountRoot, context.projectRoot);
+
+      const rulesJson = JSON.stringify(codeCompleteRules);
+      const ignorePatterns = ['**/node_modules/**', '**/dist/**', '**/build/**', '**/coverage/**'];
+
+      const environmentVariables = {
+        ESLINT_RULES: rulesJson,
+        ESLINT_IGNORE_PATTERNS: JSON.stringify(ignorePatterns),
+        ESLINT_SUBPROJECT_PATH: subProjectPath || '.',
+      };
+
+      const output = runDockerContainer(this.dockerImageName, mountRoot, environmentVariables);
+
+      const results = JSON.parse(output) as Array<EslintResult>;
+
+      const issues: AuditIssue[] = results.flatMap((fileResult) =>
+        fileResult.messages.map((msg) => ({
+          severity: msg.severity === 2 ? 'high' : 'medium',
+          message: `[Code Complete] ${msg.message}`,
+          details: `Rule: ${msg.ruleId}\nFile: ${fileResult.filePath.replace('/project/', '')}:${msg.line}:${msg.column}`,
+          recommendation: this.getRecommendation(msg.ruleId),
+          filePath: fileResult.filePath.replace('/project/', ''),
+          line: msg.line,
+        })),
+      );
+
+      const score = Math.max(0, 100 - issues.length * 5);
+
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score,
+        summary:
+          issues.length === 0
+            ? 'No architectural issues found.'
+            : `Found ${issues.length.toString()} Code Complete issue(s).`,
+        details:
+          'Ran architectural and design principle analysis using eslint-plugin-code-complete.',
+        issues,
+      };
+    } catch (error: any) {
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 0,
+        summary: 'Code Complete analysis failed.',
+        details: error.message,
+        issues: [],
+      };
+    }
+  }
+
+  private getRecommendation(ruleId: string): string {
+    switch (ruleId) {
+      case 'code-complete/no-boolean-params':
+        return 'Avoid using boolean parameters. Use a configuration object or an enum for better readability.';
+      case 'code-complete/enforce-meaningful-names':
+        return 'Use more descriptive names. Avoid generic terms like "data", "info", or "value".';
+      case 'code-complete/no-magic-numbers-except-zero-one':
+        return 'Assign this numerical value to a descriptive constant.';
+      case 'code-complete/no-complex-conditionals':
+        return 'Simplify this conditional by splitting it into multiple expressions or using intermediate variables.';
+      case 'code-complete/no-late-argument-usage':
+        return 'Use function arguments early in the function body to clarify the functions purpose.';
+      case 'code-complete/no-late-variable-usage':
+        return 'Keep variable usage close to its declaration to reduce cognitive load.';
+      case 'code-complete/low-function-cohesion':
+        return 'Refactor this function. It appears to be performing multiple unrelated tasks.';
+      case 'code-complete/low-class-cohesion':
+        return 'Consider splitting this class. It seems to have multiple unrelated responsibilities.';
+      default:
+        return 'Follow clean code and "Code Complete" principles to improve maintainability.';
+    }
+  }
+}

@@ -10,6 +10,7 @@ import { GitHooksAspect } from '../aspects/process/GitHooksAspect';
 import { PipelineAspect } from '../aspects/process/PipelineAspect';
 import { TestCoverageAspect } from '../aspects/process/TestCoverageAspect';
 import { AiReadinessAspect } from '../aspects/quality/AiReadinessAspect';
+import { CodeCompleteAspect } from '../aspects/quality/CodeCompleteAspect';
 import { CommentedCodeAspect } from '../aspects/quality/CommentedCodeAspect';
 import { ComplexityAspect } from '../aspects/quality/ComplexityAspect';
 import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
@@ -103,6 +104,12 @@ const availableAspects: ReadonlyArray<{
     name: 'Lodash ESLint Analysis',
     value: 'lodash-eslint',
     create: () => new LodashEslintAspect(),
+  },
+  {
+    id: 'code-complete',
+    name: 'Code Complete Analysis',
+    value: 'code-complete',
+    create: () => new CodeCompleteAspect(),
   },
   {
     id: 'prettier',
