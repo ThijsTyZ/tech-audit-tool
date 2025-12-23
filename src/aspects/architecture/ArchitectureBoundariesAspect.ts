@@ -14,7 +14,7 @@ import { defaultIgnoreGlobs } from '../../utils/fileFilters';
 export interface EslintResult {
   filePath: string;
   messages: Array<{
-    ruleId: string;
+    ruleId: string | null;
     severity: number;
     message: string;
     line: number;
@@ -56,7 +56,7 @@ export class ArchitectureBoundariesAspect implements AuditAspect {
 
       const issues: Array<AuditIssue> = results.flatMap((fileResult) =>
         fileResult.messages
-          .filter((message) => message.ruleId.startsWith('boundaries/'))
+          .filter((message) => message.ruleId?.startsWith('boundaries/'))
           .map((message) => ({
             severity: message.severity === 2 ? 'high' : 'medium',
             message: `[Architecture] ${message.message}`,
