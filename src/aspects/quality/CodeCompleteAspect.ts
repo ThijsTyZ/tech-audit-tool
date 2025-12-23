@@ -9,6 +9,7 @@ import {
   type AuditIssue,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
+import { defaultIgnoreGlobs } from '../../utils/fileFilters';
 
 export interface EslintResult {
   filePath: string;
@@ -99,41 +100,14 @@ export class CodeCompleteAspect implements AuditAspect {
         const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf-8');
         gitignorePatterns = gitignoreContent
           .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line && !line.startsWith('#') && !line.startsWith('!'));
+          .map((line: string) => line.trim())
+          .filter((line: string) => line && !line.startsWith('#') && !line.startsWith('!'));
       }
     } catch {
       // .gitignore doesn't exist or can't be read, that's okay
     }
 
-    // Default ignore patterns to exclude non-source code and artifacts
-    const defaultIgnorePatterns = [
-      '**/node_modules/**',
-      '**/dist/**',
-      '**/build/**',
-      '**/coverage/**',
-      '**/docs/**',
-      '**/.storybook/**',
-      '**/public/**',
-      '**/__mocks__/**',
-      '**/__tests__/**',
-      '**/__snapshots__/**',
-      '**/*.test.{ts,tsx,js,jsx}',
-      '**/*.test-d.ts',
-      '**/*.spec.{ts,tsx,js,jsx}',
-      '**/*.min.js',
-      '**/*.bundle.js',
-      '**/eslint.config.js',
-      '**/babel.config.{js,cjs}',
-      '**/commitlint.config.{js,cjs}',
-      '**/jest.config.{ts,js}',
-      '**/knip.ts',
-      '**/mocks.config.cjs',
-      '**/.next/**',
-      '**/out/**',
-    ];
-
-    return [...new Set([...defaultIgnorePatterns, ...gitignorePatterns])];
+    return [...new Set([...defaultIgnoreGlobs, ...gitignorePatterns])];
   }
 
   private getRecommendation(ruleId: string): string {

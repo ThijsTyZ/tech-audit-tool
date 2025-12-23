@@ -9,6 +9,7 @@ import {
   type AuditIssue,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
+import { defaultIgnoreGlobs } from '../../utils/fileFilters';
 
 interface EslintMessage {
   ruleId: string | null;
@@ -104,21 +105,14 @@ export class LodashEslintAspect implements AuditAspect {
         const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf-8');
         gitignorePatterns = gitignoreContent
           .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line && !line.startsWith('#') && !line.startsWith('!'));
+          .map((line: string) => line.trim())
+          .filter((line: string) => line && !line.startsWith('#') && !line.startsWith('!'));
       }
     } catch {
       // .gitignore doesn't exist, that's okay
     }
 
-    const defaultIgnorePatterns = [
-      '**/node_modules/**',
-      '**/dist/**',
-      '**/build/**',
-      '**/coverage/**',
-    ];
-
-    return [...new Set([...defaultIgnorePatterns, ...gitignorePatterns])];
+    return [...new Set([...defaultIgnoreGlobs, ...gitignorePatterns])];
   }
 
   private processResults(
