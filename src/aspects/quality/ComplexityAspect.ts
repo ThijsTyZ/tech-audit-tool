@@ -78,7 +78,7 @@ export class ComplexityAspect implements AuditAspect {
       // Dummy await to satisfy @typescript-eslint/require-await
       await Promise.resolve();
 
-      const score = Math.max(0, 100 - issues.length * 5);
+      const score = Math.max(0, 100 - issues.length);
 
       return {
         aspectId: this.id,
