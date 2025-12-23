@@ -1,4 +1,5 @@
 import { ArchitectureAspect } from '../aspects/architecture/ArchitectureAspect';
+import { ArchitectureBoundariesAspect } from '../aspects/architecture/ArchitectureBoundariesAspect';
 import { DependenciesAspect } from '../aspects/architecture/DependenciesAspect';
 import { EslintAspect } from '../aspects/eslint/EslintAspect';
 import { EslintOverridesAspect } from '../aspects/eslint/EslintOverridesAspect';
@@ -122,6 +123,12 @@ const availableAspects: ReadonlyArray<{
     name: 'Dependencies',
     value: 'dependencies',
     create: () => new DependenciesAspect(),
+  },
+  {
+    id: 'architecture-boundaries',
+    name: 'Architecture Boundaries',
+    value: 'architecture-boundaries',
+    create: () => new ArchitectureBoundariesAspect(),
   },
   {
     id: 'git-hooks',
