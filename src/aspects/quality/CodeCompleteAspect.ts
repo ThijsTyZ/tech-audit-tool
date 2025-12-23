@@ -26,7 +26,7 @@ export class CodeCompleteAspect implements AuditAspect {
   public readonly id = 'code-complete';
   public readonly name = 'Code Complete Analysis';
 
-  private readonly dockerImageName = 'eslint-audit:v1.4.22';
+  private readonly dockerImageName = 'eslint-audit:v1.4.24';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     try {
