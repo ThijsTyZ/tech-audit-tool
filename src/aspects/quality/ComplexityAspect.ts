@@ -1,104 +1,146 @@
-import fs from 'fs/promises';
-import ignore from 'ignore';
+import fs from 'fs';
 import path from 'path';
 
+import { complexityRules } from './ComplexityRules';
 import {
   type AuditAspect,
-  type AuditContext,
   type AspectResult,
+  type AuditContext,
   type AuditIssue,
 } from '../../types';
-import { fileFilters } from '../../utils/fileFilters';
+import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
+import { defaultIgnoreGlobs } from '../../utils/fileFilters';
+
+interface EslintMessage {
+  ruleId: string | null;
+  severity: number;
+  message: string;
+  line: number;
+  column: number;
+}
+
+interface EslintResult {
+  filePath: string;
+  messages: Array<EslintMessage>;
+}
 
 export class ComplexityAspect implements AuditAspect {
   public readonly id = 'complexity';
   public readonly name = 'Code Complexity';
 
+  private readonly dockerImageName = 'eslint-audit:v1.4.24';
+
   public async run(context: AuditContext): Promise<AspectResult> {
-    const issues: Array<AuditIssue> = [];
-    let score = 100;
-    let summary = 'Code complexity is within limits.';
-    let details = '';
-
-    // Load .gitignore if it exists
-    const ig = ignore();
     try {
-      const gitignorePath = path.join(context.projectRoot, '.gitignore');
-      const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
-      ig.add(gitignoreContent);
-    } catch (_error) {
-      // Ignore if .gitignore doesn't exist or can't be read
+      console.log(`[Complexity] Starting analysis for ${context.projectRoot}...`);
+
+      const dockerfilePath = path.join(__dirname, '../../../docker/Dockerfile');
+      ensureDockerImage(dockerfilePath, this.dockerImageName);
+
+      const mountRoot = context.monorepoRoot || context.projectRoot;
+      const subProjectPath = path.relative(mountRoot, context.projectRoot);
+
+      const ignorePatterns = await this.getIgnorePatterns(context);
+
+      const environmentVariables = {
+        ESLINT_RULES: JSON.stringify(complexityRules),
+        ESLINT_IGNORE_PATTERNS: JSON.stringify(ignorePatterns),
+        ESLINT_SUBPROJECT_PATH: subProjectPath || '.',
+      };
+
+      const output = runDockerContainer(this.dockerImageName, mountRoot, environmentVariables);
+      const results = JSON.parse(output) as Array<EslintResult>;
+
+      const issues: Array<AuditIssue> = results.flatMap((fileResult) =>
+        fileResult.messages
+          .filter(
+            (message) =>
+              message.ruleId &&
+              (message.ruleId === 'complexity' ||
+                message.ruleId === 'sonarjs/cognitive-complexity' ||
+                message.ruleId === 'max-depth' ||
+                message.ruleId === 'max-params' ||
+                message.ruleId === 'max-nested-callbacks' ||
+                message.ruleId === 'max-statements' ||
+                message.ruleId === 'max-lines' ||
+                message.ruleId === 'max-lines-per-function'),
+          )
+          .map((message) => ({
+            severity: message.severity === 2 ? 'high' : 'medium',
+            message: `[Complexity] ${message.message}`,
+            details: `Rule: ${message.ruleId}\nFile: ${fileResult.filePath.replace('/project/', '')}:${message.line}:${message.column}`,
+            recommendation: this.getRecommendation(message.ruleId ?? '', message.message),
+            filePath: fileResult.filePath.replace('/project/', ''),
+            line: message.line,
+          })),
+      );
+
+      // Dummy await to satisfy @typescript-eslint/require-await
+      await Promise.resolve();
+
+      const score = Math.max(0, 100 - issues.length * 5);
+
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score,
+        summary:
+          issues.length === 0
+            ? 'No significant complexity issues found.'
+            : `Found ${issues.length.toString()} complexity issue(s).`,
+        details:
+          'Analyzed code complexity using cyclomatic and cognitive complexity metrics, as well as structural constraints like nesting depth and function length.',
+        issues,
+      };
+    } catch (error) {
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 0,
+        summary: 'Complexity analysis failed.',
+        details: error instanceof Error ? error.message : String(error),
+        issues: [],
+      };
+    }
+  }
+
+  private async getIgnorePatterns(context: AuditContext): Promise<Array<string>> {
+    const { projectRoot } = context;
+    let gitignorePatterns: Array<string> = [];
+    try {
+      const gitignorePath = path.join(projectRoot, '.gitignore');
+      if (fs.existsSync(gitignorePath)) {
+        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf-8');
+        gitignorePatterns = gitignoreContent
+          .split('\n')
+          .map((line: string) => line.trim())
+          .filter((line: string) => line && !line.startsWith('#') && !line.startsWith('!'));
+      }
+    } catch {
+      // .gitignore doesn't exist or can't be read
     }
 
-    const sourceExtensions = ['.ts', '.js', '.tsx', '.jsx', '.vue', '.svelte'];
-    const sourceFiles = context.files.filter(
-      (file) =>
-        !ig.ignores(file) &&
-        sourceExtensions.some((extension) => file.endsWith(extension)) &&
-        fileFilters.isSourceFile(file),
-    );
+    return [...new Set([...defaultIgnoreGlobs, ...gitignorePatterns])];
+  }
 
-    const largeFiles: Array<{ file: string; lines: number }> = [];
-    const criticalFiles: Array<{ file: string; lines: number }> = [];
-
-    for (const file of sourceFiles) {
-      try {
-        const content = await context.readFile(file);
-        const lines = content.split('\n').length;
-
-        if (lines > 600) {
-          criticalFiles.push({ file, lines });
-          score -= 5;
-        } else if (lines > 300) {
-          largeFiles.push({ file, lines });
-          score -= 2;
-        }
-      } catch (_error) {
-        // Ignore read errors
-      }
+  private getRecommendation(ruleId: string, _message: string): string {
+    switch (ruleId) {
+      case 'complexity':
+      case 'sonarjs/cognitive-complexity':
+        return 'Break down this function into smaller, more focused sub-functions. Use extraction to move complex logic into well-named helper methods.';
+      case 'max-depth':
+        return 'Reduce nesting by using early returns (guard clauses) or by extracting nested logic into separate functions.';
+      case 'max-params':
+        return 'Consider grouping related parameters into a single object or using the "Parameter Object" pattern to simplify the function signature.';
+      case 'max-nested-callbacks':
+        return 'Refactor nested callbacks into a flatter structure using Promises or async/await.';
+      case 'max-statements':
+      case 'max-lines-per-function':
+        return 'This function is doing too much. Apply the Single Responsibility Principle and split it into smaller components.';
+      case 'max-lines':
+        return 'This file is getting too large. Consider splitting it into multiple smaller modules based on logical functionality.';
+      default:
+        return 'Review and refactor the code to improve maintainability and readability.';
     }
-
-    score = Math.max(0, score);
-
-    if (criticalFiles.length > 0 || largeFiles.length > 0) {
-      summary = 'Found files with high line counts.';
-
-      if (criticalFiles.length > 0) {
-        issues.push({
-          severity: 'high',
-          message: `Found ${criticalFiles.length.toString()} files with > 600 lines`,
-          details: criticalFiles.map((f) => `- ${f.file} (${f.lines.toString()} lines)`).join('\n'),
-          recommendation: 'Refactor these files into smaller components or modules.',
-        });
-      }
-
-      if (largeFiles.length > 0) {
-        issues.push({
-          severity: 'medium',
-          message: `Found ${largeFiles.length.toString()} files with > 300 lines`,
-          details: largeFiles.map((f) => `- ${f.file} (${f.lines.toString()} lines)`).join('\n'),
-          recommendation: 'Consider refactoring these files to improve maintainability.',
-        });
-      }
-
-      details = 'Analyzed source files for line count complexity.\n\n';
-      const allLargeFiles = [...criticalFiles, ...largeFiles].sort((a, b) => b.lines - a.lines);
-      details += `**Largest Files:**\n${allLargeFiles
-        .slice(0, 10)
-        .map((f) => `- **${f.file}**: ${f.lines.toString()} lines`)
-        .join('\n')}`;
-      if (allLargeFiles.length > 10) {
-        details += `\n...and ${(allLargeFiles.length - 10).toString()} more.`;
-      }
-    }
-
-    return {
-      aspectId: this.id,
-      aspectName: this.name,
-      score,
-      summary,
-      details,
-      issues,
-    };
   }
 }
