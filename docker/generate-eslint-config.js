@@ -7,9 +7,11 @@ const path = require('path');
 // Read configuration from environment variables
 const rulesJson = process.env.ESLINT_RULES || '{}';
 const ignorePatternsJson = process.env.ESLINT_IGNORE_PATTERNS || '[]';
+const settingsJson = process.env.ESLINT_SETTINGS || '{}';
 
 let rules = {};
 let ignorePatterns = [];
+let settings = {};
 
 try {
   rules = JSON.parse(rulesJson);
@@ -32,6 +34,19 @@ try {
       error: true,
       message: `Failed to parse ESLINT_IGNORE_PATTERNS: ${error.message}`,
       ignorePatternsJson: ignorePatternsJson,
+    }),
+  );
+  process.exit(1);
+}
+
+try {
+  settings = JSON.parse(settingsJson);
+} catch (error) {
+  console.error(
+    JSON.stringify({
+      error: true,
+      message: `Failed to parse ESLINT_SETTINGS: ${error.message}`,
+      settingsJson: settingsJson,
     }),
   );
   process.exit(1);
@@ -137,6 +152,7 @@ import vueParser from '/audit/node_modules/vue-eslint-parser/index.js';
 import eslintPluginVuejsAccessibility from '/audit/node_modules/eslint-plugin-vuejs-accessibility/dist/index.js';
 import eslintPluginVueScopedCss from '/audit/node_modules/eslint-plugin-vue-scoped-css/dist/index.js';
 import eslintPluginJsxA11y from '/audit/node_modules/eslint-plugin-jsx-a11y/lib/index.js';
+import eslintPluginBoundaries from '/audit/node_modules/eslint-plugin-boundaries/dist/index.js';
 import { fixupPluginRules } from '/audit/node_modules/@eslint/compat/dist/esm/index.js';
 
 const eslintPluginLodash = fixupPluginRules(require('/audit/node_modules/eslint-plugin-lodash/src/index.js'));
@@ -190,9 +206,11 @@ export default tseslint.config(
       'lodash': eslintPluginLodash,
       'you-dont-need-lodash-underscore': eslintPluginYouDontNeedLodashUnder,
       'code-complete': eslintPluginCodeCompleteFixed,
+      'boundaries': eslintPluginBoundaries,
     },
     settings: {
-      react: { version: 'detect' }
+      react: { version: 'detect' },
+      ...${JSON.stringify(settings, null, 2)},
     },
     rules: {
       ...${JSON.stringify(rules, null, 2)},
