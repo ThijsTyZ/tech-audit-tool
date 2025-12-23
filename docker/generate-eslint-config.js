@@ -155,6 +155,7 @@ import eslintPluginJsxA11y from '/audit/node_modules/eslint-plugin-jsx-a11y/lib/
 import eslintPluginBoundaries from '/audit/node_modules/eslint-plugin-boundaries/dist/index.js';
 import { fixupPluginRules } from '/audit/node_modules/@eslint/compat/dist/esm/index.js';
 
+
 const eslintPluginLodash = fixupPluginRules(require('/audit/node_modules/eslint-plugin-lodash/src/index.js'));
 const eslintPluginYouDontNeedLodashUnder = fixupPluginRules(require('/audit/node_modules/eslint-plugin-you-dont-need-lodash-underscore/index.js'));
 const eslintPluginCodeCompleteFixed = fixupPluginRules(require('/audit/node_modules/eslint-plugin-code-complete/dist/index.js').default || require('/audit/node_modules/eslint-plugin-code-complete/dist/index.js'));
@@ -210,6 +211,12 @@ export default tseslint.config(
     },
     settings: {
       react: { version: 'detect' },
+      'import/resolver': {
+        typescript: {
+          alwaysTryTypes: true,
+          project: '${hasTsConfig ? './tsconfig.json' : fallbackTsConfigPath}',
+        },
+      },
       ...${JSON.stringify(settings, null, 2)},
     },
     rules: {
