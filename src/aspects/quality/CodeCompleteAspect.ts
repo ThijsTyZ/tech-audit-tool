@@ -1,3 +1,4 @@
+import fs from 'fs';
 import path from 'path';
 
 import { codeCompleteRules } from './CodeCompleteRules';
@@ -37,7 +38,7 @@ export class CodeCompleteAspect implements AuditAspect {
       const subProjectPath = path.relative(mountRoot, context.projectRoot);
 
       const rulesJson = JSON.stringify(codeCompleteRules);
-      const ignorePatterns = ['**/node_modules/**', '**/dist/**', '**/build/**', '**/coverage/**'];
+      const ignorePatterns = await this.getIgnorePatterns(context);
 
       const environmentVariables = {
         ESLINT_RULES: rulesJson,
@@ -87,6 +88,52 @@ export class CodeCompleteAspect implements AuditAspect {
         issues: [],
       };
     }
+  }
+
+  private async getIgnorePatterns(context: AuditContext): Promise<Array<string>> {
+    const { projectRoot } = context;
+    let gitignorePatterns: Array<string> = [];
+    try {
+      const gitignorePath = path.join(projectRoot, '.gitignore');
+      if (fs.existsSync(gitignorePath)) {
+        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf-8');
+        gitignorePatterns = gitignoreContent
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line && !line.startsWith('#') && !line.startsWith('!'));
+      }
+    } catch {
+      // .gitignore doesn't exist or can't be read, that's okay
+    }
+
+    // Default ignore patterns to exclude non-source code and artifacts
+    const defaultIgnorePatterns = [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/build/**',
+      '**/coverage/**',
+      '**/docs/**',
+      '**/.storybook/**',
+      '**/public/**',
+      '**/__mocks__/**',
+      '**/__tests__/**',
+      '**/__snapshots__/**',
+      '**/*.test.{ts,tsx,js,jsx}',
+      '**/*.test-d.ts',
+      '**/*.spec.{ts,tsx,js,jsx}',
+      '**/*.min.js',
+      '**/*.bundle.js',
+      '**/eslint.config.js',
+      '**/babel.config.{js,cjs}',
+      '**/commitlint.config.{js,cjs}',
+      '**/jest.config.{ts,js}',
+      '**/knip.ts',
+      '**/mocks.config.cjs',
+      '**/.next/**',
+      '**/out/**',
+    ];
+
+    return [...new Set([...defaultIgnorePatterns, ...gitignorePatterns])];
   }
 
   private getRecommendation(ruleId: string): string {
