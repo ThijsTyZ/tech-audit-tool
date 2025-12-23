@@ -141,7 +141,7 @@ import { fixupPluginRules } from '/audit/node_modules/@eslint/compat/dist/esm/in
 
 const eslintPluginLodash = fixupPluginRules(require('/audit/node_modules/eslint-plugin-lodash/src/index.js'));
 const eslintPluginYouDontNeedLodashUnder = fixupPluginRules(require('/audit/node_modules/eslint-plugin-you-dont-need-lodash-underscore/index.js'));
-const eslintPluginCodeCompleteFixed = fixupPluginRules(require('/audit/node_modules/eslint-plugin-code-complete/dist/index.js'));
+const eslintPluginCodeCompleteFixed = fixupPluginRules(require('/audit/node_modules/eslint-plugin-code-complete/dist/index.js').default || require('/audit/node_modules/eslint-plugin-code-complete/dist/index.js'));
 const eslintPluginReactHooksFixed = fixupPluginRules(eslintPluginReactHooks);
 const eslintPluginPromiseFixed = fixupPluginRules(eslintPluginPromise);
 const eslintPluginDeprecateFixed = fixupPluginRules(eslintPluginDeprecate);
