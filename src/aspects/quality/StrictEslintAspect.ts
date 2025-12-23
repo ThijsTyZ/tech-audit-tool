@@ -8,6 +8,7 @@ import {
   type AuditIssue,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
+import { defaultIgnoreGlobs } from '../../utils/fileFilters';
 import { pluginRules } from '../eslint/PluginRules';
 import { syntaxBasedRules } from '../eslint/SyntaxBasedRules';
 import { typeAwareRules } from '../eslint/TypeAwareRules';
@@ -100,56 +101,19 @@ export class StrictEslintAspect implements AuditAspect {
         const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf-8');
         gitignorePatterns = gitignoreContent
           .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line && !line.startsWith('#') && !line.startsWith('!'));
+          .map((line: string) => line.trim())
+          .filter((line: string) => line && !line.startsWith('#') && !line.startsWith('!'));
       }
     } catch {
       // .gitignore doesn't exist or can't be read, that's okay
     }
 
-    // Default ignore patterns
-    const defaultIgnorePatterns = [
-      '**/node_modules/**',
-      '**/dist/**',
-      '**/build/**',
-      '**/coverage/**',
-      '**/.next/**',
-      '**/out/**',
-      '**/.cache/**',
-      '**/.turbo/**',
-      '**/.vercel/**',
-      '**/public/build/**',
-      '**/.storybook/**',
-      '**/.vscode/**',
-      '**/.idea/**',
-      '**/.github/**',
-      '**/.husky/**',
-      '**/.git/**',
-      '**/__mocks__/**',
-      '**/__tests__/**',
-      '**/__snapshots__/**',
-      '**/*.test.ts',
-      '**/*.test.tsx',
-      '**/*.test.js',
-      '**/*.test.jsx',
-      '**/*.spec.ts',
-      '**/*.spec.tsx',
-      '**/*.spec.js',
-      '**/*.spec.jsx',
-      '**/*.min.js',
-      '**/*.bundle.js',
-      '**/archived/**',
-      '**/reports/**',
-      '**/notebook/**',
-      '**/import/**',
-    ];
-
     // Monorepo sub-project isolation
-    const workspaceIgnorePatterns = (context.workspacePaths || []).map((p) => `${p}/**`);
+    const workspaceIgnorePatterns = (context.workspacePaths || []).map(
+      (pathString: string) => `${pathString}/**`,
+    );
 
-    return [
-      ...new Set([...defaultIgnorePatterns, ...gitignorePatterns, ...workspaceIgnorePatterns]),
-    ];
+    return [...new Set([...defaultIgnoreGlobs, ...gitignorePatterns, ...workspaceIgnorePatterns])];
   }
 
   private processResults(

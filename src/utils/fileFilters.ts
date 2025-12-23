@@ -6,6 +6,60 @@ import path from 'path';
  * generated, minified, or third-party code that shouldn't be subject
  * to standard code quality audits.
  */
+/**
+ * Common directories that should be ignored by both programmatic filters and glob-based tools (like ESLint).
+ */
+export const ignoredDirectories = [
+  'node_modules',
+  'dist',
+  'build',
+  'coverage',
+  'public',
+  'docs',
+  'vendor',
+  'external',
+  'third_party',
+  'local_modules',
+  '.next',
+  'out',
+];
+
+/**
+ * Common glob patterns for ignoring files that aren't primary source code.
+ */
+export const defaultIgnoreGlobs = [
+  ...ignoredDirectories.map((directory) => `**/${directory}/**`),
+  '**/*.min.js',
+  '**/*.min.ts',
+  '**/*.bundle.js',
+  '**/*.d.ts',
+  '**/*.test.{ts,tsx,js,jsx}',
+  '**/*.test-d.ts',
+  '**/*.spec.{ts,tsx,js,jsx}',
+  '**/__tests__/**',
+  '**/__mocks__/**',
+  '**/__snapshots__/**',
+  '**/.storybook/**',
+  '**/.vscode/**',
+  '**/.idea/**',
+  '**/.github/**',
+  '**/.husky/**',
+  '**/.git/**',
+  '**/archived/**',
+  '**/reports/**',
+  '**/notebook/**',
+  '**/import/**',
+  '**/.cache/**',
+  '**/.turbo/**',
+  '**/.vercel/**',
+];
+
+/**
+ * Utility to filter files for auditing.
+ * It provides methods to distinguish between "real" source code and
+ * generated, minified, or third-party code that shouldn't be subject
+ * to standard code quality audits.
+ */
 export const fileFilters = {
   /**
    * Returns true if a file should be considered "Source Code" for quality audits.
@@ -41,18 +95,6 @@ export const fileFilters = {
 
     // 4. Exclude vendor, public, and third-party directories
     const pathParts = file.split(path.sep);
-    const ignoredDirectories = [
-      'node_modules',
-      'dist',
-      'build',
-      'coverage',
-      'public',
-      'docs',
-      'vendor',
-      'external',
-      'third_party',
-      'local_modules',
-    ];
 
     if (pathParts.some((part) => ignoredDirectories.includes(part.toLowerCase()))) {
       return false;
