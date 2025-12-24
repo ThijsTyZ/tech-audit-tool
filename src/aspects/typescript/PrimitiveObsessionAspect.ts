@@ -10,6 +10,14 @@ import {
 } from '../../types';
 import { fileFilters } from '../../utils/fileFilters';
 
+interface ObsessionPatterns {
+  ids: number;
+  emails: number;
+  urls: number;
+  uuids: number;
+  passwords: number;
+}
+
 export class PrimitiveObsessionAspect implements AuditAspect {
   public readonly id = 'primitive-obsession';
   public readonly name = 'Primitive Obsession Analysis';
@@ -18,27 +26,10 @@ export class PrimitiveObsessionAspect implements AuditAspect {
     const issues: Array<AuditIssue> = [];
     let score = 100;
 
-    // Load .gitignore if it exists
-    const ig = ignore();
-    try {
-      const gitignorePath = path.join(context.projectRoot, '.gitignore');
-      const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
-      ig.add(gitignoreContent);
-    } catch (_error) {
-      // Ignore if .gitignore doesn't exist or can't be read
-    }
+    const ig = await this.loadGitIgnore(context.projectRoot);
+    const sourceFiles = this.getSourceFiles(context, ig);
 
-    const sourceExtensions = ['.ts', '.tsx', '.vue', '.svelte'];
-    const sourceFiles = context.files.filter((file) => {
-      const relativePath = path.relative(context.projectRoot, file);
-      return (
-        !ig.ignores(relativePath) &&
-        sourceExtensions.some((extension) => file.endsWith(extension)) &&
-        fileFilters.isSourceFile(file)
-      );
-    });
-
-    const counts = {
+    const counts: ObsessionPatterns = {
       ids: 0,
       emails: 0,
       urls: 0,
@@ -53,105 +44,19 @@ export class PrimitiveObsessionAspect implements AuditAspect {
 
         for (let index = 0; index < lines.length; index++) {
           const line = lines[index];
-          if (!line) continue;
+          if (line === undefined || this.shouldSkipLine(line)) continue;
 
-          const trimmed = line.trim();
-          if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*'))
-            continue;
-
-          // Check for Ids
-          if (/\b(\w*Id|id)\s*:\s*(string|number)\b/.test(line) && !this.isInsideString(line)) {
-            counts.ids++;
-            score -= 3;
-            issues.push({
-              severity: 'medium',
-              message: 'Potential Primitive Obsession: ID typed as string or number',
-              filePath: file,
-              line: index + 1,
-              snippet: trimmed.substring(0, 100),
-              recommendation:
-                'Use a Branded Type, Nominal Type, or specific Interface instead of primitive string/number for IDs to prevent mixing different IDs.',
-            });
-          }
-
-          // Check for Emails
-          if (/\b(\w*Email|email)\s*:\s*string\b/.test(line) && !this.isInsideString(line)) {
-            counts.emails++;
-            score -= 3;
-            issues.push({
-              severity: 'medium',
-              message: 'Potential Primitive Obsession: Email typed as string',
-              filePath: file,
-              line: index + 1,
-              snippet: trimmed.substring(0, 100),
-              recommendation:
-                'Use a specific Email type or alias to clarify intent and allow potential validation guarantees.',
-            });
-          }
-
-          // Check for URLs
-          if (/\b(\w*Url|url)\s*:\s*string\b/.test(line) && !this.isInsideString(line)) {
-            counts.urls++;
-            score -= 3;
-            issues.push({
-              severity: 'medium',
-              message: 'Potential Primitive Obsession: URL typed as string',
-              filePath: file,
-              line: index + 1,
-              snippet: trimmed.substring(0, 100),
-              recommendation:
-                'Use a URL type (like the URL class or a branded type) instead of a raw string.',
-            });
-          }
-
-          // Check for UUIDs
-          if (/\b(\w*Uuid|uuid)\s*:\s*string\b/.test(line) && !this.isInsideString(line)) {
-            counts.uuids++;
-            score -= 3;
-            issues.push({
-              severity: 'medium',
-              message: 'Potential Primitive Obsession: UUID typed as string',
-              filePath: file,
-              line: index + 1,
-              snippet: trimmed.substring(0, 100),
-              recommendation: 'Use a specific UUID type to ensure only valid UUIDs are assigned.',
-            });
-          }
-
-          // Check for Passwords
-          if (/\b(\w*Password|password)\s*:\s*string\b/.test(line) && !this.isInsideString(line)) {
-            counts.passwords++;
-            score -= 3;
-            issues.push({
-              severity: 'medium',
-              message: 'Potential Primitive Obsession: Password typed as string',
-              filePath: file,
-              line: index + 1,
-              snippet: trimmed.substring(0, 100),
-              recommendation:
-                'Consider handling passwords with specialized types or classes that handle hashing or masking automatically.',
-            });
-          }
+          const points = this.checkLine(line, file, index + 1, counts, issues);
+          score -= points;
         }
       } catch (_error) {
-        // Ignore read errors
+        // eslint-disable-next-line sonarjs/no-ignored-exceptions
+        // Ignore read errors for individual files to allow audit to continue
       }
     }
 
     score = Math.max(0, score);
-
-    let summary = 'No primitive obsession patterns found.';
-    const totalIssues = issues.length;
-    if (totalIssues > 0) {
-      const parts: Array<string> = [];
-      if (counts.ids > 0) parts.push(`${counts.ids} ID(s)`);
-      if (counts.emails > 0) parts.push(`${counts.emails} Email(s)`);
-      if (counts.urls > 0) parts.push(`${counts.urls} URL(s)`);
-      if (counts.uuids > 0) parts.push(`${counts.uuids} UUID(s)`);
-      if (counts.passwords > 0) parts.push(`${counts.passwords} Password(s)`);
-      summary = `Found ${totalIssues} potential primitive obsession issue(s): ${parts.join(', ')}`;
-    }
-
+    const summary = this.generateSummary(issues.length, counts);
     const details = `Scanned ${sourceFiles.length} files for primitive types used as domain concepts (IDs, Emails, URLs, etc).`;
 
     return {
@@ -164,7 +69,161 @@ export class PrimitiveObsessionAspect implements AuditAspect {
     };
   }
 
+  private async loadGitIgnore(projectRoot: string): Promise<ReturnType<typeof ignore>> {
+    const ig = ignore();
+    try {
+      const gitignorePath = path.join(projectRoot, '.gitignore');
+      const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
+      ig.add(gitignoreContent);
+    } catch (_error) {
+      // eslint-disable-next-line sonarjs/no-ignored-exceptions
+      // Ignore if .gitignore doesn't exist or can't be read
+    }
+    return ig;
+  }
+
+  private getSourceFiles(context: AuditContext, ig: ReturnType<typeof ignore>): Array<string> {
+    const sourceExtensions = ['.ts', '.tsx', '.vue', '.svelte'];
+    return context.files.filter((file) => {
+      const relativePath = path.relative(context.projectRoot, file);
+      return (
+        !ig.ignores(relativePath) &&
+        sourceExtensions.some((extension) => file.endsWith(extension)) &&
+        fileFilters.isSourceFile(file)
+      );
+    });
+  }
+
+  private shouldSkipLine(line: string): boolean {
+    if (!line) return true;
+    const trimmed = line.trim();
+    if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) {
+      return true;
+    }
+    return false;
+  }
+
+  private checkLine(
+    line: string,
+    file: string,
+    lineNumber: number,
+    counts: ObsessionPatterns,
+    issues: Array<AuditIssue>,
+  ): number {
+    const trimmed = line.trim();
+    if (this.isInsideString(line)) return 0;
+
+    let pointsDeducted = 0;
+
+    // Check for IDs
+    if (/\b(\w*Id|id)\s*:\s*(string|number)\b/.test(line)) {
+      counts.ids++;
+      pointsDeducted += 3;
+      issues.push(
+        this.createIssue(
+          'ID typed as string or number',
+          file,
+          lineNumber,
+          trimmed,
+          'Use a Branded Type, Nominal Type, or specific Interface instead of primitive string/number for IDs to prevent mixing different IDs.',
+        ),
+      );
+    }
+
+    // Check for Emails
+    if (/\b(\w*Email|email)\s*:\s*string\b/.test(line)) {
+      counts.emails++;
+      pointsDeducted += 3;
+      issues.push(
+        this.createIssue(
+          'Email typed as string',
+          file,
+          lineNumber,
+          trimmed,
+          'Use a specific Email type or alias to clarify intent and allow potential validation guarantees.',
+        ),
+      );
+    }
+
+    // Check for URLs
+    if (/\b(\w*Url|url)\s*:\s*string\b/.test(line)) {
+      counts.urls++;
+      pointsDeducted += 3;
+      issues.push(
+        this.createIssue(
+          'URL typed as string',
+          file,
+          lineNumber,
+          trimmed,
+          'Use a URL type (like the URL class or a branded type) instead of a raw string.',
+        ),
+      );
+    }
+
+    // Check for UUIDs
+    if (/\b(\w*Uuid|uuid)\s*:\s*string\b/.test(line)) {
+      counts.uuids++;
+      pointsDeducted += 3;
+      issues.push(
+        this.createIssue(
+          'UUID typed as string',
+          file,
+          lineNumber,
+          trimmed,
+          'Use a specific UUID type to ensure only valid UUIDs are assigned.',
+        ),
+      );
+    }
+
+    // Check for Passwords
+    if (/\b(\w*Password|password)\s*:\s*string\b/.test(line)) {
+      counts.passwords++;
+      pointsDeducted += 3;
+      issues.push(
+        this.createIssue(
+          'Password typed as string',
+          file,
+          lineNumber,
+          trimmed,
+          'Consider handling passwords with specialized types or classes that handle hashing or masking automatically.',
+        ),
+      );
+    }
+
+    return pointsDeducted;
+  }
+
   private isInsideString(line: string): boolean {
     return line.includes("'") || line.includes('"') || line.includes('`');
+  }
+
+  private createIssue(
+    messageSuffix: string,
+    file: string,
+    line: number,
+    snippet: string,
+    recommendation: string,
+  ): AuditIssue {
+    return {
+      severity: 'medium',
+      message: `Potential Primitive Obsession: ${messageSuffix}`,
+      filePath: file,
+      line,
+      snippet: snippet.substring(0, 100),
+      recommendation,
+    };
+  }
+
+  private generateSummary(totalIssues: number, counts: ObsessionPatterns): string {
+    if (totalIssues === 0) return 'No primitive obsession patterns found.';
+
+    const parts: Array<string> = [];
+    if (counts.ids > 0) parts.push(`${counts.ids} ID(s)`);
+    if (counts.emails > 0) parts.push(`${counts.emails} Email(s)`);
+    if (counts.urls > 0) parts.push(`${counts.urls} URL(s)`);
+    if (counts.uuids > 0) parts.push(`${counts.uuids} UUID(s)`);
+    if (counts.passwords > 0) parts.push(`${counts.passwords} Password(s)`);
+
+    return `Found ${totalIssues} potential primitive obsession issue(s): ${parts.join(', ')}`;
   }
 }

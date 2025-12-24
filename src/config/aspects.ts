@@ -22,11 +22,11 @@ import { TodoCommentsAspect } from '../aspects/quality/TodoCommentsAspect';
 import { VariableDeclarationAspect } from '../aspects/quality/VariableDeclarationAspect';
 import { HardcodedUrlAspect } from '../aspects/security/HardcodedUrlAspect';
 import { SecretsAspect } from '../aspects/security/SecretsAspect';
+import { PrimitiveObsessionAspect } from '../aspects/typescript/PrimitiveObsessionAspect';
 import { TypeScriptAspect } from '../aspects/typescript/TypeScriptAspect';
 import { TypeScriptCastingAspect } from '../aspects/typescript/TypeScriptCastingAspect';
 import { TypeScriptOverridesAspect } from '../aspects/typescript/TypeScriptOverridesAspect';
 import { TypeScriptTypesAspect } from '../aspects/typescript/TypeScriptTypesAspect';
-import { PrimitiveObsessionAspect } from '../aspects/typescript/PrimitiveObsessionAspect';
 import { type AuditAspect } from '../types';
 
 const availableAspects: ReadonlyArray<{
