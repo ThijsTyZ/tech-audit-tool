@@ -4,7 +4,10 @@ export { type AiService };
 
 export type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 
-export type Brand<K, T> = K & { __brand: T };
+export type Brand<K, T> = K & {
+  // eslint-disable-next-line @typescript-eslint/naming-convention
+  __brand: T;
+};
 export type AspectId = Brand<string, 'AspectId'>;
 export type RuleId = Brand<string, 'RuleId'>;
 export type ProjectId = Brand<string, 'ProjectId'>;
