@@ -8,11 +8,13 @@ import {
   type AuditAspect,
   type AuditContext,
   type AuditIssue,
+  type AspectId,
+  type RuleId,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 
 interface EslintMessage {
-  ruleId: string | null;
+  ruleId: RuleId | null;
   severity: number;
   message: string;
   line: number;
@@ -27,7 +29,7 @@ interface EslintResult {
 }
 
 export class VueEslintAspect implements AuditAspect {
-  public readonly id = 'vue-eslint';
+  public readonly id = 'vue-eslint' as AspectId;
   public readonly name = 'Vue ESLint Analysis';
 
   private readonly dockerImageName = 'eslint-audit:v1.4.17';

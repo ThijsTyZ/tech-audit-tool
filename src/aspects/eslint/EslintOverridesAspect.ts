@@ -7,10 +7,11 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type AspectId,
 } from '../../types';
 
 export class EslintOverridesAspect implements AuditAspect {
-  public readonly id = 'eslint-overrides';
+  public readonly id = 'eslint-overrides' as AspectId;
   public readonly name = 'ESLint Overrides';
 
   private readonly overridePatterns = [

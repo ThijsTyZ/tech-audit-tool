@@ -6,6 +6,7 @@ import {
   type AspectResult,
   type AuditIssue,
   type Severity,
+  type AspectId,
 } from '../../types';
 
 interface Config {
@@ -91,7 +92,7 @@ const extraFlags = [
 ];
 
 export class TypeScriptAspect implements AuditAspect {
-  public readonly id = 'typescript';
+  public readonly id = 'typescript' as AspectId;
   public readonly name = 'TypeScript Configuration';
 
   public async run(context: AuditContext): Promise<AspectResult> {
@@ -105,6 +106,16 @@ export class TypeScriptAspect implements AuditAspect {
       const options = config.compilerOptions || {};
       const issues: Array<AuditIssue> = [];
       let score = 100;
+
+      if (options['strict'] !== true) {
+        score -= 10;
+        issues.push({
+          severity: 'high',
+          message: 'Strict mode is not explicitly enabled',
+          details: 'TypeScript strict mode is recommended as a baseline.',
+          recommendation: 'Set "strict": true in compilerOptions.',
+        });
+      }
 
       score -= this.checkFlags(options, strictFlags, issues, true);
       score -= this.checkFlags(options, extraFlags, issues, false);

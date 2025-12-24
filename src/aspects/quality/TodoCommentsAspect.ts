@@ -7,11 +7,12 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type AspectId,
 } from '../../types';
 import { fileFilters } from '../../utils/fileFilters';
 
 export class TodoCommentsAspect implements AuditAspect {
-  public readonly id = 'todo-comments';
+  public readonly id = 'todo-comments' as AspectId;
   public readonly name = 'TODO Comments';
 
   // Action item patterns to detect

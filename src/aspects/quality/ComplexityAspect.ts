@@ -7,12 +7,14 @@ import {
   type AspectResult,
   type AuditContext,
   type AuditIssue,
+  type AspectId,
+  type RuleId,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { defaultIgnoreGlobs } from '../../utils/fileFilters';
 
 interface EslintMessage {
-  ruleId: string | null;
+  ruleId: RuleId | null;
   severity: number;
   message: string;
   line: number;
@@ -25,7 +27,7 @@ interface EslintResult {
 }
 
 export class ComplexityAspect implements AuditAspect {
-  public readonly id = 'complexity';
+  public readonly id = 'complexity' as AspectId;
   public readonly name = 'Code Complexity';
 
   private readonly dockerImageName = 'eslint-audit:v1.4.24';
@@ -69,7 +71,10 @@ export class ComplexityAspect implements AuditAspect {
             severity: message.severity === 2 ? 'high' : 'medium',
             message: `[Complexity] ${message.message}`,
             details: `Rule: ${message.ruleId}\nFile: ${fileResult.filePath.replace('/project/', '')}:${message.line}:${message.column}`,
-            recommendation: this.getRecommendation(message.ruleId ?? '', message.message),
+            recommendation: this.getRecommendation(
+              (message.ruleId ?? '') as RuleId,
+              message.message,
+            ),
             filePath: fileResult.filePath.replace('/project/', ''),
             line: message.line,
           })),
@@ -123,7 +128,7 @@ export class ComplexityAspect implements AuditAspect {
     return [...new Set([...defaultIgnoreGlobs, ...gitignorePatterns])];
   }
 
-  private getRecommendation(ruleId: string, _message: string): string {
+  private getRecommendation(ruleId: RuleId, _message: string): string {
     switch (ruleId) {
       case 'complexity':
       case 'sonarjs/cognitive-complexity':

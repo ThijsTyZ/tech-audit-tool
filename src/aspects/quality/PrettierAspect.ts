@@ -3,6 +3,7 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type AspectId,
 } from '../../types';
 
 interface PackageJson {
@@ -10,7 +11,7 @@ interface PackageJson {
 }
 
 export class PrettierAspect implements AuditAspect {
-  public readonly id = 'prettier';
+  public readonly id = 'prettier' as AspectId;
   public readonly name = 'Prettier Configuration';
 
   public async run(context: AuditContext): Promise<AspectResult> {

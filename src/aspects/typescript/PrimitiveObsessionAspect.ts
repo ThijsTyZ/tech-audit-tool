@@ -7,6 +7,7 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type AspectId,
 } from '../../types';
 import { fileFilters } from '../../utils/fileFilters';
 
@@ -19,7 +20,7 @@ interface ObsessionPatterns {
 }
 
 export class PrimitiveObsessionAspect implements AuditAspect {
-  public readonly id = 'primitive-obsession';
+  public readonly id = 'primitive-obsession' as AspectId;
   public readonly name = 'Primitive Obsession Analysis';
 
   public async run(context: AuditContext): Promise<AspectResult> {

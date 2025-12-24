@@ -4,6 +4,7 @@ import {
   type AspectResult,
   type AuditIssue,
   type Severity,
+  type AspectId,
 } from '../../types';
 import { fileFilters } from '../../utils/fileFilters';
 
@@ -22,7 +23,7 @@ interface NamingAnalysisResult {
 }
 
 export class NamingAnalysisAspect implements AuditAspect {
-  public readonly id = 'naming-analysis';
+  public readonly id = 'naming-analysis' as AspectId;
   public readonly name = 'Naming Conventions (AI)';
 
   public async run(context: AuditContext): Promise<AspectResult> {

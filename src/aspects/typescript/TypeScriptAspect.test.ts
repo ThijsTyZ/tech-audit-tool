@@ -79,7 +79,7 @@ describe('TypeScriptAspect', () => {
     const result = await aspect.run(context);
     const issue = result.issues.find((index) => index.message === 'noImplicitAny is disabled');
     expect(issue).toBeDefined();
-    expect(issue?.details).toContain('Prevents the compiler from defaulting to "any"');
+    expect(issue?.details).toContain('Prevents defaulting to "any".');
   });
 
   it('should deduct points for missing extra quality flags', async () => {
@@ -95,10 +95,10 @@ describe('TypeScriptAspect', () => {
 
     const result = await aspect.run(context);
     const issue = result.issues.find(
-      (index) => index.message === 'noUncheckedIndexedAccess is not enabled',
+      (index) => index.message === 'noUncheckedIndexedAccess is disabled',
     );
     expect(issue).toBeDefined();
-    expect(issue?.details).toContain('Adds "undefined" to the type of any indexed access');
+    expect(issue?.details).toContain('Adds undefined to indexed access.');
   });
 
   it('should deduct points for compilation errors', async () => {
@@ -123,9 +123,7 @@ describe('TypeScriptAspect', () => {
 
     const result = await aspect.run(context);
     expect(result.score).toBeLessThan(100);
-    const issue = result.issues.find(
-      (index) => index.message === 'TypeScript compilation errors found',
-    );
+    const issue = result.issues.find((index) => index.message === 'TypeScript compilation errors');
     expect(issue).toBeDefined();
     expect(issue?.details).toContain('error TS2322');
   });

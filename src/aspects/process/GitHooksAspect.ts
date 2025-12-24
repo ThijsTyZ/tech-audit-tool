@@ -3,6 +3,7 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type AspectId,
 } from '../../types';
 
 interface PackageJsonScripts {
@@ -17,7 +18,7 @@ interface PackageJson {
 }
 
 export class GitHooksAspect implements AuditAspect {
-  public readonly id = 'git-hooks';
+  public readonly id = 'git-hooks' as AspectId;
   public readonly name = 'Git Hooks';
 
   public async run(context: AuditContext): Promise<AspectResult> {

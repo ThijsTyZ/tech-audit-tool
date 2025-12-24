@@ -7,11 +7,12 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type AspectId,
 } from '../../types';
 import { fileFilters } from '../../utils/fileFilters';
 
 export class TypeScriptTypesAspect implements AuditAspect {
-  public readonly id = 'typescript-types';
+  public readonly id = 'typescript-types' as AspectId;
   public readonly name = 'TypeScript Types';
 
   public async run(context: AuditContext): Promise<AspectResult> {

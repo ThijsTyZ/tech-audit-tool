@@ -1,8 +1,9 @@
 import {
   type AuditAspect,
-  type AuditContext,
   type AspectResult,
+  type AuditContext,
   type AuditIssue,
+  type AspectId,
 } from '../../types';
 
 interface VulnerabilitySummary {
@@ -30,7 +31,7 @@ interface PackageInfo {
 }
 
 export class DependenciesAspect implements AuditAspect {
-  public readonly id = 'dependencies';
+  public readonly id = 'dependencies' as AspectId;
   public readonly name = 'Dependencies & Security';
 
   public async run(context: AuditContext): Promise<AspectResult> {

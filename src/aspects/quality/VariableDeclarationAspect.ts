@@ -7,11 +7,12 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type AspectId,
 } from '../../types';
 import { fileFilters } from '../../utils/fileFilters';
 
 export class VariableDeclarationAspect implements AuditAspect {
-  public readonly id = 'variable-declaration';
+  public readonly id = 'variable-declaration' as AspectId;
   public readonly name = 'Variable Declaration';
 
   public async run(context: AuditContext): Promise<AspectResult> {

@@ -3,10 +3,11 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type AspectId,
 } from '../../types';
 
 export class TestCoverageAspect implements AuditAspect {
-  public readonly id = 'test-coverage';
+  public readonly id = 'test-coverage' as AspectId;
   public readonly name = 'Test Coverage';
 
   public async run(context: AuditContext): Promise<AspectResult> {

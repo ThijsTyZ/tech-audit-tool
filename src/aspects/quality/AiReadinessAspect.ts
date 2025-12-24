@@ -3,6 +3,7 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type AspectId,
 } from '../../types';
 
 interface ReadinessCheck {
@@ -13,7 +14,7 @@ interface ReadinessCheck {
 }
 
 export class AiReadinessAspect implements AuditAspect {
-  public readonly id = 'ai-readiness';
+  public readonly id = 'ai-readiness' as AspectId;
   public readonly name = 'AI Readiness';
 
   public async run(context: AuditContext): Promise<AspectResult> {

@@ -52,6 +52,6 @@ describe('EslintAspect', () => {
     expect(result.score).toBeLessThan(100);
     expect(result.issues).toHaveLength(1);
     expect(result.issues[0]?.message).toBe('ESLint issues found');
-    expect(result.issues[0]?.details).toContain('Found 5 ESLint issues');
+    expect(result.issues[0]?.details).toContain('Found 5 errors and 0 warnings');
   });
 });

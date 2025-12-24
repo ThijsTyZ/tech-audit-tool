@@ -7,11 +7,13 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type AspectId,
+  type RuleId,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 
 interface EslintMessage {
-  ruleId: string | null;
+  ruleId: RuleId | null;
   severity: number;
   message: string;
   line: number;
@@ -26,7 +28,7 @@ interface EslintResult {
 }
 
 export class ReactEslintAspect implements AuditAspect {
-  public readonly id = 'react-eslint';
+  public readonly id = 'react-eslint' as AspectId;
   public readonly name = 'React ESLint Analysis';
 
   private readonly dockerImageName = 'eslint-audit:v1.4.17';
