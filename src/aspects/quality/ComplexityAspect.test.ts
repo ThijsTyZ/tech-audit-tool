@@ -2,7 +2,7 @@ import { describe, it, expect, vi, type Mock } from 'vitest';
 
 import { ComplexityAspect } from './ComplexityAspect';
 import { type AuditContext } from '../../types';
-import * as dockerUtils from '../../utils/docker';
+import * as dockerUtilities from '../../utils/docker';
 
 vi.mock('../../utils/docker', () => ({
   ensureDockerImage: vi.fn(),
@@ -29,7 +29,7 @@ describe('ComplexityAspect', () => {
       'src/long.ts': longContent,
     });
 
-    (dockerUtils.runDockerContainer as Mock).mockReturnValue(
+    (dockerUtilities.runDockerContainer as Mock).mockReturnValue(
       JSON.stringify([
         {
           filePath: '/project/src/long.ts',
@@ -58,7 +58,7 @@ describe('ComplexityAspect', () => {
       'src/medium.ts': mediumContent,
     });
 
-    (dockerUtils.runDockerContainer as Mock).mockReturnValue(
+    (dockerUtilities.runDockerContainer as Mock).mockReturnValue(
       JSON.stringify([
         {
           filePath: '/project/src/medium.ts',
@@ -89,7 +89,7 @@ describe('ComplexityAspect', () => {
       'src/small.ts': smallContent,
     });
 
-    (dockerUtils.runDockerContainer as Mock).mockReturnValue(JSON.stringify([]));
+    (dockerUtilities.runDockerContainer as Mock).mockReturnValue(JSON.stringify([]));
 
     const result = await aspect.run(context);
     expect(result.score).toBe(100);
