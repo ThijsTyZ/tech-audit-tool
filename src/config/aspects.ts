@@ -27,172 +27,172 @@ import { TypeScriptAspect } from '../aspects/typescript/TypeScriptAspect';
 import { TypeScriptCastingAspect } from '../aspects/typescript/TypeScriptCastingAspect';
 import { TypeScriptOverridesAspect } from '../aspects/typescript/TypeScriptOverridesAspect';
 import { TypeScriptTypesAspect } from '../aspects/typescript/TypeScriptTypesAspect';
-import { type AuditAspect } from '../types';
+import { type AspectId, type AuditAspect } from '../types';
 
 const availableAspects: ReadonlyArray<{
-  id: string;
+  id: AspectId;
   name: string;
   value: string;
   create: () => AuditAspect;
 }> = [
   {
-    id: 'typescript',
+    id: 'typescript' as AspectId,
     name: 'TypeScript Configuration',
     value: 'typescript',
     create: () => new TypeScriptAspect(),
   },
   {
-    id: 'typescript-overrides',
+    id: 'typescript-overrides' as AspectId,
     name: 'TypeScript Overrides',
     value: 'typescript-overrides',
     create: () => new TypeScriptOverridesAspect(),
   },
   {
-    id: 'typescript-casting',
+    id: 'typescript-casting' as AspectId,
     name: 'TypeScript Casting',
     value: 'typescript-casting',
     create: () => new TypeScriptCastingAspect(),
   },
   {
-    id: 'typescript-types',
+    id: 'typescript-types' as AspectId,
     name: 'TypeScript Types',
     value: 'typescript-types',
     create: () => new TypeScriptTypesAspect(),
   },
   {
-    id: 'primitive-obsession',
+    id: 'primitive-obsession' as AspectId,
     name: 'Primitive Obsession Analysis',
     value: 'primitive-obsession',
     create: () => new PrimitiveObsessionAspect(),
   },
   {
-    id: 'variable-declaration',
+    id: 'variable-declaration' as AspectId,
     name: 'Variable Declaration',
     value: 'variable-declaration',
     create: () => new VariableDeclarationAspect(),
   },
   {
-    id: 'eslint',
+    id: 'eslint' as AspectId,
     name: 'ESLint Configuration',
     value: 'eslint',
     create: () => new EslintAspect(),
   },
   {
-    id: 'eslint-overrides',
+    id: 'eslint-overrides' as AspectId,
     name: 'ESLint Overrides',
     value: 'eslint-overrides',
     create: () => new EslintOverridesAspect(),
   },
   {
-    id: 'strict-eslint',
+    id: 'strict-eslint' as AspectId,
     name: 'Strict ESLint Audit',
     value: 'strict-eslint',
     create: () => new StrictEslintAspect(),
   },
   {
-    id: 'sonarjs',
+    id: 'sonarjs' as AspectId,
     name: 'SonarJS Analysis',
     value: 'sonarjs',
     create: () => new SonarJsAspect(),
   },
   {
-    id: 'vue-eslint',
+    id: 'vue-eslint' as AspectId,
     name: 'Vue ESLint Analysis',
     value: 'vue-eslint',
     create: () => new VueEslintAspect(),
   },
   {
-    id: 'react-eslint',
+    id: 'react-eslint' as AspectId,
     name: 'React ESLint Analysis',
     value: 'react-eslint',
     create: () => new ReactEslintAspect(),
   },
   {
-    id: 'lodash-eslint',
+    id: 'lodash-eslint' as AspectId,
     name: 'Lodash ESLint Analysis',
     value: 'lodash-eslint',
     create: () => new LodashEslintAspect(),
   },
   {
-    id: 'code-complete',
+    id: 'code-complete' as AspectId,
     name: 'Code Complete Analysis',
     value: 'code-complete',
     create: () => new CodeCompleteAspect(),
   },
   {
-    id: 'prettier',
+    id: 'prettier' as AspectId,
     name: 'Prettier Configuration',
     value: 'prettier',
     create: () => new PrettierAspect(),
   },
   {
-    id: 'dependencies',
+    id: 'dependencies' as AspectId,
     name: 'Dependencies',
     value: 'dependencies',
     create: () => new DependenciesAspect(),
   },
   {
-    id: 'architecture-boundaries',
+    id: 'architecture-boundaries' as AspectId,
     name: 'Architecture Boundaries',
     value: 'architecture-boundaries',
     create: () => new ArchitectureBoundariesAspect(),
   },
   {
-    id: 'git-hooks',
+    id: 'git-hooks' as AspectId,
     name: 'Git Hooks',
     value: 'git-hooks',
     create: () => new GitHooksAspect(),
   },
   {
-    id: 'complexity',
+    id: 'complexity' as AspectId,
     name: 'Code Complexity',
     value: 'complexity',
     create: () => new ComplexityAspect(),
   },
   {
-    id: 'commented-code',
+    id: 'commented-code' as AspectId,
     name: 'Commented Code',
     value: 'commented-code',
     create: () => new CommentedCodeAspect(),
   },
   {
-    id: 'todo-comments',
+    id: 'todo-comments' as AspectId,
     name: 'TODO Comments',
     value: 'todo-comments',
     create: () => new TodoCommentsAspect(),
   },
   {
-    id: 'test-coverage',
+    id: 'test-coverage' as AspectId,
     name: 'Test Coverage',
     value: 'test-coverage',
     create: () => new TestCoverageAspect(),
   },
   {
-    id: 'pipeline',
+    id: 'pipeline' as AspectId,
     name: 'CI/CD Pipeline',
     value: 'pipeline',
     create: () => new PipelineAspect(),
   },
   {
-    id: 'ai-readiness',
+    id: 'ai-readiness' as AspectId,
     name: 'AI Readiness',
     value: 'ai-readiness',
     create: () => new AiReadinessAspect(),
   },
   {
-    id: 'secrets',
+    id: 'secrets' as AspectId,
     name: 'Secrets & Security',
     value: 'secrets',
     create: () => new SecretsAspect(),
   },
   {
-    id: 'hardcoded-urls',
+    id: 'hardcoded-urls' as AspectId,
     name: 'Hardcoded URLs',
     value: 'hardcoded-urls',
     create: () => new HardcodedUrlAspect(),
   },
   {
-    id: 'architecture-analysis',
+    id: 'architecture-analysis' as AspectId,
     name: 'Architecture Analysis (AI)',
     value: 'architecture-analysis',
     create: () => new ArchitectureAspect(),
@@ -202,7 +202,7 @@ const availableAspects: ReadonlyArray<{
 export const getAvailableAspects = (
   aiService?: unknown,
 ): Array<{
-  id: string;
+  id: AspectId;
   name: string;
   value: string;
   create: () => AuditAspect;
@@ -211,13 +211,13 @@ export const getAvailableAspects = (
 
   if (aiService) {
     aspects.push({
-      id: 'documentation',
+      id: 'documentation' as AspectId,
       name: 'Documentation (AI)',
       value: 'documentation',
       create: () => new DocumentationAspect(),
     });
     aspects.push({
-      id: 'naming-analysis',
+      id: 'naming-analysis' as AspectId,
       name: 'Naming Conventions (AI)',
       value: 'naming-analysis',
       create: () => new NamingAnalysisAspect(),

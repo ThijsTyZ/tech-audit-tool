@@ -4,6 +4,7 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type AspectId,
 } from '../../types';
 
 interface PackageJson {
@@ -13,7 +14,7 @@ interface PackageJson {
 }
 
 export class EslintAspect implements AuditAspect {
-  public readonly id = 'eslint';
+  public readonly id = 'eslint' as AspectId;
   public readonly name = 'ESLint Configuration';
 
   public async run(context: AuditContext): Promise<AspectResult> {

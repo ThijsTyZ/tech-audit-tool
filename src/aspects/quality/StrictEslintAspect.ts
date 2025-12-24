@@ -6,6 +6,8 @@ import {
   type AuditAspect,
   type AuditContext,
   type AuditIssue,
+  type AspectId,
+  type RuleId,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { defaultIgnoreGlobs } from '../../utils/fileFilters';
@@ -14,7 +16,7 @@ import { syntaxBasedRules } from '../eslint/SyntaxBasedRules';
 import { typeAwareRules } from '../eslint/TypeAwareRules';
 
 interface EslintMessage {
-  ruleId: string | null;
+  ruleId: RuleId | null;
   severity: number;
   message: string;
   line: number;
@@ -29,7 +31,7 @@ interface EslintResult {
 }
 
 export class StrictEslintAspect implements AuditAspect {
-  public readonly id = 'strict-eslint';
+  public readonly id = 'strict-eslint' as AspectId;
   public readonly name = 'Strict ESLint Audit';
 
   private readonly dockerImageName = 'eslint-audit:v1.4.17';

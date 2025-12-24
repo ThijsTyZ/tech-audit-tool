@@ -7,6 +7,8 @@ import {
   type AspectResult,
   type AuditContext,
   type AuditIssue,
+  type AspectId,
+  type RuleId,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { defaultIgnoreGlobs } from '../../utils/fileFilters';
@@ -14,7 +16,7 @@ import { defaultIgnoreGlobs } from '../../utils/fileFilters';
 export interface EslintResult {
   filePath: string;
   messages: Array<{
-    ruleId: string;
+    ruleId: RuleId;
     severity: number;
     message: string;
     line: number;
@@ -23,7 +25,7 @@ export interface EslintResult {
 }
 
 export class CodeCompleteAspect implements AuditAspect {
-  public readonly id = 'code-complete';
+  public readonly id = 'code-complete' as AspectId;
   public readonly name = 'Code Complete Analysis';
 
   private readonly dockerImageName = 'eslint-audit:v1.4.24';
@@ -110,7 +112,7 @@ export class CodeCompleteAspect implements AuditAspect {
     return [...new Set([...defaultIgnoreGlobs, ...gitignorePatterns])];
   }
 
-  private getRecommendation(ruleId: string): string {
+  private getRecommendation(ruleId: RuleId): string {
     switch (ruleId) {
       case 'code-complete/no-boolean-params':
         return 'Avoid using boolean parameters. Use a configuration object or an enum for better readability.';

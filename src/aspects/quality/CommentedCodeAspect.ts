@@ -7,11 +7,12 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type AspectId,
 } from '../../types';
 import { fileFilters } from '../../utils/fileFilters';
 
 export class CommentedCodeAspect implements AuditAspect {
-  public readonly id = 'commented-code';
+  public readonly id = 'commented-code' as AspectId;
   public readonly name = 'Commented Code';
 
   private readonly codePatterns = [

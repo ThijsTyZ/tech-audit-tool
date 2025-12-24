@@ -7,12 +7,14 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type AspectId,
+  type RuleId,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { defaultIgnoreGlobs } from '../../utils/fileFilters';
 
 interface EslintMessage {
-  ruleId: string | null;
+  ruleId: RuleId | null;
   severity: number;
   message: string;
   line: number;
@@ -27,7 +29,7 @@ interface EslintResult {
 }
 
 export class LodashEslintAspect implements AuditAspect {
-  public readonly id = 'lodash-eslint';
+  public readonly id = 'lodash-eslint' as AspectId;
   public readonly name = 'Lodash ESLint Analysis';
 
   private readonly dockerImageName = 'eslint-audit:v1.4.17';

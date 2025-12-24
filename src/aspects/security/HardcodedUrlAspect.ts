@@ -5,10 +5,11 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type AspectId,
 } from '../../types';
 
 export class HardcodedUrlAspect implements AuditAspect {
-  public readonly id = 'hardcoded-urls';
+  public readonly id = 'hardcoded-urls' as AspectId;
   public readonly name = 'Hardcoded URLs';
 
   public async run(context: AuditContext): Promise<AspectResult> {

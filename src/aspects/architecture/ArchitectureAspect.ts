@@ -6,6 +6,7 @@ import {
   type AspectResult,
   type AuditIssue,
   type Severity,
+  type AspectId,
 } from '../../types';
 
 interface ArchitectureRecommendation {
@@ -46,7 +47,7 @@ interface ArchitectureAnalysisResult {
 }
 
 export class ArchitectureAspect implements AuditAspect {
-  public readonly id = 'architecture-analysis';
+  public readonly id = 'architecture-analysis' as AspectId;
   public readonly name = 'Architecture Analysis (AI)';
 
   public async run(context: AuditContext): Promise<AspectResult> {

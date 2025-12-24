@@ -4,6 +4,11 @@ export { type AiService };
 
 export type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 
+export type Brand<K, T> = K & { __brand: T };
+export type AspectId = Brand<string, 'AspectId'>;
+export type RuleId = Brand<string, 'RuleId'>;
+export type ProjectId = Brand<string, 'ProjectId'>;
+
 export interface AuditIssue {
   severity: Severity;
   message: string;
@@ -15,7 +20,7 @@ export interface AuditIssue {
 }
 
 export interface AspectResult {
-  aspectId: string;
+  aspectId: AspectId;
   aspectName: string;
   score: number; // 0-100
   summary: string;
@@ -43,7 +48,7 @@ export interface AuditContext {
 }
 
 export interface AuditAspect {
-  id: string;
+  id: AspectId;
   name: string;
   run: (context: AuditContext) => Promise<AspectResult>;
 }

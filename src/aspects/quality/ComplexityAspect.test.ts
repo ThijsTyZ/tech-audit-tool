@@ -1,7 +1,13 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, type Mock } from 'vitest';
 
 import { ComplexityAspect } from './ComplexityAspect';
 import { type AuditContext } from '../../types';
+import * as dockerUtils from '../../utils/docker';
+
+vi.mock('../../utils/docker', () => ({
+  ensureDockerImage: vi.fn(),
+  runDockerContainer: vi.fn(),
+}));
 
 describe('ComplexityAspect', () => {
   const aspect = new ComplexityAspect();
@@ -23,6 +29,23 @@ describe('ComplexityAspect', () => {
       'src/long.ts': longContent,
     });
 
+    (dockerUtils.runDockerContainer as Mock).mockReturnValue(
+      JSON.stringify([
+        {
+          filePath: '/project/src/long.ts',
+          messages: [
+            {
+              ruleId: 'max-lines',
+              severity: 2,
+              message: 'File has too many lines (> 600 lines)',
+              line: 1,
+              column: 1,
+            },
+          ],
+        },
+      ]),
+    );
+
     const result = await aspect.run(context);
     expect(result.score).toBeLessThan(100);
     expect(result.issues[0]?.severity).toBe('high');
@@ -34,6 +57,23 @@ describe('ComplexityAspect', () => {
     const context = mockContext(['src/medium.ts'], {
       'src/medium.ts': mediumContent,
     });
+
+    (dockerUtils.runDockerContainer as Mock).mockReturnValue(
+      JSON.stringify([
+        {
+          filePath: '/project/src/medium.ts',
+          messages: [
+            {
+              ruleId: 'max-lines',
+              severity: 1,
+              message: 'File has too many lines (> 300 lines)',
+              line: 1,
+              column: 1,
+            },
+          ],
+        },
+      ]),
+    );
 
     const result = await aspect.run(context);
     expect(result.score).toBeLessThan(100);
@@ -48,6 +88,8 @@ describe('ComplexityAspect', () => {
     const context = mockContext(['src/small.ts'], {
       'src/small.ts': smallContent,
     });
+
+    (dockerUtils.runDockerContainer as Mock).mockReturnValue(JSON.stringify([]));
 
     const result = await aspect.run(context);
     expect(result.score).toBe(100);

@@ -41,7 +41,9 @@ describe('DocumentationAspect', () => {
     const aiResponse = JSON.stringify({
       score: 85,
       summary: 'Good readme',
-      issues: [{ severity: 'low', message: 'Improve examples' }],
+      recommendations: [
+        { severity: 'low', title: 'Improve examples', description: 'Add more code' },
+      ],
     });
 
     // Mock the AI response
@@ -74,7 +76,7 @@ describe('DocumentationAspect', () => {
     );
 
     const result = await aspect.run(context);
-    expect(result.score).toBe(50);
-    expect(result.summary).toBe('AI Analysis failed.');
+    expect(result.score).toBe(0);
+    expect(result.summary).toBe('AI Analysis Failed');
   });
 });

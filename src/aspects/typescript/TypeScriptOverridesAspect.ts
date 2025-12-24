@@ -7,11 +7,12 @@ import {
   type AuditContext,
   type AspectResult,
   type AuditIssue,
+  type AspectId,
 } from '../../types';
 import { fileFilters } from '../../utils/fileFilters';
 
 export class TypeScriptOverridesAspect implements AuditAspect {
-  public readonly id = 'typescript-overrides';
+  public readonly id = 'typescript-overrides' as AspectId;
   public readonly name = 'TypeScript Overrides';
 
   private readonly overridePatterns = [

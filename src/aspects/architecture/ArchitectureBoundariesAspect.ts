@@ -7,6 +7,8 @@ import {
   type AspectResult,
   type AuditContext,
   type AuditIssue,
+  type AspectId,
+  type RuleId,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { defaultIgnoreGlobs } from '../../utils/fileFilters';
@@ -14,7 +16,7 @@ import { defaultIgnoreGlobs } from '../../utils/fileFilters';
 export interface EslintResult {
   filePath: string;
   messages: Array<{
-    ruleId: string | null;
+    ruleId: RuleId | null;
     severity: number;
     message: string;
     line: number;
@@ -23,7 +25,7 @@ export interface EslintResult {
 }
 
 export class ArchitectureBoundariesAspect implements AuditAspect {
-  public readonly id = 'architecture-boundaries';
+  public readonly id = 'architecture-boundaries' as AspectId;
   public readonly name = 'Layered Architecture Boundaries';
 
   private readonly dockerImageName = 'eslint-audit:v1.4.24';

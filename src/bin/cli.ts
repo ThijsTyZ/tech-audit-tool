@@ -11,7 +11,7 @@ import { AuditRunner } from '../core/AuditRunner';
 import { type AiService } from '../services/AiService';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAiService } from '../services/OpenAiService';
-import { type AuditAspect } from '../types';
+import { type AuditAspect, type AspectId } from '../types';
 import { addProjectToHistory, getProjectChoices } from '../utils/projectHistory';
 
 interface ProjectInfo {
@@ -160,15 +160,17 @@ function getAiService(options: CliOptions): AiService | undefined {
 }
 
 async function selectAspectIds(
-  availableAspects: Array<{ name: string; value: string; create: () => AuditAspect; id: string }>,
-): Promise<Array<string>> {
+  availableAspects: Array<{ name: string; value: string; create: () => AuditAspect; id: AspectId }>,
+): Promise<Array<AspectId>> {
   const enabledAspectsEnvironment = process.env['ENABLED_ASPECTS'];
   if (enabledAspectsEnvironment) {
     const environmentAspects = enabledAspectsEnvironment
       .split(',')
       .map((s) => s.trim().toLowerCase());
-    const selected = environmentAspects.filter((id) => availableAspects.some((a) => a.id === id));
-    if (selected.length > 0) return selected;
+    const selected = environmentAspects.filter((id) =>
+      availableAspects.some((a) => a.id === (id as AspectId)),
+    );
+    if (selected.length > 0) return selected as Array<AspectId>;
 
     console.warn(
       chalk.yellow(
@@ -191,7 +193,7 @@ async function selectAspectIds(
       },
     },
   ])) as { aspects: Array<string> };
-  return answers.aspects;
+  return answers.aspects as Array<AspectId>;
 }
 
 async function discoverProjects(rootDirectory: string): Promise<Array<ProjectInfo>> {
@@ -257,8 +259,8 @@ async function discoverProjects(rootDirectory: string): Promise<Array<ProjectInf
 async function auditProject(
   project: ProjectInfo,
   allProjects: Array<ProjectInfo>,
-  selectedAspectIds: Array<string>,
-  availableAspects: Array<{ name: string; value: string; create: () => AuditAspect; id: string }>,
+  selectedAspectIds: Array<AspectId>,
+  availableAspects: Array<{ name: string; value: string; create: () => AuditAspect; id: AspectId }>,
   aiService: AiService | undefined,
   rootDirectory: string,
   options: CliOptions,
