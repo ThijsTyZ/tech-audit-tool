@@ -71,6 +71,10 @@ export const reportGenerator = {
       lines.push(`  - File: \`${issue.filePath}\`${lineSuffix}`);
     }
 
+    if (issue.snippet) {
+      lines.push(`  - Snippet: \`${issue.snippet.trim()}\``);
+    }
+
     if (issue.details) {
       // Indent details for better readability
       const indentedDetails = issue.details
