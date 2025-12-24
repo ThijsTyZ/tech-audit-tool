@@ -26,6 +26,7 @@ import { TypeScriptAspect } from '../aspects/typescript/TypeScriptAspect';
 import { TypeScriptCastingAspect } from '../aspects/typescript/TypeScriptCastingAspect';
 import { TypeScriptOverridesAspect } from '../aspects/typescript/TypeScriptOverridesAspect';
 import { TypeScriptTypesAspect } from '../aspects/typescript/TypeScriptTypesAspect';
+import { PrimitiveObsessionAspect } from '../aspects/typescript/PrimitiveObsessionAspect';
 import { type AuditAspect } from '../types';
 
 const availableAspects: ReadonlyArray<{
@@ -57,6 +58,12 @@ const availableAspects: ReadonlyArray<{
     name: 'TypeScript Types',
     value: 'typescript-types',
     create: () => new TypeScriptTypesAspect(),
+  },
+  {
+    id: 'primitive-obsession',
+    name: 'Primitive Obsession Analysis',
+    value: 'primitive-obsession',
+    create: () => new PrimitiveObsessionAspect(),
   },
   {
     id: 'variable-declaration',
