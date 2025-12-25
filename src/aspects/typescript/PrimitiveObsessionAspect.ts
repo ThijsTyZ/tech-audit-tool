@@ -84,8 +84,13 @@ export class PrimitiveObsessionAspect implements AuditAspect {
   }
 
   private getSourceFiles(context: AuditContext, ig: ReturnType<typeof ignore>): Array<string> {
+    console.log(`[PrimitiveObsession] Initial files: ${context.files.length}`);
+    if (context.files.length > 0) {
+      console.log(`[PrimitiveObsession] First file sample: ${context.files[0]}`);
+    }
+
     const sourceExtensions = ['.ts', '.tsx', '.vue', '.svelte'];
-    return context.files.filter((file) => {
+    const result = context.files.filter((file) => {
       const relativePath = path.isAbsolute(file) ? path.relative(context.projectRoot, file) : file;
 
       return (
@@ -96,6 +101,8 @@ export class PrimitiveObsessionAspect implements AuditAspect {
         fileFilters.isSourceFile(file)
       );
     });
+    console.log(`[PrimitiveObsession] Filtered files: ${result.length}`);
+    return result;
   }
 
   private shouldSkipLine(line: string): boolean {
