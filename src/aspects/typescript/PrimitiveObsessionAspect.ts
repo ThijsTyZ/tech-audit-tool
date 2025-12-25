@@ -86,8 +86,11 @@ export class PrimitiveObsessionAspect implements AuditAspect {
   private getSourceFiles(context: AuditContext, ig: ReturnType<typeof ignore>): Array<string> {
     const sourceExtensions = ['.ts', '.tsx', '.vue', '.svelte'];
     return context.files.filter((file) => {
-      const relativePath = path.relative(context.projectRoot, file);
+      const relativePath = path.isAbsolute(file) ? path.relative(context.projectRoot, file) : file;
+
       return (
+        !relativePath.startsWith('..') &&
+        !path.isAbsolute(relativePath) &&
         !ig.ignores(relativePath) &&
         sourceExtensions.some((extension) => file.endsWith(extension)) &&
         fileFilters.isSourceFile(file)
