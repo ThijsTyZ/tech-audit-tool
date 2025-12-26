@@ -175,17 +175,23 @@ export class LodashEslintAspect implements AuditAspect {
   }
 
   private async detectLodash(context: AuditContext): Promise<boolean> {
-    const checkPackageJson = async (fileName: string, rootDir: string): Promise<boolean> => {
+    const checkPackageJson = async (fileName: string, rootDirectory: string): Promise<boolean> => {
       try {
-        const filePath = path.join(rootDir, fileName);
-        if (await fs.promises.access(filePath).then(() => true).catch(() => false)) {
+        const filePath = path.join(rootDirectory, fileName);
+        if (
+          await fs.promises
+            .access(filePath)
+            .then(() => true)
+            .catch(() => false)
+        ) {
+          // eslint-disable-next-line unicorn/prefer-json-parse-buffer
           const content = await fs.promises.readFile(filePath, 'utf-8');
           const packageData = JSON.parse(content) as {
             dependencies?: Record<string, string>;
             devDependencies?: Record<string, string>;
           };
           const deps = { ...packageData.dependencies, ...packageData.devDependencies };
-          
+
           if (deps['lodash'] || deps['lodash-es'] || deps['underscore']) {
             console.log(`[LodashESLint] Found Lodash/Underscore dependency in ${fileName}.`);
             return true;
@@ -210,8 +216,10 @@ export class LodashEslintAspect implements AuditAspect {
         return true;
       }
     }
-    
-    console.log(`[LodashESLint] Lodash not explicitly listed in package.json. Falling back to source scan...`);
+
+    console.log(
+      `[LodashESLint] Lodash not explicitly listed in package.json. Falling back to source scan...`,
+    );
 
     // 3. Fallback: check for common Lodash/Underscore import patterns
     const lodashImportPatterns = [
@@ -224,6 +232,10 @@ export class LodashEslintAspect implements AuditAspect {
 
     const sourceFiles = context.files.filter((file) => {
       if (!fileFilters.isSourceFile(file)) return false;
+      // Prevent self-detection when auditing this tool itself
+      if (file.endsWith('LodashEslintAspect.ts') || file.endsWith('LodashEslintRules.ts'))
+        return false;
+
       return (
         file.endsWith('.ts') ||
         file.endsWith('.tsx') ||
