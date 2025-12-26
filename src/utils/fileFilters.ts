@@ -22,6 +22,10 @@ export const ignoredDirectories = [
   'local_modules',
   '.next',
   'out',
+  'docker',
+  'scripts',
+  'config',
+  'configs',
 ];
 
 /**

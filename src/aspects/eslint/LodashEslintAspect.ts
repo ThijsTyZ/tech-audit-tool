@@ -11,7 +11,7 @@ import {
   type RuleId,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
-import { defaultIgnoreGlobs } from '../../utils/fileFilters';
+import { defaultIgnoreGlobs, fileFilters } from '../../utils/fileFilters';
 
 interface EslintMessage {
   ruleId: RuleId | null;
@@ -175,28 +175,45 @@ export class LodashEslintAspect implements AuditAspect {
   }
 
   private async detectLodash(context: AuditContext): Promise<boolean> {
-    // 1. Check package.json for lodash/underscore dependency
-    try {
-      if (await context.fileExists('package.json')) {
-        const content = await context.readFile('package.json');
-        const packageData = JSON.parse(content) as {
-          dependencies?: Record<string, string>;
-          devDependencies?: Record<string, string>;
-        };
-        const deps = { ...packageData.dependencies, ...packageData.devDependencies };
-        console.log(`[LodashESLint] Checking dependencies in package.json...`);
-        if (deps['lodash'] || deps['lodash-es'] || deps['underscore']) {
-          console.log(`[LodashESLint] Found Lodash/Underscore dependency in package.json.`);
-          return true;
+    const checkPackageJson = async (fileName: string, rootDir: string): Promise<boolean> => {
+      try {
+        const filePath = path.join(rootDir, fileName);
+        if (await fs.promises.access(filePath).then(() => true).catch(() => false)) {
+          const content = await fs.promises.readFile(filePath, 'utf-8');
+          const packageData = JSON.parse(content) as {
+            dependencies?: Record<string, string>;
+            devDependencies?: Record<string, string>;
+          };
+          const deps = { ...packageData.dependencies, ...packageData.devDependencies };
+          
+          if (deps['lodash'] || deps['lodash-es'] || deps['underscore']) {
+            console.log(`[LodashESLint] Found Lodash/Underscore dependency in ${fileName}.`);
+            return true;
+          }
         }
-      } else {
-        console.log(`[LodashESLint] No package.json found in ${context.projectRoot}.`);
+      } catch (error) {
+        console.debug(`[LodashESLint] Error reading ${fileName}: ${String(error)}`);
       }
-    } catch (error) {
-      console.log(`[LodashESLint] Error reading package.json: ${String(error)}`);
+      return false;
+    };
+
+    // 1. Check project package.json
+    console.log(`[LodashESLint] Checking dependencies in package.json...`);
+    if (await checkPackageJson('package.json', context.projectRoot)) {
+      return true;
     }
 
-    // 2. Fallback: check for common Lodash/Underscore import patterns in JS/TS files
+    // 2. Check monorepo root package.json if different
+    if (context.monorepoRoot && context.monorepoRoot !== context.projectRoot) {
+      console.log(`[LodashESLint] Checking dependencies in monorepo root package.json...`);
+      if (await checkPackageJson('package.json', context.monorepoRoot)) {
+        return true;
+      }
+    }
+    
+    console.log(`[LodashESLint] Lodash not explicitly listed in package.json. Falling back to source scan...`);
+
+    // 3. Fallback: check for common Lodash/Underscore import patterns
     const lodashImportPatterns = [
       /['"]lodash(-es)?['"]/, // Matches any import/require of 'lodash' or 'lodash-es'
       /['"]underscore['"]/,
@@ -205,21 +222,23 @@ export class LodashEslintAspect implements AuditAspect {
       /import\s+(_|lodash)\s+from/, // Traditional underscore/lodash import
     ];
 
-    const sourceFiles = context.files.filter(
-      (file) =>
+    const sourceFiles = context.files.filter((file) => {
+      if (!fileFilters.isSourceFile(file)) return false;
+      return (
         file.endsWith('.ts') ||
         file.endsWith('.tsx') ||
         file.endsWith('.js') ||
         file.endsWith('.jsx') ||
-        file.endsWith('.vue'),
-    );
+        file.endsWith('.vue')
+      );
+    });
 
     console.log(
       `[LodashESLint] Checking ${sourceFiles.length.toString()} source files for import patterns...`,
     );
 
     // Check a sample of files for performance
-    const sampleSize = Math.min(sourceFiles.length, 200); // Further increased sample size
+    const sampleSize = Math.min(sourceFiles.length, 200);
     for (let index = 0; index < sampleSize; index++) {
       const file = sourceFiles[index];
       if (!file) continue;
