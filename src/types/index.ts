@@ -13,45 +13,45 @@ export type RuleId = Brand<string, 'RuleId'>;
 export type ProjectId = Brand<string, 'ProjectId'>;
 
 export interface AuditIssue {
-  severity: Severity;
-  message: string;
-  filePath?: string;
-  line?: number;
-  snippet?: string;
-  details?: string;
-  recommendation?: string;
+  readonly severity: Severity;
+  readonly message: string;
+  readonly filePath?: string;
+  readonly line?: number;
+  readonly snippet?: string;
+  readonly details?: string;
+  readonly recommendation?: string;
 }
 
 export interface AspectResult {
-  aspectId: AspectId;
-  aspectName: string;
-  score: number; // 0-100
-  summary: string;
-  details: string;
-  issues: Array<AuditIssue>;
+  readonly aspectId: AspectId;
+  readonly aspectName: string;
+  readonly score: number; // 0-100
+  readonly summary: string;
+  readonly details: string;
+  readonly issues: ReadonlyArray<AuditIssue>;
 }
 
 export interface AuditResult {
-  projectName: string;
-  timestamp: string;
-  aspects: Array<AspectResult>;
-  overallScore: number;
+  readonly projectName: string;
+  readonly timestamp: string;
+  readonly aspects: ReadonlyArray<AspectResult>;
+  readonly overallScore: number;
 }
 
 export interface AuditContext {
-  projectRoot: string;
-  monorepoRoot?: string | undefined; // Root directory of the monorepo (if applicable)
-  files: Array<string>; // List of all files in the project (respecting gitignore)
-  workspacePaths?: Array<string> | undefined; // Relative paths to sub-projects in a monorepo
-  aiService?: AiService | undefined;
+  readonly projectRoot: string;
+  readonly monorepoRoot?: string | undefined; // Root directory of the monorepo (if applicable)
+  readonly files: ReadonlyArray<string>; // List of all files in the project (respecting gitignore)
+  readonly workspacePaths?: ReadonlyArray<string> | undefined; // Relative paths to sub-projects in a monorepo
+  readonly aiService?: AiService | undefined;
   // Helper methods can be added here
-  readFile: (path: string) => Promise<string>;
-  fileExists: (path: string) => Promise<boolean>;
-  execCommand: (command: string) => Promise<string>;
+  readonly readFile: (path: string) => Promise<string>;
+  readonly fileExists: (path: string) => Promise<boolean>;
+  readonly execCommand: (command: string) => Promise<string>;
 }
 
 export interface AuditAspect {
-  id: AspectId;
-  name: string;
-  run: (context: AuditContext) => Promise<AspectResult>;
+  readonly id: AspectId;
+  readonly name: string;
+  readonly run: (context: AuditContext) => Promise<AspectResult>;
 }

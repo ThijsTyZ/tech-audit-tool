@@ -313,8 +313,11 @@ async function auditProject(
     }
   });
 
-  const result = await runner.run(context);
-  result.projectName = project.name;
+  const initialResult = await runner.run(context);
+  const result = {
+    ...initialResult,
+    projectName: project.name,
+  };
 
   console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));

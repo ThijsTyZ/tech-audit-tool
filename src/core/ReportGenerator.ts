@@ -28,7 +28,7 @@ export const reportGenerator = {
     return lines.join('\n');
   },
 
-  addSummaryTable(lines: Array<string>, aspects: Array<AspectResult>): void {
+  addSummaryTable(lines: Array<string>, aspects: ReadonlyArray<AspectResult>): void {
     lines.push('## Summary');
     lines.push('| Aspect | Score | Issues |');
     lines.push('|---|---|---|');
