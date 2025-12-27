@@ -49,7 +49,6 @@ interface ArchitectureAnalysisResult {
 export class ArchitectureAspect implements AuditAspect {
   public readonly id = 'architecture-analysis' as AspectId;
   public readonly name = 'Architecture Analysis (AI)';
-
   public async run(context: AuditContext): Promise<AspectResult> {
     if (!context.aiService) {
       return {
@@ -70,7 +69,7 @@ export class ArchitectureAspect implements AuditAspect {
       const prompt = this.constructPrompt(fileTree, configContent);
       const response = await context.aiService.generate(
         prompt,
-        'You are an experienced software architect providing balanced, constructive technical assessments. Output only valid JSON.',
+        'You are an automated code analysis tool. You must output ONLY RAW JSON. Do not use Markdown formatting. Do not explain your output.',
       );
 
       const result = this.parseAiResponse(response);
@@ -134,9 +133,10 @@ export class ArchitectureAspect implements AuditAspect {
 
     const allFiles = context.files.filter((file) => !ignoreInstance.ignores(file));
     const codeFiles = allFiles.filter((file) => !this.isMediaFile(file));
-    const filesToAnalyze = codeFiles
-      .sort((a, b) => this.getFilePriority(a) - this.getFilePriority(b))
-      .slice(0, 500);
+
+    // Fix sonarjs/no-misleading-array-reverse by separating sort
+    codeFiles.sort((a, b) => this.getFilePriority(a) - this.getFilePriority(b));
+    const filesToAnalyze = codeFiles.slice(0, 500);
 
     return {
       filesToAnalyze,
@@ -192,20 +192,27 @@ export class ArchitectureAspect implements AuditAspect {
   }
 
   private constructPrompt(fileTree: string, configContent: string): string {
-    return `You are a Software Architect. Analyze this project structure and evidence.
-REQUIRED: Only state what is proven by files.
+    return `Analyze this project structure and evidence.
+IMPORTANT: Output ONLY valid JSON. No markdown, no conversational text, no preambles.
 FILES:
 ${fileTree}
 CONFIGS:
 ${configContent}
-OUTPUT JSON:
+
+Expected JSON Structure:
 {
-  "score": <0-100>,
-  "summary": "...",
-  "architecturalStyle": "...",
-  "detailedAnalysis": { "techStack": {}, "designPatterns": [], "architecturalLayers": [], "keyObservations": [] },
-  "recommendations": []
-}`;
+  "score": <number 0-100>,
+  "summary": "<string summary>",
+  "architecturalStyle": "<string style>",
+  "detailedAnalysis": {
+    "techStack": { "frontend": [], "backend": [], "database": [], "buildTools": [] },
+    "designPatterns": [{ "pattern": "...", "assessment": "..." }],
+    "architecturalLayers": [],
+    "keyObservations": []
+  },
+  "recommendations": [{ "severity": "medium", "message": "...", "details": "..." }]
+}
+`;
   }
 
   private parseAiResponse(response: string): ArchitectureAnalysisResult {
@@ -269,6 +276,8 @@ OUTPUT JSON:
     totalCount: number,
     analysis: string,
   ): string {
-    return `Style: ${style}\n\nAnalyzed ${files.length} of ${codeCount} code files. Excluded ${totalCount - codeCount} media files.\n${analysis}\n\nFiles:\n${files.map((f) => `- ${f}`).join('\n')}`;
+    // Fix sonarjs/no-nested-template-literals
+    const fileList = files.map((f) => `- ${f}`).join('\n');
+    return `Style: ${style}\n\nAnalyzed ${files.length} of ${codeCount} code files. Excluded ${totalCount - codeCount} media files.\n${analysis}\n\nFiles:\n${fileList}`;
   }
 }
