@@ -211,7 +211,7 @@ export const recommendedRules: Record<string, unknown> = {
   'unicorn/no-console-spaces': 'warn',
   'unicorn/no-for-loop': 'warn',
   'unicorn/no-immediate-mutation': 'warn',
-  'unicorn/no-instanceof-builtins': 'error',
+
   'unicorn/no-lonely-if': 'warn',
   'unicorn/no-negated-condition': 'warn',
   'unicorn/no-nested-ternary': 'off',

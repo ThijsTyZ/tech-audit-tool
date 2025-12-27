@@ -22,7 +22,7 @@ export const pluginRules: Record<string, unknown> = {
   'unicorn/no-array-for-each': 'warn',
   'unicorn/no-array-push-push': 'warn',
   'unicorn/no-for-loop': 'warn',
-  'unicorn/no-instanceof-builtins': 'error',
+
   'unicorn/no-invalid-remove-event-listener': 'error',
   'unicorn/no-new-array': 'error',
   'unicorn/no-new-buffer': 'error',
