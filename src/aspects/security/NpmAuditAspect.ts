@@ -49,13 +49,14 @@ export class NpmAuditAspect implements AuditAspect {
     try {
       // Run npm audit in JSON format
       // We accept failure (exit code 1) because npm audit exits with 1 if vulnerabilities are found
-      const { stdout } = (await execAsync('npm audit --json', { encoding: 'utf8' }).catch(
-        (error: unknown) => {
-          const executionError = error as { stdout?: string };
-          if (executionError.stdout) return executionError; // Return stdout even if command failed (vulnerabilities found)
-          throw error;
-        },
-      )) as { stdout: string };
+      const { stdout } = (await execAsync('npm audit --json', {
+        encoding: 'utf8',
+        cwd: _context.projectRoot, // Ensure we audit the target project, not the tool itself
+      }).catch((error: unknown) => {
+        const executionError = error as { stdout?: string };
+        if (executionError.stdout) return executionError; // Return stdout even if command failed (vulnerabilities found)
+        throw error;
+      })) as { stdout: string };
 
       const auditResult = JSON.parse(stdout) as NpmAuditJson;
       const vulns = auditResult.metadata.vulnerabilities;
