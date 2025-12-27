@@ -1,4 +1,6 @@
 import { exec } from 'child_process';
+import fs from 'fs/promises';
+import path from 'path';
 import { promisify } from 'util';
 
 import {
@@ -88,8 +90,34 @@ export class NpmAuditAspect implements AuditAspect {
   public readonly name = 'NPM/Yarn Security Audit';
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    const hasYarnLock = await context.fileExists('yarn.lock');
-    const hasPackageLock = await context.fileExists('package-lock.json');
+    // 1. Determine where the lockfile is (sub-project or monorepo root)
+    let auditRoot = context.projectRoot;
+    let hasYarnLock = await context.fileExists('yarn.lock');
+    let hasPackageLock = await context.fileExists('package-lock.json');
+    let usedMonorepoRoot = false;
+
+    // If no lockfiles in project root, and we are in a monorepo, check the root
+    if (!hasYarnLock && !hasPackageLock && context.monorepoRoot) {
+      try {
+        await fs.access(path.join(context.monorepoRoot, 'yarn.lock'));
+        hasYarnLock = true;
+        auditRoot = context.monorepoRoot;
+        usedMonorepoRoot = true;
+      } catch {
+        // No yarn.lock in root
+      }
+
+      if (!hasYarnLock) {
+        try {
+          await fs.access(path.join(context.monorepoRoot, 'package-lock.json'));
+          hasPackageLock = true;
+          auditRoot = context.monorepoRoot;
+          usedMonorepoRoot = true;
+        } catch {
+          // No package-lock.json in root
+        }
+      }
+    }
 
     if (!hasYarnLock && !hasPackageLock) {
       return this.reportMissingLockfile();
@@ -97,9 +125,9 @@ export class NpmAuditAspect implements AuditAspect {
 
     try {
       if (hasYarnLock) {
-        return await this.runYarnAudit(context);
+        return await this.runYarnAudit(auditRoot, usedMonorepoRoot);
       }
-      return await this.runNpmAudit(context);
+      return await this.runNpmAudit(auditRoot, usedMonorepoRoot);
     } catch (error) {
       return this.reportExecutionError(error);
     }
@@ -141,14 +169,14 @@ export class NpmAuditAspect implements AuditAspect {
     };
   }
 
-  private async runYarnAudit(context: AuditContext): Promise<AspectResult> {
-    let details = `Detected **yarn.lock**. Running \`yarn audit\`...\n\n`;
+  private async runYarnAudit(cwd: string, isMonorepoRoot: boolean): Promise<AspectResult> {
+    let details = `Detected **yarn.lock**${isMonorepoRoot ? ' (in monorepo root)' : ''}. Running \`yarn audit\`...\n\n`;
     const issues: Array<AuditIssue> = [];
     let score = 100;
 
     const { stdout } = (await execAsync('yarn audit --json', {
       encoding: 'utf8',
-      cwd: context.projectRoot,
+      cwd,
     }).catch((error: unknown) => {
       const executionError = error as { stdout?: string };
       if (executionError.stdout) return executionError;
@@ -228,14 +256,14 @@ export class NpmAuditAspect implements AuditAspect {
     };
   }
 
-  private async runNpmAudit(context: AuditContext): Promise<AspectResult> {
-    let details = `Detected **package-lock.json**. Running \`npm audit\`...\n\n`;
+  private async runNpmAudit(cwd: string, isMonorepoRoot: boolean): Promise<AspectResult> {
+    let details = `Detected **package-lock.json**${isMonorepoRoot ? ' (in monorepo root)' : ''}. Running \`npm audit\`...\n\n`;
     const issues: Array<AuditIssue> = [];
     let score = 100;
 
     const { stdout } = (await execAsync('npm audit --json', {
       encoding: 'utf8',
-      cwd: context.projectRoot,
+      cwd,
     }).catch((error: unknown) => {
       const executionError = error as { stdout?: string };
       if (executionError.stdout) return executionError;
