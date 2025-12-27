@@ -209,9 +209,29 @@ OUTPUT JSON:
   }
 
   private parseAiResponse(response: string): ArchitectureAnalysisResult {
-    const jsonMatch = /\{[\s\S]*\}/.exec(response);
-    if (!jsonMatch) throw new Error('No JSON in AI response');
-    return JSON.parse(jsonMatch[0]) as ArchitectureAnalysisResult;
+    try {
+      // 1. Strip markdown code blocks if present
+      let cleanResponse = response.trim();
+      if (cleanResponse.startsWith('```json')) {
+        cleanResponse = cleanResponse.replace(/^```json/, '').replace(/```$/, '');
+      } else if (cleanResponse.startsWith('```')) {
+        cleanResponse = cleanResponse.replace(/^```/, '').replace(/```$/, '');
+      }
+
+      // 2. Find the first JSON object if there's extra text
+      const jsonStart = cleanResponse.indexOf('{');
+      const jsonEnd = cleanResponse.lastIndexOf('}');
+
+      if (jsonStart !== -1 && jsonEnd !== -1 && jsonEnd > jsonStart) {
+        cleanResponse = cleanResponse.substring(jsonStart, jsonEnd + 1);
+        return JSON.parse(cleanResponse) as ArchitectureAnalysisResult;
+      }
+
+      throw new Error('No JSON object found in response');
+    } catch (error) {
+      console.error('Failed to parse AI response. Raw output:', response);
+      throw new Error(`Parse error: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   private mapRecommendationsToIssues(recs: Array<ArchitectureRecommendation>): Array<AuditIssue> {
