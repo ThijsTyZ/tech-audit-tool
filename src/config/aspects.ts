@@ -21,6 +21,7 @@ import { StrictEslintAspect } from '../aspects/quality/StrictEslintAspect';
 import { TodoCommentsAspect } from '../aspects/quality/TodoCommentsAspect';
 import { VariableDeclarationAspect } from '../aspects/quality/VariableDeclarationAspect';
 import { HardcodedUrlAspect } from '../aspects/security/HardcodedUrlAspect';
+import { NpmAuditAspect } from '../aspects/security/NpmAuditAspect';
 import { SecretsAspect } from '../aspects/security/SecretsAspect';
 import { PrimitiveObsessionAspect } from '../aspects/typescript/PrimitiveObsessionAspect';
 import { TypeScriptAspect } from '../aspects/typescript/TypeScriptAspect';
@@ -190,6 +191,12 @@ const availableAspects: ReadonlyArray<{
     name: 'Hardcoded URLs',
     value: 'hardcoded-urls',
     create: () => new HardcodedUrlAspect(),
+  },
+  {
+    id: 'npm-audit' as AspectId,
+    name: 'NPM Security Audit',
+    value: 'npm-audit',
+    create: () => new NpmAuditAspect(),
   },
   {
     id: 'architecture-analysis' as AspectId,
