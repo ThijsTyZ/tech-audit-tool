@@ -7,6 +7,7 @@ import {
   type AuditAspect,
   type AuditContext,
   type AuditIssue,
+  type Severity,
 } from '../../types';
 
 const execAsync = promisify(exec);
@@ -76,25 +77,36 @@ export class NpmAuditAspect implements AuditAspect {
         score -= vulns.moderate * 5;
         score -= vulns.low;
 
-        // Report issues for critical and high
-        // We can iterate over the vulnerabilities object to find details if needed,
-        // but the structure is complex in npm v7+.
-        // For now, let's just make a general issue if critical/high exists.
+        // Iterate over specific vulnerabilities for detailed reporting
+        const vulnList = Object.values(auditResult.vulnerabilities);
 
-        if (vulns.critical > 0) {
-          issues.push({
-            severity: 'critical',
-            message: `Found ${vulns.critical} critical security vulnerabilities.`,
-            recommendation: 'Run `npm audit fix` immediately or investigate the specific packages.',
-          });
-        }
+        // Add a table of all vulnerabilities to details
+        if (vulnList.length > 0) {
+          details += `### Vulnerability Details\n\n`;
+          details += `| Package | Severity | Version Range | Advisory / Cause |\n`;
+          details += `|---|---|---|---|\n`;
 
-        if (vulns.high > 0) {
-          issues.push({
-            severity: 'high',
-            message: `Found ${vulns.high} high security vulnerabilities.`,
-            recommendation: 'Run `npm audit fix` to resolve these issues.',
-          });
+          for (const v of vulnList) {
+            const viaInfo = Array.isArray(v.via)
+              ? v.via.map((item) => (typeof item === 'string' ? item : item.title)).join(', ')
+              : 'Unknown';
+
+            details += `| \`${v.name}\` | **${v.severity.toUpperCase()}** | \`${v.range}\` | ${viaInfo} |\n`;
+
+            // Create specific audit issues for High and Critical
+            if (v.severity === 'critical' || v.severity === 'high') {
+              const severityLevel: Severity = v.severity === 'critical' ? 'critical' : 'high';
+              issues.push({
+                severity: severityLevel,
+                message: `[${v.severity.toUpperCase()}] Vulnerability in package '${v.name}'`,
+                details: `Advisory: ${viaInfo}\nAffected versions: ${v.range}\nFix available: ${v.fixAvailable ? 'Yes' : 'No'}`,
+                recommendation:
+                  typeof v.fixAvailable === 'object'
+                    ? `Update ${v.name} to ${v.fixAvailable.name} ${v.fixAvailable.version}`
+                    : `Run 'npm audit fix' to attempt automatic resolution.`,
+              });
+            }
+          }
         }
       }
 
