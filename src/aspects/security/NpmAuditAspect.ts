@@ -12,6 +12,7 @@ import {
 
 const execAsync = promisify(exec);
 
+// NPM Output Interfaces
 interface NpmAuditJson {
   metadata: {
     vulnerabilities: {
@@ -37,97 +38,259 @@ interface NpmAuditJson {
   >;
 }
 
+/* eslint-disable @typescript-eslint/naming-convention */
+// Yarn Output Interfaces (NDJSON)
+interface YarnAuditAdvisory {
+  type: 'auditAdvisory';
+  data: {
+    resolution: { id: number; path: string };
+    advisory: {
+      items: Array<{
+        id: number;
+        url: string;
+        title: string;
+        severity: string;
+        vulnerable_versions: string;
+        patched_versions: string;
+        recommendation: string;
+        module_name: string;
+      }>;
+      module_name: string;
+      title: string;
+      severity: string;
+      vulnerable_versions: string;
+      patched_versions: string;
+      recommendation: string;
+      url: string;
+    };
+  };
+}
+
+interface YarnAuditSummary {
+  type: 'auditSummary';
+  data: {
+    vulnerabilities: {
+      info: number;
+      low: number;
+      moderate: number;
+      high: number;
+      critical: number;
+    };
+  };
+}
+/* eslint-enable @typescript-eslint/naming-convention */
+
+// Union type including a catch-all for other line types to prevent "unnecessary condition" errors
+type YarnAuditLine = YarnAuditAdvisory | YarnAuditSummary | { type: string };
+
 export class NpmAuditAspect implements AuditAspect {
   public readonly id = 'npm-audit' as AspectId;
-  public readonly name = 'NPM Security Audit';
+  public readonly name = 'NPM/Yarn Security Audit';
 
-  public async run(_context: AuditContext): Promise<AspectResult> {
-    const issues: Array<AuditIssue> = [];
-    let score = 100;
-    let summary = 'No vulnerabilities found.';
-    let details = '';
+  public async run(context: AuditContext): Promise<AspectResult> {
+    const hasYarnLock = await context.fileExists('yarn.lock');
+    const hasPackageLock = await context.fileExists('package-lock.json');
+
+    if (!hasYarnLock && !hasPackageLock) {
+      return this.reportMissingLockfile();
+    }
 
     try {
-      // Run npm audit in JSON format
-      // We accept failure (exit code 1) because npm audit exits with 1 if vulnerabilities are found
-      const { stdout } = (await execAsync('npm audit --json', {
-        encoding: 'utf8',
-        cwd: _context.projectRoot, // Ensure we audit the target project, not the tool itself
-      }).catch((error: unknown) => {
-        const executionError = error as { stdout?: string };
-        if (executionError.stdout) return executionError; // Return stdout even if command failed (vulnerabilities found)
-        throw error;
-      })) as { stdout: string };
+      if (hasYarnLock) {
+        return await this.runYarnAudit(context);
+      }
+      return await this.runNpmAudit(context);
+    } catch (error) {
+      return this.reportExecutionError(error);
+    }
+  }
 
-      const auditResult = JSON.parse(stdout) as NpmAuditJson;
-      const vulns = auditResult.metadata.vulnerabilities;
+  private reportMissingLockfile(): AspectResult {
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score: 50,
+      summary: 'No lockfile found.',
+      details:
+        'Neither package-lock.json nor yarn.lock was found. Security audit cannot be performed.',
+      issues: [
+        {
+          severity: 'high',
+          message: 'Missing lockfile',
+          recommendation:
+            'Commit a package-lock.json or yarn.lock file to ensure deterministic dependencies.',
+        },
+      ],
+    };
+  }
 
-      details += `**Summary:**\n`;
-      details += `- Critical: ${vulns.critical}\n`;
-      details += `- High: ${vulns.high}\n`;
-      details += `- Moderate: ${vulns.moderate}\n`;
-      details += `- Low: ${vulns.low}\n\n`;
+  private reportExecutionError(error: unknown): AspectResult {
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score: 0,
+      summary: 'Failed to run security audit.',
+      details: `Error: ${(error as Error).message}`,
+      issues: [
+        {
+          severity: 'critical',
+          message: 'Could not execute security audit.',
+          recommendation: 'Ensure npm/yarn is installed and lockfiles are valid.',
+        },
+      ],
+    };
+  }
 
-      if (vulns.total > 0) {
-        summary = `Found ${vulns.total} vulnerabilities (${vulns.critical} critical, ${vulns.high} high).`;
+  private async runYarnAudit(context: AuditContext): Promise<AspectResult> {
+    let details = `Detected **yarn.lock**. Running \`yarn audit\`...\n\n`;
+    const issues: Array<AuditIssue> = [];
+    let score = 100;
 
-        // Deduction logic
-        score -= vulns.critical * 30;
-        score -= vulns.high * 15;
-        score -= vulns.moderate * 5;
-        score -= vulns.low;
+    const { stdout } = (await execAsync('yarn audit --json', {
+      encoding: 'utf8',
+      cwd: context.projectRoot,
+    }).catch((error: unknown) => {
+      const executionError = error as { stdout?: string };
+      if (executionError.stdout) return executionError;
+      throw error;
+    })) as { stdout: string };
 
-        // Iterate over specific vulnerabilities for detailed reporting
-        const vulnList = Object.values(auditResult.vulnerabilities);
+    const lines = stdout.trim().split('\n');
+    let vulnCounts = { info: 0, low: 0, moderate: 0, high: 0, critical: 0 };
+    const advisories: Array<YarnAuditAdvisory['data']['advisory']> = [];
 
-        // Add a table of all vulnerabilities to details
-        if (vulnList.length > 0) {
-          details += `### Vulnerability Details\n\n`;
-          details += `| Package | Severity | Version Range | Advisory / Cause |\n`;
-          details += `|---|---|---|---|\n`;
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      try {
+        const parsed = JSON.parse(line) as YarnAuditLine;
+        if (parsed.type === 'auditSummary') {
+          vulnCounts = (parsed as YarnAuditSummary).data.vulnerabilities;
+        } else if (parsed.type === 'auditAdvisory') {
+          advisories.push((parsed as YarnAuditAdvisory).data.advisory);
+        }
+      } catch {
+        // Ignore parse errors for incomplete lines
+      }
+    }
 
-          for (const v of vulnList) {
-            const viaInfo = Array.isArray(v.via)
-              ? v.via.map((item) => (typeof item === 'string' ? item : item.title)).join(', ')
-              : 'Unknown';
+    const totalVulns =
+      vulnCounts.critical +
+      vulnCounts.high +
+      vulnCounts.moderate +
+      vulnCounts.low +
+      vulnCounts.info;
 
-            details += `| \`${v.name}\` | **${v.severity.toUpperCase()}** | \`${v.range}\` | ${viaInfo} |\n`;
+    details += `**Summary:**\n`;
+    details += `- Critical: ${vulnCounts.critical}\n`;
+    details += `- High: ${vulnCounts.high}\n`;
+    details += `- Moderate: ${vulnCounts.moderate}\n`;
+    details += `- Low: ${vulnCounts.low}\n\n`;
 
-            // Create specific audit issues for High and Critical
-            if (v.severity === 'critical' || v.severity === 'high') {
-              const severityLevel: Severity = v.severity === 'critical' ? 'critical' : 'high';
-              issues.push({
-                severity: severityLevel,
-                message: `[${v.severity.toUpperCase()}] Vulnerability in package '${v.name}'`,
-                details: `Advisory: ${viaInfo}\nAffected versions: ${v.range}\nFix available: ${v.fixAvailable ? 'Yes' : 'No'}`,
-                recommendation:
-                  typeof v.fixAvailable === 'object'
-                    ? `Update ${v.name} to ${v.fixAvailable.name} ${v.fixAvailable.version}`
-                    : `Run 'npm audit fix' to attempt automatic resolution.`,
-              });
-            }
+    let summary = 'No vulnerabilities found.';
+    if (totalVulns > 0) {
+      summary = `Found ${totalVulns} vulnerabilities (${vulnCounts.critical} critical, ${vulnCounts.high} high).`;
+
+      score -= vulnCounts.critical * 30;
+      score -= vulnCounts.high * 15;
+      score -= vulnCounts.moderate * 5;
+      score -= vulnCounts.low;
+
+      if (advisories.length > 0) {
+        details += `### Vulnerability Details\n\n`;
+        details += `| Package | Severity | Version Range | Advisory |\n`;
+        details += `|---|---|---|---|\n`;
+
+        for (const advisory of advisories) {
+          details += `| \`${advisory.module_name}\` | **${advisory.severity.toUpperCase()}** | \`${advisory.vulnerable_versions}\` | ${advisory.title} |\n`;
+
+          if (advisory.severity === 'critical' || advisory.severity === 'high') {
+            const severityLevel: Severity = advisory.severity === 'critical' ? 'critical' : 'high';
+            issues.push({
+              severity: severityLevel,
+              message: `[${advisory.severity.toUpperCase()}] Vulnerability in package '${advisory.module_name}'`,
+              details: `Advisory: ${advisory.title}\nAffected versions: ${advisory.vulnerable_versions}\nRecommendation: ${advisory.recommendation}`,
+              recommendation: `Run 'yarn audit fix' is not natively supported in v1. Try upgrading packages manually or use 'npm-audit-fix' tools.`,
+            });
           }
         }
       }
-
-      if (score < 0) score = 0;
-    } catch (error) {
-      // If npm audit fails completely (e.g. no network, invalid project)
-      return {
-        aspectId: this.id,
-        aspectName: this.name,
-        score: 0,
-        summary: 'Failed to run npm audit.',
-        details: `Error: ${(error as Error).message}`,
-        issues: [
-          {
-            severity: 'critical',
-            message: 'Could not execute npm audit.',
-            recommendation: 'Ensure npm is installed and the project has a package-lock.json.',
-          },
-        ],
-      };
     }
+
+    if (score < 0) score = 0;
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score,
+      summary,
+      details,
+      issues,
+    };
+  }
+
+  private async runNpmAudit(context: AuditContext): Promise<AspectResult> {
+    let details = `Detected **package-lock.json**. Running \`npm audit\`...\n\n`;
+    const issues: Array<AuditIssue> = [];
+    let score = 100;
+
+    const { stdout } = (await execAsync('npm audit --json', {
+      encoding: 'utf8',
+      cwd: context.projectRoot,
+    }).catch((error: unknown) => {
+      const executionError = error as { stdout?: string };
+      if (executionError.stdout) return executionError;
+      throw error;
+    })) as { stdout: string };
+
+    const auditResult = JSON.parse(stdout) as NpmAuditJson;
+    const vulns = auditResult.metadata.vulnerabilities;
+
+    details += `**Summary:**\n`;
+    details += `- Critical: ${vulns.critical}\n`;
+    details += `- High: ${vulns.high}\n`;
+    details += `- Moderate: ${vulns.moderate}\n`;
+    details += `- Low: ${vulns.low}\n\n`;
+
+    let summary = 'No vulnerabilities found.';
+    if (vulns.total > 0) {
+      summary = `Found ${vulns.total} vulnerabilities (${vulns.critical} critical, ${vulns.high} high).`;
+
+      score -= vulns.critical * 30;
+      score -= vulns.high * 15;
+      score -= vulns.moderate * 5;
+      score -= vulns.low;
+
+      const vulnList = Object.values(auditResult.vulnerabilities);
+
+      if (vulnList.length > 0) {
+        details += `### Vulnerability Details\n\n`;
+        details += `| Package | Severity | Version Range | Advisory / Cause |\n`;
+        details += `|---|---|---|---|\n`;
+
+        for (const v of vulnList) {
+          const viaInfo = Array.isArray(v.via)
+            ? v.via.map((item) => (typeof item === 'string' ? item : item.title)).join(', ')
+            : 'Unknown';
+
+          details += `| \`${v.name}\` | **${v.severity.toUpperCase()}** | \`${v.range}\` | ${viaInfo} |\n`;
+
+          if (v.severity === 'critical' || v.severity === 'high') {
+            const severityLevel: Severity = v.severity === 'critical' ? 'critical' : 'high';
+            issues.push({
+              severity: severityLevel,
+              message: `[${v.severity.toUpperCase()}] Vulnerability in package '${v.name}'`,
+              details: `Advisory: ${viaInfo}\nAffected versions: ${v.range}\nFix available: ${v.fixAvailable ? 'Yes' : 'No'}`,
+              recommendation:
+                typeof v.fixAvailable === 'object'
+                  ? `Update ${v.name} to ${v.fixAvailable.name} ${v.fixAvailable.version}`
+                  : `Run 'npm audit fix' to attempt automatic resolution.`,
+            });
+          }
+        }
+      }
+    }
+
+    if (score < 0) score = 0;
 
     return {
       aspectId: this.id,
