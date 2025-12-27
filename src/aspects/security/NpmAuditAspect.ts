@@ -41,8 +41,8 @@ interface NpmAuditJson {
 }
 
 /* eslint-disable @typescript-eslint/naming-convention */
-// Yarn Output Interfaces (NDJSON)
-interface YarnAuditAdvisory {
+// Yarn Classic Output Interfaces (NDJSON)
+interface YarnClassicAuditAdvisory {
   type: 'auditAdvisory';
   data: {
     resolution: { id: number; path: string };
@@ -68,7 +68,7 @@ interface YarnAuditAdvisory {
   };
 }
 
-interface YarnAuditSummary {
+interface YarnClassicAuditSummary {
   type: 'auditSummary';
   data: {
     vulnerabilities: {
@@ -80,21 +80,86 @@ interface YarnAuditSummary {
     };
   };
 }
+
+// Yarn Berry Output Interface (NDJSON)
+// Usage: yarn npm audit --json
+interface YarnBerryVia {
+  title: string;
+  source: number;
+  url: string;
+  severity: string;
+}
+
+interface YarnBerryAuditAdvisory {
+  value: string; // package name
+  name: string; // package name
+  version: string;
+  via: Array<string> | Array<YarnBerryVia>;
+  severity: string;
+  range: string;
+  url: string;
+}
 /* eslint-enable @typescript-eslint/naming-convention */
 
-// Union type including a catch-all for other line types to prevent "unnecessary condition" errors
-type YarnAuditLine = YarnAuditAdvisory | YarnAuditSummary | { type: string };
+type YarnClassicAuditLine = YarnClassicAuditAdvisory | YarnClassicAuditSummary | { type: string };
+
+interface ReportAdvisory {
+  moduleName: string;
+  severity: string;
+  vulnerableVersions: string;
+  title: string;
+  recommendation: string;
+}
+
+interface VulnerabilityCounts {
+  info: number;
+  low: number;
+  moderate: number;
+  high: number;
+  critical: number;
+}
+
+// Helper to check for yarn berry objects
+function isYarnBerryAdvisory(object: unknown): object is YarnBerryAuditAdvisory {
+  if (typeof object !== 'object' || object === null) {
+    return false;
+  }
+  const typed = object as { name?: unknown; severity?: unknown; via?: unknown };
+  return (
+    typeof typed.name === 'string' && typeof typed.severity === 'string' && Array.isArray(typed.via)
+  );
+}
 
 export class NpmAuditAspect implements AuditAspect {
   public readonly id = 'npm-audit' as AspectId;
   public readonly name = 'NPM/Yarn Security Audit';
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    // 1. Determine where the lockfile is (sub-project or monorepo root)
+    const lockfileInfo = await this.detectLockfile(context);
+
+    if (lockfileInfo.isMissing) {
+      return this.reportMissingLockfile();
+    }
+
+    try {
+      if (lockfileInfo.type === 'yarn') {
+        return await this.runYarnAudit(
+          lockfileInfo.root,
+          lockfileInfo.root !== context.projectRoot,
+        );
+      }
+      return await this.runNpmAudit(lockfileInfo.root, lockfileInfo.root !== context.projectRoot);
+    } catch (error) {
+      return this.reportExecutionError(error);
+    }
+  }
+
+  private async detectLockfile(
+    context: AuditContext,
+  ): Promise<{ type: 'npm' | 'yarn'; root: string; isMissing: boolean }> {
     let auditRoot = context.projectRoot;
     let hasYarnLock = await context.fileExists('yarn.lock');
     let hasPackageLock = await context.fileExists('package-lock.json');
-    let usedMonorepoRoot = false;
 
     // If no lockfiles in project root, and we are in a monorepo, check the root
     if (!hasYarnLock && !hasPackageLock && context.monorepoRoot) {
@@ -102,7 +167,6 @@ export class NpmAuditAspect implements AuditAspect {
         await fs.access(path.join(context.monorepoRoot, 'yarn.lock'));
         hasYarnLock = true;
         auditRoot = context.monorepoRoot;
-        usedMonorepoRoot = true;
       } catch {
         // No yarn.lock in root
       }
@@ -112,7 +176,6 @@ export class NpmAuditAspect implements AuditAspect {
           await fs.access(path.join(context.monorepoRoot, 'package-lock.json'));
           hasPackageLock = true;
           auditRoot = context.monorepoRoot;
-          usedMonorepoRoot = true;
         } catch {
           // No package-lock.json in root
         }
@@ -120,17 +183,14 @@ export class NpmAuditAspect implements AuditAspect {
     }
 
     if (!hasYarnLock && !hasPackageLock) {
-      return this.reportMissingLockfile();
+      return { type: 'npm', root: '', isMissing: true };
     }
 
-    try {
-      if (hasYarnLock) {
-        return await this.runYarnAudit(auditRoot, usedMonorepoRoot);
-      }
-      return await this.runNpmAudit(auditRoot, usedMonorepoRoot);
-    } catch (error) {
-      return this.reportExecutionError(error);
-    }
+    return {
+      type: hasYarnLock ? 'yarn' : 'npm',
+      root: auditRoot,
+      isMissing: false,
+    };
   }
 
   private reportMissingLockfile(): AspectResult {
@@ -169,12 +229,25 @@ export class NpmAuditAspect implements AuditAspect {
     };
   }
 
-  private async runYarnAudit(cwd: string, isMonorepoRoot: boolean): Promise<AspectResult> {
-    let details = `Detected **yarn.lock**${isMonorepoRoot ? ' (in monorepo root)' : ''}. Running \`yarn audit\`...\n\n`;
-    const issues: Array<AuditIssue> = [];
-    let score = 100;
+  private async getYarnVersion(cwd: string): Promise<number> {
+    try {
+      const { stdout } = await execAsync('yarn -v', { cwd, encoding: 'utf8' });
+      const major = parseInt(stdout.trim().split('.')[0] || '1', 10);
+      return major;
+    } catch {
+      return 1; // Default to classic if check fails
+    }
+  }
 
-    const { stdout } = (await execAsync('yarn audit --json', {
+  private async runYarnAudit(cwd: string, isMonorepoRoot: boolean): Promise<AspectResult> {
+    const yarnMajorVersion = await this.getYarnVersion(cwd);
+    const isBerry = yarnMajorVersion >= 2;
+    const command = isBerry ? 'yarn npm audit --json --recursive' : 'yarn audit --json';
+
+    let details = `Detected **yarn.lock**${isMonorepoRoot ? ' (in monorepo root)' : ''}.\n`;
+    details += `Yarn version: ${yarnMajorVersion} (${isBerry ? 'Berry' : 'Classic'}). Running \`${command}\`...\n\n`;
+
+    const { stdout } = (await execAsync(command, {
       encoding: 'utf8',
       cwd,
     }).catch((error: unknown) => {
@@ -183,83 +256,94 @@ export class NpmAuditAspect implements AuditAspect {
       throw error;
     })) as { stdout: string };
 
-    const lines = stdout.trim().split('\n');
-    let vulnCounts = { info: 0, low: 0, moderate: 0, high: 0, critical: 0 };
-    const advisories: Array<YarnAuditAdvisory['data']['advisory']> = [];
-
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      try {
-        const parsed = JSON.parse(line) as YarnAuditLine;
-        if (parsed.type === 'auditSummary') {
-          vulnCounts = (parsed as YarnAuditSummary).data.vulnerabilities;
-        } else if (parsed.type === 'auditAdvisory') {
-          advisories.push((parsed as YarnAuditAdvisory).data.advisory);
-        }
-      } catch {
-        // Ignore parse errors for incomplete lines
-      }
-    }
-
-    const totalVulns =
-      vulnCounts.critical +
-      vulnCounts.high +
-      vulnCounts.moderate +
-      vulnCounts.low +
-      vulnCounts.info;
-
-    details += `**Summary:**\n`;
-    details += `- Critical: ${vulnCounts.critical}\n`;
-    details += `- High: ${vulnCounts.high}\n`;
-    details += `- Moderate: ${vulnCounts.moderate}\n`;
-    details += `- Low: ${vulnCounts.low}\n\n`;
-
-    let summary = 'No vulnerabilities found.';
-    if (totalVulns > 0) {
-      summary = `Found ${totalVulns} vulnerabilities (${vulnCounts.critical} critical, ${vulnCounts.high} high).`;
-
-      score -= vulnCounts.critical * 30;
-      score -= vulnCounts.high * 15;
-      score -= vulnCounts.moderate * 5;
-      score -= vulnCounts.low;
-
-      if (advisories.length > 0) {
-        details += `### Vulnerability Details\n\n`;
-        details += `| Package | Severity | Version Range | Advisory |\n`;
-        details += `|---|---|---|---|\n`;
-
-        for (const advisory of advisories) {
-          details += `| \`${advisory.module_name}\` | **${advisory.severity.toUpperCase()}** | \`${advisory.vulnerable_versions}\` | ${advisory.title} |\n`;
-
-          if (advisory.severity === 'critical' || advisory.severity === 'high') {
-            const severityLevel: Severity = advisory.severity === 'critical' ? 'critical' : 'high';
-            issues.push({
-              severity: severityLevel,
-              message: `[${advisory.severity.toUpperCase()}] Vulnerability in package '${advisory.module_name}'`,
-              details: `Advisory: ${advisory.title}\nAffected versions: ${advisory.vulnerable_versions}\nRecommendation: ${advisory.recommendation}`,
-              recommendation: `Run 'yarn audit fix' is not natively supported in v1. Try upgrading packages manually or use 'npm-audit-fix' tools.`,
-            });
-          }
-        }
-      }
-    }
-
-    if (score < 0) score = 0;
+    const { vulnCounts, advisories } = this.processYarnOutput(stdout, isBerry);
+    const {
+      score,
+      summary,
+      issues,
+      details: resultDetails,
+    } = this.calculateResult(
+      vulnCounts,
+      advisories,
+      isBerry
+        ? 'Try `yarn npm audit fix` (if available) or `yarn up [package]`.'
+        : `Run 'yarn audit fix' is not natively supported in v1. Try upgrading packages manually or use 'npm-audit-fix' tools.`,
+    );
 
     return {
       aspectId: this.id,
       aspectName: this.name,
       score,
       summary,
-      details,
+      details: details + resultDetails,
       issues,
     };
   }
 
+  private processYarnOutput(
+    stdout: string,
+    isBerry: boolean,
+  ): { vulnCounts: VulnerabilityCounts; advisories: Array<ReportAdvisory> } {
+    const lines = stdout.trim().split('\n');
+    let vulnCounts = { info: 0, low: 0, moderate: 0, high: 0, critical: 0 };
+    const advisories: Array<ReportAdvisory> = [];
+
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      try {
+        const parsed = JSON.parse(line) as Record<string, unknown>;
+
+        if (isBerry && isYarnBerryAdvisory(parsed)) {
+          this.processYarnBerryLine(parsed, vulnCounts, advisories);
+        } else if (!isBerry) {
+          const classicParsed = parsed as YarnClassicAuditLine;
+          if (classicParsed.type === 'auditSummary') {
+            vulnCounts = (classicParsed as YarnClassicAuditSummary).data.vulnerabilities;
+          } else if (classicParsed.type === 'auditAdvisory') {
+            const adv = (classicParsed as YarnClassicAuditAdvisory).data.advisory;
+            advisories.push({
+              moduleName: adv.module_name,
+              severity: adv.severity,
+              vulnerableVersions: adv.vulnerable_versions,
+              title: adv.title,
+              recommendation: adv.recommendation,
+            });
+          }
+        }
+      } catch {
+        // Ignore parse errors
+      }
+    }
+    return { vulnCounts, advisories };
+  }
+
+  private processYarnBerryLine(
+    parsed: YarnBerryAuditAdvisory,
+    vulnCounts: VulnerabilityCounts,
+    advisories: Array<ReportAdvisory>,
+  ): void {
+    const sev = parsed.severity.toLowerCase();
+    if (sev === 'info') vulnCounts.info++;
+    else if (sev === 'low') vulnCounts.low++;
+    else if (sev === 'moderate') vulnCounts.moderate++;
+    else if (sev === 'high') vulnCounts.high++;
+    else if (sev === 'critical') vulnCounts.critical++;
+
+    const via = Array.isArray(parsed.via)
+      ? parsed.via.map((v) => (typeof v === 'string' ? v : v.title)).join(', ')
+      : '';
+
+    advisories.push({
+      moduleName: parsed.name,
+      severity: parsed.severity,
+      vulnerableVersions: parsed.range,
+      title: via || 'Vulnerability',
+      recommendation: 'Use `yarn up` to upgrade packages.',
+    });
+  }
+
   private async runNpmAudit(cwd: string, isMonorepoRoot: boolean): Promise<AspectResult> {
-    let details = `Detected **package-lock.json**${isMonorepoRoot ? ' (in monorepo root)' : ''}. Running \`npm audit\`...\n\n`;
-    const issues: Array<AuditIssue> = [];
-    let score = 100;
+    const details = `Detected **package-lock.json**${isMonorepoRoot ? ' (in monorepo root)' : ''}. Running \`npm audit\`...\n\n`;
 
     const { stdout } = (await execAsync('npm audit --json', {
       encoding: 'utf8',
@@ -271,47 +355,103 @@ export class NpmAuditAspect implements AuditAspect {
     })) as { stdout: string };
 
     const auditResult = JSON.parse(stdout) as NpmAuditJson;
-    const vulns = auditResult.metadata.vulnerabilities;
+    const { vulnCounts, advisories } = this.processNpmOutput(auditResult);
 
-    details += `**Summary:**\n`;
+    const {
+      score,
+      summary,
+      issues,
+      details: resultDetails,
+    } = this.calculateResult(
+      vulnCounts,
+      advisories,
+      'Run `npm audit fix` to attempt automatic resolution.',
+    );
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score,
+      summary,
+      details: details + resultDetails,
+      issues,
+    };
+  }
+
+  private processNpmOutput(auditResult: NpmAuditJson): {
+    vulnCounts: VulnerabilityCounts;
+    advisories: Array<ReportAdvisory>;
+  } {
+    const vulns = auditResult.metadata.vulnerabilities;
+    const vulnCounts: VulnerabilityCounts = {
+      info: vulns.info,
+      low: vulns.low,
+      moderate: vulns.moderate,
+      high: vulns.high,
+      critical: vulns.critical,
+    };
+
+    const advisories: Array<ReportAdvisory> = [];
+    for (const v of Object.values(auditResult.vulnerabilities)) {
+      const viaInfo = Array.isArray(v.via)
+        ? v.via.map((item) => (typeof item === 'string' ? item : item.title)).join(', ')
+        : 'Unknown';
+
+      const recommendation =
+        typeof v.fixAvailable === 'object'
+          ? `Update ${v.name} to ${v.fixAvailable.name} ${v.fixAvailable.version}`
+          : `Run 'npm audit fix' to attempt automatic resolution.`;
+
+      advisories.push({
+        moduleName: v.name,
+        severity: v.severity,
+        vulnerableVersions: v.range,
+        title: viaInfo,
+        recommendation,
+      });
+    }
+
+    return { vulnCounts, advisories };
+  }
+
+  private calculateResult(
+    vulns: VulnerabilityCounts,
+    advisories: Array<ReportAdvisory>,
+    defaultRecommendation: string,
+  ): { score: number; summary: string; issues: Array<AuditIssue>; details: string } {
+    let score = 100;
+    let details = `**Summary:**\n`;
     details += `- Critical: ${vulns.critical}\n`;
     details += `- High: ${vulns.high}\n`;
     details += `- Moderate: ${vulns.moderate}\n`;
     details += `- Low: ${vulns.low}\n\n`;
 
+    const totalVulns = vulns.critical + vulns.high + vulns.moderate + vulns.low + vulns.info;
     let summary = 'No vulnerabilities found.';
-    if (vulns.total > 0) {
-      summary = `Found ${vulns.total} vulnerabilities (${vulns.critical} critical, ${vulns.high} high).`;
+    const issues: Array<AuditIssue> = [];
 
+    if (totalVulns > 0) {
+      summary = `Found ${totalVulns} vulnerabilities (${vulns.critical} critical, ${vulns.high} high).`;
       score -= vulns.critical * 30;
       score -= vulns.high * 15;
       score -= vulns.moderate * 5;
       score -= vulns.low;
 
-      const vulnList = Object.values(auditResult.vulnerabilities);
-
-      if (vulnList.length > 0) {
+      if (advisories.length > 0) {
         details += `### Vulnerability Details\n\n`;
-        details += `| Package | Severity | Version Range | Advisory / Cause |\n`;
+        details += `| Package | Severity | Version Range | Advisory |\n`;
         details += `|---|---|---|---|\n`;
 
-        for (const v of vulnList) {
-          const viaInfo = Array.isArray(v.via)
-            ? v.via.map((item) => (typeof item === 'string' ? item : item.title)).join(', ')
-            : 'Unknown';
+        for (const advisory of advisories) {
+          details += `| \`${advisory.moduleName}\` | **${advisory.severity.toUpperCase()}** | \`${advisory.vulnerableVersions}\` | ${advisory.title} |\n`;
 
-          details += `| \`${v.name}\` | **${v.severity.toUpperCase()}** | \`${v.range}\` | ${viaInfo} |\n`;
-
-          if (v.severity === 'critical' || v.severity === 'high') {
-            const severityLevel: Severity = v.severity === 'critical' ? 'critical' : 'high';
+          if (advisory.severity === 'critical' || advisory.severity === 'high') {
+            const severityLevel: Severity = advisory.severity === 'critical' ? 'critical' : 'high';
             issues.push({
               severity: severityLevel,
-              message: `[${v.severity.toUpperCase()}] Vulnerability in package '${v.name}'`,
-              details: `Advisory: ${viaInfo}\nAffected versions: ${v.range}\nFix available: ${v.fixAvailable ? 'Yes' : 'No'}`,
-              recommendation:
-                typeof v.fixAvailable === 'object'
-                  ? `Update ${v.name} to ${v.fixAvailable.name} ${v.fixAvailable.version}`
-                  : `Run 'npm audit fix' to attempt automatic resolution.`,
+              message: `[${advisory.severity.toUpperCase()}] Vulnerability in package '${advisory.moduleName}'`,
+              details: `Advisory: ${advisory.title}\nAffected versions: ${advisory.vulnerableVersions}\nRecommendation: ${advisory.recommendation || defaultRecommendation}`,
+              recommendation: advisory.recommendation || defaultRecommendation,
             });
           }
         }
@@ -320,13 +460,6 @@ export class NpmAuditAspect implements AuditAspect {
 
     if (score < 0) score = 0;
 
-    return {
-      aspectId: this.id,
-      aspectName: this.name,
-      score,
-      summary,
-      details,
-      issues,
-    };
+    return { score, summary, issues, details };
   }
 }
