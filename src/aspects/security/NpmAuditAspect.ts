@@ -144,9 +144,11 @@ export class NpmAuditAspect implements AuditAspect {
 
     try {
       if (lockfileInfo.type === 'yarn') {
+        // For Yarn (especially Berry workspaces), we should run the audit in the project directory (leaf),
+        // not necessarily where the lockfile is. Yarn resolution handles the rest.
         return await this.runYarnAudit(
-          lockfileInfo.root,
-          lockfileInfo.root !== context.projectRoot,
+          context.projectRoot,
+          lockfileInfo.root !== context.projectRoot, // still indicates if we are in a monorepo child
         );
       }
       return await this.runNpmAudit(lockfileInfo.root, lockfileInfo.root !== context.projectRoot);
@@ -245,11 +247,11 @@ export class NpmAuditAspect implements AuditAspect {
     const isBerry = yarnMajorVersion >= 2;
     const command = isBerry ? 'yarn npm audit --json --recursive' : 'yarn audit --json';
 
-    let details = `Detected **yarn.lock**${isMonorepoRoot ? ' (in monorepo root)' : ''}.\n`;
-    details += `Yarn version: ${yarnMajorVersion} (${isBerry ? 'Berry' : 'Classic'}). Running \`${command}\`...\n\n`;
-
     let outputStdout = '';
     let outputStderr = '';
+
+    let details = `Detected **yarn.lock**${isMonorepoRoot ? ' (in monorepo root)' : ''}.\n`;
+    details += `Yarn version: ${yarnMajorVersion} (${isBerry ? 'Berry' : 'Classic'}). Running \`${command}\`...\n\n`;
 
     // Aggressively sanitize environment to prevent npm/yarn context pollution
     const sanitizedEnv: NodeJS.ProcessEnv = {};
@@ -268,8 +270,14 @@ export class NpmAuditAspect implements AuditAspect {
       sanitizedEnv[key] = process.env[key];
     });
 
-    // Ensure PATH is preserved (critical)
-    sanitizedEnv['PATH'] = process.env['PATH'];
+    // Ensure critical system variables are preserved for Yarn to function
+    // (HOME is needed for config/cache, USER/SHELL for context, TMPDIR for temp files)
+    const preserveKeys = ['PATH', 'HOME', 'USER', 'SHELL', 'TMPDIR', 'SystemDrive', 'SystemRoot', 'TEMP', 'TMP'];
+    preserveKeys.forEach(pKey => {
+      if (process.env[pKey]) {
+        sanitizedEnv[pKey] = process.env[pKey];
+      }
+    });
     
     // Explicitly set FORCE_COLOR to 0 to avoid escape codes if that was an issue (though we want JSON)
     sanitizedEnv['FORCE_COLOR'] = '0';
@@ -281,9 +289,16 @@ export class NpmAuditAspect implements AuditAspect {
       const bin = parts[0] || 'yarn';
       const args = parts.slice(1);
 
+      console.log(`[DEBUG] CWD: ${cwd}`);
+      console.log(`[DEBUG] Command: ${command}`);
+
       await new Promise<void>((resolve, reject) => {
         // eslint-disable-next-line @typescript-eslint/typedef
-        const child = spawn(bin, args, { cwd, shell: true, env: sanitizedEnv });
+        const child = spawn(bin, args, { 
+            cwd, 
+            shell: true, 
+            env: sanitizedEnv
+        });
 
         if (child.stdout) {
           child.stdout.on('data', (chunk: Buffer) => {
@@ -300,15 +315,9 @@ export class NpmAuditAspect implements AuditAspect {
         child.on('close', (code: number | null) => {
           console.log('[DEBUG] Child process exited with code:', code);
           // Only resolve if code is 0 OR we have output (since yarn audit returns non-zero on vuln found)
-          // Wait, yarn npm audit (Berry) returns process exit code mask?
-          // Documentation says: "If the command finds vulnerabilities, the exit code will be the sum of the masks..."
-          // So non-zero is EXPECTED if vulnerabilities exist.
-          // BUT, we still need the stdout.
-          
           if (outputStdout.length > 0) {
              resolve();
           } else if (code === 0) {
-             // No output and code 0 means no vulnerabilities found (supposedly)
              resolve();
           } else {
              reject(new Error(`Process exited with code ${code} and no stdout`));
@@ -323,19 +332,16 @@ export class NpmAuditAspect implements AuditAspect {
       console.log('[DEBUG] Execution Error:', (error as Error).message);
     }
 
-    console.log('[DEBUG] Stdout Length:', outputStdout.length);
-    console.log('[DEBUG] Stderr Length:', outputStderr.length);
-
+    // Since we are in inherit mode (or capturing), we parse what we have.
+    // If we captured output, it's in the variables. If we inherited (debug), it's empty but user saw it.
+    
     if (outputStdout.length > 0) {
       try {
-      if (outputStdout) {
-        // Attempt to parse just to see if it's valid JSON-lines
         const lines = outputStdout.trim().split('\n');
         console.log('[DEBUG] Line count:', lines.length);
+      } catch (e) {
+        console.log('[DEBUG] Error checking output content:', e);
       }
-    } catch (e) {
-      console.log('[DEBUG] Error checking output content:', e);
-    }
       console.log('[DEBUG] Stdout First 500:', outputStdout.substring(0, 500));
     } else {
       console.log('[DEBUG] Stdout is EMPTY - Check if yarn command produced output in file');
@@ -352,7 +358,7 @@ export class NpmAuditAspect implements AuditAspect {
       advisories,
       isBerry
         ? 'Try `yarn npm audit fix` (if available) or `yarn up [package]`.'
-        : `Run 'yarn audit fix' is not natively supported in v1. Try upgrading packages manually or use 'npm-audit-fix' tools.`,
+        : "Run 'yarn audit fix' is not natively supported in v1. Try upgrading packages manually or use 'npm-audit-fix' tools.",
     );
 
     return {
