@@ -1,4 +1,4 @@
-import { exec } from 'child_process';
+import { spawn } from 'child_process';
 import fs from 'fs/promises';
 import path from 'path';
 import { promisify } from 'util';
@@ -12,7 +12,7 @@ import {
   type Severity,
 } from '../../types';
 
-const execAsync = promisify(exec);
+const execAsync = promisify(require('child_process').exec);
 
 // NPM Output Interfaces
 interface NpmAuditJson {
@@ -248,16 +248,100 @@ export class NpmAuditAspect implements AuditAspect {
     let details = `Detected **yarn.lock**${isMonorepoRoot ? ' (in monorepo root)' : ''}.\n`;
     details += `Yarn version: ${yarnMajorVersion} (${isBerry ? 'Berry' : 'Classic'}). Running \`${command}\`...\n\n`;
 
-    const { stdout } = (await execAsync(command, {
-      encoding: 'utf8',
-      cwd,
-    }).catch((error: unknown) => {
-      const executionError = error as { stdout?: string };
-      if (executionError.stdout) return executionError;
-      throw error;
-    })) as { stdout: string };
+    let outputStdout = '';
+    let outputStderr = '';
 
-    const { vulnCounts, advisories } = this.processYarnOutput(stdout, isBerry);
+    // Aggressively sanitize environment to prevent npm/yarn context pollution
+    const sanitizedEnv: NodeJS.ProcessEnv = {};
+    const keysToExclude = new Set(['INIT_CWD', 'PROJECT_CWD', 'NODE_OPTIONS']);
+    
+    Object.keys(process.env).forEach((key) => {
+      if (
+        key.startsWith('npm_') ||
+        key.startsWith('NPM_') ||
+        key.startsWith('YARN_') ||
+        key.startsWith('BERRY_') ||
+        keysToExclude.has(key)
+      ) {
+        return;
+      }
+      sanitizedEnv[key] = process.env[key];
+    });
+
+    // Ensure PATH is preserved (critical)
+    sanitizedEnv['PATH'] = process.env['PATH'];
+    
+    // Explicitly set FORCE_COLOR to 0 to avoid escape codes if that was an issue (though we want JSON)
+    sanitizedEnv['FORCE_COLOR'] = '0';
+
+    console.log('[DEBUG] Spawning command:', command, 'in', cwd);
+
+    try {
+      const parts = command.split(' ');
+      const bin = parts[0] || 'yarn';
+      const args = parts.slice(1);
+
+      await new Promise<void>((resolve, reject) => {
+        // eslint-disable-next-line @typescript-eslint/typedef
+        const child = spawn(bin, args, { cwd, shell: true, env: sanitizedEnv });
+
+        if (child.stdout) {
+          child.stdout.on('data', (chunk: Buffer) => {
+            outputStdout += chunk.toString();
+          });
+        }
+
+        if (child.stderr) {
+          child.stderr.on('data', (chunk: Buffer) => {
+            outputStderr += chunk.toString();
+          });
+        }
+
+        child.on('close', (code: number | null) => {
+          console.log('[DEBUG] Child process exited with code:', code);
+          // Only resolve if code is 0 OR we have output (since yarn audit returns non-zero on vuln found)
+          // Wait, yarn npm audit (Berry) returns process exit code mask?
+          // Documentation says: "If the command finds vulnerabilities, the exit code will be the sum of the masks..."
+          // So non-zero is EXPECTED if vulnerabilities exist.
+          // BUT, we still need the stdout.
+          
+          if (outputStdout.length > 0) {
+             resolve();
+          } else if (code === 0) {
+             // No output and code 0 means no vulnerabilities found (supposedly)
+             resolve();
+          } else {
+             reject(new Error(`Process exited with code ${code} and no stdout`));
+          }
+        });
+
+        child.on('error', (err: Error) => {
+          reject(err);
+        });
+      });
+    } catch (error: unknown) {
+      console.log('[DEBUG] Execution Error:', (error as Error).message);
+    }
+
+    console.log('[DEBUG] Stdout Length:', outputStdout.length);
+    console.log('[DEBUG] Stderr Length:', outputStderr.length);
+
+    if (outputStdout.length > 0) {
+      try {
+      if (outputStdout) {
+        // Attempt to parse just to see if it's valid JSON-lines
+        const lines = outputStdout.trim().split('\n');
+        console.log('[DEBUG] Line count:', lines.length);
+      }
+    } catch (e) {
+      console.log('[DEBUG] Error checking output content:', e);
+    }
+      console.log('[DEBUG] Stdout First 500:', outputStdout.substring(0, 500));
+    } else {
+      console.log('[DEBUG] Stdout is EMPTY - Check if yarn command produced output in file');
+    }
+
+    const { vulnCounts, advisories } = this.processYarnOutput(outputStdout, isBerry);
     const {
       score,
       summary,
