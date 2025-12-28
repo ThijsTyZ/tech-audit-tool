@@ -83,21 +83,17 @@ interface YarnClassicAuditSummary {
 
 // Yarn Berry Output Interface (NDJSON)
 // Usage: yarn npm audit --json
-interface YarnBerryVia {
-  title: string;
-  source: number;
-  url: string;
-  severity: string;
-}
-
 interface YarnBerryAuditAdvisory {
   value: string; // package name
-  name: string; // package name
-  version: string;
-  via: Array<string> | Array<YarnBerryVia>;
-  severity: string;
-  range: string;
-  url: string;
+  children: {
+    ID: number | string;
+    Issue: string;
+    URL?: string;
+    Severity: string;
+    'Vulnerable Versions': string;
+    'Tree Versions': Array<string>;
+    Dependents: Array<string>;
+  };
 }
 /* eslint-enable @typescript-eslint/naming-convention */
 
@@ -124,10 +120,15 @@ function isYarnBerryAdvisory(object: unknown): object is YarnBerryAuditAdvisory 
   if (typeof object !== 'object' || object === null) {
     return false;
   }
-  const typed = object as { name?: unknown; severity?: unknown; via?: unknown };
-  return (
-    typeof typed.name === 'string' && typeof typed.severity === 'string' && Array.isArray(typed.via)
-  );
+  const typed = object as { value?: unknown; children?: unknown };
+
+  if (typeof typed.value !== 'string' || typeof typed.children !== 'object' || !typed.children) {
+    return false;
+  }
+
+  // eslint-disable-next-line @typescript-eslint/naming-convention
+  const children = typed.children as { Severity?: unknown; Issue?: unknown };
+  return typeof children.Severity === 'string'; // Duck-typing enough to identify
 }
 
 export class NpmAuditAspect implements AuditAspect {
@@ -322,22 +323,18 @@ export class NpmAuditAspect implements AuditAspect {
     vulnCounts: VulnerabilityCounts,
     advisories: Array<ReportAdvisory>,
   ): void {
-    const sev = parsed.severity.toLowerCase();
+    const sev = parsed.children.Severity.toLowerCase();
     if (sev === 'info') vulnCounts.info++;
     else if (sev === 'low') vulnCounts.low++;
     else if (sev === 'moderate') vulnCounts.moderate++;
     else if (sev === 'high') vulnCounts.high++;
     else if (sev === 'critical') vulnCounts.critical++;
 
-    const via = Array.isArray(parsed.via)
-      ? parsed.via.map((v) => (typeof v === 'string' ? v : v.title)).join(', ')
-      : '';
-
     advisories.push({
-      moduleName: parsed.name,
-      severity: parsed.severity,
-      vulnerableVersions: parsed.range,
-      title: via || 'Vulnerability',
+      moduleName: parsed.value,
+      severity: parsed.children.Severity,
+      vulnerableVersions: parsed.children['Vulnerable Versions'],
+      title: parsed.children.Issue || 'Vulnerability',
       recommendation: 'Use `yarn up` to upgrade packages.',
     });
   }
