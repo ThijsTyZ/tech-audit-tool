@@ -1,4 +1,4 @@
-import { spawn } from 'child_process';
+import { exec, spawn } from 'child_process';
 import fs from 'fs/promises';
 import path from 'path';
 import { promisify } from 'util';
@@ -12,7 +12,7 @@ import {
   type Severity,
 } from '../../types';
 
-const execAsync = promisify(require('child_process').exec);
+const execAsync = promisify(exec);
 
 // NPM Output Interfaces
 interface NpmAuditJson {
@@ -248,15 +248,14 @@ export class NpmAuditAspect implements AuditAspect {
     const command = isBerry ? 'yarn npm audit --json --recursive' : 'yarn audit --json';
 
     let outputStdout = '';
-    let outputStderr = '';
 
     let details = `Detected **yarn.lock**${isMonorepoRoot ? ' (in monorepo root)' : ''}.\n`;
     details += `Yarn version: ${yarnMajorVersion} (${isBerry ? 'Berry' : 'Classic'}). Running \`${command}\`...\n\n`;
 
     // Aggressively sanitize environment to prevent npm/yarn context pollution
-    const sanitizedEnv: NodeJS.ProcessEnv = {};
+    const sanitizedEnvironment: NodeJS.ProcessEnv = {};
     const keysToExclude = new Set(['INIT_CWD', 'PROJECT_CWD', 'NODE_OPTIONS']);
-    
+
     Object.keys(process.env).forEach((key) => {
       if (
         key.startsWith('npm_') ||
@@ -267,84 +266,73 @@ export class NpmAuditAspect implements AuditAspect {
       ) {
         return;
       }
-      sanitizedEnv[key] = process.env[key];
+      sanitizedEnvironment[key] = process.env[key];
     });
 
     // Ensure critical system variables are preserved for Yarn to function
     // (HOME is needed for config/cache, USER/SHELL for context, TMPDIR for temp files)
-    const preserveKeys = ['PATH', 'HOME', 'USER', 'SHELL', 'TMPDIR', 'SystemDrive', 'SystemRoot', 'TEMP', 'TMP'];
-    preserveKeys.forEach(pKey => {
+    const preserveKeys = [
+      'PATH',
+      'HOME',
+      'USER',
+      'SHELL',
+      'TMPDIR',
+      'SystemDrive',
+      'SystemRoot',
+      'TEMP',
+      'TMP',
+    ];
+    preserveKeys.forEach((pKey) => {
       if (process.env[pKey]) {
-        sanitizedEnv[pKey] = process.env[pKey];
+        sanitizedEnvironment[pKey] = process.env[pKey];
       }
     });
-    
-    // Explicitly set FORCE_COLOR to 0 to avoid escape codes if that was an issue (though we want JSON)
-    sanitizedEnv['FORCE_COLOR'] = '0';
 
-    console.log('[DEBUG] Spawning command:', command, 'in', cwd);
+    // Explicitly set FORCE_COLOR to 0 to avoid escape codes if that was an issue (though we want JSON)
+    sanitizedEnvironment['FORCE_COLOR'] = '0';
 
     try {
       const parts = command.split(' ');
       const bin = parts[0] || 'yarn';
-      const args = parts.slice(1);
-
-      console.log(`[DEBUG] CWD: ${cwd}`);
-      console.log(`[DEBUG] Command: ${command}`);
+      const commandArguments = parts.slice(1);
 
       await new Promise<void>((resolve, reject) => {
-        // eslint-disable-next-line @typescript-eslint/typedef
-        const child = spawn(bin, args, { 
-            cwd, 
-            shell: true, 
-            env: sanitizedEnv
+        const child = spawn(bin, commandArguments, {
+          cwd,
+          shell: true,
+          env: sanitizedEnvironment,
         });
 
-        if (child.stdout) {
-          child.stdout.on('data', (chunk: Buffer) => {
-            outputStdout += chunk.toString();
-          });
-        }
+        // Spawn defaults to stdio: 'pipe', so stdout/stderr are available.
+        child.stdout.on('data', (chunk: Buffer) => {
+          outputStdout += chunk.toString();
+        });
 
-        if (child.stderr) {
-          child.stderr.on('data', (chunk: Buffer) => {
-            outputStderr += chunk.toString();
-          });
-        }
+        // We aren't actively using stderr for the report, but we could log it if needed.
+        // For now, we just bind it to avoid potential buffer filling issues if it gets huge,
+        // although we are technically ignoring the content to satisfy linter 'no-unused-vars'.
+        child.stderr.on('data', () => {
+          // no-op to drain buffer
+        });
 
         child.on('close', (code: number | null) => {
-          console.log('[DEBUG] Child process exited with code:', code);
           // Only resolve if code is 0 OR we have output (since yarn audit returns non-zero on vuln found)
           if (outputStdout.length > 0) {
-             resolve();
+            resolve();
           } else if (code === 0) {
-             resolve();
+            resolve();
           } else {
-             reject(new Error(`Process exited with code ${code} and no stdout`));
+            reject(new Error(`Process exited with code ${code} and no stdout`));
           }
         });
 
-        child.on('error', (err: Error) => {
-          reject(err);
+        child.on('error', (error: Error) => {
+          reject(error);
         });
       });
     } catch (error: unknown) {
-      console.log('[DEBUG] Execution Error:', (error as Error).message);
-    }
-
-    // Since we are in inherit mode (or capturing), we parse what we have.
-    // If we captured output, it's in the variables. If we inherited (debug), it's empty but user saw it.
-    
-    if (outputStdout.length > 0) {
-      try {
-        const lines = outputStdout.trim().split('\n');
-        console.log('[DEBUG] Line count:', lines.length);
-      } catch (e) {
-        console.log('[DEBUG] Error checking output content:', e);
-      }
-      console.log('[DEBUG] Stdout First 500:', outputStdout.substring(0, 500));
-    } else {
-      console.log('[DEBUG] Stdout is EMPTY - Check if yarn command produced output in file');
+      // If the command failed to execute (not just returned vulnerabilities), return error
+      return this.reportExecutionError(error);
     }
 
     const { vulnCounts, advisories } = this.processYarnOutput(outputStdout, isBerry);
