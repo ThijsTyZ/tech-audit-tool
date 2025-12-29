@@ -51,7 +51,6 @@ export class PrimitiveObsessionAspect implements AuditAspect {
           score -= points;
         }
       } catch (_error) {
-        // eslint-disable-next-line sonarjs/no-ignored-exceptions
         // Ignore read errors for individual files to allow audit to continue
       }
     }
@@ -77,7 +76,6 @@ export class PrimitiveObsessionAspect implements AuditAspect {
       const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
       ig.add(gitignoreContent);
     } catch (_error) {
-      // eslint-disable-next-line sonarjs/no-ignored-exceptions
       // Ignore if .gitignore doesn't exist or can't be read
     }
     return ig;
