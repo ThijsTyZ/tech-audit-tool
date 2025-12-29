@@ -21,6 +21,7 @@ import { StrictEslintAspect } from '../aspects/quality/StrictEslintAspect';
 import { TodoCommentsAspect } from '../aspects/quality/TodoCommentsAspect';
 import { VariableDeclarationAspect } from '../aspects/quality/VariableDeclarationAspect';
 import { HardcodedUrlAspect } from '../aspects/security/HardcodedUrlAspect';
+import { LicenseAspect } from '../aspects/security/LicenseAspect';
 import { NpmAuditAspect } from '../aspects/security/NpmAuditAspect';
 import { SecretsAspect } from '../aspects/security/SecretsAspect';
 import { PrimitiveObsessionAspect } from '../aspects/typescript/PrimitiveObsessionAspect';
@@ -197,6 +198,12 @@ const availableAspects: ReadonlyArray<{
     name: 'NPM Security Audit',
     value: 'npm-audit',
     create: () => new NpmAuditAspect(),
+  },
+  {
+    id: 'license-check' as AspectId,
+    name: 'License Compliance Check',
+    value: 'license-check',
+    create: () => new LicenseAspect(),
   },
   {
     id: 'architecture-analysis' as AspectId,
