@@ -46,6 +46,7 @@ tech-audit .
 You can configure the tool by creating a `.techauditrc.json` file in the root of your project.
 
 ### License Checks
+
 Customize allowed and high-risk licenses:
 
 ```json
