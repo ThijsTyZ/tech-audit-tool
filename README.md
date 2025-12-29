@@ -41,6 +41,22 @@ npm link
 tech-audit .
 ```
 
+## Configuration
+
+You can configure the tool by creating a `.techauditrc.json` file in the root of your project.
+
+### License Checks
+Customize allowed and high-risk licenses:
+
+```json
+{
+  "licenses": {
+    "allowed": ["BlueOak-1.0.0", "CC-BY-4.0", "Public Domain"],
+    "highRisk": ["GPL-3.0"]
+  }
+}
+```
+
 ## Development
 
 ### Prerequisites
