@@ -24,6 +24,7 @@
   "description": "",
   "devDependencies": {
     "@types/inquirer": "^9.0.9",
+    "@types/license-checker": "^25.0.6",
     "@vitest/coverage-v8": "^4.0.15",
     "husky": "^9.1.7",
     "lint-staged": "^16.2.7",
@@ -54,6 +55,7 @@
     "ignore": "^7.0.5",
     "inquirer": "^9.3.8",
     "json5": "^2.2.3",
+    "license-checker-rseidelsohn": "^4.4.2",
     "openai": "^6.9.1",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.48.1",
