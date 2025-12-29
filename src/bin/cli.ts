@@ -47,7 +47,7 @@ program
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--provider <provider>', 'AI Provider (anthropic or openai)')
   .option('--output <file>', 'Output report filename')
-  .option('--report <type>', 'Report format (markdown, html)', 'markdown')
+  .option('--report <type>', 'Report format (markdown, html)')
   .action(
     async (
       directory: string | undefined,
@@ -340,14 +340,34 @@ async function auditProject(
   console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
 
-  let reportContent = '';
-  let extension = 'md';
+  let reportFormat = options.report;
+  if (!reportFormat) {
+    const inquirerModule = await import('inquirer');
+    const inquirer = inquirerModule.default;
+    const { format } = (await inquirer.prompt([
+      {
+        type: 'list',
+        name: 'format',
+        message: 'Select report format:',
+        choices: [
+          { name: 'Markdown', value: 'markdown' },
+          { name: 'HTML', value: 'html' },
+        ],
+        default: 'markdown',
+      },
+    ])) as { format: string };
+    reportFormat = format;
+  }
 
-  if (options.report === 'html') {
+  let reportContent: string;
+  let extension: string;
+
+  if (reportFormat === 'html') {
     reportContent = htmlReporter.generateHtml(result);
     extension = 'html';
   } else {
     reportContent = reportGenerator.generateMarkdown(result);
+    extension = 'md';
   }
 
   const outputFilename = getOutputFilename(options.output, project, allProjects.length, extension);
