@@ -121,6 +121,24 @@ program
       // Define available aspects
       const availableAspects = getAvailableAspects(aiService);
 
+      if (!options.report) {
+        const inquirerModule = await import('inquirer');
+        const inquirer = inquirerModule.default;
+        const { format } = (await inquirer.prompt([
+          {
+            type: 'list',
+            name: 'format',
+            message: 'Select report format:',
+            choices: [
+              { name: 'Markdown', value: 'markdown' },
+              { name: 'HTML', value: 'html' },
+            ],
+            default: 'markdown',
+          },
+        ])) as { format: string };
+        options.report = format;
+      }
+
       // --- 1. Aspect Selection (Once for all projects) ---
       const selectedAspectIds = await selectAspectIds(availableAspects);
 
@@ -340,29 +358,10 @@ async function auditProject(
   console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
 
-  let reportFormat = options.report;
-  if (!reportFormat) {
-    const inquirerModule = await import('inquirer');
-    const inquirer = inquirerModule.default;
-    const { format } = (await inquirer.prompt([
-      {
-        type: 'list',
-        name: 'format',
-        message: 'Select report format:',
-        choices: [
-          { name: 'Markdown', value: 'markdown' },
-          { name: 'HTML', value: 'html' },
-        ],
-        default: 'markdown',
-      },
-    ])) as { format: string };
-    reportFormat = format;
-  }
-
   let reportContent: string;
   let extension: string;
 
-  if (reportFormat === 'html') {
+  if (options.report === 'html') {
     reportContent = htmlReporter.generateHtml(result);
     extension = 'html';
   } else {
