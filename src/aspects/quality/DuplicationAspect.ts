@@ -14,19 +14,18 @@ interface JscpdJsonLocation {
   column: number;
 }
 
+interface JscpdJsonFileBlock {
+  name: string;
+  startLoc: JscpdJsonLocation;
+  endLoc: JscpdJsonLocation;
+}
+
 interface JscpdJsonClone {
-  duplicationA: {
-    sourceId: string;
-    start: JscpdJsonLocation;
-    end: JscpdJsonLocation;
-  };
-  duplicationB: {
-    sourceId: string;
-    start: JscpdJsonLocation;
-    end: JscpdJsonLocation;
-  };
+  firstFile: JscpdJsonFileBlock;
+  secondFile: JscpdJsonFileBlock;
   format: string;
   fragment: string;
+  lines: number;
 }
 
 interface JscpdJsonOutput {
@@ -54,12 +53,10 @@ export class DuplicationAspect implements AuditAspect {
       // Execute jscpd via CLI to avoid programmatic API issues with ignores
       // We scan 'src' directory explicitly and ignore node_modules
       // Using --reporters json to get parseable output
-      const reportPath = path.join(context.projectRoot, 'jscpd-report.json');
-      // Pass absolute path to --output to ensure we know where it is
-      // Note: jscpd might append /jscpd-report.json to the output path if it's a directory,
-      // but if we pass a file path?. CLI help says -o, --output <path> 'path to report file'
+      const outputDir = path.join(context.projectRoot, '.jscpd-output');
+      const reportFile = path.join(outputDir, 'jscpd-report.json');
 
-      const command = `npx jscpd src --ignore "**/node_modules/**,**/dist/**,**/coverage/**" --reporters json --output "${reportPath}" --silent --format "typescript,javascript"`;
+      const command = `npx jscpd src --ignore "**/node_modules/**,**/dist/**,**/coverage/**" --reporters json --output "${outputDir}" --silent --format "typescript,javascript"`;
 
       try {
         await context.execCommand(command);
@@ -69,14 +66,18 @@ export class DuplicationAspect implements AuditAspect {
 
       let output: JscpdJsonOutput;
       try {
-        const fileContent = await fs.readFile(reportPath, 'utf-8');
+        const fileContent = await fs.readFile(reportFile, 'utf-8');
         output = JSON.parse(fileContent);
 
         // Cleanup
-        await fs.unlink(reportPath);
+        await fs.rm(outputDir, { recursive: true, force: true });
       } catch (e) {
+        // Attempt cleanup even on error
+        try {
+          await fs.rm(outputDir, { recursive: true, force: true });
+        } catch {}
         throw new Error(
-          `Failed to read/parse jscpd report from ${reportPath}: ${e instanceof Error ? e.message : String(e)}`,
+          `Failed to read/parse jscpd report from ${reportFile}: ${e instanceof Error ? e.message : String(e)}`,
         );
       }
 
@@ -88,14 +89,14 @@ export class DuplicationAspect implements AuditAspect {
 
         for (const clone of detectedClones) {
           // Check if file is inside node_modules (double check)
-          if (clone.duplicationA.sourceId.includes('node_modules')) continue;
+          if (clone.firstFile.name.includes('node_modules')) continue;
 
-          const duplicationLines = clone.duplicationA.end.line - clone.duplicationA.start.line + 1;
+          const duplicationLines = clone.lines;
           issues.push({
             severity: 'medium',
             message: `Found ${duplicationLines} lines of duplicated code.`,
-            filePath: clone.duplicationA.sourceId,
-            details: `Clone found in:\n1. ${clone.duplicationA.sourceId}:${clone.duplicationA.start.line}-${clone.duplicationA.end.line}\n2. ${clone.duplicationB.sourceId}:${clone.duplicationB.start.line}-${clone.duplicationB.end.line}`,
+            filePath: clone.firstFile.name,
+            details: `Clone found in:\n1. ${clone.firstFile.name}:${clone.firstFile.startLoc.line}-${clone.firstFile.endLoc.line}\n2. ${clone.secondFile.name}:${clone.secondFile.startLoc.line}-${clone.secondFile.endLoc.line}`,
             recommendation:
               'Refactor the duplicated code into a shared function or component to reduce maintenance burden and improve consistency.',
           });
