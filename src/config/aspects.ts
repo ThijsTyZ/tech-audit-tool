@@ -11,6 +11,7 @@ import { GitHooksAspect } from '../aspects/process/GitHooksAspect';
 import { PipelineAspect } from '../aspects/process/PipelineAspect';
 import { TestCoverageAspect } from '../aspects/process/TestCoverageAspect';
 import { AiReadinessAspect } from '../aspects/quality/AiReadinessAspect';
+import { CircularDependencyAspect } from '../aspects/quality/CircularDependencyAspect';
 import { CodeCompleteAspect } from '../aspects/quality/CodeCompleteAspect';
 import { CommentedCodeAspect } from '../aspects/quality/CommentedCodeAspect';
 import { ComplexityAspect } from '../aspects/quality/ComplexityAspect';
@@ -210,6 +211,12 @@ const availableAspects: ReadonlyArray<{
     name: 'Architecture Analysis (AI)',
     value: 'architecture-analysis',
     create: () => new ArchitectureAspect(),
+  },
+  {
+    id: 'circular-dependency' as AspectId,
+    name: 'Circular Dependency Check',
+    value: 'circular-dependency',
+    create: () => new CircularDependencyAspect(),
   },
 ];
 
