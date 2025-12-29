@@ -47,12 +47,22 @@ program
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--provider <provider>', 'AI Provider (anthropic or openai)')
   .option('--output <file>', 'Output report filename')
+  .option('--report <type>', 'Report format (markdown, html)', 'markdown')
   .action(
     async (
       directory: string | undefined,
-      options: { anthropicKey?: string; openaiKey?: string; provider?: string; output?: string },
+      options: {
+        anthropicKey?: string;
+        openaiKey?: string;
+        provider?: string;
+        output?: string;
+        report?: string;
+      },
     ): Promise<void> => {
       let rootDirectory: string;
+
+      // ... (existing directory selection logic) ...
+      // note: I will replace the entire action block to ensure I capture the options correctly
 
       // If no directory provided, show project history selection
       if (!directory) {
@@ -263,10 +273,11 @@ async function auditProject(
   availableAspects: Array<{ name: string; value: string; create: () => AuditAspect; id: AspectId }>,
   aiService: AiService | undefined,
   rootDirectory: string,
-  options: CliOptions,
+  options: CliOptions & { report?: string },
 ): Promise<void> {
   const fs = await import('fs/promises');
   const { reportGenerator } = await import('../core/ReportGenerator');
+  const { htmlReporter } = await import('../reporters/HtmlReporter');
   const { ConfigLoader } = await import('../core/ConfigLoader');
 
   console.log(
@@ -329,9 +340,17 @@ async function auditProject(
   console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
 
-  const reportContent = reportGenerator.generateMarkdown(result);
+  let reportContent = '';
+  let extension = 'md';
 
-  const outputFilename = getOutputFilename(options.output, project, allProjects.length);
+  if (options.report === 'html') {
+    reportContent = htmlReporter.generateHtml(result);
+    extension = 'html';
+  } else {
+    reportContent = reportGenerator.generateMarkdown(result);
+  }
+
+  const outputFilename = getOutputFilename(options.output, project, allProjects.length, extension);
   const reportsDirectory = getReportsDirectory(project);
 
   try {
@@ -379,12 +398,13 @@ function getOutputFilename(
   providedOutput: string | undefined,
   project: ProjectInfo,
   totalProjects: number,
+  extension: string,
 ): string {
   if (providedOutput && totalProjects > 1) {
-    const extension = path.extname(providedOutput);
-    const base = path.basename(providedOutput, extension);
+    const originalExtension = path.extname(providedOutput);
+    const base = path.basename(providedOutput, originalExtension);
     const safeProjectName = project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase();
-    return `${base}-${safeProjectName}${extension}`;
+    return `${base}-${safeProjectName}.${extension}`;
   }
   if (providedOutput) {
     return providedOutput;
@@ -403,10 +423,10 @@ function getOutputFilename(
 
   const safeProjectName = project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase();
   if (project.isRoot) {
-    return `${safeProjectName}-audit-${timestamp}.md`;
+    return `${safeProjectName}-audit-${timestamp}.${extension}`;
   }
   const safeParentName = (project.parentName || 'root').replace(/[^a-z0-9]/gi, '-').toLowerCase();
-  return `${safeParentName}-${safeProjectName}-audit-${timestamp}.md`;
+  return `${safeParentName}-${safeProjectName}-audit-${timestamp}.${extension}`;
 }
 
 function getReportsDirectory(project: ProjectInfo): string {
