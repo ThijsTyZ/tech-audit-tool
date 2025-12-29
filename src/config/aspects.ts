@@ -15,6 +15,7 @@ import { CircularDependencyAspect } from '../aspects/quality/CircularDependencyA
 import { CodeCompleteAspect } from '../aspects/quality/CodeCompleteAspect';
 import { CommentedCodeAspect } from '../aspects/quality/CommentedCodeAspect';
 import { ComplexityAspect } from '../aspects/quality/ComplexityAspect';
+import { DuplicationAspect } from '../aspects/quality/DuplicationAspect';
 import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
 import { NamingAnalysisAspect } from '../aspects/quality/NamingAnalysisAspect';
 import { PrettierAspect } from '../aspects/quality/PrettierAspect';
@@ -217,6 +218,12 @@ const availableAspects: ReadonlyArray<{
     name: 'Circular Dependency Check',
     value: 'circular-dependency',
     create: () => new CircularDependencyAspect(),
+  },
+  {
+    id: 'duplication' as AspectId,
+    name: 'Code Duplication Check',
+    value: 'duplication',
+    create: () => new DuplicationAspect(),
   },
 ];
 
