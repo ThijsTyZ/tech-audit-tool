@@ -15,8 +15,8 @@ import { CircularDependencyAspect } from '../aspects/quality/CircularDependencyA
 import { CodeCompleteAspect } from '../aspects/quality/CodeCompleteAspect';
 import { CommentedCodeAspect } from '../aspects/quality/CommentedCodeAspect';
 import { ComplexityAspect } from '../aspects/quality/ComplexityAspect';
-import { DuplicationAspect } from '../aspects/quality/DuplicationAspect';
 import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
+import { DuplicationAspect } from '../aspects/quality/DuplicationAspect';
 import { NamingAnalysisAspect } from '../aspects/quality/NamingAnalysisAspect';
 import { PrettierAspect } from '../aspects/quality/PrettierAspect';
 import { StrictEslintAspect } from '../aspects/quality/StrictEslintAspect';
