@@ -55,6 +55,7 @@
     "fast-glob": "^3.3.3",
     "ignore": "^7.0.5",
     "inquirer": "^9.3.8",
+    "jscpd": "^4.0.5",
     "json5": "^2.2.3",
     "license-checker-rseidelsohn": "^4.4.2",
     "madge": "^8.0.0",
