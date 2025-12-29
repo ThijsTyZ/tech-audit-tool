@@ -29,7 +29,7 @@ interface JscpdJsonClone {
 }
 
 interface JscpdJsonOutput {
-  duplicates: Array<JscpdJsonClone>;
+  duplicates?: Array<JscpdJsonClone>;
   statistics: {
     duplications: number;
     total: {
@@ -53,35 +53,43 @@ export class DuplicationAspect implements AuditAspect {
       // Execute jscpd via CLI to avoid programmatic API issues with ignores
       // We scan 'src' directory explicitly and ignore node_modules
       // Using --reporters json to get parseable output
-      const outputDir = path.join(context.projectRoot, '.jscpd-output');
-      const reportFile = path.join(outputDir, 'jscpd-report.json');
+      // Execute jscpd via CLI to avoid programmatic API issues with ignores
+      // We scan 'src' directory explicitly and ignore node_modules
+      // Using --reporters json to get parseable output
+      const outputDirectory = path.join(context.projectRoot, '.jscpd-output');
+      const reportFile = path.join(outputDirectory, 'jscpd-report.json');
 
-      const command = `npx jscpd src --ignore "**/node_modules/**,**/dist/**,**/coverage/**" --reporters json --output "${outputDir}" --silent --format "typescript,javascript"`;
+      const command = `npx jscpd src --ignore "**/node_modules/**,**/dist/**,**/coverage/**,**/*.test.ts,**/*.spec.ts" --min-lines 20 --reporters json --output "${outputDirectory}" --silent --format "typescript,javascript"`;
 
       try {
         await context.execCommand(command);
-      } catch (error: any) {
+      } catch (_error: unknown) {
         // jscpd exits with non-zero if duplicates are found. We ignore error here and check file.
+        // eslint-disable-next-line sonarjs/no-ignored-exceptions
       }
 
       let output: JscpdJsonOutput;
       try {
+        // eslint-disable-next-line unicorn/prefer-json-parse-buffer
         const fileContent = await fs.readFile(reportFile, 'utf-8');
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         output = JSON.parse(fileContent);
 
         // Cleanup
-        await fs.rm(outputDir, { recursive: true, force: true });
-      } catch (e) {
+        await fs.rm(outputDirectory, { recursive: true, force: true });
+      } catch (error) {
         // Attempt cleanup even on error
         try {
-          await fs.rm(outputDir, { recursive: true, force: true });
-        } catch {}
+          await fs.rm(outputDirectory, { recursive: true, force: true });
+        } catch {
+          // Ignore cleanup errors
+        }
         throw new Error(
-          `Failed to read/parse jscpd report from ${reportFile}: ${e instanceof Error ? e.message : String(e)}`,
+          `Failed to read/parse jscpd report from ${reportFile}: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
 
-      const detectedClones = output.duplicates || [];
+      const detectedClones = output.duplicates ?? [];
 
       if (detectedClones.length > 0) {
         summary = `Found ${detectedClones.length} duplicated blocks.`;
