@@ -103,6 +103,8 @@ export class LicenseAspect implements AuditAspect {
           severity: 'high',
           message: `Package ${packageName} uses high-risk license: ${licenseType}. Verify compatibility with your project.`,
           filePath: 'package.json',
+          recommendation:
+            'High-risk licenses (often "copyleft") may require you to open-source your code. If this is a mistake or you have an exemption, add this license to "licenses.allowed" in your .techauditrc.json. Otherwise, consider replacing this package.',
         });
         score -= 10;
 
@@ -120,6 +122,8 @@ export class LicenseAspect implements AuditAspect {
         severity: 'low',
         message: `Package ${packageName} uses unapproved license: ${cleanLicense}.`,
         filePath: 'package.json',
+        recommendation:
+          'This license is not on your allowed list. Check if it is safe for your use case. If it is safe (e.g. permissive like MIT), add it to "licenses.allowed" in .techauditrc.json to suppress this warning.',
       });
       score -= 1;
     }
