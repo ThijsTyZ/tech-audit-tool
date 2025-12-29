@@ -44,6 +44,7 @@ export interface AuditContext {
   readonly files: ReadonlyArray<string>; // List of all files in the project (respecting gitignore)
   readonly workspacePaths?: ReadonlyArray<string> | undefined; // Relative paths to sub-projects in a monorepo
   readonly aiService?: AiService | undefined;
+  readonly config: AuditConfig;
   // Helper methods can be added here
   readonly readFile: (path: string) => Promise<string>;
   readonly fileExists: (path: string) => Promise<boolean>;
@@ -54,4 +55,11 @@ export interface AuditAspect {
   readonly id: AspectId;
   readonly name: string;
   readonly run: (context: AuditContext) => Promise<AspectResult>;
+}
+
+export interface AuditConfig {
+  readonly licenses?: {
+    readonly allowed?: ReadonlyArray<string>;
+    readonly highRisk?: ReadonlyArray<string>;
+  };
 }

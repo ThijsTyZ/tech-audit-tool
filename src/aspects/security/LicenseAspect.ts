@@ -64,6 +64,13 @@ export class LicenseAspect implements AuditAspect {
     const licenses = await this.checkLicenses(startPath);
     let totalDependencies = 0;
 
+    // Merge defaults with user configuration
+    const userAllowed = context.config.licenses?.allowed ?? [];
+    const userHighRisk = context.config.licenses?.highRisk ?? [];
+
+    const effectiveAllowed = new Set([...this.allowedLicenses, ...userAllowed]);
+    const effectiveHighRisk = new Set([...this.highRiskLicenses, ...userHighRisk]);
+
     // Group issues by license type for cleaner reporting
     const licenseGroups: Record<string, Array<string>> = {};
 
@@ -83,8 +90,15 @@ export class LicenseAspect implements AuditAspect {
         continue;
       }
 
-      // Check against high-risk patterns first (more robust than exact match)
-      if (this.isHighRisk(licenseType)) {
+      // Check allowed list FIRST (allows overriding high-risk heuristics via config)
+      const cleanLicense = this.normalizeLicense(licenseType);
+
+      if (effectiveAllowed.has(cleanLicense)) {
+        continue;
+      }
+
+      // Check against high-risk patterns or explicit high-risk list
+      if (effectiveHighRisk.has(cleanLicense) || this.isHighRisk(licenseType)) {
         issues.push({
           severity: 'high',
           message: `Package ${packageName} uses high-risk license: ${licenseType}. Verify compatibility with your project.`,
@@ -101,16 +115,13 @@ export class LicenseAspect implements AuditAspect {
         continue;
       }
 
-      const cleanLicense = this.normalizeLicense(licenseType);
-
-      if (!this.allowedLicenses.has(cleanLicense)) {
-        issues.push({
-          severity: 'low',
-          message: `Package ${packageName} uses unapproved license: ${cleanLicense}.`,
-          filePath: 'package.json',
-        });
-        score -= 1;
-      }
+      // If not allowed and not high risk, it's unapproved
+      issues.push({
+        severity: 'low',
+        message: `Package ${packageName} uses unapproved license: ${cleanLicense}.`,
+        filePath: 'package.json',
+      });
+      score -= 1;
     }
 
     if (issues.length === 0) {

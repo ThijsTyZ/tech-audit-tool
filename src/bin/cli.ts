@@ -267,6 +267,7 @@ async function auditProject(
 ): Promise<void> {
   const fs = await import('fs/promises');
   const { reportGenerator } = await import('../core/ReportGenerator');
+  const { ConfigLoader } = await import('../core/ConfigLoader');
 
   console.log(
     chalk.magenta.bold(
@@ -304,6 +305,12 @@ async function auditProject(
     aiService,
     rootDirectory,
   );
+
+  // Load configuration for this project
+  const configLoader = new ConfigLoader();
+  const config = await configLoader.loadConfig(project.path);
+  context.config = config;
+
   const runner = new AuditRunner();
 
   selectedAspectIds.forEach((id) => {
