@@ -2,7 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 
 import { type AiService } from '../services/AiService';
-import { type AuditContext } from '../types';
+import { type AuditConfig, type AuditContext } from '../types';
 
 export class FileSystemAuditContext implements AuditContext {
   public constructor(
@@ -11,6 +11,7 @@ export class FileSystemAuditContext implements AuditContext {
     public workspacePaths?: Array<string>,
     public aiService?: AiService,
     public monorepoRoot?: string,
+    public config: AuditConfig = {},
   ) {}
 
   public async readFile(filePath: string): Promise<string> {
