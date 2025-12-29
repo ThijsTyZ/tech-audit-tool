@@ -1,3 +1,4 @@
+import fs from 'fs';
 import * as checker from 'license-checker-rseidelsohn';
 import path from 'path';
 
@@ -9,15 +10,11 @@ import {
   type AuditIssue,
 } from '../../types';
 
-// Using any to bypass strict type matching with the library's internal types
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type LicenseData = any;
-
 export class LicenseAspect implements AuditAspect {
-  id = 'license-check' as AspectId;
-  name = 'License Compliance Check';
+  public readonly id = 'license-check' as AspectId;
+  public readonly name = 'License Compliance Check';
 
-  private allowedLicenses = new Set([
+  private readonly allowedLicenses = new Set([
     'MIT',
     'ISC',
     'Apache-2.0',
@@ -30,7 +27,7 @@ export class LicenseAspect implements AuditAspect {
     'Zlib',
   ]);
 
-  private highRiskLicenses = new Set([
+  private readonly highRiskLicenses = new Set([
     'GPL-3.0',
     'GPL-2.0',
     'AGPL-3.0',
@@ -41,8 +38,8 @@ export class LicenseAspect implements AuditAspect {
     'EPL-2.0',
   ]);
 
-  async run(context: AuditContext): Promise<AspectResult> {
-    const issues: AuditIssue[] = [];
+  public async run(context: AuditContext): Promise<AspectResult> {
+    const issues: Array<AuditIssue> = [];
     let summary = '';
     let score = 100;
 
@@ -52,8 +49,7 @@ export class LicenseAspect implements AuditAspect {
 
     // Check if node_modules exists, otherwise this will fail
     try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      require('fs').accessSync(path.join(startPath, 'node_modules'));
+      fs.accessSync(path.join(startPath, 'node_modules'));
     } catch {
       return {
         aspectId: this.id,
@@ -66,19 +62,21 @@ export class LicenseAspect implements AuditAspect {
     }
 
     const licenses = await this.checkLicenses(startPath);
-    let totalDeps = 0;
+    let totalDependencies = 0;
 
     // Group issues by license type for cleaner reporting
-    const licenseGroups: Record<string, string[]> = {};
+    const licenseGroups: Record<string, Array<string>> = {};
 
-    for (const [pkgName, data] of Object.entries(licenses)) {
-      totalDeps++;
-      const licenseType = this.extractLicense(data.licenses);
+    for (const [packageName, data] of Object.entries(licenses)) {
+      totalDependencies++;
+      // Data types from the library aren't strictly typed, so we cast loosely or just access
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+      const licenseType = this.extractLicense(data.licenses as string | Array<string> | undefined);
 
       if (!licenseType) {
         issues.push({
           severity: 'medium',
-          message: `Package ${pkgName} has unknown or missing license.`,
+          message: `Package ${packageName} has unknown or missing license.`,
           filePath: 'package.json',
         });
         score -= 2;
@@ -89,15 +87,17 @@ export class LicenseAspect implements AuditAspect {
       if (this.isHighRisk(licenseType)) {
         issues.push({
           severity: 'high',
-          message: `Package ${pkgName} uses high-risk license: ${licenseType}. Verify compatibility with your project.`,
+          message: `Package ${packageName} uses high-risk license: ${licenseType}. Verify compatibility with your project.`,
           filePath: 'package.json',
         });
         score -= 10;
 
         // Use normalized name for grouping if possible, or just raw
         const groupName = this.normalizeLicense(licenseType);
-        if (!licenseGroups[groupName]) licenseGroups[groupName] = [];
-        licenseGroups[groupName].push(pkgName);
+        if (!licenseGroups[groupName]) {
+          licenseGroups[groupName] = [];
+        }
+        licenseGroups[groupName].push(packageName);
         continue;
       }
 
@@ -106,7 +106,7 @@ export class LicenseAspect implements AuditAspect {
       if (!this.allowedLicenses.has(cleanLicense)) {
         issues.push({
           severity: 'low',
-          message: `Package ${pkgName} uses unapproved license: ${cleanLicense}.`,
+          message: `Package ${packageName} uses unapproved license: ${cleanLicense}.`,
           filePath: 'package.json',
         });
         score -= 1;
@@ -114,17 +114,17 @@ export class LicenseAspect implements AuditAspect {
     }
 
     if (issues.length === 0) {
-      summary = `All ${totalDeps} dependencies use approved licenses.`;
+      summary = `All ${totalDependencies} dependencies use approved licenses.`;
     } else {
-      const highRisk = issues.filter((i) => i.severity === 'high').length;
-      summary = `Found ${issues.length} license issues (${highRisk} high risk) across ${totalDeps} dependencies.`;
+      const highRisk = issues.filter((issue) => issue.severity === 'high').length;
+      summary = `Found ${issues.length} license issues (${highRisk} high risk) across ${totalDependencies} dependencies.`;
     }
 
-    let details = `Scanned ${totalDeps} dependencies.\n\n`;
+    let details = `Scanned ${totalDependencies} dependencies.\n\n`;
     if (Object.keys(licenseGroups).length > 0) {
       details += '### High Risk Licenses Detected\n';
-      for (const [lic, pkgs] of Object.entries(licenseGroups)) {
-        details += `- **${lic}**: ${pkgs.join(', ')}\n`;
+      for (const [license, packages] of Object.entries(licenseGroups)) {
+        details += `- **${license}**: ${packages.join(', ')}\n`;
       }
     }
 
@@ -138,7 +138,8 @@ export class LicenseAspect implements AuditAspect {
     };
   }
 
-  private checkLicenses(startPath: string): Promise<Record<string, LicenseData>> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private checkLicenses(startPath: string): Promise<Record<string, any>> {
     return new Promise((resolve, reject) => {
       checker.init(
         {
@@ -146,9 +147,10 @@ export class LicenseAspect implements AuditAspect {
           direct: false, // Check all dependencies (transitive)
           excludePrivatePackages: true, // Don't check internal packages
         },
-        (err: Error, packages: Record<string, LicenseData>) => {
-          if (err) {
-            reject(err);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (error: Error | undefined | null, packages: Record<string, any>) => {
+          if (error) {
+            reject(error);
           } else {
             resolve(packages);
           }
@@ -157,41 +159,50 @@ export class LicenseAspect implements AuditAspect {
     });
   }
 
-  private extractLicense(licenses: string | string[] | undefined): string | null {
-    if (!licenses) return null;
-    if (typeof licenses === 'string') return licenses;
-    if (Array.isArray(licenses) && licenses.length > 0) return licenses[0] || null;
+  private extractLicense(licenses: string | Array<string> | undefined): string | null {
+    if (!licenses) {
+      return null;
+    }
+    if (typeof licenses === 'string') {
+      return licenses;
+    }
+    if (Array.isArray(licenses) && licenses.length > 0) {
+      return licenses[0] || null;
+    }
     return null;
   }
 
   private isHighRisk(license: string): boolean {
-    const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const normalize = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, '');
     const target = normalize(license);
 
-    // Check known high risk identifiers (loose matching)
-    // GPL, AGPL, LGPL are the main ones to watch out for
     const patterns = ['gpl', 'agpl', 'lgpl', 'mpl', 'epl'];
 
-    // Exclude potential false positives if needed (e.g. "Simulated-GPL" if that existed)
-    // But usually presence of 'gpl' is enough to warrant a check
     return patterns.some((p) => target.includes(p));
   }
 
   private normalizeLicense(license: string): string {
-    // Many variants exist: "MIT", "MIT*", "(MIT OR Apache-2.0)", etc.
+    // Many variants exist: normal text like MIT, or composite like MIT with wildcards
     let clean = license.replace(/\*/g, '').replace(/[()]/g, '');
 
-    // Handle AND/OR - usually taking the first is "okay" for simply categorizing as allowed if listed
-    // But for rejection, isHighRisk caught the dangerous ones already.
-    if (clean.includes(' OR ')) return clean.split(' OR ')[0]?.trim() || clean;
-    if (clean.includes(' AND ')) return clean.split(' AND ')[0]?.trim() || clean;
+    // Handle composite licenses logic
+    if (clean.includes(' OR ')) {
+      return clean.split(' OR ')[0]?.trim() || clean;
+    }
+    if (clean.includes(' AND ')) {
+      return clean.split(' AND ')[0]?.trim() || clean;
+    }
 
     // Normalize spaces to dashes for strict set matching
     clean = clean.replace(/\s+/g, '-');
 
     // Handle "Apache-2.0" variations
-    if (clean.toLowerCase().includes('apache') && clean.includes('2.0')) return 'Apache-2.0';
-    if (clean.toLowerCase().includes('bsd')) return 'BSD-3-Clause'; // Simplification? Maybe unsafe.
+    if (clean.toLowerCase().includes('apache') && clean.includes('2.0')) {
+      return 'Apache-2.0';
+    }
+    if (clean.toLowerCase().includes('bsd')) {
+      return 'BSD-3-Clause'; // Simplification? Maybe unsafe.
+    }
 
     return clean.trim();
   }
