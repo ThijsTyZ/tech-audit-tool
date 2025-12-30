@@ -47,6 +47,8 @@ export class PrimitiveObsessionAspect implements AuditAspect {
           const line = lines[index];
           if (line === undefined || this.shouldSkipLine(line)) continue;
 
+          if (line.includes('// audit-disable-line')) continue;
+
           const points = this.checkLine(line, file, index + 1, counts, issues);
           score -= points;
         }
@@ -91,7 +93,6 @@ export class PrimitiveObsessionAspect implements AuditAspect {
         !path.isAbsolute(relativePath) &&
         !ig.ignores(relativePath) &&
         sourceExtensions.some((extension) => file.endsWith(extension)) &&
-        !file.endsWith('NpmAuditAspect.ts') &&
         fileFilters.isSourceFile(file)
       );
     });
