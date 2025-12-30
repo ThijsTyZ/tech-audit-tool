@@ -55,55 +55,57 @@ export class DocumentationAspect implements AuditAspect {
       };
     }
 
-    const prompt = `You are an expert technical writer and software architect. 
-Review the provided README file for a frontend project.
-Evaluate it based on:
-1. Clarity of purpose (What does the project do?)
-2. Installation instructions (How to run it?)
-3. Usage examples
-4. Completeness
-
-Return a JSON object with the following structure:
+    const prompt = `You are an expert technical writer. Review the provided README for a frontend project.
+Evaluate clarity, installation, usage, and completeness.
+Keep your response CONCISE.
+Return a STRICT JSON object (no markdown, no trailing commas):
 {
-  "score": number (0-100),
-  "summary": "One sentence summary",
+  "score": number,
+  "summary": "Short summary",
   "findings": ["Finding 1", "Finding 2"],
   "recommendations": [
-     { "severity": "low"|"medium"|"high", "title": "Issue title", "description": "How to fix" }
+     { "severity": "low"|"medium"|"high", "title": "Issue title", "description": "Fix instructions" }
   ]
 }
 
 README Content:
-${readmeContent}`;
+${readmeContent.slice(0, 5000)}`;
 
     try {
       const response = await context.aiService.generate(
         prompt,
-        'You are a documentation expert. Output only valid JSON, no trailing commas.',
+        'Output only valid JSON. No markdown code blocks.',
       );
 
-      // Find JSON in response
-      const jsonMatch = /\{[\s\S]*\}/.exec(response);
-      if (!jsonMatch) {
-        throw new Error('No JSON found in AI response');
+      // Clean markdown code blocks
+      const cleanResponse = response
+        .replace(/```json/g, '')
+        .replace(/```/g, '')
+        .trim();
+
+      // Find JSON object
+      const start = cleanResponse.indexOf('{');
+      const end = cleanResponse.lastIndexOf('}');
+      if (start === -1 || end === -1) {
+        throw new Error('No JSON object found in response');
       }
 
-      let jsonString = jsonMatch[0];
+      const jsonString = cleanResponse.substring(start, end + 1);
 
-      // Clean up common JSON issues from AI responses
-      // Remove trailing commas before closing brackets/braces
-      jsonString = jsonString.replace(/,(\s*[}\]])/g, '$1');
-
-      // Try to parse
       let result: DocumentationAnalysisResult;
       try {
         result = JSON.parse(jsonString) as DocumentationAnalysisResult;
-      } catch (parseError) {
-        // If parsing fails, log the problematic JSON for debugging
-        console.error('Failed to parse JSON from AI:', jsonString.substring(0, 500));
-        throw new Error(
-          `Invalid JSON from AI: ${parseError instanceof Error ? parseError.message : String(parseError)}`,
-        );
+      } catch {
+        // Simple repair for trailing commas
+        const repaired = jsonString.replace(/,(\s*[}\]])/g, '$1');
+        try {
+          result = JSON.parse(repaired) as DocumentationAnalysisResult;
+        } catch (parseError) {
+          console.debug('Failed JSON:', jsonString);
+          throw new Error(
+            `Failed to parse AI response as JSON: ${parseError instanceof Error ? parseError.message : String(parseError)}`,
+          );
+        }
       }
 
       const issues: Array<AuditIssue> = (result.recommendations || []).map((rec) => ({
