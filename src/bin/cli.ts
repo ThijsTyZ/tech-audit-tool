@@ -407,6 +407,26 @@ async function auditProject(
 
     if (project.isRoot) {
       addProjectToHistory(project.path, project.name);
+
+      if (options.report === 'html') {
+        const { exec } = await import('child_process');
+        // Determine the open command based on platform
+        let openCommand = 'xdg-open';
+        if (process.platform === 'darwin') {
+          openCommand = 'open';
+        } else if (process.platform === 'win32') {
+          openCommand = 'start';
+        }
+
+        // eslint-disable-next-line sonarjs/os-command, sonarjs/no-os-command-from-path
+        exec(`${openCommand} "${outputPath}"`, (error) => {
+          if (error) {
+            console.debug('Failed to open report automatically:', error);
+          } else {
+            console.log(chalk.blue(`Opening report in browser...`));
+          }
+        });
+      }
     }
   } else {
     console.log(chalk.bold(`Report generation cancelled for ${project.name}.`));
