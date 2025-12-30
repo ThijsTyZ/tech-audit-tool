@@ -45,6 +45,7 @@ export class TypeScriptOverridesAspect implements AuditAspect {
       (file) =>
         !ig.ignores(file) &&
         sourceExtensions.some((extension) => file.endsWith(extension)) &&
+        !file.endsWith('TypeScriptOverridesAspect.ts') &&
         fileFilters.isSourceFile(file),
     );
 
