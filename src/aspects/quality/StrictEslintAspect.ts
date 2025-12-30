@@ -175,6 +175,8 @@ export class StrictEslintAspect implements AuditAspect {
     return {
       severity: message.severity === 2 ? 'medium' : 'low',
       message: `[Strict] ${message.message}`,
+      filePath: relativePath,
+      line: message.line,
       details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${message.line}:${message.column}${sourceLineInfo}`,
       recommendation: 'Fix code to adhere to strict standards.',
     };
