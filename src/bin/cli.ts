@@ -47,7 +47,7 @@ program
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--provider <provider>', 'AI Provider (anthropic or openai)')
   .option('--output <file>', 'Output report filename')
-  .option('--report <type>', 'Report format (markdown, html)')
+  .option('--report <type>', 'Report format (markdown, html, prompt)')
   .action(
     async (
       directory: string | undefined,
@@ -132,6 +132,7 @@ program
             choices: [
               { name: 'Markdown', value: 'markdown' },
               { name: 'HTML', value: 'html' },
+              { name: 'AI Prompt', value: 'prompt' },
             ],
             default: 'markdown',
           },
@@ -296,6 +297,7 @@ async function auditProject(
   const fs = await import('fs/promises');
   const { reportGenerator } = await import('../core/ReportGenerator');
   const { htmlReporter } = await import('../reporters/HtmlReporter');
+  const { promptReporter } = await import('../reporters/PromptReporter');
   const { ConfigLoader } = await import('../core/ConfigLoader');
 
   console.log(
@@ -364,6 +366,9 @@ async function auditProject(
   if (options.report === 'html') {
     reportContent = htmlReporter.generateHtml(result);
     extension = 'html';
+  } else if (options.report === 'prompt') {
+    reportContent = promptReporter.generatePrompt(result);
+    extension = 'prompt.md';
   } else {
     reportContent = reportGenerator.generateMarkdown(result);
     extension = 'md';
@@ -408,7 +413,7 @@ async function auditProject(
     if (project.isRoot) {
       addProjectToHistory(project.path, project.name);
 
-      if (options.report === 'html') {
+      if (options.report === 'html' || options.report === 'prompt') {
         const { exec } = await import('child_process');
         // Determine the open command based on platform
         let openCommand = 'xdg-open';
