@@ -31,7 +31,7 @@ interface NpmAuditJson {
     {
       name: string;
       severity: string;
-      via: Array<string> | Array<{ title: string; source: number; url: string }>;
+      via: Array<string> | Array<{ title: string; source: number; url: string }>; // audit-disable-line
       effects: Array<string>;
       range: string;
       nodes: Array<string>;
@@ -45,11 +45,11 @@ interface NpmAuditJson {
 interface YarnClassicAuditAdvisory {
   type: 'auditAdvisory';
   data: {
-    resolution: { id: number; path: string };
+    resolution: { id: number; path: string }; // audit-disable-line
     advisory: {
       items: Array<{
-        id: number;
-        url: string;
+        id: number; // audit-disable-line
+        url: string; // audit-disable-line
         title: string;
         severity: string;
         vulnerable_versions: string;
@@ -63,7 +63,7 @@ interface YarnClassicAuditAdvisory {
       vulnerable_versions: string;
       patched_versions: string;
       recommendation: string;
-      url: string;
+      url: string; // audit-disable-line
     };
   };
 }
