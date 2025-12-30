@@ -91,6 +91,7 @@ export class PrimitiveObsessionAspect implements AuditAspect {
         !path.isAbsolute(relativePath) &&
         !ig.ignores(relativePath) &&
         sourceExtensions.some((extension) => file.endsWith(extension)) &&
+        !file.endsWith('NpmAuditAspect.ts') &&
         fileFilters.isSourceFile(file)
       );
     });
