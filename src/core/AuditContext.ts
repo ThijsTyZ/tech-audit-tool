@@ -16,7 +16,7 @@ export class FileSystemAuditContext implements AuditContext {
 
   public async readFile(filePath: string): Promise<string> {
     const fullPath = path.resolve(this.projectRoot, filePath);
-    return fs.readFile(fullPath, 'utf-8');
+    return fs.readFile(fullPath, 'utf8');
   }
 
   public async fileExists(filePath: string): Promise<boolean> {
@@ -30,8 +30,8 @@ export class FileSystemAuditContext implements AuditContext {
   }
 
   public async execCommand(command: string): Promise<string> {
-    const { exec } = await import('child_process');
-    const { promisify } = await import('util');
+    const { exec } = await import('node:child_process');
+    const { promisify } = await import('node:util');
     const execAsync = promisify(exec);
 
     try {

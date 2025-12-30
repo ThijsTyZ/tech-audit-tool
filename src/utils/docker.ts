@@ -11,6 +11,7 @@ export interface DockerOptions {
  */
 export function isDockerAvailable(): boolean {
   try {
+    // eslint-disable-next-line sonarjs/no-os-command-from-path
     execSync('docker --version', { stdio: 'ignore' });
     return true;
   } catch {
@@ -23,6 +24,7 @@ export function isDockerAvailable(): boolean {
  */
 export function isDockerRunning(): boolean {
   try {
+    // eslint-disable-next-line sonarjs/no-os-command-from-path
     execSync('docker info', { stdio: 'ignore' });
     return true;
   } catch {
@@ -38,6 +40,7 @@ export function buildDockerImage(dockerfilePath: string, imageName = 'eslint-aud
 
   try {
     console.log(`Building Docker image: ${imageName}...`);
+    // eslint-disable-next-line sonarjs/os-command
     execSync(`docker build -t ${imageName} -f ${dockerfilePath} ${dockerDirectory}`, {
       stdio: 'inherit',
     });
@@ -52,6 +55,7 @@ export function buildDockerImage(dockerfilePath: string, imageName = 'eslint-aud
  */
 export function imageExists(imageName: string): boolean {
   try {
+    // eslint-disable-next-line sonarjs/os-command
     execSync(`docker image inspect ${imageName}`, { stdio: 'ignore' });
     return true;
   } catch {
@@ -72,7 +76,7 @@ export function runDockerContainer(
     const environmentFlags = Object.entries(environmentVariables)
       .map(([key, value]) => {
         // Escape value for shell by wrapping in single quotes and escaping any single quotes
-        const escapedValue = value.replace(/'/g, "'\\''");
+        const escapedValue = value.replaceAll("'", String.raw`'\''`);
         return `-e ${key}='${escapedValue}'`;
       })
       .join(' ');
@@ -86,8 +90,9 @@ export function runDockerContainer(
       .filter(Boolean)
       .join(' ');
 
+    // eslint-disable-next-line sonarjs/os-command
     const output = execSync(command, {
-      encoding: 'utf-8',
+      encoding: 'utf8',
       maxBuffer: 50 * 1024 * 1024, // 50MB buffer
       stdio: ['ignore', 'pipe', 'pipe'],
     });

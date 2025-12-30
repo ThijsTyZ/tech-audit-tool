@@ -23,7 +23,7 @@ export class VariableDeclarationAspect implements AuditAspect {
     const ig = ignore();
     try {
       const gitignorePath = path.join(context.projectRoot, '.gitignore');
-      const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
+      const gitignoreContent = await fs.readFile(gitignorePath, 'utf8');
       ig.add(gitignoreContent);
     } catch {
       // Ignore if .gitignore doesn't exist or can't be read
@@ -48,8 +48,7 @@ export class VariableDeclarationAspect implements AuditAspect {
         const content = await context.readFile(file);
         const lines = content.split('\n');
 
-        for (let index = 0; index < lines.length; index++) {
-          const line = lines[index];
+        for (const [index, line] of lines.entries()) {
           if (!line) continue;
 
           const trimmed = line.trim();
@@ -101,11 +100,11 @@ export class VariableDeclarationAspect implements AuditAspect {
 
             // Simple heuristic: check if it's part of a declaration pattern
             const isDeclaration =
-              new RegExp(`(const|let|var|function|class|interface|type|enum)\\s+${name}`).test(
-                line,
-              ) ||
-              new RegExp(`${name}\\s*[:=]`).test(line) || // property or assignment
-              new RegExp(`${name}\\s*\\(`).test(line); // function call or def
+              new RegExp(
+                String.raw`(const|let|var|function|class|interface|type|enum)\s+${name}`,
+              ).test(line) ||
+              new RegExp(String.raw`${name}\s*[:=]`).test(line) || // property or assignment
+              new RegExp(String.raw`${name}\s*\(`).test(line); // function call or def
 
             if (isDeclaration) {
               counts.negative++;

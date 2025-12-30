@@ -119,11 +119,11 @@ export class TestCoverageAspect implements AuditAspect {
         if (lfMatches && lhMatches) {
           const totalLines = lfMatches.reduce((sum, m) => {
             const parts = m.split(':');
-            return sum + (parts[1] ? parseInt(parts[1], 10) : 0);
+            return sum + (parts[1] ? Number.parseInt(parts[1], 10) : 0);
           }, 0);
           const coveredLines = lhMatches.reduce((sum, m) => {
             const parts = m.split(':');
-            return sum + (parts[1] ? parseInt(parts[1], 10) : 0);
+            return sum + (parts[1] ? Number.parseInt(parts[1], 10) : 0);
           }, 0);
 
           const linePct = totalLines > 0 ? (coveredLines / totalLines) * 100 : 0;

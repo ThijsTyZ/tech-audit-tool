@@ -13,8 +13,8 @@ describe('TypeScriptTypesAspect', () => {
     ({
       projectRoot: '/test',
       files,
-      readFile: async (path: string) => Promise.resolve(fileContentMap[path] ?? ''),
-      fileExists: async (path: string) => Promise.resolve(Boolean(fileContentMap[path])),
+      readFile: (path: string) => Promise.resolve(fileContentMap[path] ?? ''),
+      fileExists: (path: string) => Promise.resolve(Boolean(fileContentMap[path])),
     }) as unknown as AuditContext;
 
   it('should detect usage of "any" type', async () => {

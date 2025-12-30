@@ -14,9 +14,9 @@ describe('TypeScriptAspect', () => {
     ({
       projectRoot: '/test',
       files,
-      readFile: async (path: string) => Promise.resolve(fileContentMap[path] ?? ''),
-      fileExists: async (path: string) => Promise.resolve(Boolean(fileContentMap[path])),
-      execCommand: async (cmd: string) => Promise.resolve(commandOutputMap[cmd] ?? ''),
+      readFile: async (path: string) => fileContentMap[path] ?? '',
+      fileExists: async (path: string) => Boolean(fileContentMap[path]),
+      execCommand: async (cmd: string) => commandOutputMap[cmd] ?? '',
     }) as unknown as AuditContext;
 
   it('should return 0 score if tsconfig.json is missing', async () => {

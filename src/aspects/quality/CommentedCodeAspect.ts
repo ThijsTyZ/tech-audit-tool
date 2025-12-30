@@ -71,7 +71,7 @@ export class CommentedCodeAspect implements AuditAspect {
     const ig = ignore();
     try {
       const gitignorePath = path.join(context.projectRoot, '.gitignore');
-      const content = await fs.readFile(gitignorePath, 'utf-8');
+      const content = await fs.readFile(gitignorePath, 'utf8');
       ig.add(content);
     } catch {
       /* ignore */
@@ -137,7 +137,7 @@ export class CommentedCodeAspect implements AuditAspect {
     state: { start: number; lines: Array<string> },
     issues: Array<AuditIssue>,
   ): void {
-    const content = state.lines.join('\n').replace(/\/\*|\*\/|\*/g, '');
+    const content = state.lines.join('\n').replaceAll(/\/\*|\*\/|\*/g, '');
     if (this.looksLikeCode(content)) {
       issues.push({
         severity: 'medium',

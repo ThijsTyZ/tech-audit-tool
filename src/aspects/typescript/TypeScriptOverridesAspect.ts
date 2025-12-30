@@ -34,7 +34,7 @@ export class TypeScriptOverridesAspect implements AuditAspect {
     const ig = ignore();
     try {
       const gitignorePath = path.join(context.projectRoot, '.gitignore');
-      const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
+      const gitignoreContent = await fs.readFile(gitignorePath, 'utf8');
       ig.add(gitignoreContent);
     } catch {
       // Ignore if .gitignore doesn't exist or can't be read
@@ -96,9 +96,9 @@ export class TypeScriptOverridesAspect implements AuditAspect {
     let summary = 'No TypeScript overrides found.';
     if (issues.length > 0) {
       const parts: Array<string> = [];
-      Object.entries(counts).forEach(([type, count]) => {
+      for (const [type, count] of Object.entries(counts)) {
         parts.push(`${count.toString()} ${type}`);
-      });
+      }
       summary = `Found ${issues.length.toString()} TypeScript override(s): ${parts.join(', ')}`;
     }
 

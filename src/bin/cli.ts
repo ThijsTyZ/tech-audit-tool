@@ -65,7 +65,9 @@ program
       // note: I will replace the entire action block to ensure I capture the options correctly
 
       // If no directory provided, show project history selection
-      if (!directory) {
+      if (directory) {
+        rootDirectory = path.resolve(process.cwd(), directory);
+      } else {
         const inquirerModule = await import('inquirer');
         const inquirer = inquirerModule.default;
 
@@ -110,8 +112,6 @@ program
             rootDirectory = selectedPath;
           }
         }
-      } else {
-        rootDirectory = path.resolve(process.cwd(), directory);
       }
 
       console.log(chalk.blue(`Initializing audit at: ${rootDirectory}`));
@@ -217,7 +217,7 @@ async function selectAspectIds(
       message: 'Select aspects to audit:',
       choices: availableAspects.map((a) => ({ name: a.name, value: a.value, checked: true })),
       validate: (answer: Array<string>): string | true => {
-        if (answer.length < 1) return 'You must choose at least one aspect.';
+        if (answer.length === 0) return 'You must choose at least one aspect.';
         return true;
       },
     },
@@ -226,14 +226,14 @@ async function selectAspectIds(
 }
 
 async function discoverProjects(rootDirectory: string): Promise<Array<ProjectInfo>> {
-  const fs = await import('fs/promises');
+  const fs = await import('node:fs/promises');
   const projectsToAudit: Array<ProjectInfo> = [];
 
   // Read root package.json
   let rootPackageJson: PackageJson = {};
   try {
     const rootPackageContent = await fs.readFile(path.join(rootDirectory, 'package.json'));
-    rootPackageJson = JSON.parse(rootPackageContent.toString('utf-8')) as PackageJson;
+    rootPackageJson = JSON.parse(rootPackageContent.toString('utf8')) as PackageJson;
   } catch (error) {
     // Only log warning if package.json is missing, don't leak stack trace for expected path
     if ((error as { code?: string }).code === 'ENOENT') {
@@ -268,7 +268,7 @@ async function discoverProjects(rootDirectory: string): Promise<Array<ProjectInf
       const subDirectory = path.dirname(file);
       try {
         const packageContent = await fs.readFile(file);
-        const parsedPackage = JSON.parse(packageContent.toString('utf-8')) as PackageJson;
+        const parsedPackage = JSON.parse(packageContent.toString('utf8')) as PackageJson;
         projectsToAudit.push({
           name: parsedPackage.name || path.basename(subDirectory),
           path: subDirectory,
@@ -294,7 +294,7 @@ async function auditProject(
   rootDirectory: string,
   options: CliOptions & { report?: string },
 ): Promise<void> {
-  const fs = await import('fs/promises');
+  const fs = await import('node:fs/promises');
   const { reportGenerator } = await import('../core/ReportGenerator');
   const { htmlReporter } = await import('../reporters/HtmlReporter');
   const { promptReporter } = await import('../reporters/PromptReporter');
@@ -344,12 +344,12 @@ async function auditProject(
 
   const runner = new AuditRunner();
 
-  selectedAspectIds.forEach((id) => {
+  for (const id of selectedAspectIds) {
     const aspect = availableAspects.find((a) => a.id === id);
     if (aspect) {
       runner.registerAspect(aspect.create());
     }
-  });
+  }
 
   const initialResult = await runner.run(context);
   const result = {
@@ -414,7 +414,7 @@ async function auditProject(
       addProjectToHistory(project.path, project.name);
 
       if (options.report === 'html' || options.report === 'prompt') {
-        const { exec } = await import('child_process');
+        const { exec } = await import('node:child_process');
         // Determine the open command based on platform
         let openCommand = 'xdg-open';
         if (process.platform === 'darwin') {
@@ -446,7 +446,7 @@ function getOutputFilename(
   if (providedOutput && totalProjects > 1) {
     const originalExtension = path.extname(providedOutput);
     const base = path.basename(providedOutput, originalExtension);
-    const safeProjectName = project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase();
+    const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
     return `${base}-${safeProjectName}.${extension}`;
   }
   if (providedOutput) {
@@ -464,20 +464,24 @@ function getOutputFilename(
     .toString()
     .padStart(2, '0')}`;
 
-  const safeProjectName = project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase();
+  const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
   if (project.isRoot) {
     return `${safeProjectName}-audit-${timestamp}.${extension}`;
   }
-  const safeParentName = (project.parentName || 'root').replace(/[^a-z0-9]/gi, '-').toLowerCase();
+  const safeParentName = (project.parentName || 'root')
+    .replaceAll(/[^a-z0-9]/gi, '-')
+    .toLowerCase();
   return `${safeParentName}-${safeProjectName}-audit-${timestamp}.${extension}`;
 }
 
 function getReportsDirectory(project: ProjectInfo): string {
-  const safeProjectName = project.name.replace(/[^a-z0-9]/gi, '-').toLowerCase();
+  const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
   if (project.isRoot) {
     return path.resolve(process.cwd(), 'audit-reports', safeProjectName);
   }
-  const safeParentName = (project.parentName || 'root').replace(/[^a-z0-9]/gi, '-').toLowerCase();
+  const safeParentName = (project.parentName || 'root')
+    .replaceAll(/[^a-z0-9]/gi, '-')
+    .toLowerCase();
   return path.resolve(process.cwd(), 'audit-reports', safeParentName, safeProjectName);
 }
 program.parse();

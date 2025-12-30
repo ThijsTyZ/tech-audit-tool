@@ -78,10 +78,7 @@ ${readmeContent.slice(0, 5000)}`;
       );
 
       // Clean markdown code blocks
-      const cleanResponse = response
-        .replace(/```json/g, '')
-        .replace(/```/g, '')
-        .trim();
+      const cleanResponse = response.replaceAll('```json', '').replaceAll('```', '').trim();
 
       // Find JSON object
       const start = cleanResponse.indexOf('{');
@@ -97,7 +94,7 @@ ${readmeContent.slice(0, 5000)}`;
         result = JSON.parse(jsonString) as DocumentationAnalysisResult;
       } catch {
         // Simple repair for trailing commas
-        const repaired = jsonString.replace(/,(\s*[}\]])/g, '$1');
+        const repaired = jsonString.replaceAll(/,(\s*[}\]])/g, '$1');
         try {
           result = JSON.parse(repaired) as DocumentationAnalysisResult;
         } catch (parseError) {

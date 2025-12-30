@@ -126,7 +126,7 @@ Keep explanations concise to avoid response truncation.
 
       // Clean up common JSON issues from AI responses
       // Remove trailing commas before closing brackets/braces
-      jsonString = jsonString.replace(/,(\s*[}\]])/g, '$1');
+      jsonString = jsonString.replaceAll(/,(\s*[}\]])/g, '$1');
 
       // Check if JSON is complete (balanced braces and brackets)
       const openBraces = (jsonString.match(/\{/g) || []).length;

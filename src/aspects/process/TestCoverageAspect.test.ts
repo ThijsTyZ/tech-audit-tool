@@ -13,9 +13,9 @@ describe('TestCoverageAspect', () => {
     ({
       projectRoot: '/test',
       files,
-      readFile: async (path: string) => Promise.resolve(fileContentMap[path] ?? ''),
+      readFile: async (path: string) => fileContentMap[path] ?? '',
       fileExists: async (path: string) =>
-        Promise.resolve(fileContentMap[path] !== undefined || files.includes(path)),
+        fileContentMap[path] !== undefined || files.includes(path),
     }) as unknown as AuditContext;
 
   it('should return medium issues if test script found but no coverage report', async () => {

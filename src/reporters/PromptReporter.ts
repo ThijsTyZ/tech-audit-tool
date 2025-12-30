@@ -1,4 +1,4 @@
-import { type AuditResult, type AspectResult, type AuditIssue } from '../types';
+import { type AuditResult, type AuditIssue } from '../types';
 
 export const promptReporter = {
   generatePrompt(result: AuditResult): string {
@@ -42,18 +42,18 @@ Please confirm when you are ready to start with the first issue.
   collectIssues(result: AuditResult, severities: Array<string>): Array<string> {
     const issuesList: Array<string> = [];
 
-    result.aspects.forEach((aspect: AspectResult) => {
+    for (const aspect of result.aspects) {
       const relevantIssues = aspect.issues.filter((issue: AuditIssue) =>
         severities.includes(issue.severity),
       );
-      if (relevantIssues.length === 0) return;
+      if (relevantIssues.length === 0) continue;
 
       issuesList.push(`\n### Aspect: ${aspect.aspectName}`);
 
-      relevantIssues.forEach((issue: AuditIssue, index: number) => {
+      for (const [index, issue] of relevantIssues.entries()) {
         issuesList.push(this.formatIssue(issue, index));
-      });
-    });
+      }
+    }
 
     return issuesList;
   },

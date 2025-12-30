@@ -82,8 +82,8 @@ export class EslintAspect implements AuditAspect {
         const errorMatch = /(\d+) errors?/.exec(output);
         const warningMatch = /(\d+) warnings?/.exec(output);
 
-        const errorCount = errorMatch?.[1] ? parseInt(errorMatch[1], 10) : 0;
-        const warningCount = warningMatch?.[1] ? parseInt(warningMatch[1], 10) : 0;
+        const errorCount = errorMatch?.[1] ? Number.parseInt(errorMatch[1], 10) : 0;
+        const warningCount = warningMatch?.[1] ? Number.parseInt(warningMatch[1], 10) : 0;
 
         const totalDeduction = Math.min(30, errorCount * 2 + warningCount);
         score -= totalDeduction;
@@ -106,8 +106,8 @@ export class EslintAspect implements AuditAspect {
         const errorMatch = /(\d+) errors?/.exec(output);
         const warningMatch = /(\d+) warnings?/.exec(output);
 
-        const errorCount = errorMatch?.[1] ? parseInt(errorMatch[1], 10) : 0;
-        const warningCount = warningMatch?.[1] ? parseInt(warningMatch[1], 10) : 0;
+        const errorCount = errorMatch?.[1] ? Number.parseInt(errorMatch[1], 10) : 0;
+        const warningCount = warningMatch?.[1] ? Number.parseInt(warningMatch[1], 10) : 0;
 
         const totalDeduction = Math.min(30, errorCount * 2 + warningCount);
         score -= totalDeduction;
@@ -207,8 +207,8 @@ export class EslintAspect implements AuditAspect {
       const effectiveRules = config.rules || {};
 
       const dependencies = {
-        ...(packageJson?.dependencies || {}),
-        ...(packageJson?.devDependencies || {}),
+        ...packageJson?.dependencies,
+        ...packageJson?.devDependencies,
       };
       const isReact = Boolean(dependencies['react'] || dependencies['react-dom']);
 

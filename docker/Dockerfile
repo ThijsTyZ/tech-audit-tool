@@ -10,10 +10,10 @@ COPY package.json package-lock.json* ./
 RUN npm install --production --ignore-scripts
 
 # Copy the ESLint config generator script
-COPY generate-eslint-config.js ./
+COPY generateEslintConfig.js ./
 
 # Set working directory to /project (where the audited project will be mounted)
 WORKDIR /project
 
 # Run the generator script
-ENTRYPOINT ["node", "/audit/generate-eslint-config.js"]
+ENTRYPOINT ["node", "/audit/generateEslintConfig.js"]

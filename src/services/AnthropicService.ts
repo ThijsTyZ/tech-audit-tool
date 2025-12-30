@@ -17,7 +17,7 @@ export class AnthropicService implements AiService {
       'claude-3-haiku-20240307',
       'claude-3-sonnet-20240229',
       'claude-2.1',
-    ].filter((m): m is string => Boolean(m)); // Filter out undefined/null
+    ].filter((model): model is string => Boolean(model));
 
     // Remove duplicates
     const uniqueModels = [...new Set(modelsToTry)];

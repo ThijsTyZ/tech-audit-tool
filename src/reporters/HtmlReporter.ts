@@ -240,7 +240,7 @@ export const htmlReporter = {
           <span class="aspect-score" style="color: ${color}">${aspect.score}/100</span>
         </div>
         <p>${aspect.summary}</p>
-        ${aspect.details ? `<p><strong>Details:</strong><br>${aspect.details.replace(/\n/g, '<br>')}</p>` : ''}
+        ${aspect.details ? `<p><strong>Details:</strong><br>${aspect.details.replaceAll('\n', '<br>')}</p>` : ''}
         ${issuesHtml}
       </div>
     `;
@@ -284,17 +284,17 @@ export const htmlReporter = {
 
   escapeHtml(unsafe: string): string {
     return unsafe
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#039;');
   },
 
   sanitizeId(name: string): string {
     return name
       .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-)|(-$)/g, '');
+      .replaceAll(/[^a-z0-9]+/g, '-')
+      .replaceAll(/(^-)|(-$)/g, '');
   },
 };

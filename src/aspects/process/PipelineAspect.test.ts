@@ -13,7 +13,7 @@ describe('PipelineAspect', () => {
     ({
       projectRoot: '/test',
       files,
-      readFile: async (path: string) => Promise.resolve(fileContentMap[path] ?? ''),
+      readFile: async (path: string) => fileContentMap[path] ?? '',
       fileExists: (path: string) => {
         // Simple check: if exact match OR if it's a directory component of a file
         if (fileContentMap[path] !== undefined || files.includes(path)) return true;

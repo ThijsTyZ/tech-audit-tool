@@ -13,9 +13,8 @@ describe('PrettierAspect', () => {
     ({
       projectRoot: '/test',
       files,
-      readFile: async (path: string) => Promise.resolve(fileContentMap[path] ?? ''),
-      fileExists: async (path: string) =>
-        Promise.resolve(Boolean(fileContentMap[path] ?? files.includes(path))),
+      readFile: async (path: string) => fileContentMap[path] ?? '',
+      fileExists: async (path: string) => Boolean(fileContentMap[path] ?? files.includes(path)),
     }) as unknown as AuditContext;
 
   it('should return 100 score if .prettierrc exists', async () => {

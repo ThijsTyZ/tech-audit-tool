@@ -21,7 +21,7 @@ export default [
         'error',
         {
           case: 'camelCase',
-          ignore: ['\\.tsx$'],
+          ignore: [String.raw`\.tsx$`],
         },
       ],
       '@typescript-eslint/explicit-function-return-type': 'warn',

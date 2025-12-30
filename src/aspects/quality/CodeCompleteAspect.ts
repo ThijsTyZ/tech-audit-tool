@@ -99,7 +99,7 @@ export class CodeCompleteAspect implements AuditAspect {
     try {
       const gitignorePath = path.join(projectRoot, '.gitignore');
       if (fs.existsSync(gitignorePath)) {
-        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf-8');
+        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf8');
         gitignorePatterns = gitignoreContent
           .split('\n')
           .map((line: string) => line.trim())
@@ -114,22 +114,30 @@ export class CodeCompleteAspect implements AuditAspect {
 
   private getRecommendation(ruleId: RuleId): string {
     switch (ruleId) {
-      case 'code-complete/no-boolean-params':
+      case 'code-complete/no-boolean-params': {
         return 'Avoid using boolean parameters. Use a configuration object or an enum for better readability.';
-      case 'code-complete/enforce-meaningful-names':
+      }
+      case 'code-complete/enforce-meaningful-names': {
         return 'Use more descriptive names. Avoid generic terms like "data", "info", or "value".';
-      case 'code-complete/no-magic-numbers-except-zero-one':
+      }
+      case 'code-complete/no-magic-numbers-except-zero-one': {
         return 'Assign this numerical value to a descriptive constant.';
-      case 'code-complete/no-late-argument-usage':
+      }
+      case 'code-complete/no-late-argument-usage': {
         return 'Use function arguments early in the function body to clarify the functions purpose.';
-      case 'code-complete/no-late-variable-usage':
+      }
+      case 'code-complete/no-late-variable-usage': {
         return 'Keep variable usage close to its declaration to reduce cognitive load.';
-      case 'code-complete/low-function-cohesion':
+      }
+      case 'code-complete/low-function-cohesion': {
         return 'Refactor this function. It appears to be performing multiple unrelated tasks.';
-      case 'code-complete/low-class-cohesion':
+      }
+      case 'code-complete/low-class-cohesion': {
         return 'Consider splitting this class. It seems to have multiple unrelated responsibilities.';
-      default:
+      }
+      default: {
         return 'Follow clean code and "Code Complete" principles to improve maintainability.';
+      }
     }
   }
 }

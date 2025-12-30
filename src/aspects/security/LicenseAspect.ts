@@ -188,7 +188,7 @@ export class LicenseAspect implements AuditAspect {
   }
 
   private isHighRisk(license: string): boolean {
-    const normalize = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const normalize = (text: string): string => text.toLowerCase().replaceAll(/[^a-z0-9]/g, '');
     const target = normalize(license);
 
     const patterns = ['gpl', 'agpl', 'lgpl', 'mpl', 'epl'];
@@ -198,7 +198,7 @@ export class LicenseAspect implements AuditAspect {
 
   private normalizeLicense(license: string): string {
     // Many variants exist: normal text like MIT, or composite like MIT with wildcards
-    let clean = license.replace(/\*/g, '').replace(/[()]/g, '');
+    let clean = license.replaceAll('*', '').replaceAll(/[()]/g, '');
 
     // Handle composite licenses logic
     if (clean.includes(' OR ')) {
@@ -209,7 +209,7 @@ export class LicenseAspect implements AuditAspect {
     }
 
     // Normalize spaces to dashes for strict set matching
-    clean = clean.replace(/\s+/g, '-');
+    clean = clean.replaceAll(/\s+/g, '-');
 
     // Handle "Apache-2.0" variations
     if (clean.toLowerCase().includes('apache') && clean.includes('2.0')) {

@@ -20,7 +20,7 @@ export default [
           allowDefaultProject: [
             'eslint.config.mjs',
             'src/configs/strictEslint.config.mjs',
-            'docker/generate-eslint-config.js',
+            'docker/generateEslintConfig.js',
           ],
           defaultProject: 'tsconfig.json',
         },

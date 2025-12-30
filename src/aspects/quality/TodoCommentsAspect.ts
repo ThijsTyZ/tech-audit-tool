@@ -33,7 +33,7 @@ export class TodoCommentsAspect implements AuditAspect {
     const ig = ignore();
     try {
       const gitignorePath = path.join(context.projectRoot, '.gitignore');
-      const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
+      const gitignoreContent = await fs.readFile(gitignorePath, 'utf8');
       ig.add(gitignoreContent);
     } catch {
       // Ignore if .gitignore doesn't exist or can't be read
@@ -54,8 +54,7 @@ export class TodoCommentsAspect implements AuditAspect {
         const content = await context.readFile(file);
         const lines = content.split('\n');
 
-        for (let index = 0; index < lines.length; index++) {
-          const line = lines[index];
+        for (const [index, line] of lines.entries()) {
           if (!line) continue;
 
           // Check each action pattern
@@ -70,12 +69,23 @@ export class TodoCommentsAspect implements AuditAspect {
               // Calculate score penalty based on severity
               let penalty = 0;
 
-              if (severity === 'high') {
-                penalty = 3;
-              } else if (severity === 'medium') {
-                penalty = 2;
-              } else if (severity === 'low') {
-                penalty = 1;
+              switch (severity) {
+                case 'high': {
+                  penalty = 3;
+
+                  break;
+                }
+                case 'medium': {
+                  penalty = 2;
+
+                  break;
+                }
+                case 'low': {
+                  penalty = 1;
+
+                  break;
+                }
+                // No default
               }
               score -= penalty;
 
@@ -104,9 +114,9 @@ export class TodoCommentsAspect implements AuditAspect {
     let summary = 'No action item comments found.';
     if (issues.length > 0) {
       const parts: Array<string> = [];
-      Object.entries(todosByType).forEach(([type, count]) => {
+      for (const [type, count] of Object.entries(todosByType)) {
         parts.push(`${count.toString()} ${type}`);
-      });
+      }
       summary = `Found ${issues.length.toString()} action item comment(s): ${parts.join(', ')}`;
     }
 

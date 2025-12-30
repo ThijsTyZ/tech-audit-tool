@@ -43,8 +43,7 @@ export class PrimitiveObsessionAspect implements AuditAspect {
         const content = await context.readFile(file);
         const lines = content.split('\n');
 
-        for (let index = 0; index < lines.length; index++) {
-          const line = lines[index];
+        for (const [index, line] of lines.entries()) {
           if (line === undefined || this.shouldSkipLine(line)) continue;
 
           if (line.includes('// audit-disable-line')) continue;
@@ -75,7 +74,7 @@ export class PrimitiveObsessionAspect implements AuditAspect {
     const ig = ignore();
     try {
       const gitignorePath = path.join(projectRoot, '.gitignore');
-      const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
+      const gitignoreContent = await fs.readFile(gitignorePath, 'utf8');
       ig.add(gitignoreContent);
     } catch {
       // Ignore if .gitignore doesn't exist or can't be read
