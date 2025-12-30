@@ -12,11 +12,16 @@ export default [
   ...tseslint.configs.strictTypeChecked,
   ...tseslint.configs.stylisticTypeChecked,
   eslintPluginSonarjs.configs.recommended,
+  eslintPluginUnicorn.configs.recommended,
   {
     languageOptions: {
       parserOptions: {
         projectService: {
-          allowDefaultProject: ['eslint.config.mjs', 'src/configs/strictEslint.config.mjs'],
+          allowDefaultProject: [
+            'eslint.config.mjs',
+            'src/configs/strictEslint.config.mjs',
+            'docker/generate-eslint-config.js',
+          ],
           defaultProject: 'tsconfig.json',
         },
         tsconfigRootDir: import.meta.dirname,
@@ -25,7 +30,6 @@ export default [
   },
   {
     plugins: {
-      unicorn: eslintPluginUnicorn,
       import: eslintPluginImport,
       'no-commented-code': eslintPluginNoCommentedCode,
     },
@@ -312,11 +316,6 @@ export default [
     },
   },
   eslintPluginPrettier,
-  {
-    plugins: {
-      unicorn: eslintPluginUnicorn,
-    },
-  },
   {
     ignores: ['dist/', 'node_modules/', 'coverage/', 'audit-reports/'],
   }
