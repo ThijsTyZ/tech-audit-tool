@@ -36,130 +36,55 @@ interface CliOptions {
 // Load environment variables
 dotenv.config();
 
+function getOutputFilename(
+  providedOutput: string | undefined,
+  project: ProjectInfo,
+  totalProjects: number,
+  extension: string,
+): string {
+  if (providedOutput && totalProjects > 1) {
+    const originalExtension = path.extname(providedOutput);
+    const base = path.basename(providedOutput, originalExtension);
+    const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
+    return `${base}-${safeProjectName}.${extension}`;
+  }
+  if (providedOutput) {
+    return providedOutput;
+  }
+
+  const now = new Date();
+  const timestamp = `${now.getFullYear()}-${(now.getMonth() + 1)
+    .toString()
+    .padStart(2, '0')}-${now.getDate().toString().padStart(2, '0')}-${now
+    .getHours()
+    .toString()
+    .padStart(2, '0')}${now.getMinutes().toString().padStart(2, '0')}${now
+    .getSeconds()
+    .toString()
+    .padStart(2, '0')}`;
+
+  const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
+  if (project.isRoot) {
+    return `${safeProjectName}-audit-${timestamp}.${extension}`;
+  }
+  const safeParentName = (project.parentName || 'root')
+    .replaceAll(/[^a-z0-9]/gi, '-')
+    .toLowerCase();
+  return `${safeParentName}-${safeProjectName}-audit-${timestamp}.${extension}`;
+}
+
+function getReportsDirectory(project: ProjectInfo): string {
+  const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
+  if (project.isRoot) {
+    return path.resolve(process.cwd(), 'audit-reports', safeProjectName);
+  }
+  const safeParentName = (project.parentName || 'root')
+    .replaceAll(/[^a-z0-9]/gi, '-')
+    .toLowerCase();
+  return path.resolve(process.cwd(), 'audit-reports', safeParentName, safeProjectName);
+}
+
 const program = new Command();
-
-program
-  .name('tech-audit')
-  .description('AI-powered tech audit tool for frontend projects')
-  .version('1.0.0')
-  .argument('[directory]', 'Directory to audit')
-  .option('--anthropic-key <key>', 'Anthropic API Key')
-  .option('--openai-key <key>', 'OpenAI API Key')
-  .option('--provider <provider>', 'AI Provider (anthropic or openai)')
-  .option('--output <file>', 'Output report filename')
-  .option('--report <type>', 'Report format (markdown, html, prompt)')
-  .action(
-    async (
-      directory: string | undefined,
-      options: {
-        anthropicKey?: string;
-        openaiKey?: string;
-        provider?: string;
-        output?: string;
-        report?: string;
-      },
-    ): Promise<void> => {
-      let rootDirectory: string;
-
-      // ... (existing directory selection logic) ...
-      // note: I will replace the entire action block to ensure I capture the options correctly
-
-      // If no directory provided, show project history selection
-      if (directory) {
-        rootDirectory = path.resolve(process.cwd(), directory);
-      } else {
-        const inquirerModule = await import('inquirer');
-        const inquirer = inquirerModule.default;
-
-        const historyChoices = getProjectChoices();
-        const choices = [
-          ...historyChoices,
-          { name: '[Enter new path manually]', value: '__manual__' },
-        ];
-
-        if (choices.length === 1) {
-          // No history, ask for manual input
-          const { manualPath } = (await inquirer.prompt([
-            {
-              type: 'input',
-              name: 'manualPath',
-              message: 'Enter project directory path:',
-              default: '.',
-            },
-          ])) as { manualPath: string };
-          rootDirectory = path.resolve(process.cwd(), manualPath);
-        } else {
-          const { selectedPath } = (await inquirer.prompt([
-            {
-              type: 'list',
-              name: 'selectedPath',
-              message: 'Select a project to audit:',
-              choices,
-            },
-          ])) as { selectedPath: string };
-
-          if (selectedPath === '__manual__') {
-            const { manualPath } = (await inquirer.prompt([
-              {
-                type: 'input',
-                name: 'manualPath',
-                message: 'Enter project directory path:',
-                default: '.',
-              },
-            ])) as { manualPath: string };
-            rootDirectory = path.resolve(process.cwd(), manualPath);
-          } else {
-            rootDirectory = selectedPath;
-          }
-        }
-      }
-
-      console.log(chalk.blue(`Initializing audit at: ${rootDirectory}`));
-
-      const aiService = getAiService(options);
-
-      // Define available aspects
-      const availableAspects = getAvailableAspects(aiService);
-
-      if (!options.report) {
-        const inquirerModule = await import('inquirer');
-        const inquirer = inquirerModule.default;
-        const { format } = (await inquirer.prompt([
-          {
-            type: 'list',
-            name: 'format',
-            message: 'Select report format:',
-            choices: [
-              { name: 'Markdown', value: 'markdown' },
-              { name: 'HTML', value: 'html' },
-              { name: 'AI Prompt', value: 'prompt' },
-            ],
-            default: 'markdown',
-          },
-        ])) as { format: string };
-        options.report = format;
-      }
-
-      // --- 1. Aspect Selection (Once for all projects) ---
-      const selectedAspectIds = await selectAspectIds(availableAspects);
-
-      // --- 2. Project Discovery (Monorepo Support) ---
-      const projectsToAudit = await discoverProjects(rootDirectory);
-
-      // --- 3. Execution Loop ---
-      for (const project of projectsToAudit) {
-        await auditProject(
-          project,
-          projectsToAudit,
-          selectedAspectIds,
-          availableAspects,
-          aiService,
-          rootDirectory,
-          options,
-        );
-      }
-    },
-  );
 
 function getAiService(options: CliOptions): AiService | undefined {
   const anthropicKey = options.anthropicKey || process.env['ANTHROPIC_API_KEY'];
@@ -437,51 +362,127 @@ async function auditProject(
   }
 }
 
-function getOutputFilename(
-  providedOutput: string | undefined,
-  project: ProjectInfo,
-  totalProjects: number,
-  extension: string,
-): string {
-  if (providedOutput && totalProjects > 1) {
-    const originalExtension = path.extname(providedOutput);
-    const base = path.basename(providedOutput, originalExtension);
-    const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
-    return `${base}-${safeProjectName}.${extension}`;
-  }
-  if (providedOutput) {
-    return providedOutput;
-  }
+program
+  .name('tech-audit')
+  .description('AI-powered tech audit tool for frontend projects')
+  .version('1.0.0')
+  .argument('[directory]', 'Directory to audit')
+  .option('--anthropic-key <key>', 'Anthropic API Key')
+  .option('--openai-key <key>', 'OpenAI API Key')
+  .option('--provider <provider>', 'AI Provider (anthropic or openai)')
+  .option('--output <file>', 'Output report filename')
+  .option('--report <type>', 'Report format (markdown, html, prompt)')
+  .action(
+    async (
+      directory: string | undefined,
+      options: {
+        anthropicKey?: string;
+        openaiKey?: string;
+        provider?: string;
+        output?: string;
+        report?: string;
+      },
+    ): Promise<void> => {
+      let rootDirectory: string;
 
-  const now = new Date();
-  const timestamp = `${now.getFullYear()}-${(now.getMonth() + 1)
-    .toString()
-    .padStart(2, '0')}-${now.getDate().toString().padStart(2, '0')}-${now
-    .getHours()
-    .toString()
-    .padStart(2, '0')}${now.getMinutes().toString().padStart(2, '0')}${now
-    .getSeconds()
-    .toString()
-    .padStart(2, '0')}`;
+      // ... (existing directory selection logic) ...
+      // note: I will replace the entire action block to ensure I capture the options correctly
 
-  const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
-  if (project.isRoot) {
-    return `${safeProjectName}-audit-${timestamp}.${extension}`;
-  }
-  const safeParentName = (project.parentName || 'root')
-    .replaceAll(/[^a-z0-9]/gi, '-')
-    .toLowerCase();
-  return `${safeParentName}-${safeProjectName}-audit-${timestamp}.${extension}`;
-}
+      // If no directory provided, show project history selection
+      if (directory) {
+        rootDirectory = path.resolve(process.cwd(), directory);
+      } else {
+        const inquirerModule = await import('inquirer');
+        const inquirer = inquirerModule.default;
 
-function getReportsDirectory(project: ProjectInfo): string {
-  const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
-  if (project.isRoot) {
-    return path.resolve(process.cwd(), 'audit-reports', safeProjectName);
-  }
-  const safeParentName = (project.parentName || 'root')
-    .replaceAll(/[^a-z0-9]/gi, '-')
-    .toLowerCase();
-  return path.resolve(process.cwd(), 'audit-reports', safeParentName, safeProjectName);
-}
+        const historyChoices = getProjectChoices();
+        const choices = [
+          ...historyChoices,
+          { name: '[Enter new path manually]', value: '__manual__' },
+        ];
+
+        if (choices.length === 1) {
+          // No history, ask for manual input
+          const { manualPath } = (await inquirer.prompt([
+            {
+              type: 'input',
+              name: 'manualPath',
+              message: 'Enter project directory path:',
+              default: '.',
+            },
+          ])) as { manualPath: string };
+          rootDirectory = path.resolve(process.cwd(), manualPath);
+        } else {
+          const { selectedPath } = (await inquirer.prompt([
+            {
+              type: 'list',
+              name: 'selectedPath',
+              message: 'Select a project to audit:',
+              choices,
+            },
+          ])) as { selectedPath: string };
+
+          if (selectedPath === '__manual__') {
+            const { manualPath } = (await inquirer.prompt([
+              {
+                type: 'input',
+                name: 'manualPath',
+                message: 'Enter project directory path:',
+                default: '.',
+              },
+            ])) as { manualPath: string };
+            rootDirectory = path.resolve(process.cwd(), manualPath);
+          } else {
+            rootDirectory = selectedPath;
+          }
+        }
+      }
+
+      console.log(chalk.blue(`Initializing audit at: ${rootDirectory}`));
+
+      const aiService = getAiService(options);
+
+      // Define available aspects
+      const availableAspects = getAvailableAspects(aiService);
+
+      if (!options.report) {
+        const inquirerModule = await import('inquirer');
+        const inquirer = inquirerModule.default;
+        const { format } = (await inquirer.prompt([
+          {
+            type: 'list',
+            name: 'format',
+            message: 'Select report format:',
+            choices: [
+              { name: 'Markdown', value: 'markdown' },
+              { name: 'HTML', value: 'html' },
+              { name: 'AI Prompt', value: 'prompt' },
+            ],
+            default: 'markdown',
+          },
+        ])) as { format: string };
+        options.report = format;
+      }
+
+      // --- 1. Aspect Selection (Once for all projects) ---
+      const selectedAspectIds = await selectAspectIds(availableAspects);
+
+      // --- 2. Project Discovery (Monorepo Support) ---
+      const projectsToAudit = await discoverProjects(rootDirectory);
+
+      // --- 3. Execution Loop ---
+      for (const project of projectsToAudit) {
+        await auditProject(
+          project,
+          projectsToAudit,
+          selectedAspectIds,
+          availableAspects,
+          aiService,
+          rootDirectory,
+          options,
+        );
+      }
+    },
+  );
+
 program.parse();

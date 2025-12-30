@@ -11,8 +11,11 @@ export const reportGenerator = {
       ? new Date(result.timestamp).toLocaleString()
       : result.timestamp.replace('T', ' ').split('.')[0];
 
-    lines.push(`**Date:** ${dateDisplay}`);
-    lines.push(`**Overall Score:** ${result.overallScore.toString()}/100`, '');
+    lines.push(
+      `**Date:** ${dateDisplay}`,
+      `**Overall Score:** ${result.overallScore.toString()}/100`,
+      '',
+    );
 
     // Summary Table
     this.addSummaryTable(lines, result.aspects);
