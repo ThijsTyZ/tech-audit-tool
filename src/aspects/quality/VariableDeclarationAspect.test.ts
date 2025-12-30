@@ -13,8 +13,8 @@ describe('VariableDeclarationAspect', () => {
     ({
       projectRoot: '/test',
       files,
-      readFile: async (path: string) => Promise.resolve(fileContentMap[path] ?? ''),
-      fileExists: async (path: string) => Promise.resolve(Boolean(fileContentMap[path])),
+      readFile: async (path: string) => fileContentMap[path] ?? '',
+      fileExists: async (path: string) => Boolean(fileContentMap[path]),
     }) as unknown as AuditContext;
 
   it('should detect "var" usage', async () => {

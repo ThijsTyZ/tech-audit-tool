@@ -113,7 +113,7 @@ export class VueEslintAspect implements AuditAspect {
     try {
       const gitignorePath = path.join(projectRoot, '.gitignore');
       if (fs.existsSync(gitignorePath)) {
-        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf-8');
+        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf8');
         gitignorePatterns = gitignoreContent
           .split('\n')
           .map((line) => line.trim())
@@ -195,7 +195,7 @@ export class VueEslintAspect implements AuditAspect {
     let sourceLine = '';
     try {
       if (fs.existsSync(hostFilePath)) {
-        const fileContent = fs.readFileSync(hostFilePath, 'utf-8');
+        const fileContent = fs.readFileSync(hostFilePath, 'utf8');
         const lines = fileContent.split('\n');
         if (message.line > 0 && message.line <= lines.length) {
           sourceLine = lines[message.line - 1]?.trim() || '';

@@ -115,7 +115,7 @@ export class ComplexityAspect implements AuditAspect {
     try {
       const gitignorePath = path.join(projectRoot, '.gitignore');
       if (fs.existsSync(gitignorePath)) {
-        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf-8');
+        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf8');
         gitignorePatterns = gitignoreContent
           .split('\n')
           .map((line: string) => line.trim())
@@ -131,21 +131,28 @@ export class ComplexityAspect implements AuditAspect {
   private getRecommendation(ruleId: RuleId, _message: string): string {
     switch (ruleId) {
       case 'complexity':
-      case 'sonarjs/cognitive-complexity':
+      case 'sonarjs/cognitive-complexity': {
         return 'Break down this function into smaller, more focused sub-functions. Use extraction to move complex logic into well-named helper methods.';
-      case 'max-depth':
+      }
+      case 'max-depth': {
         return 'Reduce nesting by using early returns (guard clauses) or by extracting nested logic into separate functions.';
-      case 'max-params':
+      }
+      case 'max-params': {
         return 'Consider grouping related parameters into a single object or using the "Parameter Object" pattern to simplify the function signature.';
-      case 'max-nested-callbacks':
+      }
+      case 'max-nested-callbacks': {
         return 'Refactor nested callbacks into a flatter structure using Promises or async/await.';
+      }
       case 'max-statements':
-      case 'max-lines-per-function':
+      case 'max-lines-per-function': {
         return 'This function is doing too much. Apply the Single Responsibility Principle and split it into smaller components.';
-      case 'max-lines':
+      }
+      case 'max-lines': {
         return 'This file is getting too large. Consider splitting it into multiple smaller modules based on logical functionality.';
-      default:
+      }
+      default: {
         return 'Review and refactor the code to improve maintainability and readability.';
+      }
     }
   }
 }

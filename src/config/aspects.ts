@@ -238,18 +238,20 @@ export const getAvailableAspects = (
   const aspects = [...availableAspects];
 
   if (aiService) {
-    aspects.push({
-      id: 'documentation' as AspectId,
-      name: 'Documentation (AI)',
-      value: 'documentation',
-      create: () => new DocumentationAspect(),
-    });
-    aspects.push({
-      id: 'naming-analysis' as AspectId,
-      name: 'Naming Conventions (AI)',
-      value: 'naming-analysis',
-      create: () => new NamingAnalysisAspect(),
-    });
+    aspects.push(
+      {
+        id: 'documentation' as AspectId,
+        name: 'Documentation (AI)',
+        value: 'documentation',
+        create: () => new DocumentationAspect(),
+      },
+      {
+        id: 'naming-analysis' as AspectId,
+        name: 'Naming Conventions (AI)',
+        value: 'naming-analysis',
+        create: () => new NamingAnalysisAspect(),
+      },
+    );
   }
 
   return aspects;

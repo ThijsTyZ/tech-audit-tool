@@ -14,16 +14,16 @@ describe('EslintAspect', () => {
     ({
       projectRoot: '/test',
       files,
-      readFile: async (path: string) => Promise.resolve(fileContentMap[path] ?? ''),
-      fileExists: async (path: string) => Promise.resolve(Boolean(fileContentMap[path])),
+      readFile: async (path: string) => fileContentMap[path] ?? '',
+      fileExists: async (path: string) => Boolean(fileContentMap[path]),
       execCommand: async () => {
         if (execOutput.includes('problem')) {
           const error = new Error('Command failed');
           // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any
           (error as any).stdout = execOutput;
-          return Promise.reject(error);
+          throw error;
         }
-        return Promise.resolve(execOutput);
+        return execOutput;
       },
     }) as unknown as AuditContext;
 

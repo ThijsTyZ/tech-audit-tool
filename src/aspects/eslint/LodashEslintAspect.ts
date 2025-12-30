@@ -104,7 +104,7 @@ export class LodashEslintAspect implements AuditAspect {
     try {
       const gitignorePath = path.join(projectRoot, '.gitignore');
       if (fs.existsSync(gitignorePath)) {
-        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf-8');
+        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf8');
         gitignorePatterns = gitignoreContent
           .split('\n')
           .map((line: string) => line.trim())
@@ -185,7 +185,7 @@ export class LodashEslintAspect implements AuditAspect {
             .catch(() => false)
         ) {
           // eslint-disable-next-line unicorn/prefer-json-parse-buffer
-          const content = await fs.promises.readFile(filePath, 'utf-8');
+          const content = await fs.promises.readFile(filePath, 'utf8');
           const packageData = JSON.parse(content) as {
             dependencies?: Record<string, string>;
             devDependencies?: Record<string, string>;

@@ -30,7 +30,7 @@ export function loadHistory(): ProjectHistory {
   try {
     if (fs.existsSync(historyPath)) {
       const content = fs.readFileSync(historyPath);
-      return JSON.parse(content.toString('utf-8')) as ProjectHistory;
+      return JSON.parse(content.toString('utf8')) as ProjectHistory;
     }
   } catch (error) {
     console.warn(`Warning: Could not load project history: ${(error as Error).message}`);
@@ -46,7 +46,7 @@ export function saveHistory(history: ProjectHistory): void {
   const historyPath = getHistoryPath();
 
   try {
-    fs.writeFileSync(historyPath, JSON.stringify(history, null, 2), 'utf-8');
+    fs.writeFileSync(historyPath, JSON.stringify(history, null, 2), 'utf8');
   } catch (error) {
     console.warn(`Warning: Could not save project history: ${(error as Error).message}`);
   }

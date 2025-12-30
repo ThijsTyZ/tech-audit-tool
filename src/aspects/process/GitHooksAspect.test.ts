@@ -13,7 +13,7 @@ describe('GitHooksAspect', () => {
     ({
       projectRoot: '/test',
       files,
-      readFile: async (path: string) => Promise.resolve(fileContentMap[path] ?? ''),
+      readFile: async (path: string) => fileContentMap[path] ?? '',
       fileExists: (path: string) => {
         if (fileContentMap[path] !== undefined || files.includes(path)) return true;
         // Check if it's a directory

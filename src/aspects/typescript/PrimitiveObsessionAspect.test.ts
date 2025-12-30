@@ -10,12 +10,12 @@ describe('PrimitiveObsessionAspect', () => {
       projectRoot: '/test',
       files: ['/test/user.ts'],
       readFile: async () =>
-        Promise.resolve(`
+        `
         interface User {
           id: string;
           otherId: number;
         }
-      `),
+      `,
     } as unknown as AuditContext;
 
     const result = await aspect.run(context);
@@ -31,12 +31,12 @@ describe('PrimitiveObsessionAspect', () => {
       projectRoot: '/test',
       files: ['/test/email.ts'],
       readFile: async () =>
-        Promise.resolve(`
+        `
         interface User {
           email: string;
           contactEmail: string;
         }
-      `),
+      `,
     } as unknown as AuditContext;
 
     const result = await aspect.run(context);
@@ -51,12 +51,12 @@ describe('PrimitiveObsessionAspect', () => {
       projectRoot: '/test',
       files: ['/test/config.ts'],
       readFile: async () =>
-        Promise.resolve(`
+        `
         const config = {
           url: string;
           websiteUrl: string;
         };
-      `),
+      `,
     } as unknown as AuditContext;
 
     const result = await aspect.run(context);
@@ -71,9 +71,9 @@ describe('PrimitiveObsessionAspect', () => {
       projectRoot: '/test',
       files: ['/test/uuid.ts'],
       readFile: async () =>
-        Promise.resolve(`
+        `
         function generate(uuid: string) {}
-      `),
+      `,
     } as unknown as AuditContext;
 
     const result = await aspect.run(context);
@@ -88,11 +88,11 @@ describe('PrimitiveObsessionAspect', () => {
       projectRoot: '/test',
       files: ['/test/safe.ts'],
       readFile: async () =>
-        Promise.resolve(`
+        `
         // id: string
         /* email: string */
         const s = "url: string";
-      `),
+      `,
     } as unknown as AuditContext;
 
     const result = await aspect.run(context);

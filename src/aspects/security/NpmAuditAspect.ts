@@ -235,7 +235,7 @@ export class NpmAuditAspect implements AuditAspect {
   private async getYarnVersion(cwd: string): Promise<number> {
     try {
       const { stdout } = await execAsync('yarn -v', { cwd, encoding: 'utf8' });
-      const major = parseInt(stdout.trim().split('.')[0] || '1', 10);
+      const major = Number.parseInt(stdout.trim().split('.')[0] || '1', 10);
       return major;
     } catch {
       return 1; // Default to classic if check fails
@@ -256,7 +256,7 @@ export class NpmAuditAspect implements AuditAspect {
     const sanitizedEnvironment: NodeJS.ProcessEnv = {};
     const keysToExclude = new Set(['INIT_CWD', 'PROJECT_CWD', 'NODE_OPTIONS']);
 
-    Object.keys(process.env).forEach((key) => {
+    for (const key of Object.keys(process.env)) {
       if (
         key.startsWith('npm_') ||
         key.startsWith('NPM_') ||
@@ -264,10 +264,10 @@ export class NpmAuditAspect implements AuditAspect {
         key.startsWith('BERRY_') ||
         keysToExclude.has(key)
       ) {
-        return;
+        continue;
       }
       sanitizedEnvironment[key] = process.env[key];
-    });
+    }
 
     // Ensure critical system variables are preserved for Yarn to function
     // (HOME is needed for config/cache, USER/SHELL for context, TMPDIR for temp files)
@@ -282,11 +282,11 @@ export class NpmAuditAspect implements AuditAspect {
       'TEMP',
       'TMP',
     ];
-    preserveKeys.forEach((pKey) => {
+    for (const pKey of preserveKeys) {
       if (process.env[pKey]) {
         sanitizedEnvironment[pKey] = process.env[pKey];
       }
-    });
+    }
 
     // Explicitly set FORCE_COLOR to 0 to avoid escape codes if that was an issue (though we want JSON)
     sanitizedEnvironment['FORCE_COLOR'] = '0';
@@ -402,11 +402,31 @@ export class NpmAuditAspect implements AuditAspect {
     advisories: Array<ReportAdvisory>,
   ): void {
     const sev = parsed.children.Severity.toLowerCase();
-    if (sev === 'info') vulnCounts.info++;
-    else if (sev === 'low') vulnCounts.low++;
-    else if (sev === 'moderate') vulnCounts.moderate++;
-    else if (sev === 'high') vulnCounts.high++;
-    else if (sev === 'critical') vulnCounts.critical++;
+    switch (sev) {
+      case 'info': {
+        vulnCounts.info++;
+        break;
+      }
+      case 'low': {
+        vulnCounts.low++;
+        break;
+      }
+      case 'moderate': {
+        vulnCounts.moderate++;
+        break;
+      }
+      case 'high': {
+        vulnCounts.high++;
+        break;
+      }
+      case 'critical': {
+        {
+          vulnCounts.critical++;
+          // No default
+        }
+        break;
+      }
+    }
 
     advisories.push({
       moduleName: parsed.value,

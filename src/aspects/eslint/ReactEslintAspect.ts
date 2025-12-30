@@ -100,7 +100,7 @@ export class ReactEslintAspect implements AuditAspect {
     try {
       const gitignorePath = path.join(projectRoot, '.gitignore');
       if (fs.existsSync(gitignorePath)) {
-        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf-8');
+        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf8');
         gitignorePatterns = gitignoreContent
           .split('\n')
           .map((line) => line.trim())

@@ -14,9 +14,8 @@ describe('DependenciesAspect', () => {
     ({
       projectRoot: '/test',
       files,
-      readFile: async (path: string) => Promise.resolve(fileContentMap[path] ?? ''),
-      fileExists: async (path: string) =>
-        Promise.resolve(Boolean(fileContentMap[path] ?? files.includes(path))),
+      readFile: async (path: string) => fileContentMap[path] ?? '',
+      fileExists: async (path: string) => Boolean(fileContentMap[path] ?? files.includes(path)),
       execCommand: async (cmd: string) => {
         // If command output starts with ERROR:, simulate rejection with stdout
         if (commandOutputMap[cmd]?.startsWith('ERROR:')) {
@@ -26,7 +25,7 @@ describe('DependenciesAspect', () => {
           Object.assign(error, { stdout: output });
           throw error;
         }
-        return Promise.resolve(commandOutputMap[cmd] ?? '');
+        return commandOutputMap[cmd] ?? '';
       },
     }) as unknown as AuditContext;
 

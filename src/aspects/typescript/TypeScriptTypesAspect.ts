@@ -23,7 +23,7 @@ export class TypeScriptTypesAspect implements AuditAspect {
     const ig = ignore();
     try {
       const gitignorePath = path.join(context.projectRoot, '.gitignore');
-      const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
+      const gitignoreContent = await fs.readFile(gitignorePath, 'utf8');
       ig.add(gitignoreContent);
     } catch {
       // Ignore if .gitignore doesn't exist or can't be read
@@ -48,8 +48,7 @@ export class TypeScriptTypesAspect implements AuditAspect {
         const content = await context.readFile(file);
         const lines = content.split('\n');
 
-        for (let index = 0; index < lines.length; index++) {
-          const line = lines[index];
+        for (const [index, line] of lines.entries()) {
           if (!line) continue;
 
           const trimmed = line.trim();

@@ -53,14 +53,7 @@ export class DependenciesAspect implements AuditAspect {
 
     // Check for node_modules to decide if we can run npm commands
     const hasNodeModules = await context.fileExists('node_modules');
-    if (!hasNodeModules) {
-      issues.push({
-        severity: 'high',
-        message: 'Dependencies not installed',
-        recommendation: 'Run `npm install` to install dependencies.',
-      });
-      score -= 20;
-    } else {
+    if (hasNodeModules) {
       // Run npm audit
       try {
         // npm audit returns non-zero exit code if vulnerabilities are found, so we catch the error
@@ -188,6 +181,13 @@ export class DependenciesAspect implements AuditAspect {
           }
         }
       }
+    } else {
+      issues.push({
+        severity: 'high',
+        message: 'Dependencies not installed',
+        recommendation: 'Run `npm install` to install dependencies.',
+      });
+      score -= 20;
     }
 
     if (score < 100) {

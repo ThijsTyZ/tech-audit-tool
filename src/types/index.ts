@@ -1,7 +1,5 @@
 import { type AiService } from '../services/AiService';
 
-export { type AiService };
-
 export type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 
 export type Brand<K, T> = K & {
@@ -63,3 +61,5 @@ export interface AuditConfig {
     readonly highRisk?: ReadonlyArray<string>;
   };
 }
+
+export { type AiService } from '../services/AiService';

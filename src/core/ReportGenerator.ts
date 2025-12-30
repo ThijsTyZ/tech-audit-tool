@@ -2,10 +2,9 @@ import { type AuditResult, type Severity, type AspectResult, type AuditIssue } f
 
 export const reportGenerator = {
   generateMarkdown(result: AuditResult): string {
-    const lines: Array<string> = [];
+    const lines: Array<string> = [`# Tech Audit Report: ${result.projectName}`];
 
     // Header
-    lines.push(`# Tech Audit Report: ${result.projectName}`);
 
     // Date (Handling potential local ISO string without Z)
     const dateDisplay = result.timestamp.endsWith('Z')
@@ -13,8 +12,7 @@ export const reportGenerator = {
       : result.timestamp.replace('T', ' ').split('.')[0];
 
     lines.push(`**Date:** ${dateDisplay}`);
-    lines.push(`**Overall Score:** ${result.overallScore.toString()}/100`);
-    lines.push('');
+    lines.push(`**Overall Score:** ${result.overallScore.toString()}/100`, '');
 
     // Summary Table
     this.addSummaryTable(lines, result.aspects);
@@ -29,9 +27,7 @@ export const reportGenerator = {
   },
 
   addSummaryTable(lines: Array<string>, aspects: ReadonlyArray<AspectResult>): void {
-    lines.push('## Summary');
-    lines.push('| Aspect | Score | Issues |');
-    lines.push('|---|---|---|');
+    lines.push('## Summary', '| Aspect | Score | Issues |', '|---|---|---|');
     for (const aspect of aspects) {
       lines.push(
         `| ${aspect.aspectName} | ${aspect.score.toString()}/100 | ${aspect.issues.length.toString()} |`,
@@ -41,14 +37,10 @@ export const reportGenerator = {
   },
 
   addAspectSection(lines: Array<string>, aspect: AspectResult): void {
-    lines.push(`### ${aspect.aspectName} (${aspect.score.toString()}/100)`);
-    lines.push(aspect.summary);
-    lines.push('');
+    lines.push(`### ${aspect.aspectName} (${aspect.score.toString()}/100)`, aspect.summary, '');
 
     if (aspect.details) {
-      lines.push('**Details:**');
-      lines.push(aspect.details);
-      lines.push('');
+      lines.push('**Details:**', aspect.details, '');
     }
 
     if (aspect.issues.length > 0) {
@@ -58,8 +50,7 @@ export const reportGenerator = {
       }
       lines.push('');
     }
-    lines.push('---');
-    lines.push('');
+    lines.push('---', '');
   },
 
   addIssueItem(lines: Array<string>, issue: AuditIssue): void {
@@ -67,7 +58,7 @@ export const reportGenerator = {
     lines.push(`- ${icon} **[${issue.severity.toUpperCase()}]** ${issue.message}`);
 
     if (issue.filePath) {
-      const lineSuffix = issue.line !== undefined ? `:${issue.line.toString()}` : '';
+      const lineSuffix = issue.line === undefined ? '' : `:${issue.line.toString()}`;
       lines.push(`  - File: \`${issue.filePath}\`${lineSuffix}`);
     }
 
@@ -91,18 +82,24 @@ export const reportGenerator = {
 
   getSeverityIcon(severity: Severity): string {
     switch (severity) {
-      case 'critical':
+      case 'critical': {
         return '🔴';
-      case 'high':
+      }
+      case 'high': {
         return '🟠';
-      case 'medium':
+      }
+      case 'medium': {
         return '🟡';
-      case 'low':
+      }
+      case 'low': {
         return '🔵';
-      case 'info':
+      }
+      case 'info': {
         return 'ℹ️';
-      default:
+      }
+      default: {
         return '•';
+      }
     }
   },
 };

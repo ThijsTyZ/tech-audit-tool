@@ -87,19 +87,23 @@ export class StrictEslintAspect implements AuditAspect {
       let weightedTotal = 0;
       for (const issue of issues) {
         switch (issue.severity) {
-          case 'critical':
+          case 'critical': {
             weightedTotal += 10;
             break;
-          case 'high':
+          }
+          case 'high': {
             weightedTotal += 5;
             break;
-          case 'medium':
+          }
+          case 'medium': {
             weightedTotal += 3;
             break;
+          }
           case 'low':
-          default:
+          default: {
             weightedTotal += 1;
             break;
+          }
         }
       }
 
@@ -127,7 +131,7 @@ export class StrictEslintAspect implements AuditAspect {
         aspectName: this.name,
         score: 0,
         summary: 'Failed to run strict ESLint check.',
-        details: `Error: ${(error as Error).message}\\nStack: ${(error as Error).stack}`,
+        details: String.raw`Error: ${(error as Error).message}\nStack: ${(error as Error).stack}`,
         issues: [],
       };
     }
@@ -138,7 +142,7 @@ export class StrictEslintAspect implements AuditAspect {
     try {
       const gitignorePath = path.join(projectRoot, '.gitignore');
       if (fs.existsSync(gitignorePath)) {
-        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf-8');
+        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf8');
         gitignorePatterns = gitignoreContent
           .split('\n')
           .map((line: string) => line.trim())
@@ -199,7 +203,7 @@ export class StrictEslintAspect implements AuditAspect {
     // Try to read the source line
     let sourceLine = '';
     try {
-      const fileContent = fs.readFileSync(hostFilePath, 'utf-8');
+      const fileContent = fs.readFileSync(hostFilePath, 'utf8');
       const lines = fileContent.split('\n');
       if (message.line > 0 && message.line <= lines.length) {
         sourceLine = lines[message.line - 1]?.trim() || '';
