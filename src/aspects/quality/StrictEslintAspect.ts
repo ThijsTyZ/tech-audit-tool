@@ -1,3 +1,4 @@
+import fg from 'fast-glob';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -67,19 +68,37 @@ export class StrictEslintAspect implements AuditAspect {
       // Process results
       const { issues, errorCount, warningCount } = this.processResults(context, results, mountRoot);
 
-      // Calculate score deduction
+      // Calculate score based on defect density (issues per file)
+      // This prevents large projects from being unfairly penalized.
+
+      // 1. Count total lintable files
+      const lintPatterns = ['**/*.{js,ts,jsx,tsx,vue,mjs,cjs}'];
+      const lintableFiles = await fg(lintPatterns, {
+        cwd: context.projectRoot,
+        ignore: allIgnorePatterns,
+        onlyFiles: true,
+      });
+      const fileCount = Math.max(1, lintableFiles.length);
+
       const totalIssues = errorCount + warningCount;
-      if (totalIssues > 0) {
-        const deduction = Math.min(100, totalIssues * 2);
-        score = Math.max(0, score - deduction);
-      }
+      const issuesPerFile = totalIssues / fileCount;
+
+      // 2. Apply deduction: 5 points per issue/file
+      // Example:
+      // - 1 issue per file = -5 points (Score 95)
+      // - 5 issues per file = -25 points (Score 75)
+      // - 20 issues per file = -100 points (Score 0)
+      const deduction = Math.min(100, issuesPerFile * 5);
+      score = Math.max(0, 100 - deduction);
 
       return {
         aspectId: this.id,
         aspectName: this.name,
         score: Math.max(0, score),
         summary:
-          totalIssues === 0 ? 'Passed strict audit.' : `Found ${totalIssues} strict lint issues.`,
+          totalIssues === 0
+            ? 'Passed strict audit.'
+            : `Found ${totalIssues} strict lint issues across ${fileCount} files (${issuesPerFile.toFixed(2)} per file).`,
         details: `Ran strict ESLint check using Docker with tool's recommended rules.\\nErrors: ${errorCount}, Warnings: ${warningCount}`,
         issues,
       };
