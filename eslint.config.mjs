@@ -6,6 +6,8 @@ import eslintPluginImport from 'eslint-plugin-import';
 import eslintPluginNoCommentedCode from 'eslint-plugin-no-commented-code';
 import eslintPluginSonarjs from 'eslint-plugin-sonarjs';
 
+import globals from 'globals';
+
 // eslint-disable-next-line import/no-default-export
 export default [
   eslint.configs.recommended,
@@ -26,6 +28,21 @@ export default [
         },
         tsconfigRootDir: import.meta.dirname,
       },
+    },
+  },
+  {
+    files: ['docker/**/*.js'],
+    languageOptions: {
+      globals: {
+        ...globals.node,
+      },
+    },
+  },
+  {
+    files: ['**/*.test.ts'],
+    rules: {
+      '@typescript-eslint/require-await': 'off',
+      'unicorn/consistent-function-scoping': 'off',
     },
   },
   {
