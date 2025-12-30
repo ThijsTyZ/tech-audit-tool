@@ -208,14 +208,17 @@ export const htmlReporter = {
 
   renderAspectSummary(aspect: AspectResult): string {
     const color = this.getScoreColor(aspect.score);
+    const id = this.sanitizeId(aspect.aspectName);
     return `
-      <div class="aspect-card">
-        <div class="aspect-header">
-          <h3>${aspect.aspectName}</h3>
-          <span class="aspect-score" style="color: ${color}">${aspect.score}</span>
+      <a href="#${id}" style="text-decoration: none; color: inherit; display: block;">
+        <div class="aspect-card">
+          <div class="aspect-header">
+            <h3>${aspect.aspectName}</h3>
+            <span class="aspect-score" style="color: ${color}">${aspect.score}</span>
+          </div>
+          <div class="meta">${aspect.issues.length} issues found</div>
         </div>
-        <div class="meta">${aspect.issues.length} issues found</div>
-      </div>
+      </a>
     `;
   },
 
@@ -231,7 +234,7 @@ export const htmlReporter = {
     }
 
     return `
-      <div class="aspect-detail">
+      <div class="aspect-detail" id="${this.sanitizeId(aspect.aspectName)}">
         <div class="aspect-header">
           <h3>${aspect.aspectName}</h3>
           <span class="aspect-score" style="color: ${color}">${aspect.score}/100</span>
@@ -286,5 +289,12 @@ export const htmlReporter = {
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#039;');
+  },
+
+  sanitizeId(name: string): string {
+    return name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-)|(-$)/g, '');
   },
 };
