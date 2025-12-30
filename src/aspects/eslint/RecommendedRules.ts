@@ -90,12 +90,6 @@ export const recommendedRules: Record<string, unknown> = {
   'import/no-self-import': 'error',
   'import/no-unresolved': 'error',
   'import/no-useless-path-segments': 'error',
-  'jsx-a11y/aria-role': 'error',
-  'jsx-a11y/click-events-have-key-events': 'warn',
-  'jsx-a11y/interactive-supports-focus': 'warn',
-  'jsx-a11y/no-autofocus': 'warn',
-  'jsx-a11y/no-noninteractive-element-interactions': 'warn',
-  'jsx-a11y/no-static-element-interactions': 'warn',
   'logical-assignment-operators': 'warn',
   'no-alert': 'error',
   'no-array-constructor': 'error',
@@ -257,6 +251,12 @@ export const recommendedRules: Record<string, unknown> = {
 };
 
 export const reactRecommendedRules: Record<string, unknown> = {
+  'jsx-a11y/aria-role': 'error',
+  'jsx-a11y/click-events-have-key-events': 'warn',
+  'jsx-a11y/interactive-supports-focus': 'warn',
+  'jsx-a11y/no-autofocus': 'warn',
+  'jsx-a11y/no-noninteractive-element-interactions': 'warn',
+  'jsx-a11y/no-static-element-interactions': 'warn',
   'jsx-a11y/control-has-associated-label': 'warn',
   'jsx-a11y/lang': 'error',
   'react-google-translate/no-conditional-text-nodes-with-siblings': 'error',

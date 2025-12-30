@@ -34,7 +34,7 @@ export default [
       'no-commented-code': eslintPluginNoCommentedCode,
     },
     rules: {
-      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/consistent-type-exports': 'error',
       '@typescript-eslint/consistent-type-imports': [
         'error',
@@ -50,6 +50,7 @@ export default [
         'error',
         { checksVoidReturn: { attributes: false } },
       ],
+      '@typescript-eslint/no-redeclare': 'error',
       '@typescript-eslint/no-redundant-type-constituents': 'error',
       '@typescript-eslint/no-require-imports': 'error',
       '@typescript-eslint/no-unnecessary-qualifier': 'error',
@@ -86,7 +87,7 @@ export default [
       '@typescript-eslint/no-unsafe-member-access': 'error',
       '@typescript-eslint/no-unsafe-return': 'error',
       '@typescript-eslint/strict-boolean-expressions': 'off', // Disabled - Too strict, requires explicit handling of every nullable in conditionals
-      '@typescript-eslint/prefer-nullish-coalescing': 'off', // Disabled - Would require 31 manual || to ?? conversions
+      '@typescript-eslint/prefer-nullish-coalescing': 'warn',
       '@typescript-eslint/prefer-optional-chain': 'error',
       '@typescript-eslint/no-floating-promises': 'error',
       '@typescript-eslint/array-type': ['error', { default: 'generic' }],
@@ -97,7 +98,7 @@ export default [
       'camelcase': 'off', // Disabled - External APIs use snake_case
       'curly': 'off',
       'eqeqeq': 'error',
-      'class-methods-use-this': 'off', // Disabled - TypeScript handles this better
+      'class-methods-use-this': 'warn',
       'consistent-return': 'off',
       'default-case': 'error',
       'default-case-last': 'error',
@@ -109,9 +110,9 @@ export default [
       'logical-assignment-operators': 'error',
       'no-alert': 'error',
       'no-array-constructor': 'error',
-      'no-await-in-loop': 'off', // Disabled - Necessary for sequential API calls
+      'no-await-in-loop': 'error',
       'no-caller': 'error',
-      'no-console': 'off', // Disabled - CLI tool needs console output
+      'no-console': ['error', { allow: ['warn', 'error'] }],
       'no-constant-binary-expression': 'error',
       'no-constructor-return': 'error',
       'no-div-regex': 'error',
@@ -124,7 +125,7 @@ export default [
       'no-implicit-coercion': 'error',
       'no-implicit-globals': 'error',
       'no-implied-eval': 'error',
-      'no-inline-comments': 'off', // Disabled - Inline comments are useful for clarity
+      'no-inline-comments': 'warn',
       'no-inner-declarations': 'error',
       'no-invalid-this': 'error',
       'no-iterator': 'error',
@@ -133,7 +134,7 @@ export default [
       'no-loop-func': 'error',
       'no-multi-assign': 'error',
       'no-multi-str': 'error',
-      'no-negated-condition': 'off', // Disabled - Sometimes clearer with negation
+      'no-negated-condition': 'warn',
       'no-nested-ternary': 'error',
       'no-new': 'error',
       'no-new-func': 'error',
@@ -144,6 +145,7 @@ export default [
       'no-param-reassign': 'error',
       'no-promise-executor-return': 'error',
       'no-proto': 'error',
+      'no-redeclare': 'error',
       'no-return-assign': 'error',
       'no-script-url': 'error',
       'no-self-compare': 'error',
@@ -158,6 +160,7 @@ export default [
       'no-unreachable-loop': 'error',
       'no-unused-expressions': 'off',
       'no-unused-private-class-members': 'error',
+      'no-use-before-define': 'error',
       'no-useless-call': 'error',
       'no-useless-computed-key': 'error',
       'no-useless-concat': 'error',
@@ -184,6 +187,29 @@ export default [
       'strict': ['error', 'never'],
       'symbol-description': 'error',
       'yoda': 'error',
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'react',
+              importNames: ['default'],
+              message: 'Use named imports instead: import { useState } from "react"',
+            },
+            {
+              name: 'prop-types',
+              message: 'PropTypes are not allowed. Use TypeScript types instead for type safety.',
+            },
+          ],
+        },
+      ],
+      'no-restricted-syntax': [
+        'warn',
+        {
+          selector: 'TSEnumDeclaration',
+          message: 'Use "as const" assertions instead of enums.',
+        },
+      ],
       // Import Plugin Rules
       'import/extensions': [
         'error',
@@ -217,7 +243,7 @@ export default [
       'import/no-named-default': 'error',
       'import/no-relative-packages': 'error',
       'import/no-self-import': 'error',
-      'import/no-unresolved': 'off',
+      'import/no-unresolved': 'error',
       'import/no-unused-modules': 'error',
       'import/no-useless-path-segments': 'error',
       'import/order': [
