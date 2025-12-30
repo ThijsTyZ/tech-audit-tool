@@ -188,9 +188,7 @@ export class LicenseAspect implements AuditAspect {
   }
 
   private isHighRisk(license: string): boolean {
-    const normalize = (text: string): string => text.toLowerCase().replaceAll(/[^a-z0-9]/g, '');
-    const target = normalize(license);
-
+    const target = license.toLowerCase().replaceAll(/[^a-z0-9]/g, '');
     const patterns = ['gpl', 'agpl', 'lgpl', 'mpl', 'epl'];
 
     return patterns.some((p) => target.includes(p));
