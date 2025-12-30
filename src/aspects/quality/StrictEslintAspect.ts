@@ -81,14 +81,33 @@ export class StrictEslintAspect implements AuditAspect {
       const fileCount = Math.max(1, lintableFiles.length);
 
       const totalIssues = errorCount + warningCount;
-      const issuesPerFile = totalIssues / fileCount;
 
-      // 2. Apply deduction: 5 points per issue/file
-      // Example:
-      // - 1 issue per file = -5 points (Score 95)
-      // - 5 issues per file = -25 points (Score 75)
-      // - 20 issues per file = -100 points (Score 0)
-      const deduction = Math.min(100, issuesPerFile * 5);
+      // Calculate weighted issues
+      // Critical: 10, High: 5, Medium: 3, Low: 1
+      let weightedTotal = 0;
+      for (const issue of issues) {
+        switch (issue.severity) {
+          case 'critical':
+            weightedTotal += 10;
+            break;
+          case 'high':
+            weightedTotal += 5;
+            break;
+          case 'medium':
+            weightedTotal += 3;
+            break;
+          case 'low':
+          default:
+            weightedTotal += 1;
+            break;
+        }
+      }
+
+      const weightedIssuesPerFile = weightedTotal / fileCount;
+
+      // 2. Apply deduction based on weighted density
+      // Multiplier of 2 ensures score drops rapidly if bad issues are frequent
+      const deduction = Math.min(100, weightedIssuesPerFile * 2);
       score = Math.max(0, 100 - deduction);
 
       return {
@@ -98,8 +117,8 @@ export class StrictEslintAspect implements AuditAspect {
         summary:
           totalIssues === 0
             ? 'Passed strict audit.'
-            : `Found ${totalIssues} strict lint issues across ${fileCount} files (${issuesPerFile.toFixed(2)} per file).`,
-        details: `Ran strict ESLint check using Docker with tool's recommended rules.\\nErrors: ${errorCount}, Warnings: ${warningCount}`,
+            : `Found ${totalIssues} strict lint issues across ${fileCount} files (Weighted Density: ${weightedIssuesPerFile.toFixed(2)}).`,
+        details: `Ran strict ESLint check using Docker with tool's recommended rules.\nErrors: ${errorCount}, Warnings: ${warningCount}\nWeighted Score Calculation:\n- Total Weighted Points: ${weightedTotal}\n- Files: ${fileCount}\n- Deducted: ${deduction.toFixed(1)} points`,
         issues,
       };
     } catch (error) {
