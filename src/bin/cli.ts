@@ -3,7 +3,7 @@ import chalk from 'chalk';
 import { Command } from 'commander';
 import dotenv from 'dotenv';
 import fg from 'fast-glob';
-import path from 'path';
+import path from 'node:path';
 
 import { getAvailableAspects } from '../config/aspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
@@ -423,7 +423,6 @@ async function auditProject(
           openCommand = 'start';
         }
 
-        // eslint-disable-next-line sonarjs/os-command, sonarjs/no-os-command-from-path
         exec(`${openCommand} "${outputPath}"`, (error) => {
           if (error) {
             console.debug('Failed to open report automatically:', error);

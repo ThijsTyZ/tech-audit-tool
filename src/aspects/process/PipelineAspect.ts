@@ -41,7 +41,7 @@ export class PipelineAspect implements AuditAspect {
               content.includes('pull_request:') || content.includes('pull_request');
             details += `- \`${file}\`: ${isPrTrigger ? '✅ PR Trigger found' : '⚠️ No explicit PR trigger found'}\n`;
             if (isPrTrigger) hasPrCheck = true;
-          } catch (_error) {
+          } catch {
             details += `- \`${file}\`: _Could not read content_\n`;
           }
         }
@@ -60,7 +60,7 @@ export class PipelineAspect implements AuditAspect {
           content.includes('pull-requests:') || content.includes('branches:'); // branches often used for PR-like flows
         details += `- \`${bitbucketFile}\`: ${hasPrDefinitions ? '✅ PR/Branch checks found' : '⚠️ No explicit PR/Branch checks found'}\n`;
         if (hasPrDefinitions) hasPrCheck = true;
-      } catch (_error) {
+      } catch {
         details += `- \`${bitbucketFile}\`: _Could not read content_\n`;
       }
     }

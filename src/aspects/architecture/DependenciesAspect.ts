@@ -143,7 +143,7 @@ export class DependenciesAspect implements AuditAspect {
               });
             }
           }
-        } catch (_parseError) {
+        } catch {
           // If parsing fails, just warn
           issues.push({ severity: 'low', message: 'Could not parse npm audit output' });
         }
@@ -183,7 +183,7 @@ export class DependenciesAspect implements AuditAspect {
                 recommendation: 'Run `npm update` or check `npm outdated` for details.',
               });
             }
-          } catch (_parseError) {
+          } catch {
             // Ignore parse error
           }
         }

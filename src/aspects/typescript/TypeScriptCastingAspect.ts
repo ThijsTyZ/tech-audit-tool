@@ -1,6 +1,6 @@
-import fs from 'fs/promises';
 import ignore from 'ignore';
-import path from 'path';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 import {
   type AuditAspect,
@@ -25,7 +25,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
       const gitignorePath = path.join(context.projectRoot, '.gitignore');
       const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
       ig.add(gitignoreContent);
-    } catch (_error) {
+    } catch {
       // Ignore if .gitignore doesn't exist or can't be read
     }
 
@@ -64,7 +64,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
               message: 'Force casting detected (as unknown as)',
               filePath: file,
               line: index + 1,
-              snippet: trimmed.substring(0, 100),
+              snippet: trimmed.slice(0, 100),
               recommendation:
                 'Avoid force casting. This bypasses type safety completely. Refactor to use proper types or type guards.',
             });
@@ -80,7 +80,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
               message: 'Casting to any detected',
               filePath: file,
               line: index + 1,
-              snippet: trimmed.substring(0, 100),
+              snippet: trimmed.slice(0, 100),
               recommendation:
                 'Avoid casting to any. It disables type checking for the value. Use unknown or a more specific type.',
             });
@@ -101,7 +101,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
                 message: `Type assertion detected (as ${castType || 'unknown'})`,
                 filePath: file,
                 line: index + 1,
-                snippet: trimmed.substring(0, 100),
+                snippet: trimmed.slice(0, 100),
                 recommendation:
                   'Prefer type annotations over type assertions where possible. Assertions can hide bugs if types change.',
               });
@@ -126,7 +126,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
             // as 'as' syntax is the standard in TSX projects.
           }
         }
-      } catch (_error) {
+      } catch {
         // Ignore read errors
       }
     }

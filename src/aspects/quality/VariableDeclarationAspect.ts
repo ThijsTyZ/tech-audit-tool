@@ -1,6 +1,6 @@
-import fs from 'fs/promises';
 import ignore from 'ignore';
-import path from 'path';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 import {
   type AuditAspect,
@@ -25,7 +25,7 @@ export class VariableDeclarationAspect implements AuditAspect {
       const gitignorePath = path.join(context.projectRoot, '.gitignore');
       const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
       ig.add(gitignoreContent);
-    } catch (_error) {
+    } catch {
       // Ignore if .gitignore doesn't exist or can't be read
     }
 
@@ -68,7 +68,7 @@ export class VariableDeclarationAspect implements AuditAspect {
               message: 'Usage of "var" detected',
               filePath: file,
               line: index + 1,
-              snippet: trimmed.substring(0, 100),
+              snippet: trimmed.slice(0, 100),
               recommendation:
                 'Avoid using "var". It has function scope and can lead to hoisting issues. Use "const" or "let" instead.',
             });
@@ -88,7 +88,7 @@ export class VariableDeclarationAspect implements AuditAspect {
               message: 'Usage of "let" detected',
               filePath: file,
               line: index + 1,
-              snippet: trimmed.substring(0, 100),
+              snippet: trimmed.slice(0, 100),
               recommendation:
                 'Prefer "const" over "let" unless the variable needs to be reassigned. Immutability leads to fewer bugs.',
             });
@@ -115,13 +115,13 @@ export class VariableDeclarationAspect implements AuditAspect {
                 message: `Negative naming detected: "${name}"`,
                 filePath: file,
                 line: index + 1,
-                snippet: trimmed.substring(0, 100),
+                snippet: trimmed.slice(0, 100),
                 recommendation: `Avoid negative names like "${name}". Use positive naming (e.g., "isEnabled" instead of "isNotEnabled", "hasImage" instead of "noImage") to improve readability and avoid double negatives.`,
               });
             }
           }
         }
-      } catch (_error) {
+      } catch {
         // Ignore read errors
       }
     }

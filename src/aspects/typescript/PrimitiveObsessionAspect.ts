@@ -1,6 +1,6 @@
-import fs from 'fs/promises';
 import ignore from 'ignore';
-import path from 'path';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 import {
   type AuditAspect,
@@ -50,7 +50,7 @@ export class PrimitiveObsessionAspect implements AuditAspect {
           const points = this.checkLine(line, file, index + 1, counts, issues);
           score -= points;
         }
-      } catch (_error) {
+      } catch {
         // Ignore read errors for individual files to allow audit to continue
       }
     }
@@ -75,7 +75,7 @@ export class PrimitiveObsessionAspect implements AuditAspect {
       const gitignorePath = path.join(projectRoot, '.gitignore');
       const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
       ig.add(gitignoreContent);
-    } catch (_error) {
+    } catch {
       // Ignore if .gitignore doesn't exist or can't be read
     }
     return ig;
@@ -212,7 +212,7 @@ export class PrimitiveObsessionAspect implements AuditAspect {
       message: `Potential Primitive Obsession: ${messageSuffix}`,
       filePath: file,
       line,
-      snippet: snippet.substring(0, 100),
+      snippet: snippet.slice(0, 100),
       recommendation,
     };
   }

@@ -1,5 +1,5 @@
-import fs from 'fs/promises';
-import path from 'path';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 import {
   type AspectId,
@@ -63,9 +63,8 @@ export class DuplicationAspect implements AuditAspect {
 
       try {
         await context.execCommand(command);
-      } catch (_error: unknown) {
+      } catch {
         // jscpd exits with non-zero if duplicates are found. We ignore error here and check file.
-        // eslint-disable-next-line sonarjs/no-ignored-exceptions
       }
 
       let output: JscpdJsonOutput;

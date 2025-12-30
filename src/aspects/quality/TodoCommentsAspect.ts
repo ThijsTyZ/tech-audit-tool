@@ -1,6 +1,6 @@
-import fs from 'fs/promises';
 import ignore from 'ignore';
-import path from 'path';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 import {
   type AuditAspect,
@@ -35,7 +35,7 @@ export class TodoCommentsAspect implements AuditAspect {
       const gitignorePath = path.join(context.projectRoot, '.gitignore');
       const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
       ig.add(gitignoreContent);
-    } catch (_error) {
+    } catch {
       // Ignore if .gitignore doesn't exist or can't be read
     }
 
@@ -84,7 +84,7 @@ export class TodoCommentsAspect implements AuditAspect {
                 message: `${type} comment found`,
                 filePath: file,
                 line: index + 1,
-                snippet: line.trim().substring(0, 100),
+                snippet: line.trim().slice(0, 100),
                 details: comment,
                 recommendation: `Address the ${type} comment or remove it if no longer relevant.`,
               });
@@ -93,7 +93,7 @@ export class TodoCommentsAspect implements AuditAspect {
             }
           }
         }
-      } catch (_error) {
+      } catch {
         // Ignore read errors
       }
     }

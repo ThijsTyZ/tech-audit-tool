@@ -1,6 +1,6 @@
-import fs from 'fs';
 import * as checker from 'license-checker-rseidelsohn';
-import path from 'path';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import {
   type AspectId,
