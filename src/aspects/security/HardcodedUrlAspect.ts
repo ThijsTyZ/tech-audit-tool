@@ -23,7 +23,7 @@ export class HardcodedUrlAspect implements AuditAspect {
         const gitignoreContent = await context.readFile('.gitignore');
         ig.add(gitignoreContent);
       }
-    } catch (_error) {
+    } catch {
       // Ignore if .gitignore doesn't exist or can't be read
     }
 
@@ -101,7 +101,7 @@ export class HardcodedUrlAspect implements AuditAspect {
           }
 
           if (inlineCommentIndex !== -1) {
-            codeOnly = line.substring(0, inlineCommentIndex);
+            codeOnly = line.slice(0, inlineCommentIndex);
           }
 
           const matches = codeOnly.match(urlRegex);
@@ -119,13 +119,13 @@ export class HardcodedUrlAspect implements AuditAspect {
                 message: `Hardcoded URL found: ${match}`,
                 filePath: file,
                 line: lineNumber,
-                snippet: line.trim().substring(0, 100),
+                snippet: line.trim().slice(0, 100),
                 recommendation: 'Move URLs to environment variables or configuration files.',
               });
             }
           }
         }
-      } catch (_error) {
+      } catch {
         // Ignore read errors
       }
     }

@@ -40,7 +40,7 @@ export class AuditRunner {
       if (packageJson.name) {
         projectName = packageJson.name;
       }
-    } catch (_error) {
+    } catch {
       // Ignore error if package.json doesn't exist or is invalid
     }
 

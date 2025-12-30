@@ -1,6 +1,6 @@
-import fs from 'fs/promises';
 import ignore from 'ignore';
-import path from 'path';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 import {
   type AuditAspect,
@@ -51,7 +51,7 @@ export class EslintOverridesAspect implements AuditAspect {
       const gitignorePath = path.join(context.projectRoot, '.gitignore');
       const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
       ig.add(gitignoreContent);
-    } catch (_error) {
+    } catch {
       // Ignore if .gitignore doesn't exist or can't be read
     }
 
@@ -97,7 +97,7 @@ export class EslintOverridesAspect implements AuditAspect {
                 message: `ESLint override detected: ${issueType}`,
                 filePath: file,
                 line: index + 1,
-                snippet: line.trim().substring(0, 100),
+                snippet: line.trim().slice(0, 100),
                 recommendation: type.includes('(all)')
                   ? 'Do not disable all ESLint rules for a file. Disable specific rules if necessary.'
                   : 'Avoid disabling ESLint rules. Fix the underlying issue or configure the rule in .eslintrc.',
@@ -108,7 +108,7 @@ export class EslintOverridesAspect implements AuditAspect {
             }
           }
         }
-      } catch (_error) {
+      } catch {
         // Ignore read errors
       }
     }

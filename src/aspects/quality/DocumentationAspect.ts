@@ -90,7 +90,7 @@ ${readmeContent.slice(0, 5000)}`;
         throw new Error('No JSON object found in response');
       }
 
-      const jsonString = cleanResponse.substring(start, end + 1);
+      const jsonString = cleanResponse.slice(start, end + 1);
 
       let result: DocumentationAnalysisResult;
       try {

@@ -102,7 +102,7 @@ export class TestCoverageAspect implements AuditAspect {
           details,
           issues,
         };
-      } catch (_error) {
+      } catch {
         details += `Found ${summaryPath} but failed to parse it.\n`;
       }
     }
@@ -149,7 +149,7 @@ export class TestCoverageAspect implements AuditAspect {
             issues,
           };
         }
-      } catch (_error) {
+      } catch {
         details += `Found ${lcovPath} but failed to parse it.\n`;
       }
     }
@@ -188,7 +188,7 @@ export class TestCoverageAspect implements AuditAspect {
         });
         details += 'No `test` script found in package.json.';
       }
-    } catch (_error) {
+    } catch {
       // Ignore
     }
 

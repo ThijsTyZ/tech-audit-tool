@@ -1,6 +1,6 @@
-import fs from 'fs/promises';
 import ignore from 'ignore';
-import path from 'path';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 import {
   type AuditAspect,
@@ -25,7 +25,7 @@ export class TypeScriptTypesAspect implements AuditAspect {
       const gitignorePath = path.join(context.projectRoot, '.gitignore');
       const gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
       ig.add(gitignoreContent);
-    } catch (_error) {
+    } catch {
       // Ignore if .gitignore doesn't exist or can't be read
     }
 
@@ -71,7 +71,7 @@ export class TypeScriptTypesAspect implements AuditAspect {
               message: 'Usage of "any" type detected',
               filePath: file,
               line: index + 1,
-              snippet: trimmed.substring(0, 100),
+              snippet: trimmed.slice(0, 100),
               recommendation:
                 'Avoid using "any". It disables type checking. Use "unknown" or a specific type instead.',
             });
@@ -93,7 +93,7 @@ export class TypeScriptTypesAspect implements AuditAspect {
               message: 'Usage of "object" type detected',
               filePath: file,
               line: index + 1,
-              snippet: trimmed.substring(0, 100),
+              snippet: trimmed.slice(0, 100),
               recommendation:
                 'The "object" type is too generic. Use "Record<string, unknown>" or define an interface/type for better type safety.',
             });
@@ -115,13 +115,13 @@ export class TypeScriptTypesAspect implements AuditAspect {
               message: 'Usage of "Function" type detected',
               filePath: file,
               line: index + 1,
-              snippet: trimmed.substring(0, 100),
+              snippet: trimmed.slice(0, 100),
               recommendation:
                 'The "Function" type is unsafe as it accepts any arguments and returns any. Use a specific function signature like "() => void".',
             });
           }
         }
-      } catch (_error) {
+      } catch {
         // Ignore read errors
       }
     }

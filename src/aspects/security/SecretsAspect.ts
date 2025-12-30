@@ -31,7 +31,7 @@ export class SecretsAspect implements AuditAspect {
       if (await context.fileExists(gitIgnorePath)) {
         gitIgnoreContent = await context.readFile(gitIgnorePath);
       }
-    } catch (_error) {
+    } catch {
       // Ignore error reading .gitignore
     }
 
@@ -107,13 +107,13 @@ export class SecretsAspect implements AuditAspect {
                 message: `Potential ${pattern.name} found.`,
                 filePath: file,
                 line: lineNumber,
-                snippet: line.trim().substring(0, 100), // Truncate for safety
+                snippet: line.trim().slice(0, 100), // Truncate for safety
                 recommendation: 'Remove hardcoded secrets. Use environment variables instead.',
               });
             }
           }
         }
-      } catch (_error) {
+      } catch {
         // Ignore read errors
       }
     }

@@ -56,9 +56,9 @@ export class NamingAnalysisAspect implements AuditAspect {
       try {
         const content = await context.readFile(file);
         // Truncate per file to avoid huge payload (reduced from 2000 to 1500)
-        const truncated = content.length > 1500 ? `${content.substring(0, 1500)}...` : content;
+        const truncated = content.length > 1500 ? `${content.slice(0, 1500)}...` : content;
         codeSample += `\n--- File: ${file} ---\n${truncated}\n`;
-      } catch (_error) {
+      } catch {
         // ignore
       }
     }
@@ -138,8 +138,8 @@ Keep explanations concise to avoid response truncation.
         console.error('Incomplete JSON detected from AI');
         console.error(`Open braces: ${openBraces}, Close braces: ${closeBraces}`);
         console.error(`Open brackets: ${openBrackets}, Close brackets: ${closeBrackets}`);
-        console.error('JSON preview:', jsonString.substring(0, 500));
-        console.error('JSON end:', jsonString.substring(Math.max(0, jsonString.length - 200)));
+        console.error('JSON preview:', jsonString.slice(0, 500));
+        console.error('JSON end:', jsonString.slice(Math.max(0, jsonString.length - 200)));
         throw new Error('Incomplete JSON from AI - response may have been truncated');
       }
 
@@ -149,7 +149,7 @@ Keep explanations concise to avoid response truncation.
         result = JSON.parse(jsonString) as NamingAnalysisResult;
       } catch (parseError) {
         // If parsing fails, log the problematic JSON for debugging
-        console.error('Failed to parse JSON from AI:', jsonString.substring(0, 500));
+        console.error('Failed to parse JSON from AI:', jsonString.slice(0, 500));
         throw new Error(
           `Invalid JSON from AI: ${parseError instanceof Error ? parseError.message : String(parseError)}`,
         );

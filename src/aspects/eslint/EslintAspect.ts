@@ -250,7 +250,7 @@ export class EslintAspect implements AuditAspect {
           });
         }
       }
-    } catch (_error) {
+    } catch {
       // Failed to check rules, maybe eslint --print-config failed
       // Just ignore silently or maybe log debug
     }

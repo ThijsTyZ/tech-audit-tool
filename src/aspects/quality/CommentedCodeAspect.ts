@@ -1,6 +1,6 @@
-import fs from 'fs/promises';
 import ignore from 'ignore';
-import path from 'path';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 import {
   type AuditAspect,
@@ -155,14 +155,14 @@ export class CommentedCodeAspect implements AuditAspect {
     lineNumber: number,
     issues: Array<AuditIssue>,
   ): void {
-    const comment = line.trim().substring(2).trim();
+    const comment = line.trim().slice(2).trim();
     if (!this.isDocumentation(comment) && this.looksLikeCode(comment)) {
       issues.push({
         severity: 'low',
         message: 'Commented-out code detected',
         filePath: file,
         line: lineNumber,
-        snippet: line.trim().substring(0, 80),
+        snippet: line.trim().slice(0, 80),
         recommendation: 'Remove commented-out code.',
       });
     }

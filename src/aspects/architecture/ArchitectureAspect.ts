@@ -181,7 +181,7 @@ export class ArchitectureAspect implements AuditAspect {
       if (await context.fileExists(file)) {
         try {
           const raw = await context.readFile(file);
-          const truncated = raw.length > 2000 ? `${raw.substring(0, 2000)}... (truncated)` : raw;
+          const truncated = raw.length > 2000 ? `${raw.slice(0, 2000)}... (truncated)` : raw;
           content += `\n--- ${file} ---\n${truncated}\n`;
         } catch {
           /* ignore */
@@ -230,7 +230,7 @@ Expected JSON Structure:
       const jsonEnd = cleanResponse.lastIndexOf('}');
 
       if (jsonStart !== -1 && jsonEnd !== -1 && jsonEnd > jsonStart) {
-        cleanResponse = cleanResponse.substring(jsonStart, jsonEnd + 1);
+        cleanResponse = cleanResponse.slice(jsonStart, jsonEnd + 1);
         return JSON.parse(cleanResponse) as ArchitectureAnalysisResult;
       }
 
