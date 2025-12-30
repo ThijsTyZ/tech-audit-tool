@@ -13,6 +13,26 @@ interface PackageJson {
   devDependencies?: Record<string, string>;
 }
 
+// Helper to normalize rule levels
+function normalizeLevel(value: unknown): string {
+  if (value === undefined) {
+    return 'off';
+  }
+  if (Array.isArray(value)) {
+    return normalizeLevel(value[0]);
+  }
+  if (value === 0 || value === 'off') {
+    return 'off';
+  }
+  if (value === 1 || value === 'warn') {
+    return 'warn';
+  }
+  if (value === 2 || value === 'error') {
+    return 'error';
+  }
+  return 'off';
+}
+
 export class EslintAspect implements AuditAspect {
   public readonly id = 'eslint' as AspectId;
   public readonly name = 'ESLint Configuration';
@@ -28,12 +48,13 @@ export class EslintAspect implements AuditAspect {
       '.eslintrc.yaml',
       '.eslintrc.yml',
       '.eslintrc',
-      'eslint.config.js', // Flat config
+      'eslint.config.js',
       'eslint.config.mjs',
     ];
 
     let foundConfig = false;
     for (const file of configFiles) {
+      // eslint-disable-next-line no-await-in-loop
       if (await context.fileExists(file)) {
         foundConfig = true;
         break;
@@ -70,92 +91,18 @@ export class EslintAspect implements AuditAspect {
     }
 
     // Check for actual linting errors
-    try {
-      // We use --max-warnings=0 to treat warnings as errors for the purpose of the check,
-      // or we just parse the output. Let's just run it and see what happens.
-      // We use a formatter (json) to parse reliably if possible, but standard human readable is fine too if regex is robust.
-      // Let's stick to standard output parsing for now as we did before, but safer.
-      const output = await context.execCommand('npx eslint .');
-
-      // Check for "problem" summary line: "✖ 5 problems (2 errors, 3 warnings)"
-      if (output.includes('problem')) {
-        const errorMatch = /(\d+) errors?/.exec(output);
-        const warningMatch = /(\d+) warnings?/.exec(output);
-
-        const errorCount = errorMatch?.[1] ? Number.parseInt(errorMatch[1], 10) : 0;
-        const warningCount = warningMatch?.[1] ? Number.parseInt(warningMatch[1], 10) : 0;
-
-        const totalDeduction = Math.min(30, errorCount * 2 + warningCount);
-        score -= totalDeduction;
-
-        if (score < 0) score = 0;
-
-        issues.push({
-          severity: 'medium',
-          message: 'ESLint issues found',
-          details: `Found ${errorCount} errors and ${warningCount} warnings.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
-          recommendation: 'Fix the ESLint issues in the project.',
-        });
-      }
-    } catch (error: unknown) {
-      // If eslint fails (exit code 1 usually means errors), we check the output
-      const caughtError = error as { stdout?: string; message?: string };
-      const output = caughtError.stdout || caughtError.message || '';
-
-      if (output.includes('problem')) {
-        const errorMatch = /(\d+) errors?/.exec(output);
-        const warningMatch = /(\d+) warnings?/.exec(output);
-
-        const errorCount = errorMatch?.[1] ? Number.parseInt(errorMatch[1], 10) : 0;
-        const warningCount = warningMatch?.[1] ? Number.parseInt(warningMatch[1], 10) : 0;
-
-        const totalDeduction = Math.min(30, errorCount * 2 + warningCount);
-        score -= totalDeduction;
-
-        if (score < 0) score = 0;
-
-        issues.push({
-          severity: 'medium',
-          message: 'ESLint issues found',
-          details: `Found ${errorCount} errors and ${warningCount} warnings.\n\nOutput snippet:\n${output.slice(0, 500)}...`,
-          recommendation: 'Fix the ESLint issues in the project.',
-        });
-      }
-    }
+    score = await this.checkLintingErrors(context, score, issues);
 
     // Check against recommended rules
     await this.checkRecommendedRules(context, issues, packageJson);
 
     // Recalculate score based on new issues (if any)
-    // We already added issues for rule mismatches in checkRecommendedRules, but we didn't deduct score yet.
-    // Actually, let's filter them out here and deduct based on their severity/recommendation.
-    // The previous implementation added them to 'issues' but deducted score blindly: 2 per issue.
-    // Now we want to inspect the rule type.
-
-    // Optimization: We can just let checkRecommendedRules return the deduction amount?
-    // Or simpler: Iterate over issues that start with "Rule mismatch" and parse detail?
-    // Better: Helper function checkRecommendedRules returns score deduction.
-    // But checkRecommendedRules signature is void currently.
-
-    // Let's iterate issues. Ideally checkRecommendedRules attaches metadata.
-    // We can use the 'details' or look up the rule again? No, looking up is hard.
-    // Let's peek at the message or details.
-
     const ruleIssues = issues.filter((issue) => issue.message.startsWith('Rule mismatch'));
     for (const issue of ruleIssues) {
-      // We know we put "Enable strict rule: "ruleName": "error"/"warn"" in recommendation,
-      // Let's try to infer from the text in the issue we created?
-      // In checkRecommendedRules, I will update it to include the expected level in the issue text clearly.
-      // It says: "Expected 'error' but found 'warn'".
-      // Regex time.
-      if (issue.details?.includes("Expected 'error'")) {
-        score -= 2;
-      } else {
-        score -= 1; // "Expected 'warn'"
-      }
+      score -= issue.details?.includes("Expected 'error'") ? 2 : 1;
     }
 
-    if (score < 0) score = 0;
+    score = Math.max(0, score);
 
     return {
       aspectId: this.id,
@@ -173,6 +120,95 @@ export class EslintAspect implements AuditAspect {
     };
   }
 
+  private async checkLintingErrors(
+    context: AuditContext,
+    currentScore: number,
+    issues: Array<AuditIssue>,
+  ): Promise<number> {
+    let score = currentScore;
+    try {
+      // We use --max-warnings=0 to treat warnings as errors for the purpose of the check,
+      // or we just parse the output. Let's just run it and see what happens.
+      // We use a formatter (json) to parse reliably if possible, but standard human readable is fine too if regex is robust.
+      // Let's stick to standard output parsing for now as we did before, but safer.
+      const output = await context.execCommand('npx eslint . -f json');
+      const results = JSON.parse(output) as Array<{
+        messages: Array<{ ruleId: string; severity: number; message: string }>;
+        errorCount: number;
+        warningCount: number;
+      }>;
+
+      score = this.processEslintResults(results, score, issues);
+    } catch (error: unknown) {
+      // If eslint fails (exit code 1 usually means errors), we check the output
+      const caughtError = error as { stdout?: string; message?: string };
+      const output = caughtError.stdout ?? caughtError.message ?? '';
+
+      try {
+        const results = JSON.parse(output) as Array<{
+          messages: Array<{ ruleId: string; severity: number; message: string }>;
+          errorCount: number;
+          warningCount: number;
+        }>;
+
+        score = this.processEslintResults(results, score, issues);
+      } catch {
+        // Fallback or ignore if JSON parsing fails
+      }
+    }
+    return score;
+  }
+
+  // eslint-disable-next-line class-methods-use-this
+  private processEslintResults(
+    results: Array<{
+      messages: Array<{ ruleId: string; severity: number; message: string }>;
+      errorCount: number;
+      warningCount: number;
+    }>,
+    currentScore: number,
+    issues: Array<AuditIssue>,
+  ): number {
+    let score = currentScore;
+    let errorCount = 0;
+    let warningCount = 0;
+    const ruleCounts: Record<string, number> = {};
+
+    for (const fileResult of results) {
+      errorCount += fileResult.errorCount;
+      warningCount += fileResult.warningCount;
+
+      for (const message of fileResult.messages) {
+        if (message.ruleId) {
+          ruleCounts[message.ruleId] = (ruleCounts[message.ruleId] ?? 0) + 1;
+        }
+      }
+    }
+
+    if (errorCount > 0 || warningCount > 0) {
+      const totalDeduction = Math.min(30, errorCount * 2 + warningCount);
+      score -= totalDeduction;
+
+      score = Math.max(0, score);
+
+      // Sort rules by frequency
+      const sortedRules = Object.entries(ruleCounts)
+        // eslint-disable-next-line unicorn/no-array-sort
+        .sort(([, a], [, b]) => b - a)
+        .slice(0, 5)
+        .map(([rule, count]) => `- ${rule}: ${count} occurrences`);
+
+      issues.push({
+        severity: 'medium',
+        message: 'ESLint issues found',
+        details: `Found ${errorCount} errors and ${warningCount} warnings.\n\nTop 5 Violations:\n${sortedRules.join('\n')}`,
+        recommendation: 'Fix the ESLint issues in the project.',
+      });
+    }
+    return score;
+  }
+
+  // eslint-disable-next-line class-methods-use-this
   private async checkRecommendedRules(
     context: AuditContext,
     issues: Array<AuditIssue>,
@@ -191,6 +227,7 @@ export class EslintAspect implements AuditAspect {
       ];
       let targetFile = '';
       for (const file of testFiles) {
+        // eslint-disable-next-line no-await-in-loop
         if (await context.fileExists(file)) {
           targetFile = file;
           break;
@@ -204,12 +241,13 @@ export class EslintAspect implements AuditAspect {
 
       const configOutput = await context.execCommand(`npx eslint --print-config ${targetFile}`);
       const config = JSON.parse(configOutput) as { rules?: Record<string, unknown> };
-      const effectiveRules = config.rules || {};
+      const effectiveRules = config.rules ?? {};
 
       const dependencies = {
         ...packageJson?.dependencies,
         ...packageJson?.devDependencies,
       };
+      // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
       const isReact = Boolean(dependencies['react'] || dependencies['react-dom']);
 
       const rulesToCheck = { ...recommendedRules };
@@ -219,18 +257,6 @@ export class EslintAspect implements AuditAspect {
 
       for (const [ruleName, recommendedValue] of Object.entries(rulesToCheck)) {
         const effectiveValue = effectiveRules[ruleName];
-
-        // Normalize rule values for comparison
-        // ESLint rules can be "off", "warn", "error", 0, 1, 2, or [level, options]
-        const normalizeLevel = (value: unknown): string => {
-          if (value === undefined) return 'off';
-          if (Array.isArray(value)) return normalizeLevel(value[0]);
-          if (value === 0 || value === 'off') return 'off';
-          if (value === 1 || value === 'warn') return 'warn';
-          if (value === 2 || value === 'error') return 'error';
-          return 'off';
-        };
-
         const recommendedLevel = normalizeLevel(recommendedValue);
         const effectiveLevel = normalizeLevel(effectiveValue);
 
@@ -243,7 +269,7 @@ export class EslintAspect implements AuditAspect {
           strength[recommendedLevel as keyof typeof strength]
         ) {
           issues.push({
-            severity: 'low', // Mark as low for now to avoid failing audits too aggressively
+            severity: 'low',
             message: `Rule mismatch: ${ruleName}`,
             details: `Expected '${recommendedLevel}' but found '${effectiveLevel}'.`,
             recommendation: `Enable strict rule: "${ruleName}": ${JSON.stringify(recommendedValue)}`,

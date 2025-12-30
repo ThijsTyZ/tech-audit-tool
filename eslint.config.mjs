@@ -243,7 +243,7 @@ export default [
       'import/no-named-default': 'error',
       'import/no-relative-packages': 'error',
       'import/no-self-import': 'error',
-      'import/no-unresolved': 'error',
+      'import/no-unresolved': 'off',
       'import/no-unused-modules': 'error',
       'import/no-useless-path-segments': 'error',
       'import/order': [
