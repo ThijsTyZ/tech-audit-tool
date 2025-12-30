@@ -82,7 +82,7 @@ export class VariableDeclarationAspect implements AuditAspect {
             !line.includes('`')
           ) {
             counts.let++;
-            score -= 1;
+            score -= 0.2;
             issues.push({
               severity: 'low',
               message: 'Usage of "let" detected',
