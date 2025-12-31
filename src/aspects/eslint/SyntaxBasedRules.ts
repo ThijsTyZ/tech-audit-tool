@@ -60,6 +60,19 @@ export const syntaxBasedRules: Record<string, unknown> = {
   // Switch statement correctness
   'default-case': 'warn',
   'default-case-last': 'error',
+  'no-restricted-syntax': [
+    'warn',
+    {
+      selector: 'SwitchCase[test=null] > BlockStatement[body.length=1] > BreakStatement',
+      message:
+        'Empty default case found. Either remove it, handle the case, or add a comment explaining why it is ignored.',
+    },
+    {
+      selector: 'SwitchCase[test=null][consequent.length=1] > BreakStatement',
+      message:
+        'Empty default case found. Either remove it, handle the case, or add a comment explaining why it is ignored.',
+    },
+  ],
 
   // Commented code detection
   'no-commented-code/no-commented-code': 'error',

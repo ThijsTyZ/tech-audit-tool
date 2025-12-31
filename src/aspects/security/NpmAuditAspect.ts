@@ -427,6 +427,7 @@ export class NpmAuditAspect implements AuditAspect {
         break;
       }
       default: {
+        // Unknown severity, ignore
         break;
       }
     }
