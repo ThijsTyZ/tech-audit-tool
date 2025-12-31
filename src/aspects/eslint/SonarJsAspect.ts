@@ -187,18 +187,16 @@ export class SonarJsAspect implements AuditAspect {
           continue;
         }
 
-        // Keep parsing errors in the report but mark them clearly
-        if (!message.ruleId) {
-          warningCount++;
-        } else if (message.severity === 2) {
+        // Filter out "Parsing error" messages
+        if (message.message.startsWith('Parsing error:')) {
+          console.warn(`[SonarJS Ignored] ${message.message} in ${result.filePath}`);
+          continue;
+        }
+
+        if (message.severity === 2) {
           errorCount++;
         } else {
           warningCount++;
-        }
-
-        // Filter out "Unused eslint-disable directive" messages as requested by user
-        if (message.message.includes('Unused eslint-disable directive')) {
-          continue;
         }
 
         issues.push(this.mapMessageToIssue(context, result.filePath, message));
