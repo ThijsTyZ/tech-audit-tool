@@ -61,7 +61,7 @@ export class TypeScriptOverridesAspect implements AuditAspect {
           if (!line) continue;
 
           for (const { pattern, type, severity, penalty } of this.overridePatterns) {
-            if (line.match(pattern)) {
+            if (pattern.test(line)) {
               counts[type] = (counts[type] || 0) + 1;
               score -= penalty;
 

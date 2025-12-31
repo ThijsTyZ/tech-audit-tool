@@ -49,7 +49,7 @@ export class NamingAnalysisAspect implements AuditAspect {
 
     // Take up to 10 files (reduced from 15 to prevent response truncation)
     // Prefer shorter paths (root/core files)
-    const sortedFiles = sourceFiles.sort((a, b) => a.length - b.length).slice(0, 10);
+    const sortedFiles = sourceFiles.toSorted((a, b) => a.length - b.length).slice(0, 10);
 
     let codeSample = '';
     for (const file of sortedFiles) {

@@ -426,6 +426,9 @@ export class NpmAuditAspect implements AuditAspect {
         }
         break;
       }
+      default: {
+        break;
+      }
     }
 
     advisories.push({

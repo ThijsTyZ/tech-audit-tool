@@ -325,6 +325,7 @@ export default [
       'unicorn/custom-error-definition': 'error',
       'unicorn/filename-case': ['error', { cases: { camelCase: true, pascalCase: true } }],
       'unicorn/no-nested-ternary': 'off',
+      'unicorn/no-array-reduce': 'off',
       'unicorn/no-null': 'off',
       'unicorn/no-unused-properties': 'error',
       'unicorn/no-useless-undefined': 'off',
