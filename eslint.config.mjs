@@ -129,7 +129,7 @@ export default [
       'no-array-constructor': 'error',
       'no-await-in-loop': 'off',
       'no-caller': 'error',
-      'no-console': 'warn',
+      'no-console': ['warn', { allow: ['warn', 'error'] }],
       'no-constant-binary-expression': 'error',
       'no-constructor-return': 'error',
       'no-div-regex': 'error',
