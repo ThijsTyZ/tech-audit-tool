@@ -235,8 +235,7 @@ export class NpmAuditAspect implements AuditAspect {
   private async getYarnVersion(cwd: string): Promise<number> {
     try {
       const { stdout } = await execAsync('yarn -v', { cwd, encoding: 'utf8' });
-      const major = Number.parseInt(stdout.trim().split('.')[0] || '1', 10);
-      return major;
+      return Number.parseInt(stdout.trim().split('.')[0] || '1', 10);
     } catch {
       return 1; // Default to classic if check fails
     }

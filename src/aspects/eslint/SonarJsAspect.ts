@@ -196,6 +196,11 @@ export class SonarJsAspect implements AuditAspect {
           warningCount++;
         }
 
+        // Filter out "Unused eslint-disable directive" messages as requested by user
+        if (message.message.includes('Unused eslint-disable directive')) {
+          continue;
+        }
+
         issues.push(this.mapMessageToIssue(context, result.filePath, message));
       }
     }

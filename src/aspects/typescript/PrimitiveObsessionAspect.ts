@@ -84,7 +84,7 @@ export class PrimitiveObsessionAspect implements AuditAspect {
 
   private getSourceFiles(context: AuditContext, ig: ReturnType<typeof ignore>): Array<string> {
     const sourceExtensions = ['.ts', '.tsx', '.vue', '.svelte'];
-    const result = context.files.filter((file) => {
+    return context.files.filter((file) => {
       const relativePath = path.isAbsolute(file) ? path.relative(context.projectRoot, file) : file;
 
       return (
@@ -95,7 +95,6 @@ export class PrimitiveObsessionAspect implements AuditAspect {
         fileFilters.isSourceFile(file)
       );
     });
-    return result;
   }
 
   private shouldSkipLine(line: string): boolean {

@@ -23,6 +23,12 @@
       "module": "commonjs"
     }
   },
-  "include": ["src/**/*", "vitest.config.ts", "eslint.config.mjs"],
+  "include": [
+    "src/**/*",
+    "vitest.config.ts",
+    "eslint.config.mjs",
+    "docker/generateEslintConfig.js",
+    "src/configs/strictEslint.config.mjs"
+  ],
   "exclude": ["node_modules"]
 }
