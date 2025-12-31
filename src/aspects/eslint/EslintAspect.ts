@@ -54,7 +54,6 @@ export class EslintAspect implements AuditAspect {
 
     let foundConfig = false;
     for (const file of configFiles) {
-      // eslint-disable-next-line no-await-in-loop
       if (await context.fileExists(file)) {
         foundConfig = true;
         break;
@@ -227,7 +226,6 @@ export class EslintAspect implements AuditAspect {
       ];
       let targetFile = '';
       for (const file of testFiles) {
-        // eslint-disable-next-line no-await-in-loop
         if (await context.fileExists(file)) {
           targetFile = file;
           break;
