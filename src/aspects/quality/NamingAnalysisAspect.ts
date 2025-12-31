@@ -49,7 +49,9 @@ export class NamingAnalysisAspect implements AuditAspect {
 
     // Take up to 10 files (reduced from 15 to prevent response truncation)
     // Prefer shorter paths (root/core files)
-    const sortedFiles = sourceFiles.toSorted((a, b) => a.length - b.length).slice(0, 10);
+    const sortedFiles = sourceFiles
+      .toSorted((a: string, b: string) => a.length - b.length)
+      .slice(0, 10);
 
     let codeSample = '';
     for (const file of sortedFiles) {
@@ -117,7 +119,7 @@ Keep explanations concise to avoid response truncation.
       );
 
       // Find JSON in response
-      const jsonMatch = /\{[\s\S]*\}/.exec(response);
+      const jsonMatch = /\{[\s\S]*?\}/.exec(response);
       if (!jsonMatch) {
         throw new Error('No JSON found in AI response');
       }
@@ -156,7 +158,7 @@ Keep explanations concise to avoid response truncation.
       }
 
       const issues: Array<AuditIssue> = (result.issues || []).map((issue) => ({
-        severity: (issue.severity?.toLowerCase() || 'medium') as Severity,
+        severity: (issue.severity?.toLowerCase() ?? 'medium') as Severity,
         message: `Poor Naming: ${issue.name}`,
         details: `Reason: ${issue.reason}\nLocation: ${issue.location}`,
         recommendation: `Rename to: ${issue.improvement}`,
@@ -166,7 +168,7 @@ Keep explanations concise to avoid response truncation.
         aspectId: this.id,
         aspectName: this.name,
         score: result.score ?? 50,
-        summary: result.summary || 'Naming Analysis Complete',
+        summary: result.summary ?? 'Naming Analysis Complete',
         details: `Analyzed ${sortedFiles.length} files for naming conventions.`,
         issues,
       };
