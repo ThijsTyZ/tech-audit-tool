@@ -296,6 +296,7 @@ export class NpmAuditAspect implements AuditAspect {
       const commandArguments = parts.slice(1);
 
       await new Promise<void>((resolve, reject) => {
+        // eslint-disable-next-line sonarjs/os-command
         const child = spawn(bin, commandArguments, {
           cwd,
           shell: true,

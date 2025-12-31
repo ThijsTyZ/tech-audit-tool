@@ -118,7 +118,8 @@ export class GitHooksAspect implements AuditAspect {
     if (foundHooks.length > 0) {
       score = 100;
       summary = `Git hooks configured using: ${foundHooks.join(', ')}.`;
-      details = `Found evidence of git hooks:\n${foundHooks.map((h) => `- ${h}`).join('\n')}\n${hookDetails}`;
+      const hooksList = foundHooks.map((h) => `- ${h}`).join('\n');
+      details = `Found evidence of git hooks:\n${hooksList}\n${hookDetails}`;
     } else {
       issues.push({
         severity: 'medium',
