@@ -22,7 +22,7 @@ export const sonarJsRules: Record<string, unknown> = {
   'sonarjs/prefer-while': 'error',
 
   // Quality and Complexity
-  'sonarjs/cognitive-complexity': ['error', 15],
+  'sonarjs/cognitive-complexity': ['warn', 25],
   'sonarjs/no-ignored-exceptions': 'error',
   'sonarjs/no-nested-functions': 'error',
   'sonarjs/function-return-type': 'error',

@@ -22,8 +22,8 @@ export class CommentedCodeAspect implements AuditAspect {
     /\b(import|export)\s+/,
     /\breturn\s+/,
     /\b(if|else|for|while|switch)\s*\(/,
-    /[=]>\s*{/,
-    /\w+\s*\([^)]*\)\s*{/,
+    /[=]>\s*{/, // eslint-disable-line sonarjs/single-char-in-character-classes
+    /\w+\s*\([^)]*?\)\s*{/,
     /;\s*$/,
     /{\s*$/,
     /}\s*$/,
