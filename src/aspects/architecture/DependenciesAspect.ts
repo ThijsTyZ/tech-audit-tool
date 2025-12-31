@@ -96,7 +96,7 @@ export class DependenciesAspect implements AuditAspect {
                 // npm 7+ format
                 const vulnList = Object.entries(auditOutput.vulnerabilities)
                   .filter(([_, v]) => (v as { severity: string }).severity !== 'info')
-                  .sort((a, b) => {
+                  .toSorted((a, b) => {
                     const severityWeight = { critical: 4, high: 3, moderate: 2, low: 1 };
                     const sev1 = (b[1] as { severity: string })
                       .severity as keyof typeof severityWeight;

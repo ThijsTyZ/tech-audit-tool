@@ -44,7 +44,7 @@ export class PrimitiveObsessionAspect implements AuditAspect {
         const lines = content.split('\n');
 
         for (const [index, line] of lines.entries()) {
-          if (line === undefined || this.shouldSkipLine(line)) continue;
+          if (this.shouldSkipLine(line)) continue;
 
           if (line.includes('// audit-disable-line')) continue;
 
