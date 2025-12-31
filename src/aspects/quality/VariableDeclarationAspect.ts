@@ -15,6 +15,119 @@ export class VariableDeclarationAspect implements AuditAspect {
   public readonly id = 'variable-declaration' as AspectId;
   public readonly name = 'Variable Declaration';
 
+  private static async processFile(
+    context: AuditContext,
+    file: string,
+    counts: { var: number; let: number; negative: number },
+    issues: Array<AuditIssue>,
+  ): Promise<void> {
+    try {
+      const content = await context.readFile(file);
+      const lines = content.split('\n');
+
+      for (const [index, line] of lines.entries()) {
+        if (!line) continue;
+        const trimmed = line.trim();
+        if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+
+        VariableDeclarationAspect.checkVarUsage(file, line, index, trimmed, counts, issues);
+        VariableDeclarationAspect.checkLetUsage(file, line, index, trimmed, counts, issues);
+        VariableDeclarationAspect.checkNegativeNaming(file, line, index, trimmed, counts, issues);
+      }
+    } catch {
+      // Ignore read errors
+    }
+  }
+
+  private static checkVarUsage(
+    file: string,
+    line: string,
+    index: number,
+    trimmed: string,
+    counts: { var: number },
+    issues: Array<AuditIssue>,
+  ): void {
+    if (
+      /(^|[\s;{}])var\s+/.test(line) &&
+      !line.includes("'") &&
+      !line.includes('"') &&
+      !line.includes('`')
+    ) {
+      counts.var++;
+      issues.push({
+        severity: 'high',
+        message: 'Usage of "var" detected',
+        filePath: file,
+        line: index + 1,
+        snippet: trimmed.slice(0, 100),
+        recommendation:
+          'Avoid using "var". It has function scope and can lead to hoisting issues. Use "const" or "let" instead.',
+      });
+    }
+  }
+
+  private static checkLetUsage(
+    file: string,
+    line: string,
+    index: number,
+    trimmed: string,
+    counts: { let: number },
+    issues: Array<AuditIssue>,
+  ): void {
+    if (
+      /(^|[\s;{}])let\s+/.test(line) &&
+      !line.includes("'") &&
+      !line.includes('"') &&
+      !line.includes('`')
+    ) {
+      counts.let++;
+      issues.push({
+        severity: 'low',
+        message: 'Usage of "let" detected',
+        filePath: file,
+        line: index + 1,
+        snippet: trimmed.slice(0, 100),
+        recommendation:
+          'Prefer "const" over "let" unless the variable needs to be reassigned. Immutability leads to fewer bugs.',
+      });
+    }
+  }
+
+  private static checkNegativeNaming(
+    file: string,
+    line: string,
+    index: number,
+    trimmed: string,
+    counts: { negative: number },
+    issues: Array<AuditIssue>,
+  ): void {
+    const negativeRegex = /\b(no|not|isNot)[A-Z][a-zA-Z0-9]*\b/g;
+    let match;
+    while ((match = negativeRegex.exec(line)) !== null) {
+      const name = match[0];
+
+      // Simple heuristic: check if it's part of a declaration pattern
+      const isDeclaration =
+        new RegExp(String.raw`(const|let|var|function|class|interface|type|enum)\s+${name}`).test(
+          line,
+        ) ||
+        new RegExp(String.raw`${name}\s*[:=]`).test(line) || // property or assignment
+        new RegExp(String.raw`${name}\s*\(`).test(line); // function call or def
+
+      if (isDeclaration) {
+        counts.negative++;
+        issues.push({
+          severity: 'low',
+          message: `Negative naming detected: "${name}"`,
+          filePath: file,
+          line: index + 1,
+          snippet: trimmed.slice(0, 100),
+          recommendation: `Avoid negative names like "${name}". Use positive naming (e.g., "isEnabled" instead of "isNotEnabled", "hasImage" instead of "noImage") to improve readability and avoid double negatives.`,
+        });
+      }
+    }
+  }
+
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
     let score = 100;
@@ -44,88 +157,14 @@ export class VariableDeclarationAspect implements AuditAspect {
     };
 
     for (const file of sourceFiles) {
-      try {
-        const content = await context.readFile(file);
-        const lines = content.split('\n');
-
-        for (const [index, line] of lines.entries()) {
-          if (!line) continue;
-
-          const trimmed = line.trim();
-          if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
-
-          if (
-            /(^|[\s;{}])var\s+/.test(line) &&
-            !line.includes("'") &&
-            !line.includes('"') &&
-            !line.includes('`')
-          ) {
-            counts.var++;
-            score -= 5;
-            issues.push({
-              severity: 'high',
-              message: 'Usage of "var" detected',
-              filePath: file,
-              line: index + 1,
-              snippet: trimmed.slice(0, 100),
-              recommendation:
-                'Avoid using "var". It has function scope and can lead to hoisting issues. Use "const" or "let" instead.',
-            });
-            continue;
-          }
-
-          if (
-            /(^|[\s;{}])let\s+/.test(line) &&
-            !line.includes("'") &&
-            !line.includes('"') &&
-            !line.includes('`')
-          ) {
-            counts.let++;
-            score -= 0.2;
-            issues.push({
-              severity: 'low',
-              message: 'Usage of "let" detected',
-              filePath: file,
-              line: index + 1,
-              snippet: trimmed.slice(0, 100),
-              recommendation:
-                'Prefer "const" over "let" unless the variable needs to be reassigned. Immutability leads to fewer bugs.',
-            });
-          }
-
-          const negativeRegex = /\b(no|not|isNot)[A-Z][a-zA-Z0-9]*\b/g;
-          let match;
-          while ((match = negativeRegex.exec(line)) !== null) {
-            const name = match[0];
-
-            // Simple heuristic: check if it's part of a declaration pattern
-            const isDeclaration =
-              new RegExp(
-                String.raw`(const|let|var|function|class|interface|type|enum)\s+${name}`,
-              ).test(line) ||
-              new RegExp(String.raw`${name}\s*[:=]`).test(line) || // property or assignment
-              new RegExp(String.raw`${name}\s*\(`).test(line); // function call or def
-
-            if (isDeclaration) {
-              counts.negative++;
-              score -= 1;
-              issues.push({
-                severity: 'low',
-                message: `Negative naming detected: "${name}"`,
-                filePath: file,
-                line: index + 1,
-                snippet: trimmed.slice(0, 100),
-                recommendation: `Avoid negative names like "${name}". Use positive naming (e.g., "isEnabled" instead of "isNotEnabled", "hasImage" instead of "noImage") to improve readability and avoid double negatives.`,
-              });
-            }
-          }
-        }
-      } catch {
-        // Ignore read errors
-      }
+      await VariableDeclarationAspect.processFile(context, file, counts, issues);
     }
 
-    score = Math.max(0, score);
+    // Apply deductions based on counts
+    score -= counts.var * 5;
+    score -= counts.let * 0.2;
+    score -= counts.negative;
+    score = Math.round(Math.max(0, score) * 10) / 10;
 
     let summary = 'No problematic variable declarations found.';
     const totalIssues = issues.length;

@@ -37,106 +37,7 @@ export class StrictEslintAspect implements AuditAspect {
 
   private readonly dockerImageName = 'eslint-audit:v1.4.17';
 
-  public async run(context: AuditContext): Promise<AspectResult> {
-    let score = 100;
-
-    try {
-      // Use syntax-based rules, type-aware rules, AND plugin-based rules
-      const rules = { ...syntaxBasedRules, ...typeAwareRules, ...pluginRules };
-
-      const allIgnorePatterns = await this.getIgnorePatterns(context);
-
-      // Ensure Docker image is built
-      const dockerfilePath = path.join(__dirname, '../../../docker/Dockerfile');
-      ensureDockerImage(dockerfilePath, this.dockerImageName);
-
-      const mountRoot = context.monorepoRoot || context.projectRoot;
-      const subProjectPath = path.relative(mountRoot, context.projectRoot);
-
-      // Run ESLint in Docker container with environment variables
-      const environmentVariables = {
-        ESLINT_RULES: JSON.stringify(rules),
-        ESLINT_IGNORE_PATTERNS: JSON.stringify(allIgnorePatterns),
-        ESLINT_SUBPROJECT_PATH: subProjectPath || '.',
-      };
-
-      const output = runDockerContainer(this.dockerImageName, mountRoot, environmentVariables);
-
-      // Parse results
-      const results = JSON.parse(output) as Array<EslintResult>;
-
-      // Process results
-      const { issues, errorCount, warningCount } = this.processResults(context, results, mountRoot);
-
-      // Calculate score based on defect density (issues per file)
-      // This prevents large projects from being unfairly penalized.
-
-      // 1. Count total lintable files
-      const lintPatterns = ['**/*.{js,ts,jsx,tsx,vue,mjs,cjs}'];
-      const lintableFiles = await fg(lintPatterns, {
-        cwd: context.projectRoot,
-        ignore: allIgnorePatterns,
-        onlyFiles: true,
-      });
-      const fileCount = Math.max(1, lintableFiles.length);
-
-      const totalIssues = errorCount + warningCount;
-
-      // Calculate weighted issues
-      // Critical: 10, High: 5, Medium: 3, Low: 1
-      let weightedTotal = 0;
-      for (const issue of issues) {
-        switch (issue.severity) {
-          case 'critical': {
-            weightedTotal += 10;
-            break;
-          }
-          case 'high': {
-            weightedTotal += 5;
-            break;
-          }
-          case 'medium': {
-            weightedTotal += 3;
-            break;
-          }
-          case 'low':
-          default: {
-            weightedTotal += 1;
-            break;
-          }
-        }
-      }
-
-      const weightedIssuesPerFile = weightedTotal / fileCount;
-
-      // 2. Apply deduction based on weighted density
-      // Multiplier of 2 ensures score drops rapidly if bad issues are frequent
-      const deduction = Math.min(100, weightedIssuesPerFile * 2);
-      score = Math.max(0, 100 - deduction);
-
-      return {
-        aspectId: this.id,
-        aspectName: this.name,
-        score: Math.max(0, score),
-        summary:
-          totalIssues === 0
-            ? 'Passed strict audit.'
-            : `Found ${totalIssues} strict lint issues across ${fileCount} files (Weighted Density: ${weightedIssuesPerFile.toFixed(2)}).`,
-        details: `Ran strict ESLint check using Docker with tool's recommended rules.\nErrors: ${errorCount}, Warnings: ${warningCount}\nWeighted Score Calculation:\n- Total Weighted Points: ${weightedTotal}\n- Files: ${fileCount}\n- Deducted: ${deduction.toFixed(1)} points`,
-        issues,
-      };
-    } catch (error) {
-      return {
-        aspectId: this.id,
-        aspectName: this.name,
-        score: 0,
-        summary: 'Failed to run strict ESLint check.',
-        details: String.raw`Error: ${(error as Error).message}\nStack: ${(error as Error).stack}`,
-        issues: [],
-      };
-    }
-  }
-  private async getIgnorePatterns(context: AuditContext): Promise<Array<string>> {
+  private static async getIgnorePatterns(context: AuditContext): Promise<Array<string>> {
     const { projectRoot } = context;
     let gitignorePatterns: Array<string> = [];
     try {
@@ -160,7 +61,7 @@ export class StrictEslintAspect implements AuditAspect {
     return [...new Set([...defaultIgnoreGlobs, ...gitignorePatterns, ...workspaceIgnorePatterns])];
   }
 
-  private processResults(
+  private static processResults(
     context: AuditContext,
     results: Array<EslintResult>,
     mountRoot: string,
@@ -174,14 +75,16 @@ export class StrictEslintAspect implements AuditAspect {
       warningCount += result.warningCount;
 
       for (const message of result.messages) {
-        issues.push(this.mapMessageToIssue(context, result.filePath, message, mountRoot));
+        issues.push(
+          StrictEslintAspect.mapMessageToIssue(context, result.filePath, message, mountRoot),
+        );
       }
     }
 
     return { issues, errorCount, warningCount };
   }
 
-  private mapMessageToIssue(
+  private static mapMessageToIssue(
     context: AuditContext,
     filePath: string,
     message: EslintMessage,
@@ -219,8 +122,111 @@ export class StrictEslintAspect implements AuditAspect {
       message: `[Strict] ${message.message}`,
       filePath: relativePath,
       line: message.line,
-      details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${message.line}:${message.column}${sourceLineInfo}`,
+      details: `Rule: ${message.ruleId ?? 'unknown'}\nFile: ${relativePath}:${message.line}:${message.column}${sourceLineInfo}`,
       recommendation: 'Fix code to adhere to strict standards.',
     };
+  }
+
+  public async run(context: AuditContext): Promise<AspectResult> {
+    let score = 100;
+
+    try {
+      // Use syntax-based rules, type-aware rules, AND plugin-based rules
+      const rules = { ...syntaxBasedRules, ...typeAwareRules, ...pluginRules };
+
+      const allIgnorePatterns = await StrictEslintAspect.getIgnorePatterns(context);
+
+      // Ensure Docker image is built
+      const dockerfilePath = path.join(__dirname, '../../../docker/Dockerfile');
+      ensureDockerImage(dockerfilePath, this.dockerImageName);
+
+      const mountRoot = context.monorepoRoot || context.projectRoot;
+      const subProjectPath = path.relative(mountRoot, context.projectRoot);
+
+      // Run ESLint in Docker container with environment variables
+      const environmentVariables = {
+        ESLINT_RULES: JSON.stringify(rules),
+        ESLINT_IGNORE_PATTERNS: JSON.stringify(allIgnorePatterns),
+        ESLINT_SUBPROJECT_PATH: subProjectPath || '.',
+      };
+
+      const output = runDockerContainer(this.dockerImageName, mountRoot, environmentVariables);
+
+      // Parse results
+      const results = JSON.parse(output) as Array<EslintResult>;
+
+      // Process results
+      const { issues, errorCount, warningCount } = StrictEslintAspect.processResults(
+        context,
+        results,
+        mountRoot,
+      );
+
+      // Calculate score based on defect density (issues per file)
+      // This prevents large projects from being unfairly penalized.
+
+      // 1. Count total lintable files
+      const lintPatterns = ['**/*.{js,ts,jsx,tsx,vue,mjs,cjs}'];
+      const lintableFiles = await fg(lintPatterns, {
+        cwd: context.projectRoot,
+        ignore: allIgnorePatterns,
+        onlyFiles: true,
+      });
+      const fileCount = Math.max(1, lintableFiles.length);
+
+      const totalIssues = errorCount + warningCount;
+
+      // Calculate weighted issues
+      // Critical: 10, High: 5, Medium: 3, Low: 1
+      let weightedTotal = 0;
+      for (const issue of issues) {
+        switch (issue.severity) {
+          case 'critical': {
+            weightedTotal += 10;
+            break;
+          }
+          case 'high': {
+            weightedTotal += 5;
+            break;
+          }
+          case 'medium': {
+            weightedTotal += 3;
+            break;
+          }
+          default: {
+            weightedTotal += 1;
+            break;
+          }
+        }
+      }
+
+      const weightedIssuesPerFile = weightedTotal / fileCount;
+
+      // 2. Apply deduction based on weighted density
+      // Multiplier of 2 ensures score drops rapidly if bad issues are frequent
+      const deduction = Math.min(100, weightedIssuesPerFile * 2);
+      score = Math.round(Math.max(0, 100 - deduction) * 10) / 10;
+
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score,
+        summary:
+          totalIssues === 0
+            ? 'Passed strict audit.'
+            : `Found ${totalIssues} strict lint issues across ${fileCount} files (Weighted Density: ${weightedIssuesPerFile.toFixed(1)}).`,
+        details: `Ran strict ESLint check using Docker with tool's recommended rules.\nErrors: ${errorCount}, Warnings: ${warningCount}\nWeighted Score Calculation:\n- Total Weighted Points: ${weightedTotal}\n- Files: ${fileCount}\n- Deducted: ${deduction.toFixed(1)} points`,
+        issues,
+      };
+    } catch (error) {
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 0,
+        summary: 'Failed to run strict ESLint check.',
+        details: String.raw`Error: ${(error as Error).message}\nStack: ${(error as Error).stack}`,
+        issues: [],
+      };
+    }
   }
 }
