@@ -67,7 +67,7 @@ export class DependenciesAspect implements AuditAspect {
         try {
           // If execCommand throws, we hope it attaches stdout to the error object like child_process does
           const caughtError = error as { stdout?: string };
-          const auditOutput = JSON.parse(caughtError.stdout || '{}') as NpmAuditOutput;
+          const auditOutput = JSON.parse(caughtError.stdout ?? '{}') as NpmAuditOutput;
           if (auditOutput.metadata?.vulnerabilities) {
             const vulns = auditOutput.metadata.vulnerabilities;
             const totalVulns = vulns.total;
@@ -97,12 +97,16 @@ export class DependenciesAspect implements AuditAspect {
                 const vulnList = Object.entries(auditOutput.vulnerabilities)
                   .filter(([_, v]) => (v as { severity: string }).severity !== 'info')
                   .toSorted((a, b) => {
-                    const severityWeight = { critical: 4, high: 3, moderate: 2, low: 1 };
-                    const sev1 = (b[1] as { severity: string })
-                      .severity as keyof typeof severityWeight;
-                    const sev2 = (a[1] as { severity: string })
-                      .severity as keyof typeof severityWeight;
-                    return (severityWeight[sev1] || 0) - (severityWeight[sev2] || 0);
+                    const sev1 = (b[1] as { severity: string }).severity;
+                    const sev2 = (a[1] as { severity: string }).severity;
+
+                    const severityWeight: Record<string, number> = {
+                      critical: 4,
+                      high: 3,
+                      moderate: 2,
+                      low: 1,
+                    };
+                    return (severityWeight[sev1] ?? 0) - (severityWeight[sev2] ?? 0);
                   });
 
                 const list = vulnList
