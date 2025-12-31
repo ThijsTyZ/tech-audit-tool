@@ -182,6 +182,11 @@ export default tseslint.config(
         projectService: {
           defaultProject: '${hasTsConfig ? './tsconfig.json' : fallbackTsConfigPath}',
           maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 1000,
+          allowDefaultProject: [
+            'eslint.config.mjs',
+            'src/configs/strictEslint.config.mjs',
+            'docker/generateEslintConfig.js',
+          ],
         },
         tsconfigRootDir: '${workingDir}',
         ecmaFeatures: {
