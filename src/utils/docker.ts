@@ -91,13 +91,11 @@ export function runDockerContainer(
       .join(' ');
 
     // eslint-disable-next-line sonarjs/os-command
-    const output = execSync(command, {
+    return execSync(command, {
       encoding: 'utf8',
       maxBuffer: 50 * 1024 * 1024, // 50MB buffer
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-
-    return output;
   } catch (error) {
     const execError = error as { stdout?: string; stderr?: string; message: string };
     throw new Error(

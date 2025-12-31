@@ -13,8 +13,7 @@ export class ConfigLoader {
         await fs.access(configPath);
         const content = await fs.readFile(configPath);
         // Simple JSON parse for now. Could add validation later.
-        const config = JSON.parse(content.toString()) as AuditConfig;
-        return config;
+        return JSON.parse(content.toString()) as AuditConfig;
       } catch (error) {
         // If file doesn't exist, ignore. If parse error, log warning.
         if ((error as { code?: string }).code !== 'ENOENT') {
