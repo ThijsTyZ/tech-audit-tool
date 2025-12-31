@@ -51,140 +51,11 @@ export class DependenciesAspect implements AuditAspect {
       };
     }
 
-    // Check for node_modules to decide if we can run npm commands
     const hasNodeModules = await context.fileExists('node_modules');
     if (hasNodeModules) {
-      // Run npm audit
-      try {
-        // npm audit returns non-zero exit code if vulnerabilities are found, so we catch the error
-        // But context.execCommand might resolve with output even if exit code is non-zero depending on implementation?
-        // Let's assume context.execCommand returns stdout string on success, or throws?
-        // In the CLI implementation (AuditRunner.ts), execCommand uses child_process.exec() and rejects on error.
-        // However, npm audit returns JSON even on failure. The CLI wrapper usually returns stdout even on error if we handle it right?
-        // Let's check AuditContext definition. It just says execCommand returns Promise<string>.
-        await context.execCommand('npm audit --json');
-      } catch (error: unknown) {
-        try {
-          // If execCommand throws, we hope it attaches stdout to the error object like child_process does
-          const caughtError = error as { stdout?: string };
-          const auditOutput = JSON.parse(caughtError.stdout ?? '{}') as NpmAuditOutput;
-          if (auditOutput.metadata?.vulnerabilities) {
-            const vulns = auditOutput.metadata.vulnerabilities;
-            const totalVulns = vulns.total;
-
-            if (totalVulns > 0) {
-              score -= Math.min(totalVulns * 5, 40);
-
-              // Extract detailed vulnerability info
-              let details = `**Summary:** High: ${vulns.high.toString()}, Critical: ${vulns.critical.toString()}, Moderate: ${vulns.moderate.toString()}, Low: ${vulns.low.toString()}\n\n`;
-
-              if (auditOutput.advisories) {
-                // npm 6 format
-                const advisories = Object.values(auditOutput.advisories);
-                const list = advisories
-                  .slice(0, 10)
-                  .map((a) => {
-                    // eslint-disable-next-line @typescript-eslint/naming-convention
-                    const adv = a as { module_name: string; severity: string; title: string };
-                    return `- **${adv.module_name}** (${adv.severity}): ${adv.title}`;
-                  })
-                  .join('\n');
-                details += `**Top Issues:**\n${list}`;
-                if (advisories.length > 10)
-                  details += `\n...and ${(advisories.length - 10).toString()} more.`;
-              } else if (auditOutput.vulnerabilities) {
-                // npm 7+ format
-                const vulnList = Object.entries(auditOutput.vulnerabilities)
-                  .filter(([_, v]) => (v as { severity: string }).severity !== 'info')
-                  .toSorted((a, b) => {
-                    const sev1 = (b[1] as { severity: string }).severity;
-                    const sev2 = (a[1] as { severity: string }).severity;
-
-                    const severityWeight: Record<string, number> = {
-                      critical: 4,
-                      high: 3,
-                      moderate: 2,
-                      low: 1,
-                    };
-                    return (severityWeight[sev1] ?? 0) - (severityWeight[sev2] ?? 0);
-                  });
-
-                const list = vulnList
-                  .slice(0, 15)
-                  .map(([name, v]) => {
-                    const vuln = v as {
-                      severity: string;
-                      via: string | Array<string | { title: string }>;
-                    };
-                    const via = Array.isArray(vuln.via)
-                      ? vuln.via
-                          .map((x: string | { title: string }) =>
-                            typeof x === 'string' ? x : x.title,
-                          )
-                          .join(', ')
-                      : vuln.via;
-                    return `- **${name}** [${vuln.severity.toUpperCase()}]: ${via}`;
-                  })
-                  .join('\n');
-
-                details += `**Top Vulnerabilities:**\n${list}`;
-                if (vulnList.length > 15)
-                  details += `\n\n...and ${(vulnList.length - 15).toString()} more.`;
-              }
-
-              issues.push({
-                severity: 'high',
-                message: `Found ${totalVulns.toString()} security vulnerabilities`,
-                details,
-                recommendation: 'Run `npm audit fix` to resolve vulnerabilities.',
-              });
-            }
-          }
-        } catch {
-          // If parsing fails, just warn
-          issues.push({ severity: 'low', message: 'Could not parse npm audit output' });
-        }
-      }
-
-      // Run npm outdated
-      try {
-        // npm outdated returns exit code 1 if there are outdated packages
-        await context.execCommand('npm outdated --json');
-      } catch (error: unknown) {
-        const caughtError = error as { stdout?: string };
-        if (caughtError.stdout) {
-          try {
-            const outdated = JSON.parse(caughtError.stdout) as Record<string, PackageInfo>;
-            const outdatedCount = Object.keys(outdated).length;
-            if (outdatedCount > 0) {
-              score -= Math.min(outdatedCount * 2, 30);
-
-              // Format detailed list
-              const list = Object.entries(outdated)
-                .map(([name, info]) => {
-                  const parsedPackage = info as { current: string; latest: string; wanted: string };
-                  return `- **${name}**: ${parsedPackage.current} -> ${parsedPackage.latest} (Wanted: ${parsedPackage.wanted})`;
-                })
-                .slice(0, 20)
-                .join('\n');
-
-              let details = `**Top Outdated Packages:**\n${list}`;
-              if (outdatedCount > 20) {
-                details += `\n\n...and ${(outdatedCount - 20).toString()} more.`;
-              }
-
-              issues.push({
-                severity: 'medium',
-                message: `Found ${outdatedCount.toString()} outdated packages`,
-                details,
-                recommendation: 'Run `npm update` or check `npm outdated` for details.',
-              });
-            }
-          } catch {
-            // Ignore parse error
-          }
-        }
-      }
+      const vulnScore = await this.checkVulnerabilities(context, issues);
+      const outdatedScore = await this.checkOutdatedPackages(context, issues);
+      score -= vulnScore + outdatedScore;
     } else {
       issues.push({
         severity: 'high',
@@ -206,5 +77,159 @@ export class DependenciesAspect implements AuditAspect {
       details: 'Checked for outdated packages and security vulnerabilities.',
       issues,
     };
+  }
+
+  private async checkVulnerabilities(
+    context: AuditContext,
+    issues: Array<AuditIssue>,
+  ): Promise<number> {
+    try {
+      await context.execCommand('npm audit --json');
+      return 0;
+    } catch (error: unknown) {
+      return this.processAuditError(error, issues);
+    }
+  }
+
+  private processAuditError(error: unknown, issues: Array<AuditIssue>): number {
+    try {
+      const caughtError = error as { stdout?: string };
+      const auditOutput = JSON.parse(caughtError.stdout ?? '{}') as NpmAuditOutput;
+
+      if (!auditOutput.metadata?.vulnerabilities) return 0;
+
+      const vulns = auditOutput.metadata.vulnerabilities;
+      if (vulns.total === 0) return 0;
+
+      const penalty = Math.min(vulns.total * 5, 40);
+      const details = this.formatVulnerabilityDetails(auditOutput, vulns);
+
+      issues.push({
+        severity: 'high',
+        message: `Found ${vulns.total.toString()} security vulnerabilities`,
+        details,
+        recommendation: 'Run `npm audit fix` to resolve vulnerabilities.',
+      });
+
+      return penalty;
+    } catch {
+      issues.push({ severity: 'low', message: 'Could not parse npm audit output' });
+      return 0;
+    }
+  }
+
+  private formatVulnerabilityDetails(
+    auditOutput: NpmAuditOutput,
+    vulns: VulnerabilitySummary,
+  ): string {
+    let details = `**Summary:** High: ${vulns.high.toString()}, Critical: ${vulns.critical.toString()}, Moderate: ${vulns.moderate.toString()}, Low: ${vulns.low.toString()}\n\n`;
+
+    if (auditOutput.advisories) {
+      details += this.formatNpm6Advisories(auditOutput.advisories);
+    } else if (auditOutput.vulnerabilities) {
+      details += this.formatNpm7Vulnerabilities(auditOutput.vulnerabilities);
+    }
+    return details;
+  }
+
+  private formatNpm6Advisories(advisoriesDict: Record<string, unknown>): string {
+    const advisories = Object.values(advisoriesDict);
+    const list = advisories
+      .slice(0, 10)
+      .map((a) => {
+        // eslint-disable-next-line @typescript-eslint/naming-convention
+        const adv = a as { module_name: string; severity: string; title: string };
+        return `- **${adv.module_name}** (${adv.severity}): ${adv.title}`;
+      })
+      .join('\n');
+
+    let result = `**Top Issues:**\n${list}`;
+    if (advisories.length > 10) {
+      result += `\n...and ${(advisories.length - 10).toString()} more.`;
+    }
+    return result;
+  }
+
+  private formatNpm7Vulnerabilities(vulnerabilities: Record<string, unknown>): string {
+    const vulnList = Object.entries(vulnerabilities)
+      .filter(([_, v]) => (v as { severity: string }).severity !== 'info')
+      .toSorted((a, b) => {
+        const sev1 = (b[1] as { severity: string }).severity;
+        const sev2 = (a[1] as { severity: string }).severity;
+        const severityWeight: Record<string, number> = {
+          critical: 4,
+          high: 3,
+          moderate: 2,
+          low: 1,
+        };
+        return (severityWeight[sev1] ?? 0) - (severityWeight[sev2] ?? 0);
+      });
+
+    const list = vulnList
+      .slice(0, 15)
+      .map(([name, v]) => {
+        const vuln = v as {
+          severity: string;
+          via: string | Array<string | { title: string }>;
+        };
+        const via = Array.isArray(vuln.via)
+          ? vuln.via
+              .map((x: string | { title: string }) => (typeof x === 'string' ? x : x.title))
+              .join(', ')
+          : vuln.via;
+        return `- **${name}** [${vuln.severity.toUpperCase()}]: ${via}`;
+      })
+      .join('\n');
+
+    let result = `**Top Vulnerabilities:**\n${list}`;
+    if (vulnList.length > 15) {
+      result += `\n\n...and ${(vulnList.length - 15).toString()} more.`;
+    }
+    return result;
+  }
+
+  private async checkOutdatedPackages(
+    context: AuditContext,
+    issues: Array<AuditIssue>,
+  ): Promise<number> {
+    try {
+      await context.execCommand('npm outdated --json');
+      return 0;
+    } catch (error: unknown) {
+      const caughtError = error as { stdout?: string };
+      if (!caughtError.stdout) return 0;
+
+      try {
+        const outdated = JSON.parse(caughtError.stdout) as Record<string, PackageInfo>;
+        const outdatedCount = Object.keys(outdated).length;
+        if (outdatedCount === 0) return 0;
+
+        const penalty = Math.min(outdatedCount * 2, 30);
+
+        const list = Object.entries(outdated)
+          .map(([name, info]) => {
+            const parsedPackage = info as { current: string; latest: string; wanted: string };
+            return `- **${name}**: ${parsedPackage.current} -> ${parsedPackage.latest} (Wanted: ${parsedPackage.wanted})`;
+          })
+          .slice(0, 20)
+          .join('\n');
+
+        let details = `**Top Outdated Packages:**\n${list}`;
+        if (outdatedCount > 20) {
+          details += `\n\n...and ${(outdatedCount - 20).toString()} more.`;
+        }
+
+        issues.push({
+          severity: 'medium',
+          message: `Found ${outdatedCount.toString()} outdated packages`,
+          details,
+          recommendation: 'Run `npm update` or check `npm outdated` for details.',
+        });
+
+        return penalty;
+      } catch {
+        return 0;
+      }
+    }
   }
 }
