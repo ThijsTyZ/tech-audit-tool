@@ -39,13 +39,6 @@ export default [
     },
   },
   {
-    files: ['**/*.test.ts'],
-    rules: {
-      '@typescript-eslint/require-await': 'off',
-      'unicorn/consistent-function-scoping': 'off',
-    },
-  },
-  {
     plugins: {
       import: eslintPluginImport,
       'no-commented-code': eslintPluginNoCommentedCode,
@@ -360,6 +353,15 @@ export default [
     },
   },
   eslintPluginPrettier,
+  {
+    files: ['**/*.test.ts'],
+    rules: {
+      '@typescript-eslint/no-empty-function': 'off',
+      '@typescript-eslint/require-await': 'off',
+      'no-empty-function': 'off',
+      'unicorn/consistent-function-scoping': 'off',
+    },
+  },
   {
     ignores: ['dist/', 'node_modules/', 'coverage/', 'audit-reports/'],
   }
