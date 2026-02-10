@@ -118,31 +118,47 @@ Keep explanations concise to avoid response truncation.
         'You are a critical code reviewer. Output only valid JSON, no trailing commas. Keep explanations brief.',
       );
 
-      // Find JSON in response
-      const jsonMatch = /\{[\s\S]*?\}/.exec(response);
-      if (!jsonMatch) {
+      // Strip markdown code fences if present
+      let cleanResponse = response.trim();
+      if (cleanResponse.startsWith('```json')) {
+        cleanResponse = cleanResponse.replace(/^```json/, '').replace(/```$/, '');
+      } else if (cleanResponse.startsWith('```')) {
+        cleanResponse = cleanResponse.replace(/^```/, '').replace(/```$/, '');
+      }
+
+      // Extract JSON using indexOf/lastIndexOf for correct nested object handling
+      const jsonStart = cleanResponse.indexOf('{');
+      const jsonEnd = cleanResponse.lastIndexOf('}');
+
+      if (jsonStart === -1 || jsonEnd === -1 || jsonEnd <= jsonStart) {
         throw new Error('No JSON found in AI response');
       }
 
-      let jsonString = jsonMatch[0];
+      let jsonString = cleanResponse.slice(jsonStart, jsonEnd + 1);
 
       // Clean up common JSON issues from AI responses
       // Remove trailing commas before closing brackets/braces
       jsonString = jsonString.replaceAll(/,(\s*[}\]])/g, '$1');
 
-      // Check if JSON is complete (balanced braces and brackets)
-      const openBraces = (jsonString.match(/\{/g) || []).length;
-      const closeBraces = (jsonString.match(/\}/g) || []).length;
+      // Auto-repair truncated JSON by appending missing closing brackets/braces
       const openBrackets = (jsonString.match(/\[/g) || []).length;
       const closeBrackets = (jsonString.match(/\]/g) || []).length;
+      const openBraces = (jsonString.match(/\{/g) || []).length;
+      const closeBraces = (jsonString.match(/\}/g) || []).length;
 
-      if (openBraces !== closeBraces || openBrackets !== closeBrackets) {
-        console.error('Incomplete JSON detected from AI');
-        console.error(`Open braces: ${openBraces}, Close braces: ${closeBraces}`);
-        console.error(`Open brackets: ${openBrackets}, Close brackets: ${closeBrackets}`);
-        console.error('JSON preview:', jsonString.slice(0, 500));
-        console.error('JSON end:', jsonString.slice(Math.max(0, jsonString.length - 200)));
-        throw new Error('Incomplete JSON from AI - response may have been truncated');
+      if (openBrackets !== closeBrackets || openBraces !== closeBraces) {
+        console.warn('Incomplete JSON detected from AI, attempting auto-repair...');
+        // Remove any trailing partial value (cut back to last complete property)
+        jsonString = jsonString.replace(/,\s*"[^"]*"?\s*:?\s*"?[^"]*$/, '');
+        // Append missing closing brackets and braces
+        for (let index = 0; index < openBrackets - closeBrackets; index++) {
+          jsonString += ']';
+        }
+        for (let index = 0; index < openBraces - closeBraces; index++) {
+          jsonString += '}';
+        }
+        // Clean trailing commas again after repair
+        jsonString = jsonString.replaceAll(/,(\s*[}\]])/g, '$1');
       }
 
       // Try to parse
