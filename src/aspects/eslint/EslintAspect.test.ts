@@ -45,7 +45,20 @@ describe('EslintAspect', () => {
     const context = mockContext(
       ['.eslintrc.js'],
       { '.eslintrc.js': '{}' },
-      '✖ 5 problems (5 errors, 0 warnings)',
+      JSON.stringify([
+        {
+          filePath: '/path/to/file.js',
+          messages: [
+            { ruleId: 'rule-1', severity: 2, message: 'Error 1' },
+            { ruleId: 'rule-2', severity: 2, message: 'Error 2' },
+            { ruleId: 'rule-3', severity: 2, message: 'Error 3' },
+            { ruleId: 'rule-4', severity: 2, message: 'Error 4' },
+            { ruleId: 'rule-5', severity: 2, message: 'Error 5' },
+          ],
+          errorCount: 5,
+          warningCount: 0,
+        },
+      ]),
     );
 
     const result = await aspect.run(context);
