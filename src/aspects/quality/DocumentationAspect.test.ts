@@ -66,6 +66,7 @@ describe('DocumentationAspect', () => {
 
   it('should handle AI service failure gracefully', async () => {
     (mockAiService.generate as Mock).mockRejectedValue(new Error('AI Failed'));
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const context = mockContext(
       ['README.md'],
@@ -78,5 +79,6 @@ describe('DocumentationAspect', () => {
     const result = await aspect.run(context);
     expect(result.score).toBe(0);
     expect(result.summary).toBe('AI Analysis Failed');
+    consoleSpy.mockRestore();
   });
 });
