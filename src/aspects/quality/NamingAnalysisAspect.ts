@@ -149,8 +149,9 @@ Keep explanations concise to avoid response truncation.
         const errorMessage = parseError instanceof Error ? parseError.message : String(parseError);
         const isTruncationError =
           errorMessage.includes('Unexpected end of JSON input') ||
-          errorMessage.includes('Unterminated string') ||
-          errorMessage.includes('Expected');
+          errorMessage.includes('Unterminated string in JSON') ||
+          errorMessage.includes('Expected property name or') ||
+          errorMessage.includes('Expected double-quoted property name');
 
         if (!isTruncationError) {
           // For other JSON errors, just fail with the original error
@@ -209,7 +210,40 @@ Keep explanations concise to avoid response truncation.
         }
 
         // Remove any trailing partial value (cut back to last complete property)
-        jsonString = jsonString.replace(/,\s*"[^"]*"?\s*:?\s*"?[^"]*$/, '');
+        // Find the last comma that's not inside a string, and truncate from there
+        let lastCommaIndex = -1;
+        let currentInString = false;
+        let currentEscaped = false;
+
+        // Iterate through each character to find the last comma outside of strings
+        const stringLength = jsonString.length;
+        for (let charIndex = 0; charIndex < stringLength; charIndex++) {
+          const currentChar = jsonString[charIndex];
+
+          if (currentEscaped) {
+            currentEscaped = false;
+            continue;
+          }
+
+          if (currentChar === '\\') {
+            currentEscaped = true;
+            continue;
+          }
+
+          if (currentChar === '"') {
+            currentInString = !currentInString;
+            continue;
+          }
+
+          if (!currentInString && currentChar === ',') {
+            lastCommaIndex = charIndex;
+          }
+        }
+
+        // If we found a trailing comma and we're in an incomplete state, truncate there
+        if (lastCommaIndex > 0 && (openBrackets > 0 || openBraces > 0)) {
+          jsonString = jsonString.slice(0, lastCommaIndex);
+        }
 
         // Append missing closing brackets and braces
         for (let index = 0; index < openBrackets; index++) {
