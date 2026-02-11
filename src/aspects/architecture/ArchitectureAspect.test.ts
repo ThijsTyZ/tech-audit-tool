@@ -59,9 +59,11 @@ describe('ArchitectureAspect', () => {
   it('should handle AI service failure gracefully', async () => {
     const context = mockContext(['package.json'], { 'package.json': '{}' }, mockAiService);
     (mockAiService.generate as Mock).mockRejectedValue(new Error('AI Failed'));
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const result = await aspect.run(context);
     expect(result.score).toBe(0); // Aspect returns 0 on error
     expect(result.summary).toBe('AI Analysis Failed');
+    consoleSpy.mockRestore();
   });
 });
