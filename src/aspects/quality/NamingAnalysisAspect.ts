@@ -146,8 +146,9 @@ Keep explanations concise to avoid response truncation.
       const openBraces = (jsonString.match(/\{/g) || []).length;
       const closeBraces = (jsonString.match(/\}/g) || []).length;
 
-      if (openBrackets !== closeBrackets || openBraces !== closeBraces) {
-        console.warn('Incomplete JSON detected from AI, attempting auto-repair...');
+      // Auto-repair only when there are missing closing brackets/braces (not excess)
+      if (openBrackets > closeBrackets || openBraces > closeBraces) {
+        console.warn('Truncated JSON detected from AI, attempting auto-repair...');
         // Remove any trailing partial value (cut back to last complete property)
         jsonString = jsonString.replace(/,\s*"[^"]*"?\s*:?\s*"?[^"]*$/, '');
         // Append missing closing brackets and braces
@@ -159,6 +160,11 @@ Keep explanations concise to avoid response truncation.
         }
         // Clean trailing commas again after repair
         jsonString = jsonString.replaceAll(/,(\s*[}\]])/g, '$1');
+      } else if (openBrackets < closeBrackets || openBraces < closeBraces) {
+        // More closing than opening brackets/braces - fail fast
+        throw new Error(
+          `Malformed JSON from AI: excess closing brackets/braces (open brackets: ${openBrackets}, close brackets: ${closeBrackets}, open braces: ${openBraces}, close braces: ${closeBraces})`,
+        );
       }
 
       // Try to parse
