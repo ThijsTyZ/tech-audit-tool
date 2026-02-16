@@ -121,13 +121,7 @@ Keep explanations concise to avoid response truncation.
       );
 
       // Use the shared utility to parse and repair the JSON response
-      let result: NamingAnalysisResult;
-      try {
-        result = parseAiResponse<NamingAnalysisResult>(response);
-      } catch (parseError) {
-        console.error('Failed to parse JSON from AI:', (parseError as Error).message);
-        throw parseError;
-      }
+      const result: NamingAnalysisResult = parseAiResponse<NamingAnalysisResult>(response);
 
       const issues: Array<AuditIssue> = (result.issues ?? []).map((issue) => ({
         severity: (issue.severity?.toLowerCase() ?? 'medium') as Severity,
