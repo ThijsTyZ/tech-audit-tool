@@ -18,11 +18,10 @@ export class AnthropicService implements AiService {
 
   public getAvailableModels(): Promise<ReadonlyArray<string>> {
     return Promise.resolve([
+      'claude-3-5-sonnet-20240620',
       'claude-3-opus-20240229',
       'claude-3-sonnet-20240229',
       'claude-3-haiku-20240307',
-      'claude-2.1',
-      'claude-2.0',
     ]);
   }
 
@@ -31,9 +30,9 @@ export class AnthropicService implements AiService {
       ? [this.model]
       : ([
           process.env['ANTHROPIC_MODEL'],
+          'claude-3-5-sonnet-20240620',
           'claude-3-haiku-20240307',
-          'claude-3-sonnet-20240229',
-          'claude-2.1',
+          'claude-3-opus-20240229',
         ].filter(Boolean) as Array<string>);
 
     // Remove duplicates
