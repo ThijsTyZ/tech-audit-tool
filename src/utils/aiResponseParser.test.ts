@@ -39,9 +39,9 @@ describe('parseAiResponse', () => {
     expect(result).toEqual({ key: ['value'], obj: { nested: 'value' } });
   });
 
-  // Unclosed strings are not supported by the current repair logic.
-  // The parser focuses on closing structural elements (braces/brackets).
-
+  // Unclosed strings are not reliably supported by the current repair logic and may only be
+  // repaired incidentally in some truncated cases. The parser focuses on closing structural
+  // elements (braces/brackets).
   it('should repair truncated JSON structure (missing closing brace)', () => {
     const json = '{"key": "value"';
     const result = parseAiResponse<{ key: string }>(json);
