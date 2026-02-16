@@ -26,7 +26,7 @@ export const ignoredDirectories = [
   'scripts',
   'config',
   'configs',
-] as const;
+] satisfies readonly string[];
 
 /**
  * Common glob patterns for ignoring files that aren't primary source code.
@@ -99,11 +99,7 @@ export const fileFilters = {
     // 4. Exclude vendor, public, and third-party directories
     const pathParts = file.split(path.sep);
 
-    if (
-      pathParts.some((part) =>
-        (ignoredDirectories as ReadonlyArray<string>).includes(part.toLowerCase()),
-      )
-    ) {
+    if (pathParts.some((part) => ignoredDirectories.includes(part.toLowerCase()))) {
       return false;
     }
 
