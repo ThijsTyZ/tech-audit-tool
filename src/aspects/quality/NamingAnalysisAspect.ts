@@ -231,8 +231,10 @@ Keep explanations concise to avoid response truncation.
         let currentIndex = 0;
         for (const char of jsonString) {
           if (currentEscaped) {
-            // After a backslash, we're in escape mode. Reset the flag and continue.
-            // This handles all escape sequences including \uXXXX uniformly.
+            // After a backslash, we're in escape mode. We simply reset the flag and continue.
+            // This handles all escape sequences including \uXXXX (Unicode) - the following
+            // characters (whether 'n', 't', 'u', or hex digits) are processed as regular
+            // characters and won't affect comma counting when inside strings.
             currentEscaped = false;
             currentIndex += 1;
             continue;
