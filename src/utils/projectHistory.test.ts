@@ -9,10 +9,6 @@ import {
 } from './projectHistory';
 
 const mocks = vi.hoisted(() => ({
-  // ... (rest of the file until the array access)
-  // I'll need to use multiple replacement chunks or just replace the whole file content to be safe and clean, or specific blocks.
-  // Let's replace the top block for import order first.
-
   fs: {
     existsSync: vi.fn(),
     readFileSync: vi.fn(),
