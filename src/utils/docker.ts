@@ -39,11 +39,13 @@ export function buildDockerImage(dockerfilePath: string, imageName = 'eslint-aud
   const dockerDirectory = path.dirname(dockerfilePath);
 
   try {
+    // eslint-disable-next-line no-console
     console.log(`Building Docker image: ${imageName}...`);
     // eslint-disable-next-line sonarjs/os-command
     execSync(`docker build -t ${imageName} -f ${dockerfilePath} ${dockerDirectory}`, {
       stdio: 'inherit',
     });
+    // eslint-disable-next-line no-console
     console.log(`Docker image built successfully: ${imageName}`);
   } catch (error) {
     throw new Error(`Failed to build Docker image: ${(error as Error).message}`);
@@ -69,7 +71,7 @@ export function imageExists(imageName: string): boolean {
 export function runDockerContainer(
   imageName: string,
   projectPath: string,
-  environmentVariables: Record<string, string> = {},
+  environmentVariables: Readonly<Record<string, string>> = {},
 ): string {
   try {
     // Build environment variable flags
@@ -81,17 +83,17 @@ export function runDockerContainer(
       })
       .join(' ');
 
-    const command = [
+    const command: ReadonlyArray<string> = [
       'docker run --rm',
       environmentFlags,
       `-v "${projectPath}:/project:ro"`,
       imageName,
-    ]
-      .filter(Boolean)
-      .join(' ');
+    ];
+
+    const finalCommand = command.filter(Boolean).join(' ');
 
     // eslint-disable-next-line sonarjs/os-command
-    return execSync(command, {
+    return execSync(finalCommand, {
       encoding: 'utf8',
       maxBuffer: 50 * 1024 * 1024, // 50MB buffer
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -99,7 +101,7 @@ export function runDockerContainer(
   } catch (error) {
     const execError = error as { stdout?: string; stderr?: string; message: string };
     throw new Error(
-      `Docker container failed: ${execError.message}\nStdout: ${execError.stdout || ''}\nStderr: ${execError.stderr || ''}`,
+      `Docker container failed: ${execError.message}\nStdout: ${execError.stdout ?? ''}\nStderr: ${execError.stderr ?? ''}`,
     );
   }
 }

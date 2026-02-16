@@ -26,7 +26,7 @@ export const ignoredDirectories = [
   'scripts',
   'config',
   'configs',
-];
+] as const;
 
 /**
  * Common glob patterns for ignoring files that aren't primary source code.
@@ -56,7 +56,7 @@ export const defaultIgnoreGlobs = [
   '**/.cache/**',
   '**/.turbo/**',
   '**/.vercel/**',
-];
+] as const;
 
 /**
  * Utility to filter files for auditing.
@@ -91,8 +91,8 @@ export const fileFilters = {
       filename.includes('.spec.') ||
       filename.includes('.mock.') ||
       filename.includes('.stories.') ||
-      dirname.includes('/tests/') ||
-      dirname.includes('/__tests__/')
+      filename.includes('.stories.') ||
+      dirname.split(path.sep).some((part) => ['tests', '__tests__'].includes(part))
     ) {
       return false;
     }
@@ -100,7 +100,11 @@ export const fileFilters = {
     // 4. Exclude vendor, public, and third-party directories
     const pathParts = file.split(path.sep);
 
-    if (pathParts.some((part) => ignoredDirectories.includes(part.toLowerCase()))) {
+    if (
+      pathParts.some((part) =>
+        (ignoredDirectories as ReadonlyArray<string>).includes(part.toLowerCase()),
+      )
+    ) {
       return false;
     }
 
