@@ -440,10 +440,17 @@ program
 
       console.log(chalk.blue(`Initializing audit at: ${rootDirectory}`));
 
-      const aiService = getAiService(options);
+      let aiService = getAiService(options);
 
       // Define available aspects
-      const availableAspects = getAvailableAspects(aiService);
+      // Pass a truthy value if AI keys are present, even if service isn't instantiated yet
+      const hasAiKeys = Boolean(
+        options.anthropicKey ??
+        process.env['ANTHROPIC_API_KEY'] ??
+        options.openaiKey ??
+        process.env['OPENAI_API_KEY'],
+      );
+      const availableAspects = getAvailableAspects(aiService || (hasAiKeys ? {} : undefined));
 
       if (!options.report) {
         const inquirerModule = await import('inquirer');
@@ -467,18 +474,56 @@ program
       // --- 1. Aspect Selection (Once for all projects) ---
       const selectedAspectIds = await selectAspectIds(availableAspects);
 
-      // --- 1b. AI Model Selection (if applicable) ---
-      if (aiService) {
-        const selectedAspects = availableAspects.filter((a) => selectedAspectIds.includes(a.id));
-        const aiAspectsSelected = selectedAspects.some((a) => {
-          // Instantiate checks if isAiPowered is true.
-          // Since create() returns a new instance, we might want to check the aspect definition if possible,
-          // but isAiPowered is on the instance.
-          const instance = a.create();
-          return instance.isAiPowered;
-        });
+      // --- 1b. AI Service Initialization & Model Selection (if applicable) ---
+      const anthropicKey = options.anthropicKey ?? process.env['ANTHROPIC_API_KEY'];
+      const openaiKey = options.openaiKey ?? process.env['OPENAI_API_KEY'];
+      const hasAi = Boolean(anthropicKey || openaiKey);
 
-        if (aiAspectsSelected) {
+      const selectedAspects = availableAspects.filter((a) => selectedAspectIds.includes(a.id));
+      const aiAspectsSelected = selectedAspects.some((a) => {
+        const instance = a.create();
+        return instance.isAiPowered;
+      });
+
+      if (aiAspectsSelected && hasAi) {
+        // 1. Select Provider
+        let selectedProvider = options.provider ?? process.env['AI_PROVIDER'];
+
+        if (!selectedProvider) {
+          if (anthropicKey && openaiKey) {
+            const inquirerModule = await import('inquirer');
+            const inquirer = inquirerModule.default;
+            const { provider } = (await inquirer.prompt([
+              {
+                type: 'list',
+                name: 'provider',
+                message: 'Select AI Provider:',
+                choices: [
+                  { name: 'Anthropic (Claude)', value: 'anthropic' },
+                  { name: 'OpenAI (GPT)', value: 'openai' },
+                ],
+                default: 'anthropic',
+              },
+            ])) as { provider: string };
+            selectedProvider = provider;
+          } else if (anthropicKey) {
+            selectedProvider = 'anthropic';
+          } else if (openaiKey) {
+            selectedProvider = 'openai';
+          }
+        }
+
+        // 2. Instantiate Service
+        if (selectedProvider === 'openai' && openaiKey) {
+          aiService = new OpenAiService(openaiKey);
+        } else if (selectedProvider === 'anthropic' && anthropicKey) {
+          aiService = new AnthropicService(anthropicKey);
+        }
+
+        if (aiService) {
+          console.log(chalk.blue(`Using AI Provider: ${selectedProvider}`));
+
+          // 3. Select Model
           try {
             const availableModels = await aiService.getAvailableModels();
             if (availableModels.length > 0) {
@@ -505,6 +550,10 @@ program
               ),
             );
           }
+        } else {
+          console.warn(
+            chalk.yellow('Warning: Could not initialize AI service despite having keys.'),
+          );
         }
       }
 
