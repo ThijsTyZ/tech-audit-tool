@@ -119,46 +119,196 @@ Keep explanations concise to avoid response truncation.
         'You are a critical code reviewer. Output only valid JSON, no trailing commas. Keep explanations brief.',
       );
 
-      // Find JSON in response
-      const jsonMatch = /\{[\s\S]*?\}/.exec(response);
-      if (!jsonMatch) {
+      // Strip markdown code fences if present
+      let cleanResponse = response.trim();
+      if (cleanResponse.startsWith('```json')) {
+        cleanResponse = cleanResponse.replace(/^```json/, '').trimEnd();
+        if (cleanResponse.endsWith('```')) {
+          cleanResponse = cleanResponse.slice(0, -3).trimEnd();
+        }
+      } else if (cleanResponse.startsWith('```')) {
+        cleanResponse = cleanResponse.replace(/^```/, '').trimEnd();
+        if (cleanResponse.endsWith('```')) {
+          cleanResponse = cleanResponse.slice(0, -3).trimEnd();
+        }
+      }
+
+      // Extract JSON using indexOf/lastIndexOf for correct nested object handling
+      const jsonStart = cleanResponse.indexOf('{');
+      const jsonEnd = cleanResponse.lastIndexOf('}');
+
+      if (jsonStart === -1 || jsonEnd === -1 || jsonEnd <= jsonStart) {
         throw new Error('No JSON found in AI response');
       }
 
-      let jsonString = jsonMatch[0];
+      let jsonString = cleanResponse.slice(jsonStart, jsonEnd + 1);
 
       // Clean up common JSON issues from AI responses
       // Remove trailing commas before closing brackets/braces
       jsonString = jsonString.replaceAll(/,(\s*[}\]])/g, '$1');
 
-      // Check if JSON is complete (balanced braces and brackets)
-      const openBraces = (jsonString.match(/\{/g) || []).length;
-      const closeBraces = (jsonString.match(/\}/g) || []).length;
-      const openBrackets = (jsonString.match(/\[/g) || []).length;
-      const closeBrackets = (jsonString.match(/\]/g) || []).length;
-
-      if (openBraces !== closeBraces || openBrackets !== closeBrackets) {
-        console.error('Incomplete JSON detected from AI');
-        console.error(`Open braces: ${openBraces}, Close braces: ${closeBraces}`);
-        console.error(`Open brackets: ${openBrackets}, Close brackets: ${closeBrackets}`);
-        console.error('JSON preview:', jsonString.slice(0, 500));
-        console.error('JSON end:', jsonString.slice(Math.max(0, jsonString.length - 200)));
-        throw new Error('Incomplete JSON from AI - response may have been truncated');
-      }
-
-      // Try to parse
+      // Try to parse the JSON first
       let result: NamingAnalysisResult;
       try {
         result = JSON.parse(jsonString) as NamingAnalysisResult;
       } catch (parseError) {
-        // If parsing fails, log the problematic JSON for debugging
-        console.error('Failed to parse JSON from AI:', jsonString.slice(0, 500));
-        throw new Error(
-          `Invalid JSON from AI: ${parseError instanceof Error ? parseError.message : String(parseError)}`,
-        );
+        // Only attempt auto-repair if the error likely indicates truncated/incomplete JSON
+        // Different JavaScript engines may produce different error messages, so we check
+        // for specific truncation-related message patterns
+        const errorMessage: string =
+          parseError instanceof Error ? parseError.message : String(parseError);
+        const indicatesTruncation: boolean =
+          errorMessage.includes('Unexpected end of JSON input') ||
+          errorMessage.includes('Unterminated string in JSON') ||
+          errorMessage.includes('Expected property name or') ||
+          errorMessage.includes("Expected ',' or") ||
+          errorMessage.includes('Expected double-quoted property name');
+
+        if (!indicatesTruncation) {
+          // For other JSON errors, just fail with the original error
+          console.error('Failed to parse JSON from AI:', jsonString.slice(0, 500));
+          throw new Error(`Invalid JSON from AI: ${errorMessage}`);
+        }
+
+        // Auto-repair truncated JSON by using a stack-based state machine to track
+        // the order of opening brackets/braces while ignoring those inside quoted strings.
+        // This ensures closing characters are appended in the correct LIFO order.
+        console.warn('Truncated JSON detected from AI, attempting auto-repair...');
+
+        const openStructures: Array<'{' | '['> = [];
+        let inString = false;
+        let escaped = false;
+
+        for (const char of jsonString) {
+          if (escaped) {
+            // After a backslash, we're in escape mode. We simply reset the flag and continue.
+            // This handles all escape sequences including \uXXXX (Unicode) - the following
+            // characters (whether 'n', 't', 'u', or hex digits) are processed as regular
+            // characters and won't affect bracket/brace counting when inside strings.
+            escaped = false;
+            continue;
+          }
+
+          if (char === '\\') {
+            escaped = true;
+            continue;
+          }
+
+          if (char === '"') {
+            inString = !inString;
+            continue;
+          }
+
+          if (!inString) {
+            switch (char) {
+              case '{': {
+                openStructures.push('{');
+                break;
+              }
+              case '}': {
+                if (openStructures.at(-1) === '{') {
+                  openStructures.pop();
+                }
+                break;
+              }
+              case '[': {
+                openStructures.push('[');
+                break;
+              }
+              case ']': {
+                if (openStructures.at(-1) === '[') {
+                  openStructures.pop();
+                }
+                break;
+              }
+              default: {
+                break;
+              }
+            }
+          }
+        }
+
+        // Handle edge case: if JSON ends with a backslash (truncated escape sequence),
+        // the 'escaped' flag will still be true, indicating incomplete/truncated JSON.
+        // The repair logic below will handle this by detecting unclosed brackets/braces
+        // and truncating at the last complete comma position.
+
+        // Remove any trailing partial value (cut back to last complete property). Find the last comma
+        // that's not inside a string, and truncate from there only if it's near the end of the JSON
+        // (suggesting an incomplete trailing item).
+        let lastCommaIndex = -1;
+        let currentInString = false;
+        let currentEscaped = false;
+
+        // Iterate through each character to find the last comma outside of strings
+        let currentIndex = 0;
+        for (const char of jsonString) {
+          if (currentEscaped) {
+            // After a backslash, we're in escape mode. We simply reset the flag and continue.
+            // This handles all escape sequences including \uXXXX (Unicode) - the following
+            // characters (whether 'n', 't', 'u', or hex digits) are processed as regular
+            // characters and won't affect comma counting when inside strings.
+            currentEscaped = false;
+            currentIndex += 1;
+            continue;
+          }
+
+          if (char === '\\') {
+            currentEscaped = true;
+            currentIndex += 1;
+            continue;
+          }
+
+          if (char === '"') {
+            currentInString = !currentInString;
+            currentIndex += 1;
+            continue;
+          }
+
+          if (!currentInString && char === ',') {
+            lastCommaIndex = currentIndex;
+          }
+
+          currentIndex += 1;
+        }
+
+        // Heuristic for detecting incomplete trailing items: if there's very little content after
+        // the last comma, it's likely an incomplete property/value that should be truncated.
+        // This threshold prevents truncating commas inside complete structures while catching
+        // genuine truncations like: '{"x": 1}, {"y":' or '{"items": [{"name": "x",'
+        const maxTrailingContentLength = 10;
+        const remainingContent = jsonString.slice(lastCommaIndex + 1).trim();
+        const shouldTruncateAtComma =
+          lastCommaIndex > 0 &&
+          openStructures.length > 0 &&
+          remainingContent.length <= maxTrailingContentLength &&
+          remainingContent.length > 0;
+
+        if (shouldTruncateAtComma) {
+          jsonString = jsonString.slice(0, lastCommaIndex);
+        }
+
+        // Append missing closing brackets and braces in LIFO order (reverse of how they were opened)
+        for (let index = openStructures.length - 1; index >= 0; index--) {
+          const openChar = openStructures[index];
+          jsonString += openChar === '{' ? '}' : ']';
+        }
+
+        // Clean trailing commas again after repair
+        jsonString = jsonString.replaceAll(/,(\s*[}\]])/g, '$1');
+
+        // Try parsing again after repair
+        try {
+          result = JSON.parse(jsonString) as NamingAnalysisResult;
+        } catch (retryError) {
+          console.error('Failed to parse JSON even after repair:', jsonString.slice(0, 500));
+          throw new Error(
+            `Invalid JSON from AI even after repair: ${retryError instanceof Error ? retryError.message : String(retryError)}`,
+          );
+        }
       }
 
-      const issues: Array<AuditIssue> = (result.issues || []).map((issue) => ({
+      const issues: Array<AuditIssue> = (result.issues ?? []).map((issue) => ({
         severity: (issue.severity?.toLowerCase() ?? 'medium') as Severity,
         message: `Poor Naming: ${issue.name}`,
         details: `Reason: ${issue.reason}\nLocation: ${issue.location}`,
