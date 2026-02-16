@@ -4,6 +4,7 @@ import { type AiService } from './AiService';
 
 export class AnthropicService implements AiService {
   private readonly client: Anthropic;
+  private model: string | undefined;
 
   public constructor(apiKey: string) {
     this.client = new Anthropic({
@@ -11,13 +12,29 @@ export class AnthropicService implements AiService {
     });
   }
 
-  public async generate(prompt: string, systemPrompt?: string): Promise<string> {
-    const modelsToTry = [
-      process.env['ANTHROPIC_MODEL'],
-      'claude-3-haiku-20240307',
+  public setModel(model: string): void {
+    this.model = model;
+  }
+
+  public getAvailableModels(): Promise<ReadonlyArray<string>> {
+    return Promise.resolve([
+      'claude-3-opus-20240229',
       'claude-3-sonnet-20240229',
+      'claude-3-haiku-20240307',
       'claude-2.1',
-    ].filter(Boolean) as Array<string>;
+      'claude-2.0',
+    ]);
+  }
+
+  public async generate(prompt: string, systemPrompt?: string): Promise<string> {
+    const modelsToTry = this.model
+      ? [this.model]
+      : ([
+          process.env['ANTHROPIC_MODEL'],
+          'claude-3-haiku-20240307',
+          'claude-3-sonnet-20240229',
+          'claude-2.1',
+        ].filter(Boolean) as Array<string>);
 
     // Remove duplicates
     const uniqueModels = [...new Set(modelsToTry)];
@@ -26,8 +43,6 @@ export class AnthropicService implements AiService {
 
     for (const model of uniqueModels) {
       try {
-        console.log(`Using Anthropic model: ${model}`);
-
         const message = await this.client.messages.create({
           model,
           max_tokens: 4096,
@@ -40,7 +55,7 @@ export class AnthropicService implements AiService {
         return textContent ? textContent.text : '';
       } catch (error: unknown) {
         const caughtError = error as { message?: string; status?: number };
-        console.error(`Failed with model ${model}: ${caughtError.message || 'Unknown error'}`);
+        console.error(`Failed with model ${model}: ${caughtError.message ?? 'Unknown error'}`);
         lastError = error;
 
         // Only retry on 404 (Model Not Found) or 400 (Bad Request - sometimes invalid model)
@@ -53,6 +68,6 @@ export class AnthropicService implements AiService {
     }
 
     const error = lastError as { message?: string };
-    throw new Error(`All models failed. Last error: ${error.message || 'Unknown error'}`);
+    throw new Error(`All models failed. Last error: ${error.message ?? 'Unknown error'}`);
   }
 }

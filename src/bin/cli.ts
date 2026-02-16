@@ -467,6 +467,47 @@ program
       // --- 1. Aspect Selection (Once for all projects) ---
       const selectedAspectIds = await selectAspectIds(availableAspects);
 
+      // --- 1b. AI Model Selection (if applicable) ---
+      if (aiService) {
+        const selectedAspects = availableAspects.filter((a) => selectedAspectIds.includes(a.id));
+        const aiAspectsSelected = selectedAspects.some((a) => {
+          // Instantiate checks if isAiPowered is true.
+          // Since create() returns a new instance, we might want to check the aspect definition if possible,
+          // but isAiPowered is on the instance.
+          const instance = a.create();
+          return instance.isAiPowered;
+        });
+
+        if (aiAspectsSelected) {
+          try {
+            const availableModels = await aiService.getAvailableModels();
+            if (availableModels.length > 0) {
+              const inquirerModule = await import('inquirer');
+              const inquirer = inquirerModule.default;
+              const { selectedModel } = (await inquirer.prompt([
+                {
+                  type: 'list',
+                  name: 'selectedModel',
+                  message: 'Select AI Model:',
+                  choices: availableModels,
+                  default: availableModels[0],
+                },
+              ])) as { selectedModel: string };
+
+              aiService.setModel(selectedModel);
+              console.log(chalk.blue(`AI Model set to: ${selectedModel}`));
+            }
+          } catch (error) {
+            console.warn(
+              chalk.yellow(
+                // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
+                `Warning: Failed to fetch available AI models. Using default. (${error})`,
+              ),
+            );
+          }
+        }
+      }
+
       // --- 2. Project Discovery (Monorepo Support) ---
       const projectsToAudit = await discoverProjects(rootDirectory);
 
