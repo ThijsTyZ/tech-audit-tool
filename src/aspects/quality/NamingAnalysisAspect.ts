@@ -154,6 +154,7 @@ Keep explanations concise to avoid response truncation.
           errorMessage.includes('Unexpected end of JSON input') ||
           errorMessage.includes('Unterminated string in JSON') ||
           errorMessage.includes('Expected property name or') ||
+          errorMessage.includes("Expected ',' or") ||
           errorMessage.includes('Expected double-quoted property name');
 
         if (!hasTruncationMessage) {

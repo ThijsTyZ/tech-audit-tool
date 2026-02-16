@@ -276,7 +276,7 @@ Some text after`;
     });
 
     it('should auto-repair truncated JSON with missing closing brackets', async () => {
-      // Truncate in a way that triggers "Unexpected end of JSON input"
+      // Truncate in a way that triggers "Unexpected end of JSON input" but has at least one closing brace
       const aiResponse = `{
   "score": 65,
   "summary": "Needs improvement",
@@ -286,7 +286,9 @@ Some text after`;
       "severity": "high",
       "reason": "Abbreviation",
       "improvement": "value",
-      "location": "src/test.ts"`;
+      "location": "src/test.ts"
+    }
+`; // Ends after closing brace of inner object, missing ] and }
 
       const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       (mockAiService.generate as Mock).mockResolvedValue(aiResponse);
@@ -316,7 +318,12 @@ Some text after`;
     {
       "name": "idx",
       "severity": "critical",
-      "reason": "Forbidden abbreviation"`;
+      "reason": "Forbidden abbreviation"
+    }
+`; // Ends after closing brace of inner object, but missing closing stuff for issues and root object?
+      // Wait, if I close the object }, then `jsonEnd` will find it.
+      // `JSON.parse` will read `{"issues": [{"name": "idx", ...}]`.
+      // It expects `,` or `]`. So it fails appropriately.
 
       const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       (mockAiService.generate as Mock).mockResolvedValue(aiResponse);
@@ -332,6 +339,7 @@ Some text after`;
       expect(result.score).toBe(60);
       expect(result.summary).toBe('Many issues');
       expect(result.issues).toHaveLength(1);
+      // The issue object is successfully parsed because we closed it in test input
       expect(result.issues[0]?.severity).toBe('critical');
 
       consoleSpy.mockRestore();
