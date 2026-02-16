@@ -91,7 +91,6 @@ export const fileFilters = {
       filename.includes('.spec.') ||
       filename.includes('.mock.') ||
       filename.includes('.stories.') ||
-      filename.includes('.stories.') ||
       dirname.split(path.sep).some((part) => ['tests', '__tests__'].includes(part))
     ) {
       return false;
