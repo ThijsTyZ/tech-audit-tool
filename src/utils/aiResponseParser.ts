@@ -65,7 +65,10 @@ function truncateAtLastComma(jsonString: string, hasOpenStructures: boolean): st
   let inString = false;
   let escaped = false;
 
-  for (const [index, char] of Array.from(jsonString).entries()) {
+  // eslint-disable-next-line unicorn/no-for-loop -- Need UTF-16 code unit iteration to match slice() behavior
+  for (let index = 0; index < jsonString.length; index += 1) {
+    const char = jsonString[index];
+
     if (escaped) {
       escaped = false;
       continue;
