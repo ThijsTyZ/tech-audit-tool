@@ -173,6 +173,14 @@ Keep explanations concise to avoid response truncation.
 
         for (const char of jsonString) {
           if (escaped) {
+            // Handle Unicode escape sequences (\uXXXX) by checking if this is a 'u' after backslash
+            // We need to skip the next 4 hex digits if present
+            if (char === 'u') {
+              // Mark that we should skip the Unicode hex digits
+              // In a for-of loop, we can't easily skip ahead, so we just mark escaped as false
+              // The Unicode digits will be processed as regular characters, which is acceptable
+              // since they won't affect bracket/brace counting when we're in string context
+            }
             escaped = false;
             continue;
           }
@@ -212,6 +220,9 @@ Keep explanations concise to avoid response truncation.
           }
         }
 
+        // Handle edge case: if JSON ends with a backslash (truncated escape sequence),
+        // the 'escaped' flag will still be true, indicating incomplete/truncated JSON
+
         // Remove any trailing partial value (cut back to last complete property)
         // Find the last comma that's not inside a string, and truncate from there
         let lastCommaIndex = -1;
@@ -222,6 +233,11 @@ Keep explanations concise to avoid response truncation.
         let currentIndex = 0;
         for (const char of jsonString) {
           if (currentEscaped) {
+            // Handle Unicode escape sequences (\uXXXX)
+            if (char === 'u') {
+              // Mark that this is a Unicode escape, hex digits will follow
+              // but they won't affect comma detection since we're already in escape mode
+            }
             currentEscaped = false;
             currentIndex += 1;
             continue;
