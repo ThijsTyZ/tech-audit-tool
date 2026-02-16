@@ -64,32 +64,28 @@ function truncateAtLastComma(jsonString: string, hasOpenStructures: boolean): st
   let lastCommaIndex = -1;
   let inString = false;
   let escaped = false;
-  let currentIndex = 0;
 
-  for (const char of jsonString) {
+  for (let i = 0; i < jsonString.length; i += 1) {
+    const char = jsonString[i];
+
     if (escaped) {
       escaped = false;
-      currentIndex += 1;
       continue;
     }
 
     if (char === '\\') {
       escaped = true;
-      currentIndex += 1;
       continue;
     }
 
     if (char === '"') {
       inString = !inString;
-      currentIndex += 1;
       continue;
     }
 
     if (!inString && char === ',') {
-      lastCommaIndex = currentIndex;
+      lastCommaIndex = i;
     }
-
-    currentIndex += 1;
   }
 
   const maxTrailingContentLength = 10;
