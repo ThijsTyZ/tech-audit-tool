@@ -121,9 +121,12 @@ Keep explanations concise to avoid response truncation.
       // Strip markdown code fences if present
       let cleanResponse = response.trim();
       if (cleanResponse.startsWith('```json')) {
-        cleanResponse = cleanResponse.replace(/^```json/, '').replace(/```$/, '');
+        cleanResponse = cleanResponse
+          .replace(/^```json/, '')
+          .replace(/```$/, '')
+          .trim();
       } else if (cleanResponse.startsWith('```')) {
-        cleanResponse = cleanResponse.replace(/^```/, '').replace(/```$/, '');
+        cleanResponse = cleanResponse.replace(/^```/, '').replace(/```$/, '').trim();
       }
 
       // Extract JSON using indexOf/lastIndexOf for correct nested object handling
@@ -265,14 +268,16 @@ Keep explanations concise to avoid response truncation.
           currentIndex += 1;
         }
 
-        // Only truncate at the comma if it's very close to the end of the JSON (within 10 chars of
-        // non-whitespace content), suggesting an incomplete trailing item. This avoids incorrectly
-        // truncating commas that are inside complete structures.
+        // Heuristic for detecting incomplete trailing items: if there's very little content after
+        // the last comma, it's likely an incomplete property/value that should be truncated.
+        // This threshold prevents truncating commas inside complete structures while catching
+        // genuine truncations like: '{"x": 1}, {"y":' or '{"items": [{"name": "x",'
+        const maxTrailingContentLength = 10;
         const remainingContent = jsonString.slice(lastCommaIndex + 1).trim();
         const shouldTruncateAtComma =
           lastCommaIndex > 0 &&
           openStructures.length > 0 &&
-          remainingContent.length <= 10 &&
+          remainingContent.length <= maxTrailingContentLength &&
           remainingContent.length > 0;
 
         if (shouldTruncateAtComma) {
