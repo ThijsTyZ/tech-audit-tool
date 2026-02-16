@@ -46,9 +46,7 @@ export class AnthropicService implements AiService {
       'claude-3-opus-20240229',
     ];
 
-    const modelsToTry: Array<string> = configuredModels.filter(
-      (model): model is string => Boolean(model),
-    );
+    const modelsToTry: Array<string> = configuredModels.filter(Boolean) as Array<string>;
 
     // Remove duplicates
     const uniqueModels: Array<string> = [...new Set(modelsToTry)];
