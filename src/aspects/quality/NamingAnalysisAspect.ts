@@ -150,14 +150,14 @@ Keep explanations concise to avoid response truncation.
         // for specific truncation-related message patterns
         const errorMessage: string =
           parseError instanceof Error ? parseError.message : String(parseError);
-        const hasTruncationMessage: boolean =
+        const indicatesTruncation: boolean =
           errorMessage.includes('Unexpected end of JSON input') ||
           errorMessage.includes('Unterminated string in JSON') ||
           errorMessage.includes('Expected property name or') ||
           errorMessage.includes("Expected ',' or") ||
           errorMessage.includes('Expected double-quoted property name');
 
-        if (!hasTruncationMessage) {
+        if (!indicatesTruncation) {
           // For other JSON errors, just fail with the original error
           console.error('Failed to parse JSON from AI:', jsonString.slice(0, 500));
           throw new Error(`Invalid JSON from AI: ${errorMessage}`);
