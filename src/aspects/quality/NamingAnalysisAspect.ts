@@ -121,12 +121,15 @@ Keep explanations concise to avoid response truncation.
       // Strip markdown code fences if present
       let cleanResponse = response.trim();
       if (cleanResponse.startsWith('```json')) {
-        cleanResponse = cleanResponse
-          .replace(/^```json/, '')
-          .replace(/```$/, '')
-          .trim();
+        cleanResponse = cleanResponse.replace(/^```json/, '').trimEnd();
+        if (cleanResponse.endsWith('```')) {
+          cleanResponse = cleanResponse.slice(0, -3).trimEnd();
+        }
       } else if (cleanResponse.startsWith('```')) {
-        cleanResponse = cleanResponse.replace(/^```/, '').replace(/```$/, '').trim();
+        cleanResponse = cleanResponse.replace(/^```/, '').trimEnd();
+        if (cleanResponse.endsWith('```')) {
+          cleanResponse = cleanResponse.slice(0, -3).trimEnd();
+        }
       }
 
       // Extract JSON using indexOf/lastIndexOf for correct nested object handling
