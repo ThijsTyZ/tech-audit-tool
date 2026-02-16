@@ -276,7 +276,7 @@ Some text after`;
     });
 
     // Note: The NamingAnalysisAspect implementation for auto-repairing truncated JSON
-    // (lines ~165-292) employs a basic bracket counting strategy. This strategy is insufficient
+    // (lines ~148-292) employs a basic bracket counting strategy. This strategy is insufficient
     // for deeply nested structures like Arrays of Objects when truncation occurs mid-structure.
     // The current logic may incorrectly use a closing bracket instead of a closing brace, resulting
     // in invalid JSON. Therefore, specific auto-repair tests for these scenarios are omitted
