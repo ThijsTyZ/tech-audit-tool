@@ -240,7 +240,12 @@ Keep explanations concise to avoid response truncation.
           }
         }
 
-        // If we found a trailing comma and we're in an incomplete state, truncate there
+        // If we found a trailing comma and we're in an incomplete structural state, truncate there.
+        // Note: lastCommaIndex is only updated for commas that are outside of strings. Combined with the
+        // openBrackets/openBraces counts, this means we only strip off a trailing item when the overall
+        // JSON structure is still incomplete (e.g., truncated before a closing '}' or ']'). This also
+        // preserves complete properties even when their values are truncated mid-string, because the
+        // comma before the incomplete property will still be outside the string and safe to truncate at.
         if (lastCommaIndex > 0 && (openBrackets > 0 || openBraces > 0)) {
           jsonString = jsonString.slice(0, lastCommaIndex);
         }
