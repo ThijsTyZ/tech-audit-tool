@@ -145,15 +145,18 @@ Keep explanations concise to avoid response truncation.
       try {
         result = JSON.parse(jsonString) as NamingAnalysisResult;
       } catch (parseError) {
-        // Only attempt auto-repair if the error indicates truncated/incomplete JSON
-        const errorMessage = parseError instanceof Error ? parseError.message : String(parseError);
-        const isTruncationError =
+        // Only attempt auto-repair if the error likely indicates truncated/incomplete JSON
+        const isSyntaxError: boolean = parseError instanceof SyntaxError;
+        const errorMessage: string =
+          parseError instanceof Error ? parseError.message : String(parseError);
+        const hasTruncationMessage: boolean =
           errorMessage.includes('Unexpected end of JSON input') ||
           errorMessage.includes('Unterminated string in JSON') ||
           errorMessage.includes('Expected property name or') ||
           errorMessage.includes('Expected double-quoted property name');
+        const shouldAttemptAutoRepair: boolean = isSyntaxError || hasTruncationMessage;
 
-        if (!isTruncationError) {
+        if (!shouldAttemptAutoRepair) {
           // For other JSON errors, just fail with the original error
           console.error('Failed to parse JSON from AI:', jsonString.slice(0, 500));
           throw new Error(`Invalid JSON from AI: ${errorMessage}`);
