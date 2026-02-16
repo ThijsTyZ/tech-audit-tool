@@ -65,9 +65,7 @@ function truncateAtLastComma(jsonString: string, hasOpenStructures: boolean): st
   let inString = false;
   let escaped = false;
 
-  for (let i = 0; i < jsonString.length; i += 1) {
-    const char = jsonString[i];
-
+  for (const [index, char] of Array.from(jsonString).entries()) {
     if (escaped) {
       escaped = false;
       continue;
@@ -84,7 +82,7 @@ function truncateAtLastComma(jsonString: string, hasOpenStructures: boolean): st
     }
 
     if (!inString && char === ',') {
-      lastCommaIndex = i;
+      lastCommaIndex = index;
     }
   }
 
