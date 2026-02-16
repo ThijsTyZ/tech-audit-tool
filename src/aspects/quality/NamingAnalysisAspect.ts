@@ -217,7 +217,9 @@ Keep explanations concise to avoid response truncation.
         }
 
         // Handle edge case: if JSON ends with a backslash (truncated escape sequence),
-        // the 'escaped' flag will still be true, indicating incomplete/truncated JSON
+        // the 'escaped' flag will still be true, indicating incomplete/truncated JSON.
+        // The repair logic below will handle this by detecting unclosed brackets/braces
+        // and truncating at the last complete comma position.
 
         // Remove any trailing partial value (cut back to last complete property)
         // Find the last comma that's not inside a string, and truncate from there
