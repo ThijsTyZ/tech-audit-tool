@@ -219,28 +219,31 @@ Keep explanations concise to avoid response truncation.
         let currentEscaped = false;
 
         // Iterate through each character to find the last comma outside of strings
-        const stringLength = jsonString.length;
-        for (let charIndex = 0; charIndex < stringLength; charIndex++) {
-          const currentChar = jsonString[charIndex];
-
+        let currentIndex = 0;
+        for (const char of jsonString) {
           if (currentEscaped) {
             currentEscaped = false;
+            currentIndex += 1;
             continue;
           }
 
-          if (currentChar === '\\') {
+          if (char === '\\') {
             currentEscaped = true;
+            currentIndex += 1;
             continue;
           }
 
-          if (currentChar === '"') {
+          if (char === '"') {
             currentInString = !currentInString;
+            currentIndex += 1;
             continue;
           }
 
-          if (!currentInString && currentChar === ',') {
-            lastCommaIndex = charIndex;
+          if (!currentInString && char === ',') {
+            lastCommaIndex = currentIndex;
           }
+
+          currentIndex += 1;
         }
 
         // If we found a trailing comma and we're in an incomplete structural state, truncate there.
