@@ -146,7 +146,8 @@ Keep explanations concise to avoid response truncation.
         result = JSON.parse(jsonString) as NamingAnalysisResult;
       } catch (parseError) {
         // Only attempt auto-repair if the error likely indicates truncated/incomplete JSON
-        const isSyntaxError: boolean = parseError instanceof SyntaxError;
+        // Different JavaScript engines may produce different error messages, so we check
+        // for specific truncation-related message patterns
         const errorMessage: string =
           parseError instanceof Error ? parseError.message : String(parseError);
         const hasTruncationMessage: boolean =
@@ -154,9 +155,8 @@ Keep explanations concise to avoid response truncation.
           errorMessage.includes('Unterminated string in JSON') ||
           errorMessage.includes('Expected property name or') ||
           errorMessage.includes('Expected double-quoted property name');
-        const shouldAttemptAutoRepair: boolean = isSyntaxError || hasTruncationMessage;
 
-        if (!shouldAttemptAutoRepair) {
+        if (!hasTruncationMessage) {
           // For other JSON errors, just fail with the original error
           console.error('Failed to parse JSON from AI:', jsonString.slice(0, 500));
           throw new Error(`Invalid JSON from AI: ${errorMessage}`);
@@ -173,14 +173,10 @@ Keep explanations concise to avoid response truncation.
 
         for (const char of jsonString) {
           if (escaped) {
-            // Handle Unicode escape sequences (\uXXXX) by checking if this is a 'u' after backslash
-            // We need to skip the next 4 hex digits if present
-            if (char === 'u') {
-              // Mark that we should skip the Unicode hex digits
-              // In a for-of loop, we can't easily skip ahead, so we just mark escaped as false
-              // The Unicode digits will be processed as regular characters, which is acceptable
-              // since they won't affect bracket/brace counting when we're in string context
-            }
+            // After a backslash, we're in escape mode. We simply reset the flag and continue.
+            // This handles all escape sequences including \uXXXX (Unicode) - the following
+            // characters (whether 'n', 't', 'u', or hex digits) are processed as regular
+            // characters and won't affect bracket/brace counting when inside strings.
             escaped = false;
             continue;
           }
@@ -233,11 +229,8 @@ Keep explanations concise to avoid response truncation.
         let currentIndex = 0;
         for (const char of jsonString) {
           if (currentEscaped) {
-            // Handle Unicode escape sequences (\uXXXX)
-            if (char === 'u') {
-              // Mark that this is a Unicode escape, hex digits will follow
-              // but they won't affect comma detection since we're already in escape mode
-            }
+            // After a backslash, we're in escape mode. Reset the flag and continue.
+            // This handles all escape sequences including \uXXXX uniformly.
             currentEscaped = false;
             currentIndex += 1;
             continue;
