@@ -52,6 +52,7 @@ export interface AuditContext {
 export interface AuditAspect {
   readonly id: AspectId;
   readonly name: string;
+  readonly isAiPowered?: boolean;
   readonly run: (context: AuditContext) => Promise<AspectResult>;
 }
 

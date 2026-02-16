@@ -25,6 +25,7 @@ interface NamingAnalysisResult {
 export class NamingAnalysisAspect implements AuditAspect {
   public readonly id = 'naming-analysis' as AspectId;
   public readonly name = 'Naming Conventions (AI)';
+  public readonly isAiPowered = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     if (!context.aiService) {
