@@ -21,6 +21,7 @@ interface DocumentationAnalysisResult {
 export class DocumentationAspect implements AuditAspect {
   public readonly id = 'documentation' as AspectId;
   public readonly name = 'Documentation (AI)';
+  public readonly isAiPowered = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     if (!context.aiService) {
