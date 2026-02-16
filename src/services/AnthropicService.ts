@@ -38,17 +38,20 @@ export class AnthropicService implements AiService {
   }
 
   public async generate(prompt: string, systemPrompt?: string): Promise<string> {
-    const modelsToTry = this.model
-      ? [this.model]
-      : ([
-          process.env['ANTHROPIC_MODEL'],
-          'claude-3-5-sonnet-20240620',
-          'claude-3-haiku-20240307',
-          'claude-3-opus-20240229',
-        ].filter(Boolean) as Array<string>);
+    const configuredModels: Array<string | undefined> = [
+      this.model,
+      process.env['ANTHROPIC_MODEL'],
+      'claude-3-5-sonnet-20240620',
+      'claude-3-haiku-20240307',
+      'claude-3-opus-20240229',
+    ];
+
+    const modelsToTry: Array<string> = configuredModels.filter(
+      (model): model is string => Boolean(model),
+    );
 
     // Remove duplicates
-    const uniqueModels = [...new Set(modelsToTry)];
+    const uniqueModels: Array<string> = [...new Set(modelsToTry)];
 
     let lastError: unknown;
 
