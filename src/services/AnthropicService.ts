@@ -16,13 +16,25 @@ export class AnthropicService implements AiService {
     this.model = model;
   }
 
-  public getAvailableModels(): Promise<ReadonlyArray<string>> {
-    return Promise.resolve([
-      'claude-3-5-sonnet-20240620',
-      'claude-3-opus-20240229',
-      'claude-3-sonnet-20240229',
-      'claude-3-haiku-20240307',
-    ]);
+  public async getAvailableModels(): Promise<ReadonlyArray<string>> {
+    try {
+      const response = await this.client.models.list();
+      return response.data
+        .filter((model) => model.id.toLowerCase().startsWith('claude'))
+        .toSorted((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+        .map((model) => model.id);
+    } catch (error) {
+      console.warn(
+        'Failed to fetch dynamic models from Anthropic, falling back to static list.',
+        error,
+      );
+      return [
+        'claude-3-5-sonnet-20240620',
+        'claude-3-opus-20240229',
+        'claude-3-sonnet-20240229',
+        'claude-3-haiku-20240307',
+      ];
+    }
   }
 
   public async generate(prompt: string, systemPrompt?: string): Promise<string> {
