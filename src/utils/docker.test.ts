@@ -1,0 +1,190 @@
+import { execSync } from 'node:child_process';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+import {
+  isDockerAvailable,
+  isDockerRunning,
+  buildDockerImage,
+  imageExists,
+  runDockerContainer,
+  ensureDockerImage,
+} from './docker';
+
+vi.mock('node:child_process');
+
+describe('docker utils', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(execSync).mockReturnValue('');
+  });
+
+  describe('isDockerAvailable', () => {
+    it('should return true when docker --version succeeds', () => {
+      vi.mocked(execSync).mockReturnValue('Docker version 20.10.7, build f0df350');
+      expect(isDockerAvailable()).toBe(true);
+      expect(execSync).toHaveBeenCalledWith('docker --version', { stdio: 'ignore' });
+    });
+
+    it('should return false when docker --version fails', () => {
+      vi.mocked(execSync).mockImplementation(() => {
+        throw new Error('Command failed');
+      });
+      expect(isDockerAvailable()).toBe(false);
+    });
+  });
+
+  describe('isDockerRunning', () => {
+    it('should return true when docker info succeeds', () => {
+      vi.mocked(execSync).mockReturnValue('');
+      expect(isDockerRunning()).toBe(true);
+      expect(execSync).toHaveBeenCalledWith('docker info', { stdio: 'ignore' });
+    });
+
+    it('should return false when docker info fails', () => {
+      vi.mocked(execSync).mockImplementation(() => {
+        throw new Error('Command failed');
+      });
+      expect(isDockerRunning()).toBe(false);
+    });
+  });
+
+  describe('imageExists', () => {
+    it('should return true when docker image inspect succeeds', () => {
+      vi.mocked(execSync).mockReturnValue('');
+      expect(imageExists('test-image')).toBe(true);
+      expect(execSync).toHaveBeenCalledWith('docker image inspect test-image', {
+        stdio: 'ignore',
+      });
+    });
+
+    it('should return false when docker image inspect fails', () => {
+      vi.mocked(execSync).mockImplementation(() => {
+        throw new Error('Command failed');
+      });
+      expect(imageExists('test-image')).toBe(false);
+    });
+  });
+
+  describe('buildDockerImage', () => {
+    it('should build docker image with correct arguments', () => {
+      const dockerfilePath = '/path/to/Dockerfile';
+      const imageName = 'test-image';
+
+      buildDockerImage(dockerfilePath, imageName);
+
+      expect(execSync).toHaveBeenCalledWith(
+        'docker build -t test-image -f /path/to/Dockerfile /path/to',
+        { stdio: 'inherit' },
+      );
+    });
+
+    it('should throw error when build fails', () => {
+      vi.mocked(execSync).mockImplementation(() => {
+        throw new Error('Build failed');
+      });
+
+      expect(() => {
+        buildDockerImage('/path/to/Dockerfile', 'test-image');
+      }).toThrow('Failed to build Docker image: Build failed');
+    });
+  });
+
+  describe('runDockerContainer', () => {
+    it('should run docker container with correct arguments', () => {
+      const imageName = 'test-image';
+      const projectPath = '/project/path';
+      const environment = { KEY: 'value', ESCAPE: "val'ue" };
+
+      runDockerContainer(imageName, projectPath, environment);
+
+      const expectedCommand = String.raw`docker run --rm -e KEY='value' -e ESCAPE='val'\''ue' -v "/project/path:/project:ro" test-image`;
+
+      expect(execSync).toHaveBeenCalledWith(expectedCommand, expect.any(Object));
+    });
+
+    it('should throw error when run fails', () => {
+      vi.mocked(execSync).mockImplementation(() => {
+        throw new Error('Run failed');
+      });
+
+      expect(() => {
+        runDockerContainer('test-image', '/project/path');
+      }).toThrowErrorMatchingSnapshot();
+    });
+  });
+
+  describe('ensureDockerImage', () => {
+    it('should throw if docker is not available', () => {
+      vi.mocked(execSync).mockImplementation((cmd) => {
+        if (typeof cmd === 'string' && cmd.includes('version')) {
+          throw new Error('No docker');
+        }
+        return '';
+      });
+
+      expect(() => {
+        ensureDockerImage('Dockerfile');
+      }).toThrow('Docker is not installed');
+    });
+
+    it('should throw if docker is not running', () => {
+      vi.mocked(execSync).mockImplementation((cmd) => {
+        if (typeof cmd === 'string' && cmd.includes('info')) {
+          throw new Error('No daemon');
+        }
+        return '';
+      });
+
+      expect(() => {
+        ensureDockerImage('Dockerfile');
+      }).toThrow('Docker daemon is not running');
+    });
+
+    it('should build image if it does not exist', () => {
+      // isDockerAvailable -> true
+      // isDockerRunning -> true
+      // imageExists -> false
+      vi.mocked(execSync).mockImplementation((cmd) => {
+        if (typeof cmd === 'string' && cmd.includes('inspect')) {
+          throw new Error('Image not found');
+        }
+        return '';
+      });
+
+      ensureDockerImage('/path/to/Dockerfile', 'test-image');
+
+      expect(execSync).toHaveBeenCalledWith(
+        expect.stringContaining('docker build'),
+        expect.any(Object),
+      );
+    });
+
+    it('should not build image if it exists and force is false', () => {
+      // isDockerAvailable -> true
+      // isDockerRunning -> true
+      // imageExists -> true
+      vi.mocked(execSync).mockReturnValue('');
+
+      ensureDockerImage('/path/to/Dockerfile', 'test-image');
+
+      expect(execSync).not.toHaveBeenCalledWith(
+        expect.stringContaining('docker build'),
+        expect.any(Object),
+      );
+    });
+
+    it('should build image if force is true even if it exists', () => {
+      // isDockerAvailable -> true
+      // isDockerRunning -> true
+      // imageExists -> true
+      vi.mocked(execSync).mockReturnValue('');
+
+      ensureDockerImage('/path/to/Dockerfile', 'test-image', true);
+
+      expect(execSync).toHaveBeenCalledWith(
+        expect.stringContaining('docker build'),
+        expect.any(Object),
+      );
+    });
+  });
+});

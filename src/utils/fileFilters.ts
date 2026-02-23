@@ -26,7 +26,7 @@ export const ignoredDirectories = [
   'scripts',
   'config',
   'configs',
-];
+] satisfies ReadonlyArray<string>;
 
 /**
  * Common glob patterns for ignoring files that aren't primary source code.
@@ -56,7 +56,7 @@ export const defaultIgnoreGlobs = [
   '**/.cache/**',
   '**/.turbo/**',
   '**/.vercel/**',
-];
+] as const;
 
 /**
  * Utility to filter files for auditing.
@@ -91,8 +91,7 @@ export const fileFilters = {
       filename.includes('.spec.') ||
       filename.includes('.mock.') ||
       filename.includes('.stories.') ||
-      dirname.includes('/tests/') ||
-      dirname.includes('/__tests__/')
+      dirname.split(path.sep).some((part) => ['tests', '__tests__'].includes(part))
     ) {
       return false;
     }
