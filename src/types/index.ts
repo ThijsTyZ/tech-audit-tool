@@ -34,6 +34,7 @@ export interface AuditResult {
   readonly timestamp: string;
   readonly aspects: ReadonlyArray<AspectResult>;
   readonly overallScore: number;
+  readonly isPrMode?: boolean;
 }
 
 export interface AuditContext {
