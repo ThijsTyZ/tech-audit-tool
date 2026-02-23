@@ -69,3 +69,26 @@ Create a new reporter designed specifically for CI/CD pipelines.
 - Verify that the ESLint aspect only reports errors in the modified files.
 - Verify that the AI aspects only review the modified code and their summaries mention the PR context.
 - (Optional) Create a test PR on GitHub, run the tool via a GitHub Action, and verify it successfully posts a comment on the PR.
+
+## TODO List
+
+- [ ] **Phase 1: CLI and Context Foundations**
+  - [ ] Add CLI flags (`--pr-base`, `--pr-head`, `--github-token`, `--pr-number`) in `src/bin/cli.ts`.
+  - [ ] Add `isPrMode`, `getChangedFiles()`, `getDiff()` to `AuditContext` interface (`src/types/index.ts`).
+  - [ ] Implement `isPrMode`, `getChangedFiles()`, and `getDiff()` in `FileSystemAuditContext` (`src/core/AuditContext.ts`).
+  - [ ] Write unit tests for the new `FileSystemAuditContext` functionality.
+- [ ] **Phase 2: Linter Aspect Adaptations**
+  - [ ] Modify `EslintAspect.ts` to run specifically on `context.getChangedFiles()` when `isPrMode` is true.
+  - [ ] Implement filtering in ESLint to only report issues mapping to modified lines in the diff.
+  - [ ] Adapt `StrictEslintAspect.ts` similarly.
+- [ ] **Phase 3: AI and Project Aspect Adaptations**
+  - [ ] Modify `NamingAnalysisAspect.ts` to use `context.getChangedFiles()` and inject `context.getDiff()` into prompts.
+  - [ ] Apply the same contextual PR changes to `ArchitectureAspect.ts` and `SecurityAspect.ts`.
+  - [ ] Adapt `NpmAuditAspect.ts` and `DependenciesAspect.ts` to skip execution if dependency files haven't changed.
+- [ ] **Phase 4: GitHub Integration**
+  - [ ] Create `GithubPrReporter.ts` in `src/reporters`.
+  - [ ] Implement posting results as a comment to GitHub PRs via the API.
+  - [ ] Update `src/bin/cli.ts` to output via `GithubPrReporter` if PR flags are provided.
+- [ ] **Phase 5: Final Review & Testing**
+  - [ ] Perform end-to-end tests on a local PR scenario.
+  - [ ] Update documentation (`README.md`) on how to use PR mode.
