@@ -81,10 +81,10 @@ Create a new reporter designed specifically for CI/CD pipelines.
   - [x] Modify `EslintAspect.ts` to run specifically on `context.getChangedFiles()` when `isPrMode` is true.
   - [x] Implement filtering in ESLint to only report issues mapping to modified lines in the diff.
   - [x] Adapt `StrictEslintAspect.ts` similarly.
-- [ ] **Phase 3: AI and Project Aspect Adaptations**
-  - [ ] Modify `NamingAnalysisAspect.ts` to use `context.getChangedFiles()` and inject `context.getDiff()` into prompts.
-  - [ ] Apply the same contextual PR changes to `ArchitectureAspect.ts` and `SecurityAspect.ts`.
-  - [ ] Adapt `NpmAuditAspect.ts` and `DependenciesAspect.ts` to skip execution if dependency files haven't changed.
+- [x] **Phase 3: AI and Project Aspect Adaptations**
+  - [x] Modify `NamingAnalysisAspect.ts` to use `context.getChangedFiles()` and inject `context.getDiff()` into prompts.
+  - [x] Apply the same contextual PR changes to `ArchitectureAspect.ts` and `SecurityAspect.ts`.
+  - [x] Update project-wide aspects (`NpmAuditAspect.ts`, `DependenciesAspect.ts`, `LicenseAspect.ts`) to early-return 100 if their relevant configuration files (`package.json`, `package-lock.json`, etc.) are not in `getChangedFiles()`.
 - [ ] **Phase 4: GitHub Integration**
   - [ ] Create `GithubPrReporter.ts` in `src/reporters`.
   - [ ] Implement posting results as a comment to GitHub PRs via the API.

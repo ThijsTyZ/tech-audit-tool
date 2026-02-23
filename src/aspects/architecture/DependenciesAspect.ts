@@ -35,6 +35,25 @@ export class DependenciesAspect implements AuditAspect {
   public readonly name = 'Dependencies & Security';
 
   public async run(context: AuditContext): Promise<AspectResult> {
+    if (context.isPrMode) {
+      const changedFiles = await context.getChangedFiles();
+      const hasDepChanges = changedFiles.some(
+        (f) =>
+          f.endsWith('package.json') || f.endsWith('package-lock.json') || f.endsWith('yarn.lock'),
+      );
+      if (!hasDepChanges) {
+        return {
+          aspectId: this.id,
+          aspectName: this.name,
+          score: 100,
+          summary: 'No dependency changes in this PR.',
+          details:
+            'Skipped dependencies check because package.json and lockfiles were not modified.',
+          issues: [],
+        };
+      }
+    }
+
     const issues: Array<AuditIssue> = [];
     let score = 100;
     let summary = 'Dependencies look good.';
