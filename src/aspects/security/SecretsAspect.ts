@@ -58,7 +58,8 @@ export class SecretsAspect implements AuditAspect {
 
     // 2. Scan for hardcoded secrets
     // We'll scan a subset of files to avoid performance issues on large repos
-    const sourceFiles = context.files.filter(
+    const baseFiles = context.isPrMode ? await context.getChangedFiles() : context.files;
+    const sourceFiles = baseFiles.filter(
       (f) =>
         !f.includes('node_modules') &&
         !f.includes('dist') &&
@@ -91,7 +92,9 @@ export class SecretsAspect implements AuditAspect {
 
     for (const file of sourceFiles) {
       try {
-        const content = await context.readFile(file);
+        const content = context.isPrMode
+          ? await context.getDiff(file)
+          : await context.readFile(file);
         const lines = content.split('\n');
 
         let lineNumber = 0;

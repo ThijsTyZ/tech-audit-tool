@@ -132,7 +132,8 @@ export class ArchitectureAspect implements AuditAspect {
       '.next',
     ]);
 
-    const allFiles = context.files.filter((file) => !ignoreInstance.ignores(file));
+    const baseFiles = context.isPrMode ? await context.getChangedFiles() : context.files;
+    const allFiles = baseFiles.filter((file) => !ignoreInstance.ignores(file));
     const codeFiles = allFiles.filter((file) => !this.isMediaFile(file));
 
     // Fix sonarjs/no-misleading-array-reverse by separating sort
