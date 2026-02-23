@@ -26,7 +26,7 @@ export const ignoredDirectories = [
   'scripts',
   'config',
   'configs',
-] satisfies readonly string[];
+] satisfies ReadonlyArray<string>;
 
 /**
  * Common glob patterns for ignoring files that aren't primary source code.
