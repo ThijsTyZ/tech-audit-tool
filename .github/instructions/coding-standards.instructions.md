@@ -4,7 +4,7 @@ applyTo: '**/*.ts'
 
 # Coding Standards for TypeScript Files
 
-**You MUST read and follow the complete coding standards in `CODING_STANDARDS.md` at the project root before generating or modifying any code.**
+**You MUST read and follow the complete coding standards in [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md) at the project root before generating or modifying any code.**
 
 ## Critical Rules
 
@@ -36,4 +36,4 @@ Blank line between groups.
 
 Run `npm run lint` and `npm run build` to verify compliance.
 
-For the complete reference, see `CODING_STANDARDS.md`.
+For the complete reference, see [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md).
