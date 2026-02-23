@@ -41,6 +41,21 @@ npm link
 tech-audit .
 ```
 
+### PR Review Mode
+
+The tool can be run in "PR Mode" to specifically analyze changed files in a pull request. This uses Git to determine file diffs and provides contextual feedback (like only running linters on changed files and providing diffs to AI aspects).
+
+```bash
+# Run against a base branch (e.g., main)
+tech-audit . --pr-base main
+
+# Optionally specify the head branch (defaults to HEAD)
+tech-audit . --pr-base main --pr-head my-feature-branch
+
+# Automatically post the results to a GitHub PR
+tech-audit . --pr-base main --pr-number 123 --github-token $GITHUB_TOKEN
+```
+
 ## Configuration
 
 You can configure the tool by creating a `.techauditrc.json` file in the root of your project.
