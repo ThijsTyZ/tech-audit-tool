@@ -47,14 +47,16 @@ The tool can be run in "PR Mode" to specifically analyze changed files in a pull
 
 ```bash
 # Run against a base branch (e.g., main)
-tech-audit . --pr-base main
+npm run audit -- . --pr-base main
 
 # Optionally specify the head branch (defaults to HEAD)
-tech-audit . --pr-base main --pr-head my-feature-branch
+npm run audit -- . --pr-base main --pr-head my-feature-branch
 
 # Automatically post the results to a GitHub PR
-tech-audit . --pr-base main --pr-number 123 --github-token $GITHUB_TOKEN
+npm run audit -- . --pr-base main --pr-number 123 --github-token $GITHUB_TOKEN
 ```
+
+_(Note: If you have globally linked the package via `npm link`, you can simply use `tech-audit` instead of `npm run audit --`)_
 
 ## Configuration
 
