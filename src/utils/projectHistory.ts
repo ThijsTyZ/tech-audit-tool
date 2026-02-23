@@ -9,7 +9,7 @@ interface ProjectHistoryEntry {
 }
 
 interface ProjectHistory {
-  projects: Array<ProjectHistoryEntry>;
+  projects: ReadonlyArray<ProjectHistoryEntry>;
 }
 
 const maxHistoryEntries = 20;
@@ -59,28 +59,24 @@ export function addProjectToHistory(projectPath: string, projectName: string): v
   const history = loadHistory();
   const absolutePath = path.resolve(projectPath);
 
-  // Remove existing entry if present
-  history.projects = history.projects.filter((project) => project.path !== absolutePath);
-
-  // Add new entry at the beginning
-  history.projects.unshift({
+  const newEntry: ProjectHistoryEntry = {
     path: absolutePath,
     name: projectName,
     lastAudited: new Date().toISOString(),
-  });
+  };
 
-  // Keep only the most recent entries
-  if (history.projects.length > maxHistoryEntries) {
-    history.projects = history.projects.slice(0, maxHistoryEntries);
-  }
+  const updatedProjects = [
+    newEntry,
+    ...history.projects.filter((project) => project.path !== absolutePath),
+  ].slice(0, maxHistoryEntries);
 
-  saveHistory(history);
+  saveHistory({ projects: updatedProjects });
 }
 
 /**
  * Get formatted list of projects for display
  */
-export function getProjectChoices(): Array<{ name: string; value: string }> {
+export function getProjectChoices(): ReadonlyArray<{ name: string; value: string }> {
   const history = loadHistory();
 
   return history.projects.map((project) => {
