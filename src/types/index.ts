@@ -43,6 +43,12 @@ export interface AuditContext {
   readonly workspacePaths?: ReadonlyArray<string> | undefined; // Relative paths to sub-projects in a monorepo
   readonly aiService?: AiService | undefined;
   readonly config: AuditConfig;
+
+  // PR Review Mode context
+  readonly isPrMode: boolean;
+  readonly getChangedFiles: () => Promise<ReadonlyArray<string>>;
+  readonly getDiff: (filePath?: string) => Promise<string>;
+
   // Helper methods can be added here
   readonly readFile: (path: string) => Promise<string>;
   readonly fileExists: (path: string) => Promise<boolean>;

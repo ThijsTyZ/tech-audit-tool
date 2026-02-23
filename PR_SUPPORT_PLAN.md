@@ -72,15 +72,15 @@ Create a new reporter designed specifically for CI/CD pipelines.
 
 ## TODO List
 
-- [ ] **Phase 1: CLI and Context Foundations**
-  - [ ] Add CLI flags (`--pr-base`, `--pr-head`, `--github-token`, `--pr-number`) in `src/bin/cli.ts`.
-  - [ ] Add `isPrMode`, `getChangedFiles()`, `getDiff()` to `AuditContext` interface (`src/types/index.ts`).
-  - [ ] Implement `isPrMode`, `getChangedFiles()`, and `getDiff()` in `FileSystemAuditContext` (`src/core/AuditContext.ts`).
-  - [ ] Write unit tests for the new `FileSystemAuditContext` functionality.
-- [ ] **Phase 2: Linter Aspect Adaptations**
-  - [ ] Modify `EslintAspect.ts` to run specifically on `context.getChangedFiles()` when `isPrMode` is true.
-  - [ ] Implement filtering in ESLint to only report issues mapping to modified lines in the diff.
-  - [ ] Adapt `StrictEslintAspect.ts` similarly.
+- [x] **Phase 1: CLI and Context Foundations**
+  - [x] Add CLI flags (`--pr-base`, `--pr-head`, `--github-token`, `--pr-number`) in `src/bin/cli.ts`.
+  - [x] Add `isPrMode`, `getChangedFiles()`, `getDiff()` to `AuditContext` interface (`src/types/index.ts`).
+  - [x] Implement `isPrMode`, `getChangedFiles()`, and `getDiff()` in `FileSystemAuditContext` (`src/core/AuditContext.ts`).
+  - [x] Write unit tests for the new `FileSystemAuditContext` functionality.
+- [x] **Phase 2: Linter Aspect Adaptations**
+  - [x] Modify `EslintAspect.ts` to run specifically on `context.getChangedFiles()` when `isPrMode` is true.
+  - [x] Implement filtering in ESLint to only report issues mapping to modified lines in the diff.
+  - [x] Adapt `StrictEslintAspect.ts` similarly.
 - [ ] **Phase 3: AI and Project Aspect Adaptations**
   - [ ] Modify `NamingAnalysisAspect.ts` to use `context.getChangedFiles()` and inject `context.getDiff()` into prompts.
   - [ ] Apply the same contextual PR changes to `ArchitectureAspect.ts` and `SecurityAspect.ts`.

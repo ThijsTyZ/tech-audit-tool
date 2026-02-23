@@ -1,0 +1,154 @@
+import path from 'node:path';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+import { FileSystemAuditContext } from './AuditContext';
+
+vi.mock('node:fs/promises');
+
+describe('FileSystemAuditContext', () => {
+  const mockProjectRoot = '/test/project';
+  const mockFiles = ['/test/project/src/index.ts', '/test/project/package.json'];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  describe('PR Mode Initialization', () => {
+    it('sets isPrMode to false when prBase is not provided', () => {
+      const context = new FileSystemAuditContext(mockProjectRoot, mockFiles);
+      expect(context.isPrMode).toBe(false);
+    });
+
+    it('sets isPrMode to true when prBase is provided', () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main',
+      );
+      expect(context.isPrMode).toBe(true);
+    });
+
+    it('uses HEAD as default prHead', () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main',
+      );
+      expect(context.prHead).toBe('HEAD');
+    });
+  });
+
+  describe('getChangedFiles', () => {
+    it('returns empty array if not in PR mode', async () => {
+      const context = new FileSystemAuditContext(mockProjectRoot, mockFiles);
+      const files = await context.getChangedFiles();
+      expect(files).toEqual([]);
+    });
+
+    it('returns absolute paths of changed files within the project', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        mockProjectRoot, // monorepoRoot same as projectRoot for this test
+        {},
+        'main',
+      );
+
+      // Mock execCommand to return some git diff output
+      const execCommandSpy = vi
+        .spyOn(context, 'execCommand')
+        .mockResolvedValue('src/index.ts\npackage.json\n');
+
+      const files = await context.getChangedFiles();
+
+      expect(execCommandSpy).toHaveBeenCalledWith('git diff --name-only main HEAD');
+      expect(files).toEqual([
+        path.resolve(mockProjectRoot, 'src/index.ts'),
+        path.resolve(mockProjectRoot, 'package.json'),
+      ]);
+    });
+
+    it('filters out files not in the project scope', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        '/test', // monorepoRoot is above projectRoot
+        {},
+        'main',
+      );
+
+      // Mock execCommand to return files inside and outside the project
+      const execCommandSpy = vi
+        .spyOn(context, 'execCommand')
+        .mockResolvedValue('project/src/index.ts\nother-project/file.ts\n');
+
+      const files = await context.getChangedFiles();
+
+      expect(execCommandSpy).toHaveBeenCalledWith('git diff --name-only main HEAD');
+      expect(files).toEqual([path.resolve('/test', 'project/src/index.ts')]);
+    });
+  });
+
+  describe('getDiff', () => {
+    it('returns empty string if not in PR mode', async () => {
+      const context = new FileSystemAuditContext(mockProjectRoot, mockFiles);
+      const diff = await context.getDiff();
+      expect(diff).toBe('');
+    });
+
+    it('calls git diff with correct branches', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main',
+        'feature-branch',
+      );
+
+      const execCommandSpy = vi
+        .spyOn(context, 'execCommand')
+        .mockResolvedValue('mock diff content');
+
+      const diff = await context.getDiff();
+
+      expect(execCommandSpy).toHaveBeenCalledWith('git diff main feature-branch');
+      expect(diff).toBe('mock diff content');
+    });
+
+    it('calls git diff with specific file path if provided', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main',
+      );
+
+      const execCommandSpy = vi
+        .spyOn(context, 'execCommand')
+        .mockResolvedValue('mock file diff content');
+
+      const diff = await context.getDiff('src/index.ts');
+
+      expect(execCommandSpy).toHaveBeenCalledWith('git diff main HEAD -- "src/index.ts"');
+      expect(diff).toBe('mock file diff content');
+    });
+  });
+});

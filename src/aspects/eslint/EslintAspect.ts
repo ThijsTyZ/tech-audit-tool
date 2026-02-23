@@ -126,11 +126,26 @@ export class EslintAspect implements AuditAspect {
   ): Promise<number> {
     let score = currentScore;
     try {
+      // Determine which files to lint
+      let targetFiles = '.';
+      if (context.isPrMode) {
+        const changedFiles = await context.getChangedFiles();
+        if (changedFiles.length === 0) {
+          return score; // Nothing to lint
+        }
+        // Filter out non-JS/TS files to avoid eslint errors about unsupported extensions
+        const lintableFiles = changedFiles.filter((f) => /\.(js|jsx|ts|tsx|mjs|cjs)$/.test(f));
+        if (lintableFiles.length === 0) {
+          return score;
+        }
+        targetFiles = lintableFiles.map((f) => `"${f}"`).join(' ');
+      }
+
       // We use --max-warnings=0 to treat warnings as errors for the purpose of the check,
       // or we just parse the output. Let's just run it and see what happens.
       // We use a formatter (json) to parse reliably if possible, but standard human readable is fine too if regex is robust.
       // Let's stick to standard output parsing for now as we did before, but safer.
-      const output = await context.execCommand('npx eslint . -f json');
+      const output = await context.execCommand(`npx eslint ${targetFiles} -f json`);
       const results = JSON.parse(output) as Array<{
         messages: Array<{ ruleId: string; severity: number; message: string }>;
         errorCount: number;

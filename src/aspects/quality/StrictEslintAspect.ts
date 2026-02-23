@@ -54,7 +54,7 @@ export class StrictEslintAspect implements AuditAspect {
     }
 
     // Monorepo sub-project isolation
-    const workspaceIgnorePatterns = (context.workspacePaths || []).map(
+    const workspaceIgnorePatterns = (context.workspacePaths ?? []).map(
       (pathString: string) => `${pathString}/**`,
     );
 
@@ -109,7 +109,7 @@ export class StrictEslintAspect implements AuditAspect {
       const fileContent = fs.readFileSync(hostFilePath, 'utf8');
       const lines = fileContent.split('\n');
       if (message.line > 0 && message.line <= lines.length) {
-        sourceLine = lines[message.line - 1]?.trim() || '';
+        sourceLine = lines[message.line - 1]?.trim() ?? '';
       }
     } catch {
       // If we can't read the file, that's okay
@@ -140,7 +140,7 @@ export class StrictEslintAspect implements AuditAspect {
       const dockerfilePath = path.join(__dirname, '../../../docker/Dockerfile');
       ensureDockerImage(dockerfilePath, this.dockerImageName);
 
-      const mountRoot = context.monorepoRoot || context.projectRoot;
+      const mountRoot = context.monorepoRoot ?? context.projectRoot;
       const subProjectPath = path.relative(mountRoot, context.projectRoot);
 
       // Run ESLint in Docker container with environment variables
@@ -156,23 +156,67 @@ export class StrictEslintAspect implements AuditAspect {
       const results = JSON.parse(output) as Array<EslintResult>;
 
       // Process results
-      const { issues, errorCount, warningCount } = StrictEslintAspect.processResults(
+      let { issues, errorCount, warningCount } = StrictEslintAspect.processResults(
         context,
         results,
         mountRoot,
       );
 
+      // In PR mode, filter down to only the files that changed
+      if (context.isPrMode) {
+        const changedFiles = await context.getChangedFiles();
+
+        // We need to keep only issues where the resolved absolute path is in changedFiles
+        const filteredIssues = issues.filter((issue) => {
+          if (!issue.filePath) {
+            return false;
+          }
+          const absoluteIssuePath = path.resolve(context.projectRoot, issue.filePath);
+          return changedFiles.includes(absoluteIssuePath);
+        });
+
+        // Recalculate error and warning counts for the filtered issues
+        errorCount = filteredIssues.filter(
+          (issue) =>
+            issue.severity === 'medium' ||
+            issue.severity === 'high' ||
+            issue.severity === 'critical',
+        ).length;
+        warningCount = filteredIssues.filter((issue) => issue.severity === 'low').length;
+        issues = filteredIssues;
+
+        if (issues.length === 0) {
+          return {
+            aspectId: this.id,
+            aspectName: this.name,
+            score: 100,
+            summary: 'Passed strict audit on changed files.',
+            details: 'No strict linting issues found in the files modified in this PR.',
+            issues: [],
+          };
+        }
+      }
+
       // Calculate score based on defect density (issues per file)
       // This prevents large projects from being unfairly penalized.
 
       // 1. Count total lintable files
-      const lintPatterns = ['**/*.{js,ts,jsx,tsx,vue,mjs,cjs}'];
-      const lintableFiles = await fg(lintPatterns, {
-        cwd: context.projectRoot,
-        ignore: allIgnorePatterns,
-        onlyFiles: true,
-      });
-      const fileCount = Math.max(1, lintableFiles.length);
+      let fileCount = 1;
+      if (context.isPrMode) {
+        const changedFiles = await context.getChangedFiles();
+        fileCount = Math.max(
+          1,
+          changedFiles.filter((f) => /\.(js|ts|jsx|tsx|vue|mjs|cjs)$/.test(f)).length,
+        );
+      } else {
+        const lintPatterns = ['**/*.{js,ts,jsx,tsx,vue,mjs,cjs}'];
+        const lintableFiles = await fg(lintPatterns, {
+          cwd: context.projectRoot,
+          ignore: allIgnorePatterns,
+          onlyFiles: true,
+        });
+        fileCount = Math.max(1, lintableFiles.length);
+      }
 
       const totalIssues = errorCount + warningCount;
 
