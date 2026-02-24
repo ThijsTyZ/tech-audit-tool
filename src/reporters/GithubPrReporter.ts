@@ -15,29 +15,33 @@ export class GithubPrReporter {
   public async postComment(result: AuditResult): Promise<void> {
     const md = reportGenerator.generateMarkdown(result);
 
-    // Determine the repo URL from git
-    let repoUrl = '';
+    // Try to get the repo URL from git; undefined if the command fails
+    let repoUrl: string | undefined;
     try {
       const { stdout } = await execAsync('git config --get remote.origin.url');
       repoUrl = stdout.trim();
     } catch {
-      // Fallback to environment variable if git fails (e.g. in some CI environments)
-      if (!process.env['GITHUB_REPOSITORY']) {
-        throw new Error('Could not determine git remote url and GITHUB_REPOSITORY is not set.');
-      }
+      // Git command failed; will fall back to GITHUB_REPOSITORY
     }
 
     let owner = '';
     let repo = '';
 
-    // Extract owner/repo
-    const regex = /github\.com[/:]([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+?)(\.git)?$/;
-    const match = regex.exec(repoUrl);
+    // Extract owner/repo from git remote URL when available
+    if (repoUrl) {
+      const regex = /github\.com[/:]([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+?)(\.git)?$/;
+      const match = regex.exec(repoUrl);
+      if (match?.[1] && match[2]) {
+        owner = match[1];
+        repo = match[2];
+      }
+    }
 
-    if (match?.[1] && match[2]) {
-      owner = match[1];
-      repo = match[2];
-    } else if (process.env['GITHUB_REPOSITORY']) {
+    // Fall back to GITHUB_REPOSITORY environment variable if owner/repo not yet resolved
+    if (!owner || !repo) {
+      if (!process.env['GITHUB_REPOSITORY']) {
+        throw new Error('Could not determine git remote url and GITHUB_REPOSITORY is not set.');
+      }
       const parts = process.env['GITHUB_REPOSITORY'].split('/');
       if (parts.length === 2 && parts[0] && parts[1]) {
         owner = parts[0];
@@ -46,7 +50,7 @@ export class GithubPrReporter {
     }
 
     if (!owner || !repo) {
-      throw new Error(`Could not parse GitHub repo from URL: ${repoUrl}`);
+      throw new Error(`Could not parse GitHub repo from URL: ${repoUrl ?? ''}`);
     }
 
     await this.sendRequest(owner, repo, md, result.projectName);
