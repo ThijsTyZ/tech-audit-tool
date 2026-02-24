@@ -31,7 +31,7 @@ export class GithubPrReporter {
     let repo = '';
 
     // Extract owner/repo
-    const regex = /github\.com[/:]([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(\.git)?$/;
+    const regex = /github\.com[/:]([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+?)(\.git)?$/;
     const match = regex.exec(repoUrl);
 
     if (match?.[1] && match[2]) {
