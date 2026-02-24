@@ -15,38 +15,39 @@ export class GithubPrReporter {
   public async postComment(result: AuditResult): Promise<void> {
     const md = reportGenerator.generateMarkdown(result);
 
-    // Determine the repo URL from git
-    let repoUrl = '';
-    try {
-      const { stdout } = await execAsync('git config --get remote.origin.url');
-      repoUrl = stdout.trim();
-    } catch {
-      // Fallback to environment variable if git fails (e.g. in some CI environments)
-      if (!process.env['GITHUB_REPOSITORY']) {
-        throw new Error('Could not determine git remote url and GITHUB_REPOSITORY is not set.');
-      }
-    }
-
     let owner = '';
     let repo = '';
 
-    // Extract owner/repo
-    const regex = /github\.com[/:]([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(\.git)?$/;
-    const match = regex.exec(repoUrl);
+    // Try to extract owner/repo from git remote URL
+    try {
+      const { stdout } = await execAsync('git config --get remote.origin.url');
+      const repoUrl = stdout.trim();
+      const regex = /github\.com[/:]([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(\.git)?$/;
+      const match = regex.exec(repoUrl);
+      if (match?.[1] && match[2]) {
+        owner = match[1];
+        repo = match[2];
+      }
+    } catch {
+      // Git command failed, will try GITHUB_REPOSITORY fallback below
+    }
 
-    if (match?.[1] && match[2]) {
-      owner = match[1];
-      repo = match[2];
-    } else if (process.env['GITHUB_REPOSITORY']) {
-      const parts = process.env['GITHUB_REPOSITORY'].split('/');
-      if (parts.length === 2 && parts[0] && parts[1]) {
-        owner = parts[0];
-        repo = parts[1];
+    // Fallback: parse owner/repo from the GITHUB_REPOSITORY environment variable
+    if (!owner || !repo) {
+      const githubRepository = process.env['GITHUB_REPOSITORY'];
+      if (githubRepository) {
+        const parts = githubRepository.split('/');
+        if (parts.length === 2 && parts[0] && parts[1]) {
+          owner = parts[0];
+          repo = parts[1];
+        }
       }
     }
 
     if (!owner || !repo) {
-      throw new Error(`Could not parse GitHub repo from URL: ${repoUrl}`);
+      throw new Error(
+        'Could not determine GitHub owner/repo. Ensure git remote is configured or GITHUB_REPOSITORY is set.',
+      );
     }
 
     await this.sendRequest(owner, repo, md, result.projectName);
