@@ -85,10 +85,10 @@ Create a new reporter designed specifically for CI/CD pipelines.
   - [x] Modify `NamingAnalysisAspect.ts` to use `context.getChangedFiles()` and inject `context.getDiff()` into prompts.
   - [x] Apply the same contextual PR changes to `ArchitectureAspect.ts` and `SecurityAspect.ts`.
   - [x] Update project-wide aspects (`NpmAuditAspect.ts`, `DependenciesAspect.ts`, `LicenseAspect.ts`) to early-return 100 if their relevant configuration files (`package.json`, `package-lock.json`, etc.) are not in `getChangedFiles()`.
-- [ ] **Phase 4: GitHub Integration**
-  - [ ] Create `GithubPrReporter.ts` in `src/reporters`.
-  - [ ] Implement posting results as a comment to GitHub PRs via the API.
-  - [ ] Update `src/bin/cli.ts` to output via `GithubPrReporter` if PR flags are provided.
-- [ ] **Phase 5: Final Review & Testing**
-  - [ ] Perform end-to-end tests on a local PR scenario.
-  - [ ] Update documentation (`README.md`) on how to use PR mode.
+- [x] **Phase 4: GitHub Integration**
+  - [x] Create `GithubPrReporter.ts` in `src/reporters`.
+  - [x] Implement posting results as a comment to GitHub PRs via the API.
+  - [x] Update `src/bin/cli.ts` to output via `GithubPrReporter` if PR flags are provided.
+- [x] **Phase 5: Final Review & Testing**
+  - [x] Perform end-to-end tests on a local PR scenario.
+  - [x] Update documentation (`README.md`) on how to use PR mode.
