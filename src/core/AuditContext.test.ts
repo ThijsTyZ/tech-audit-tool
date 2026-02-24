@@ -53,6 +53,35 @@ describe('FileSystemAuditContext', () => {
       expect(files).toEqual([]);
     });
 
+    it('returns empty array for invalid prBase git ref', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main; rm -rf /',
+      );
+      const files = await context.getChangedFiles();
+      expect(files).toEqual([]);
+    });
+
+    it('returns empty array for invalid prHead git ref', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main',
+        '$(evil)',
+      );
+      const files = await context.getChangedFiles();
+      expect(files).toEqual([]);
+    });
+
     it('returns absolute paths of changed files within the project', async () => {
       const context = new FileSystemAuditContext(
         mockProjectRoot,
@@ -105,6 +134,35 @@ describe('FileSystemAuditContext', () => {
     it('returns empty string if not in PR mode', async () => {
       const context = new FileSystemAuditContext(mockProjectRoot, mockFiles);
       const diff = await context.getDiff();
+      expect(diff).toBe('');
+    });
+
+    it('returns empty string for invalid prBase git ref', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main | cat /etc/passwd',
+      );
+      const diff = await context.getDiff();
+      expect(diff).toBe('');
+    });
+
+    it('returns empty string for invalid filePath containing shell metacharacters', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main',
+      );
+      vi.spyOn(context, 'execCommand').mockResolvedValue('mock diff content');
+      const diff = await context.getDiff('src/index.ts"; rm -rf /; echo "');
       expect(diff).toBe('');
     });
 
