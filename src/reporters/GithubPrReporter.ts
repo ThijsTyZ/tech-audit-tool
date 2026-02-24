@@ -76,7 +76,7 @@ export class GithubPrReporter {
     if (!response.ok) {
       const errorText = await response.text();
       throw new Error(
-        `Failed to post PR comment: ${response.status.toString()} ${response.statusText} - ${errorText}`,
+        `Failed to post PR comment: ${response.status} ${response.statusText} - ${errorText}`,
       );
     }
   }
