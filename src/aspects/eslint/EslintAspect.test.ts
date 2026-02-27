@@ -25,6 +25,15 @@ describe('EslintAspect', () => {
         }
         return execOutput;
       },
+      execCommandWithArgs: async () => {
+        if (execOutput.includes('problem')) {
+          const error = new Error('Command failed');
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any
+          (error as any).stdout = execOutput;
+          throw error;
+        }
+        return execOutput;
+      },
     }) as unknown as AuditContext;
 
   it('should return 0 score if eslint config is missing', async () => {
