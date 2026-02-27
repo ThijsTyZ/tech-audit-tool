@@ -44,7 +44,7 @@ export const githubPrReporter = {
     prNumber: string,
     projectRoot?: string,
   ): Promise<void> {
-    const md = reportGenerator.generateMarkdown(result);
+    const markdownReport = reportGenerator.generateMarkdown(result);
 
     let owner = '';
     let repo = '';
@@ -83,6 +83,6 @@ export const githubPrReporter = {
       );
     }
 
-    await sendRequest(owner, repo, md, token, prNumber, result.projectName);
+    await sendRequest(owner, repo, markdownReport, token, prNumber, result.projectName);
   },
 };
