@@ -1,0 +1,177 @@
+#!/usr/bin/env node
+import chalk from 'chalk';
+import { Command } from 'commander';
+import dotenv from 'dotenv';
+import { execSync } from 'node:child_process';
+import path from 'node:path';
+
+import {
+  type CliOptions,
+  auditProject,
+  discoverProjects,
+  selectAiProvider,
+  selectAspectIds,
+  selectProjectDirectory,
+} from './shared';
+import { getAvailableAspects } from '../config/aspects';
+
+// Load environment variables
+dotenv.config();
+
+const program = new Command();
+
+function getRemoteBranches(projectPath: string): Array<string> {
+  try {
+    const output = execSync('git branch -r', { cwd: projectPath, encoding: 'utf8' });
+    return output
+      .split('\n')
+      .map((b) => b.trim())
+      .filter((b) => b.length > 0 && !b.includes('->'))
+      .map((b) => b.replace(/^origin\//, ''));
+  } catch {
+    return [];
+  }
+}
+
+program
+  .name('review-pr')
+  .description('Interactive PR review tool — audit changes between two branches')
+  .version('1.0.0')
+  .argument('[directory]', 'Directory to audit')
+  .option('--anthropic-key <key>', 'Anthropic API Key')
+  .option('--openai-key <key>', 'OpenAI API Key')
+  .option('--provider <provider>', 'AI Provider (anthropic or openai)')
+  .option('--output <file>', 'Output report filename')
+  .option('--report <type>', 'Report format (markdown, html, prompt)')
+  .option('--pr-base <branch>', 'Base branch for PR review (e.g., main)')
+  .option('--pr-head <branch>', 'Head branch for PR review (defaults to HEAD)')
+  .option('--github-token <token>', 'GitHub Token for posting PR comments')
+  .option('--pr-number <number>', 'Pull Request number for posting comments')
+  .action(async (directory: string | undefined, options: CliOptions): Promise<void> => {
+    console.log(chalk.cyan.bold('\n🔍 PR Review Mode\n'));
+
+    // --- 1. Project Selection ---
+    const rootDirectory = directory
+      ? path.resolve(process.cwd(), directory)
+      : await selectProjectDirectory();
+    console.log(chalk.blue(`Project: ${rootDirectory}`));
+
+    // --- 2. Base Branch Selection ---
+    if (!options.prBase) {
+      const branches = getRemoteBranches(rootDirectory);
+
+      if (branches.length > 0) {
+        const inquirerModule = await import('inquirer');
+        const inquirer = inquirerModule.default;
+        const { baseBranch } = (await inquirer.prompt([
+          {
+            type: 'list',
+            name: 'baseBranch',
+            message: 'Select base branch (the branch you are merging into):',
+            choices: [
+              ...branches.map((b) => ({ name: b, value: b })),
+              { name: '[Enter manually]', value: '__manual__' },
+            ],
+            default: branches.includes('main') ? 'main' : branches[0],
+          },
+        ])) as { baseBranch: string };
+
+        if (baseBranch === '__manual__') {
+          const { manualBranch } = (await inquirer.prompt([
+            {
+              type: 'input',
+              name: 'manualBranch',
+              message: 'Enter base branch name:',
+              default: 'main',
+            },
+          ])) as { manualBranch: string };
+          options.prBase = manualBranch;
+        } else {
+          options.prBase = baseBranch;
+        }
+      } else {
+        const inquirerModule = await import('inquirer');
+        const inquirer = inquirerModule.default;
+        const { manualBranch } = (await inquirer.prompt([
+          {
+            type: 'input',
+            name: 'manualBranch',
+            message: 'Enter base branch name:',
+            default: 'main',
+          },
+        ])) as { manualBranch: string };
+        options.prBase = manualBranch;
+      }
+    }
+    console.log(chalk.blue(`Base branch: ${options.prBase}`));
+
+    // --- 3. Head Branch Selection ---
+    if (!options.prHead) {
+      options.prHead = 'HEAD';
+    }
+    console.log(chalk.blue(`Head: ${options.prHead}`));
+
+    // --- 4. AI Provider / Model Selection ---
+    const aiService = await selectAiProvider(options);
+
+    // --- 5. Aspect Selection ---
+    const hasAiKeys = Boolean(
+      options.anthropicKey ??
+      process.env['ANTHROPIC_API_KEY'] ??
+      options.openaiKey ??
+      process.env['OPENAI_API_KEY'],
+    );
+    const availableAspects = getAvailableAspects(aiService || (hasAiKeys ? {} : undefined));
+    const selectedAspectIds = await selectAspectIds(availableAspects);
+
+    // --- 6. Report Format Selection ---
+    if (!options.report) {
+      const inquirerModule = await import('inquirer');
+      const inquirer = inquirerModule.default;
+      const { format } = (await inquirer.prompt([
+        {
+          type: 'list',
+          name: 'format',
+          message: 'Select report format:',
+          choices: [
+            { name: 'Markdown', value: 'markdown' },
+            { name: 'HTML', value: 'html' },
+            { name: 'AI Prompt', value: 'prompt' },
+          ],
+          default: 'markdown',
+        },
+      ])) as { format: string };
+      options.report = format;
+    }
+
+    // --- 7. GitHub Posting Info ---
+    const githubToken = options.githubToken ?? process.env['GITHUB_TOKEN'];
+    const prNumber = options.prNumber ?? process.env['PR_NUMBER'];
+
+    if (githubToken && prNumber) {
+      options.githubToken = githubToken;
+      options.prNumber = prNumber;
+      console.log(chalk.blue(`GitHub PR #${prNumber} — will post comment after audit`));
+    }
+
+    // --- 8. Discover & Run Audit ---
+    console.log(chalk.cyan.bold('\nStarting PR review audit...\n'));
+
+    const projectsToAudit = await discoverProjects(rootDirectory);
+
+    for (const project of projectsToAudit) {
+      await auditProject(
+        project,
+        projectsToAudit,
+        selectedAspectIds,
+        availableAspects,
+        aiService,
+        rootDirectory,
+        options,
+      );
+    }
+
+    console.log(chalk.cyan.bold('\nPR review complete!\n'));
+  });
+
+program.parse();
