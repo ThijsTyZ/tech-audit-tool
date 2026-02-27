@@ -8,15 +8,15 @@ import { OpenAiService } from '../services/OpenAiService';
 import { type AuditAspect, type AspectId } from '../types';
 
 export interface ProjectInfo {
-  name: string;
-  path: string;
-  isRoot: boolean;
-  parentName?: string;
+  readonly name: string;
+  readonly path: string;
+  readonly isRoot: boolean;
+  readonly parentName?: string;
 }
 
 export interface PackageJson {
-  name?: string;
-  workspaces?: Array<string> | { packages?: Array<string> };
+  readonly name?: string;
+  readonly workspaces?: ReadonlyArray<string> | { readonly packages?: ReadonlyArray<string> };
 }
 
 export interface CliOptions {
@@ -107,8 +107,13 @@ export function getAiService(options: CliOptions): AiService | undefined {
 }
 
 export async function selectAspectIds(
-  availableAspects: Array<{ name: string; value: string; create: () => AuditAspect; id: AspectId }>,
-): Promise<Array<AspectId>> {
+  availableAspects: ReadonlyArray<{
+    readonly name: string;
+    readonly value: string;
+    readonly create: () => AuditAspect;
+    readonly id: AspectId;
+  }>,
+): Promise<ReadonlyArray<AspectId>> {
   const enabledAspectsEnvironment = process.env['ENABLED_ASPECTS'];
   if (enabledAspectsEnvironment) {
     const environmentAspects = enabledAspectsEnvironment
@@ -117,7 +122,7 @@ export async function selectAspectIds(
     const selected = environmentAspects.filter((id) =>
       availableAspects.some((a) => a.id === (id as AspectId)),
     );
-    if (selected.length > 0) return selected as Array<AspectId>;
+    if (selected.length > 0) return selected as unknown as ReadonlyArray<AspectId>;
 
     console.warn(
       chalk.yellow(
@@ -134,16 +139,16 @@ export async function selectAspectIds(
       name: 'aspects',
       message: 'Select aspects to audit:',
       choices: availableAspects.map((a) => ({ name: a.name, value: a.value, checked: true })),
-      validate: (answer: Array<string>): string | true => {
+      validate: (answer: ReadonlyArray<string>): string | true => {
         if (answer.length === 0) return 'You must choose at least one aspect.';
         return true;
       },
     },
-  ])) as { aspects: Array<string> };
-  return answers.aspects as Array<AspectId>;
+  ])) as { readonly aspects: ReadonlyArray<string> };
+  return answers.aspects as ReadonlyArray<AspectId>;
 }
 
-export async function discoverProjects(rootDirectory: string): Promise<Array<ProjectInfo>> {
+export async function discoverProjects(rootDirectory: string): Promise<ReadonlyArray<ProjectInfo>> {
   const fs = await import('node:fs/promises');
   const projectsToAudit: Array<ProjectInfo> = [];
 
@@ -172,9 +177,10 @@ export async function discoverProjects(rootDirectory: string): Promise<Array<Pro
   // Check for workspaces
   if (rootPackageJson.workspaces) {
     console.log(chalk.blue('Monorepo detected. Scanning for workspaces...'));
-    const workspacePatterns = Array.isArray(rootPackageJson.workspaces)
-      ? rootPackageJson.workspaces
-      : rootPackageJson.workspaces.packages || [];
+    const workspaces = rootPackageJson.workspaces;
+    const workspacePatterns: ReadonlyArray<string> = Array.isArray(workspaces)
+      ? workspaces
+      : ((workspaces as { readonly packages?: ReadonlyArray<string> }).packages ?? []);
 
     const patterns = workspacePatterns.map((p: string) =>
       p.endsWith('/') ? `${p}package.json` : `${p}/package.json`,
@@ -205,9 +211,14 @@ export async function discoverProjects(rootDirectory: string): Promise<Array<Pro
 
 export async function auditProject(
   project: ProjectInfo,
-  allProjects: Array<ProjectInfo>,
-  selectedAspectIds: Array<AspectId>,
-  availableAspects: Array<{ name: string; value: string; create: () => AuditAspect; id: AspectId }>,
+  allProjects: ReadonlyArray<ProjectInfo>,
+  selectedAspectIds: ReadonlyArray<AspectId>,
+  availableAspects: ReadonlyArray<{
+    readonly name: string;
+    readonly value: string;
+    readonly create: () => AuditAspect;
+    readonly id: AspectId;
+  }>,
   aiService: AiService | undefined,
   rootDirectory: string,
   options: CliOptions,
