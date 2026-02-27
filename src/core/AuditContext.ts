@@ -92,6 +92,21 @@ export class FileSystemAuditContext implements AuditContext {
     }
   }
 
+  public async execCommandWithArgs(
+    command: string,
+    commandArguments: ReadonlyArray<string>,
+  ): Promise<string> {
+    const execFileAsync = promisify(execFile);
+
+    try {
+      const { stdout } = await execFileAsync(command, commandArguments, { cwd: this.projectRoot });
+      return stdout;
+    } catch (error: unknown) {
+      const caughtError = error as { stdout?: string; message?: string };
+      return caughtError.stdout ?? caughtError.message ?? '';
+    }
+  }
+
   private async execGitCommand(gitArguments: Array<string>): Promise<string> {
     const execFileAsync = promisify(execFile);
 

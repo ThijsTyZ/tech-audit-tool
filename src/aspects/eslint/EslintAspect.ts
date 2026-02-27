@@ -127,7 +127,7 @@ export class EslintAspect implements AuditAspect {
     let score = currentScore;
     try {
       // Determine which files to lint
-      let targetFiles = '.';
+      let eslintTargetArguments: Array<string>;
       if (context.isPrMode) {
         const changedFiles = await context.getChangedFiles();
         if (changedFiles.length === 0) {
@@ -138,14 +138,18 @@ export class EslintAspect implements AuditAspect {
         if (lintableFiles.length === 0) {
           return score;
         }
-        targetFiles = lintableFiles.map((f) => `"${f}"`).join(' ');
+        eslintTargetArguments = [...lintableFiles];
+      } else {
+        eslintTargetArguments = ['.'];
       }
 
-      // We use --max-warnings=0 to treat warnings as errors for the purpose of the check,
-      // or we just parse the output. Let's just run it and see what happens.
-      // We use a formatter (json) to parse reliably if possible, but standard human readable is fine too if regex is robust.
-      // Let's stick to standard output parsing for now as we did before, but safer.
-      const output = await context.execCommand(`npx eslint ${targetFiles} -f json`);
+      // Pass file paths as separate arguments to avoid shell injection via file names
+      const output = await context.execCommandWithArgs('npx', [
+        'eslint',
+        ...eslintTargetArguments,
+        '-f',
+        'json',
+      ]);
       const results = JSON.parse(output) as Array<{
         messages: Array<{ ruleId: string; severity: number; message: string }>;
         errorCount: number;
@@ -252,7 +256,11 @@ export class EslintAspect implements AuditAspect {
         return;
       }
 
-      const configOutput = await context.execCommand(`npx eslint --print-config ${targetFile}`);
+      const configOutput = await context.execCommandWithArgs('npx', [
+        'eslint',
+        '--print-config',
+        targetFile,
+      ]);
       const config = JSON.parse(configOutput) as { rules?: Record<string, unknown> };
       const effectiveRules = config.rules ?? {};
 
