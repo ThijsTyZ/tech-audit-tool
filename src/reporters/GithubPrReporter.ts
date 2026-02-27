@@ -6,13 +6,39 @@ import { type AuditResult } from '../types';
 
 const execAsync = promisify(exec);
 
-export class GithubPrReporter {
-  public constructor(
-    private readonly token: string,
-    private readonly prNumber: string,
-  ) {}
+async function sendRequest(
+  owner: string,
+  repo: string,
+  markdown: string,
+  token: string,
+  prNumber: string,
+  projectName = 'Root',
+): Promise<void> {
+  const apiUrl = `https://api.github.com/repos/${owner}/${repo}/issues/${prNumber}/comments`;
 
-  public async postComment(result: AuditResult): Promise<void> {
+  const commentBody = `<details>\n<summary><b>🤖 Tech Audit Report: ${projectName}</b></summary>\n\n${markdown}\n</details>`;
+
+  const response = await fetch(apiUrl, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/vnd.github.v3+json',
+      Authorization: `token ${token}`,
+      'Content-Type': 'application/json',
+      'User-Agent': 'tech-audit-tool',
+    },
+    body: JSON.stringify({ body: commentBody }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(
+      `Failed to post PR comment: ${response.status} ${response.statusText} - ${errorText}`,
+    );
+  }
+}
+
+export const githubPrReporter = {
+  async postComment(result: AuditResult, token: string, prNumber: string): Promise<void> {
     const md = reportGenerator.generateMarkdown(result);
 
     let owner = '';
@@ -50,35 +76,6 @@ export class GithubPrReporter {
       );
     }
 
-    await this.sendRequest(owner, repo, md, result.projectName);
-  }
-
-  private async sendRequest(
-    owner: string,
-    repo: string,
-    markdown: string,
-    projectName = 'Root',
-  ): Promise<void> {
-    const apiUrl = `https://api.github.com/repos/${owner}/${repo}/issues/${this.prNumber}/comments`;
-
-    const commentBody = `<details>\n<summary><b>🤖 Tech Audit Report: ${projectName}</b></summary>\n\n${markdown}\n</details>`;
-
-    const response = await fetch(apiUrl, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/vnd.github.v3+json',
-        Authorization: `token ${this.token}`,
-        'Content-Type': 'application/json',
-        'User-Agent': 'tech-audit-tool',
-      },
-      body: JSON.stringify({ body: commentBody }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(
-        `Failed to post PR comment: ${response.status} ${response.statusText} - ${errorText}`,
-      );
-    }
-  }
-}
+    await sendRequest(owner, repo, md, token, prNumber, result.projectName);
+  },
+};
