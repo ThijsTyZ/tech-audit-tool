@@ -374,7 +374,12 @@ export async function auditProject(
   if (options.githubToken && options.prNumber) {
     try {
       const { githubPrReporter } = await import('../reporters/GithubPrReporter');
-      await githubPrReporter.postComment(result, options.githubToken, options.prNumber);
+      await githubPrReporter.postComment(
+        result,
+        options.githubToken,
+        options.prNumber,
+        project.path,
+      );
       console.log(chalk.green(`Successfully posted PR comment to GitHub for ${project.name}`));
     } catch (error) {
       console.error(chalk.red(`Failed to post PR comment to GitHub for ${project.name}:`), error);

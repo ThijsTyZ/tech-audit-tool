@@ -38,7 +38,12 @@ async function sendRequest(
 }
 
 export const githubPrReporter = {
-  async postComment(result: AuditResult, token: string, prNumber: string): Promise<void> {
+  async postComment(
+    result: AuditResult,
+    token: string,
+    prNumber: string,
+    projectRoot?: string,
+  ): Promise<void> {
     const md = reportGenerator.generateMarkdown(result);
 
     let owner = '';
@@ -46,7 +51,9 @@ export const githubPrReporter = {
 
     // Try to extract owner/repo from the git remote URL
     try {
-      const { stdout } = await execAsync('git config --get remote.origin.url');
+      const { stdout } = await execAsync('git config --get remote.origin.url', {
+        cwd: projectRoot,
+      });
       const repoUrl = stdout.trim();
       const regex = /github\.com[/:]([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+?)(\.git)?$/;
       const match = regex.exec(repoUrl);

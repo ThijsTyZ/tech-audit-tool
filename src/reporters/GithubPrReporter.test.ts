@@ -94,6 +94,33 @@ describe('GithubPrReporter', () => {
           expect.any(Object),
         );
       });
+
+      it('should pass projectRoot as cwd to git command', async () => {
+        const projectRoot = '/path/to/project';
+        mockExecAsync.mockResolvedValue({
+          stdout: 'https://github.com/owner/repo.git\n',
+          stderr: '',
+        });
+
+        await githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber, projectRoot);
+
+        expect(mockExecAsync).toHaveBeenCalledWith('git config --get remote.origin.url', {
+          cwd: projectRoot,
+        });
+      });
+
+      it('should pass undefined cwd to git command when projectRoot is not provided', async () => {
+        mockExecAsync.mockResolvedValue({
+          stdout: 'https://github.com/owner/repo.git\n',
+          stderr: '',
+        });
+
+        await githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber);
+
+        expect(mockExecAsync).toHaveBeenCalledWith('git config --get remote.origin.url', {
+          cwd: undefined,
+        });
+      });
     });
 
     describe('GITHUB_REPOSITORY fallback', () => {
