@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type AuditResult } from '../types';
-import { GithubPrReporter } from './GithubPrReporter';
+import { githubPrReporter } from './GithubPrReporter';
 
 const { mockExecAsync } = vi.hoisted(() => ({
   mockExecAsync: vi.fn<() => Promise<{ stdout: string; stderr: string }>>(),
@@ -59,8 +59,7 @@ describe('GithubPrReporter', () => {
           stderr: '',
         });
 
-        const reporter = new GithubPrReporter(mockToken, mockPrNumber);
-        await reporter.postComment(mockAuditResult);
+        await githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber);
 
         expect(fetch).toHaveBeenCalledWith(
           'https://api.github.com/repos/owner/repo/issues/42/comments',
@@ -74,8 +73,7 @@ describe('GithubPrReporter', () => {
           stderr: '',
         });
 
-        const reporter = new GithubPrReporter(mockToken, mockPrNumber);
-        await reporter.postComment(mockAuditResult);
+        await githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber);
 
         expect(fetch).toHaveBeenCalledWith(
           'https://api.github.com/repos/owner/repo/issues/42/comments',
@@ -89,8 +87,7 @@ describe('GithubPrReporter', () => {
           stderr: '',
         });
 
-        const reporter = new GithubPrReporter(mockToken, mockPrNumber);
-        await reporter.postComment(mockAuditResult);
+        await githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber);
 
         expect(fetch).toHaveBeenCalledWith(
           'https://api.github.com/repos/owner/repo/issues/42/comments',
@@ -103,8 +100,7 @@ describe('GithubPrReporter', () => {
       it('should use GITHUB_REPOSITORY when git command fails', async () => {
         process.env['GITHUB_REPOSITORY'] = 'owner/repo';
 
-        const reporter = new GithubPrReporter(mockToken, mockPrNumber);
-        await reporter.postComment(mockAuditResult);
+        await githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber);
 
         expect(fetch).toHaveBeenCalledWith(
           'https://api.github.com/repos/owner/repo/issues/42/comments',
@@ -119,8 +115,7 @@ describe('GithubPrReporter', () => {
         });
         process.env['GITHUB_REPOSITORY'] = 'owner/repo';
 
-        const reporter = new GithubPrReporter(mockToken, mockPrNumber);
-        await reporter.postComment(mockAuditResult);
+        await githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber);
 
         expect(fetch).toHaveBeenCalledWith(
           'https://api.github.com/repos/owner/repo/issues/42/comments',
@@ -131,21 +126,17 @@ describe('GithubPrReporter', () => {
 
     describe('error handling', () => {
       it('should throw when neither git nor GITHUB_REPOSITORY provides owner/repo', async () => {
-        const reporter = new GithubPrReporter(mockToken, mockPrNumber);
-
-        await expect(reporter.postComment(mockAuditResult)).rejects.toThrow(
-          'Could not determine GitHub owner/repo from git remote or GITHUB_REPOSITORY.',
-        );
+        await expect(
+          githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber),
+        ).rejects.toThrow('Could not determine GitHub owner/repo from git remote or GITHUB_REPOSITORY.');
       });
 
       it('should throw when GITHUB_REPOSITORY has invalid format', async () => {
         process.env['GITHUB_REPOSITORY'] = 'invalid-format';
 
-        const reporter = new GithubPrReporter(mockToken, mockPrNumber);
-
-        await expect(reporter.postComment(mockAuditResult)).rejects.toThrow(
-          'Could not determine GitHub owner/repo from git remote or GITHUB_REPOSITORY.',
-        );
+        await expect(
+          githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber),
+        ).rejects.toThrow('Could not determine GitHub owner/repo from git remote or GITHUB_REPOSITORY.');
       });
 
       it('should throw with error message when API returns non-ok response', async () => {
@@ -160,11 +151,9 @@ describe('GithubPrReporter', () => {
           } as unknown as Response),
         );
 
-        const reporter = new GithubPrReporter(mockToken, mockPrNumber);
-
-        await expect(reporter.postComment(mockAuditResult)).rejects.toThrow(
-          'Failed to post PR comment: 403 Forbidden - Access denied',
-        );
+        await expect(
+          githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber),
+        ).rejects.toThrow('Failed to post PR comment: 403 Forbidden - Access denied');
       });
     });
 
@@ -172,8 +161,7 @@ describe('GithubPrReporter', () => {
       it('should send request with correct authorization header', async () => {
         process.env['GITHUB_REPOSITORY'] = 'owner/repo';
 
-        const reporter = new GithubPrReporter(mockToken, mockPrNumber);
-        await reporter.postComment(mockAuditResult);
+        await githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber);
 
         const [, requestOptions] = vi.mocked(fetch).mock.calls[0] ?? [];
         expect(requestOptions?.headers).toEqual(
@@ -184,8 +172,7 @@ describe('GithubPrReporter', () => {
       it('should use POST method for API request', async () => {
         process.env['GITHUB_REPOSITORY'] = 'owner/repo';
 
-        const reporter = new GithubPrReporter(mockToken, mockPrNumber);
-        await reporter.postComment(mockAuditResult);
+        await githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber);
 
         expect(fetch).toHaveBeenCalledWith(
           expect.any(String),
@@ -198,8 +185,7 @@ describe('GithubPrReporter', () => {
       it('should wrap report in details tag with project name', async () => {
         process.env['GITHUB_REPOSITORY'] = 'owner/repo';
 
-        const reporter = new GithubPrReporter(mockToken, mockPrNumber);
-        await reporter.postComment(mockAuditResult);
+        await githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber);
 
         const [, requestOptions] = vi.mocked(fetch).mock.calls[0] ?? [];
         const requestBody = JSON.parse((requestOptions?.body ?? '') as string) as {
