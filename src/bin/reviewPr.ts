@@ -20,7 +20,7 @@ dotenv.config();
 
 const program = new Command();
 
-function getRemoteBranches(projectPath: string): Array<string> {
+function getRemoteBranches(projectPath: string): ReadonlyArray<string> {
   try {
     const output = execSync('git branch -r', { cwd: projectPath, encoding: 'utf8' });
     return output
