@@ -64,14 +64,19 @@ describe('FileSystemAuditContext', () => {
         'main',
       );
 
-      // Mock execCommand to return some git diff output
-      const execCommandSpy = vi
-        .spyOn(context, 'execCommand')
+      // Mock execGitCommand to return some git diff output
+      const execGitCommandSpy = vi
+        .spyOn(
+          context as unknown as {
+            execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+          },
+          'execGitCommand',
+        )
         .mockResolvedValue('src/index.ts\npackage.json\n');
 
       const files = await context.getChangedFiles();
 
-      expect(execCommandSpy).toHaveBeenCalledWith('git diff --name-only main HEAD');
+      expect(execGitCommandSpy).toHaveBeenCalledWith(['diff', '--name-only', 'main', 'HEAD']);
       expect(files).toEqual([
         path.resolve(mockProjectRoot, 'src/index.ts'),
         path.resolve(mockProjectRoot, 'package.json'),
@@ -90,13 +95,18 @@ describe('FileSystemAuditContext', () => {
       );
 
       // Mock execCommand to return files inside and outside the project
-      const execCommandSpy = vi
-        .spyOn(context, 'execCommand')
+      const execGitCommandSpy = vi
+        .spyOn(
+          context as unknown as {
+            execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+          },
+          'execGitCommand',
+        )
         .mockResolvedValue('project/src/index.ts\nother-project/file.ts\n');
 
       const files = await context.getChangedFiles();
 
-      expect(execCommandSpy).toHaveBeenCalledWith('git diff --name-only main HEAD');
+      expect(execGitCommandSpy).toHaveBeenCalledWith(['diff', '--name-only', 'main', 'HEAD']);
       expect(files).toEqual([path.resolve('/test', 'project/src/index.ts')]);
     });
   });
@@ -120,13 +130,18 @@ describe('FileSystemAuditContext', () => {
         'feature-branch',
       );
 
-      const execCommandSpy = vi
-        .spyOn(context, 'execCommand')
+      const execGitCommandSpy = vi
+        .spyOn(
+          context as unknown as {
+            execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+          },
+          'execGitCommand',
+        )
         .mockResolvedValue('mock diff content');
 
       const diff = await context.getDiff();
 
-      expect(execCommandSpy).toHaveBeenCalledWith('git diff main feature-branch');
+      expect(execGitCommandSpy).toHaveBeenCalledWith(['diff', 'main', 'feature-branch']);
       expect(diff).toBe('mock diff content');
     });
 
@@ -141,13 +156,24 @@ describe('FileSystemAuditContext', () => {
         'main',
       );
 
-      const execCommandSpy = vi
-        .spyOn(context, 'execCommand')
+      const execGitCommandSpy = vi
+        .spyOn(
+          context as unknown as {
+            execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+          },
+          'execGitCommand',
+        )
         .mockResolvedValue('mock file diff content');
 
       const diff = await context.getDiff('src/index.ts');
 
-      expect(execCommandSpy).toHaveBeenCalledWith('git diff main HEAD -- "src/index.ts"');
+      expect(execGitCommandSpy).toHaveBeenCalledWith([
+        'diff',
+        'main',
+        'HEAD',
+        '--',
+        'src/index.ts',
+      ]);
       expect(diff).toBe('mock file diff content');
     });
   });

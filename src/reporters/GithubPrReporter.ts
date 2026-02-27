@@ -18,21 +18,21 @@ export class GithubPrReporter {
     let owner = '';
     let repo = '';
 
-    // Try to extract owner/repo from git remote URL
+    // Try to extract owner/repo from the git remote URL
     try {
       const { stdout } = await execAsync('git config --get remote.origin.url');
       const repoUrl = stdout.trim();
-      const regex = /github\.com[/:]([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(\.git)?$/;
+      const regex = /github\.com[/:]([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+?)(\.git)?$/;
       const match = regex.exec(repoUrl);
       if (match?.[1] && match[2]) {
         owner = match[1];
         repo = match[2];
       }
     } catch {
-      // Git command failed, will try GITHUB_REPOSITORY fallback below
+      // git command failed, will fall back to GITHUB_REPOSITORY below
     }
 
-    // Fallback: parse owner/repo from the GITHUB_REPOSITORY environment variable
+    // Fall back to the GITHUB_REPOSITORY environment variable if git didn't provide owner/repo
     if (!owner || !repo) {
       const githubRepository = process.env['GITHUB_REPOSITORY'];
       if (githubRepository) {
@@ -46,7 +46,7 @@ export class GithubPrReporter {
 
     if (!owner || !repo) {
       throw new Error(
-        'Could not determine GitHub owner/repo. Ensure git remote is configured or GITHUB_REPOSITORY is set.',
+        'Could not determine GitHub owner/repo from git remote or GITHUB_REPOSITORY.',
       );
     }
 
