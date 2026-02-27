@@ -14,6 +14,7 @@ import {
   selectProjectDirectory,
 } from './shared';
 import { getAvailableAspects } from '../config/aspects';
+import { getLastBaseBranch, saveLastBaseBranch } from '../utils/projectHistory';
 
 // Load environment variables
 dotenv.config();
@@ -57,6 +58,8 @@ program
     console.log(chalk.blue(`Project: ${rootDirectory}`));
 
     // --- 2. Base Branch Selection ---
+    const lastBaseBranch = getLastBaseBranch(rootDirectory);
+
     if (!options.prBase) {
       const branches = getRemoteBranches(rootDirectory);
 
@@ -70,6 +73,8 @@ program
           ...branches.map((b) => ({ name: b, value: b })),
           { name: '[Enter manually]', value: '__manual__' },
         ];
+
+        const defaultBranch = lastBaseBranch ?? (branches.includes('main') ? 'main' : branches[0]);
 
         const { baseBranch } = (await inquirer.prompt([
           {
@@ -86,7 +91,7 @@ program
               const term = input.toLowerCase();
               return Promise.resolve(allChoices.filter((c) => c.name.toLowerCase().includes(term)));
             },
-            default: branches.includes('main') ? 'main' : branches[0],
+            default: defaultBranch,
           },
         ])) as { baseBranch: string };
 
@@ -96,7 +101,7 @@ program
               type: 'input',
               name: 'manualBranch',
               message: 'Enter base branch name:',
-              default: 'main',
+              default: lastBaseBranch ?? 'main',
             },
           ])) as { manualBranch: string };
           options.prBase = manualBranch;
@@ -111,12 +116,14 @@ program
             type: 'input',
             name: 'manualBranch',
             message: 'Enter base branch name:',
-            default: 'main',
+            default: lastBaseBranch ?? 'main',
           },
         ])) as { manualBranch: string };
         options.prBase = manualBranch;
       }
     }
+
+    saveLastBaseBranch(rootDirectory, options.prBase);
     console.log(chalk.blue(`Base branch: ${options.prBase}`));
 
     // --- 3. Head Branch Selection ---
