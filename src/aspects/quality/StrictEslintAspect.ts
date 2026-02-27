@@ -162,6 +162,12 @@ export class StrictEslintAspect implements AuditAspect {
         mountRoot,
       );
 
+      // Calculate score based on defect density (issues per file)
+      // This prevents large projects from being unfairly penalized.
+
+      // 1. Count total lintable files
+      let fileCount = 1;
+
       // In PR mode, filter down to only the files that changed
       if (context.isPrMode) {
         const changedFiles = await context.getChangedFiles();
@@ -195,15 +201,8 @@ export class StrictEslintAspect implements AuditAspect {
             issues: [],
           };
         }
-      }
 
-      // Calculate score based on defect density (issues per file)
-      // This prevents large projects from being unfairly penalized.
-
-      // 1. Count total lintable files
-      let fileCount = 1;
-      if (context.isPrMode) {
-        const changedFiles = await context.getChangedFiles();
+        // Count lintable changed files (PR mode)
         fileCount = Math.max(
           1,
           changedFiles.filter((f) => /\.(js|ts|jsx|tsx|vue|mjs|cjs)$/.test(f)).length,
