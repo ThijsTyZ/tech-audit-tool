@@ -1,5 +1,7 @@
+import { exec, execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 import { type AiService } from '../services/AiService';
 import { type AuditConfig, type AuditContext } from '../types';
@@ -26,7 +28,7 @@ export class FileSystemAuditContext implements AuditContext {
     }
 
     try {
-      const output = await this.execCommand(`git diff --name-only ${this.prBase} ${this.prHead}`);
+      const output = await this.execGitCommand(['diff', '--name-only', this.prBase, this.prHead]);
       return (
         output
           .split('\n')
@@ -50,13 +52,11 @@ export class FileSystemAuditContext implements AuditContext {
     }
 
     try {
-      // If filePath is provided, we need to make it relative to the git root if we are running the command from project root
-      // Or we can just run `git diff` from the git root. Since execCommand runs from projectRoot by default, let's use the absolute path.
-      let command = `git diff ${this.prBase} ${this.prHead}`;
+      const gitArguments = ['diff', this.prBase, this.prHead];
       if (filePath) {
-        command += ` -- "${filePath}"`;
+        gitArguments.push('--', filePath);
       }
-      return await this.execCommand(command);
+      return await this.execGitCommand(gitArguments);
     } catch (error) {
       console.error('Failed to get diff from git:', error);
       return '';
@@ -79,8 +79,6 @@ export class FileSystemAuditContext implements AuditContext {
   }
 
   public async execCommand(command: string): Promise<string> {
-    const { exec } = await import('node:child_process');
-    const { promisify } = await import('node:util');
     const execAsync = promisify(exec);
 
     try {
@@ -89,6 +87,18 @@ export class FileSystemAuditContext implements AuditContext {
     } catch (error: unknown) {
       // If the command fails (e.g. tsc finds errors), it throws.
       // We still want the output (stdout) if available, or the error message.
+      const caughtError = error as { stdout?: string; message?: string };
+      return caughtError.stdout ?? caughtError.message ?? '';
+    }
+  }
+
+  private async execGitCommand(gitArguments: Array<string>): Promise<string> {
+    const execFileAsync = promisify(execFile);
+
+    try {
+      const { stdout } = await execFileAsync('git', gitArguments, { cwd: this.projectRoot });
+      return stdout;
+    } catch (error: unknown) {
       const caughtError = error as { stdout?: string; message?: string };
       return caughtError.stdout ?? caughtError.message ?? '';
     }

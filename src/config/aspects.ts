@@ -37,6 +37,7 @@ const availableAspects: ReadonlyArray<{
   id: AspectId;
   name: string;
   value: string;
+  isPrRelevant?: boolean;
   create: () => AuditAspect;
 }> = [
   {
@@ -79,6 +80,7 @@ const availableAspects: ReadonlyArray<{
     id: 'eslint' as AspectId,
     name: 'ESLint Configuration',
     value: 'eslint',
+    isPrRelevant: true,
     create: () => new EslintAspect(),
   },
   {
@@ -133,6 +135,7 @@ const availableAspects: ReadonlyArray<{
     id: 'dependencies' as AspectId,
     name: 'Dependencies',
     value: 'dependencies',
+    isPrRelevant: true,
     create: () => new DependenciesAspect(),
   },
   {
@@ -187,6 +190,7 @@ const availableAspects: ReadonlyArray<{
     id: 'secrets' as AspectId,
     name: 'Secrets & Security',
     value: 'secrets',
+    isPrRelevant: true,
     create: () => new SecretsAspect(),
   },
   {
@@ -199,18 +203,21 @@ const availableAspects: ReadonlyArray<{
     id: 'npm-audit' as AspectId,
     name: 'NPM Security Audit',
     value: 'npm-audit',
+    isPrRelevant: true,
     create: () => new NpmAuditAspect(),
   },
   {
     id: 'license-check' as AspectId,
     name: 'License Compliance Check',
     value: 'license-check',
+    isPrRelevant: true,
     create: () => new LicenseAspect(),
   },
   {
     id: 'architecture-analysis' as AspectId,
     name: 'Architecture Analysis (AI)',
     value: 'architecture-analysis',
+    isPrRelevant: true,
     create: () => new ArchitectureAspect(),
   },
   {
@@ -233,6 +240,7 @@ export const getAvailableAspects = (
   id: AspectId;
   name: string;
   value: string;
+  isPrRelevant?: boolean;
   create: () => AuditAspect;
 }> => {
   const aspects = [...availableAspects];
@@ -249,6 +257,7 @@ export const getAvailableAspects = (
         id: 'naming-analysis' as AspectId,
         name: 'Naming Conventions (AI)',
         value: 'naming-analysis',
+        isPrRelevant: true,
         create: () => new NamingAnalysisAspect(),
       },
     );
