@@ -63,15 +63,29 @@ program
       if (branches.length > 0) {
         const inquirerModule = await import('inquirer');
         const inquirer = inquirerModule.default;
+        const autocompleteModule = await import('inquirer-autocomplete-prompt');
+        inquirer.registerPrompt('autocomplete', autocompleteModule.default);
+
+        const allChoices = [
+          ...branches.map((b) => ({ name: b, value: b })),
+          { name: '[Enter manually]', value: '__manual__' },
+        ];
+
         const { baseBranch } = (await inquirer.prompt([
           {
-            type: 'list',
+            type: 'autocomplete',
             name: 'baseBranch',
             message: 'Select base branch (the branch you are merging into):',
-            choices: [
-              ...branches.map((b) => ({ name: b, value: b })),
-              { name: '[Enter manually]', value: '__manual__' },
-            ],
+            source: (
+              _answers: Record<string, unknown>,
+              input: string | undefined,
+            ): Promise<ReadonlyArray<{ readonly name: string; readonly value: string }>> => {
+              if (!input) {
+                return Promise.resolve(allChoices);
+              }
+              const term = input.toLowerCase();
+              return Promise.resolve(allChoices.filter((c) => c.name.toLowerCase().includes(term)));
+            },
             default: branches.includes('main') ? 'main' : branches[0],
           },
         ])) as { baseBranch: string };
