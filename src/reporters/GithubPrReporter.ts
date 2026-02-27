@@ -39,7 +39,7 @@ async function sendRequest(
 
 export const githubPrReporter = {
   async postComment(result: AuditResult, token: string, prNumber: string): Promise<void> {
-    const md = reportGenerator.generateMarkdown(result);
+    const markdownReport = reportGenerator.generateMarkdown(result);
 
     let owner = '';
     let repo = '';
@@ -76,6 +76,6 @@ export const githubPrReporter = {
       );
     }
 
-    await sendRequest(owner, repo, md, token, prNumber, result.projectName);
+    await sendRequest(owner, repo, markdownReport, token, prNumber, result.projectName);
   },
 };
