@@ -128,7 +128,9 @@ describe('GithubPrReporter', () => {
       it('should throw when neither git nor GITHUB_REPOSITORY provides owner/repo', async () => {
         await expect(
           githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber),
-        ).rejects.toThrow('Could not determine GitHub owner/repo from git remote or GITHUB_REPOSITORY.');
+        ).rejects.toThrow(
+          'Could not determine GitHub owner/repo from git remote or GITHUB_REPOSITORY.',
+        );
       });
 
       it('should throw when GITHUB_REPOSITORY has invalid format', async () => {
@@ -136,7 +138,9 @@ describe('GithubPrReporter', () => {
 
         await expect(
           githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber),
-        ).rejects.toThrow('Could not determine GitHub owner/repo from git remote or GITHUB_REPOSITORY.');
+        ).rejects.toThrow(
+          'Could not determine GitHub owner/repo from git remote or GITHUB_REPOSITORY.',
+        );
       });
 
       it('should throw with error message when API returns non-ok response', async () => {
