@@ -136,7 +136,8 @@ program
       process.env['OPENAI_API_KEY'],
     );
     const availableAspects = getAvailableAspects(aiService || (hasAiKeys ? {} : undefined));
-    const selectedAspectIds = await selectAspectIds(availableAspects);
+    const isPrRelevantAspects = availableAspects.filter((a) => a.isPrRelevant);
+    const selectedAspectIds = await selectAspectIds(isPrRelevantAspects);
 
     // --- 6. Report Format Selection ---
     if (!options.report) {
