@@ -54,6 +54,10 @@ export interface AuditContext {
   readonly readFile: (path: string) => Promise<string>;
   readonly fileExists: (path: string) => Promise<boolean>;
   readonly execCommand: (command: string) => Promise<string>;
+  readonly execCommandWithArgs: (
+    command: string,
+    commandArguments: ReadonlyArray<string>,
+  ) => Promise<string>;
 }
 
 export interface AuditAspect {
