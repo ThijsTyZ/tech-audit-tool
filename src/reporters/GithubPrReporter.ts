@@ -6,6 +6,15 @@ import { type AuditResult } from '../types';
 
 const execAsync = promisify(exec);
 
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#x27;');
+}
+
 async function sendRequest(
   owner: string,
   repo: string,
@@ -16,7 +25,7 @@ async function sendRequest(
 ): Promise<void> {
   const apiUrl = `https://api.github.com/repos/${owner}/${repo}/issues/${prNumber}/comments`;
 
-  const commentBody = `<details>\n<summary><b>🤖 Tech Audit Report: ${projectName}</b></summary>\n\n${markdown}\n</details>`;
+  const commentBody = `<details>\n<summary><b>🤖 Tech Audit Report: ${escapeHtml(projectName)}</b></summary>\n\n${markdown}\n</details>`;
 
   const response = await fetch(apiUrl, {
     method: 'POST',
