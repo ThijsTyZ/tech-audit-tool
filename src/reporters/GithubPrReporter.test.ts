@@ -228,6 +228,24 @@ describe('GithubPrReporter', () => {
         expect(requestBody.body).toContain('</details>');
         expect(requestBody.body).toContain('# Mock Report');
       });
+
+      it('should HTML-escape special characters in project name', async () => {
+        process.env['GITHUB_REPOSITORY'] = 'owner/repo';
+        const maliciousResult: AuditResult = {
+          ...mockAuditResult,
+          projectName: '<script>alert("xss")</script>',
+        };
+
+        await githubPrReporter.postComment(maliciousResult, mockToken, mockPrNumber);
+
+        const [, requestOptions] = vi.mocked(fetch).mock.calls[0] ?? [];
+        const requestBody = JSON.parse((requestOptions?.body ?? '') as string) as {
+          body: string;
+        };
+
+        expect(requestBody.body).toContain('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;');
+        expect(requestBody.body).not.toContain('<script>');
+      });
     });
   });
 });
