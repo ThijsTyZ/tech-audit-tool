@@ -12,6 +12,7 @@ import {
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { defaultIgnoreGlobs } from '../../utils/fileFilters';
+import { filterIssuesForPr, noPrIssuesResult } from '../../utils/prFilter';
 import { pluginRules } from '../eslint/PluginRules';
 import { syntaxBasedRules } from '../eslint/SyntaxBasedRules';
 import { typeAwareRules } from '../eslint/TypeAwareRules';
@@ -171,35 +172,13 @@ export class StrictEslintAspect implements AuditAspect {
       // In PR mode, filter down to only the files that changed
       if (context.isPrMode) {
         const changedFiles = await context.getChangedFiles();
-
-        // We need to keep only issues where the resolved absolute path is in changedFiles
-        const filteredIssues = issues.filter((issue) => {
-          if (!issue.filePath) {
-            return false;
-          }
-          const absoluteIssuePath = path.resolve(context.projectRoot, issue.filePath);
-          return changedFiles.includes(absoluteIssuePath);
-        });
-
-        // Recalculate error and warning counts for the filtered issues
-        errorCount = filteredIssues.filter(
-          (issue) =>
-            issue.severity === 'medium' ||
-            issue.severity === 'high' ||
-            issue.severity === 'critical',
-        ).length;
-        warningCount = filteredIssues.filter((issue) => issue.severity === 'low').length;
-        issues = filteredIssues;
+        const filtered = filterIssuesForPr(issues, changedFiles, context.projectRoot);
+        issues = [...filtered.issues];
+        errorCount = filtered.errorCount;
+        warningCount = filtered.warningCount;
 
         if (issues.length === 0) {
-          return {
-            aspectId: this.id,
-            aspectName: this.name,
-            score: 100,
-            summary: 'Passed strict audit on changed files.',
-            details: 'No strict linting issues found in the files modified in this PR.',
-            issues: [],
-          };
+          return noPrIssuesResult(this.id, this.name, 'strict lint');
         }
 
         // Count lintable changed files (PR mode)

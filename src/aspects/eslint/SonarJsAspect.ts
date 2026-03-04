@@ -12,6 +12,7 @@ import {
   type RuleId,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
+import { applyPrFilter, isAspectResult } from '../../utils/prFilter';
 
 interface EslintMessage {
   ruleId: RuleId | null;
@@ -71,25 +72,10 @@ export class SonarJsAspect implements AuditAspect {
 
       // In PR mode, filter issues to only changed files
       if (context.isPrMode) {
-        const changedFiles = await context.getChangedFiles();
-        issues = issues.filter((issue) => {
-          if (!issue.filePath) return false;
-          const absolutePath = path.resolve(context.projectRoot, issue.filePath);
-          return changedFiles.includes(absolutePath);
-        });
-        errorCount = issues.filter((issue) => issue.severity !== 'low').length;
-        warningCount = issues.filter((issue) => issue.severity === 'low').length;
-
-        if (issues.length === 0) {
-          return {
-            aspectId: this.id,
-            aspectName: this.name,
-            score: 100,
-            summary: 'No SonarJS issues in changed files.',
-            details: 'No issues found in files modified in this PR.',
-            issues: [],
-          };
-        }
+        const prResult = await applyPrFilter(context, issues, this.id, this.name, 'SonarJS');
+        if (isAspectResult(prResult)) return prResult;
+        ({ errorCount, warningCount } = prResult);
+        issues = [...prResult.issues];
       }
 
       // Calculate score deduction
