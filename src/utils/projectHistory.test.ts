@@ -6,6 +6,8 @@ import {
   addProjectToHistory,
   getProjectChoices,
   getHistoryPath,
+  getLastBaseBranch,
+  saveLastBaseBranch,
 } from './projectHistory';
 
 const mocks = vi.hoisted(() => ({
@@ -20,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   path: {
     join: vi.fn(),
     resolve: vi.fn(),
+    basename: vi.fn(),
   },
 }));
 
@@ -53,6 +56,7 @@ describe('projectHistory', () => {
     mocks.path.resolve.mockImplementation((p: string) =>
       p.startsWith('/') ? p : `/resolved/${p}`,
     );
+    mocks.path.basename.mockImplementation((p: string) => p.split('/').pop() ?? p);
   });
 
   describe('getHistoryPath', () => {
@@ -225,6 +229,133 @@ describe('projectHistory', () => {
 
       expect(writtenHistory.projects).toHaveLength(20);
       expect(writtenHistory.projects[0]).toEqual(expect.objectContaining({ name: 'New One' }));
+    });
+
+    it('should preserve lastBaseBranch when updating existing project', () => {
+      const existingHistory = {
+        projects: [
+          {
+            path: '/target/project',
+            name: 'Target',
+            lastAudited: 'old-date',
+            lastBaseBranch: 'main',
+          },
+        ],
+      };
+      mocks.fs.existsSync.mockReturnValue(true);
+      mocks.fs.readFileSync.mockReturnValue(JSON.stringify(existingHistory));
+
+      addProjectToHistory('/target/project', 'Target');
+
+      const calls = mocks.fs.writeFileSync.mock.calls;
+      if (!calls[0]) throw new Error('writeFileSync not called');
+      const writtenArgument = calls[0][1] as string;
+      const writtenHistory = JSON.parse(writtenArgument) as {
+        projects: ReadonlyArray<{ path: string; lastBaseBranch?: string }>;
+      };
+
+      expect(writtenHistory.projects[0]).toEqual(
+        expect.objectContaining({ path: '/target/project', lastBaseBranch: 'main' }),
+      );
+    });
+  });
+
+  describe('getLastBaseBranch', () => {
+    it('should return undefined when history is empty', () => {
+      mocks.fs.existsSync.mockReturnValue(false);
+      expect(getLastBaseBranch('/some/project')).toBeUndefined();
+    });
+
+    it('should return undefined when project is not in history', () => {
+      const history = {
+        projects: [{ path: '/other/project', name: 'Other', lastAudited: 'date' }],
+      };
+      mocks.fs.existsSync.mockReturnValue(true);
+      mocks.fs.readFileSync.mockReturnValue(JSON.stringify(history));
+
+      expect(getLastBaseBranch('/some/project')).toBeUndefined();
+    });
+
+    it('should return lastBaseBranch when project has one', () => {
+      const history = {
+        projects: [
+          { path: '/some/project', name: 'Some', lastAudited: 'date', lastBaseBranch: 'develop' },
+        ],
+      };
+      mocks.fs.existsSync.mockReturnValue(true);
+      mocks.fs.readFileSync.mockReturnValue(JSON.stringify(history));
+
+      expect(getLastBaseBranch('/some/project')).toBe('develop');
+    });
+  });
+
+  describe('saveLastBaseBranch', () => {
+    it('should update lastBaseBranch for an existing project', () => {
+      const history = {
+        projects: [{ path: '/some/project', name: 'Some', lastAudited: 'date' }],
+      };
+      mocks.fs.existsSync.mockReturnValue(true);
+      mocks.fs.readFileSync.mockReturnValue(JSON.stringify(history));
+
+      saveLastBaseBranch('/some/project', 'feature');
+
+      const calls = mocks.fs.writeFileSync.mock.calls;
+      if (!calls[0]) throw new Error('writeFileSync not called');
+      const writtenArgument = calls[0][1] as string;
+      const writtenHistory = JSON.parse(writtenArgument) as {
+        projects: ReadonlyArray<{ path: string; lastBaseBranch?: string }>;
+      };
+
+      expect(writtenHistory.projects).toHaveLength(1);
+      expect(writtenHistory.projects[0]).toEqual(
+        expect.objectContaining({ path: '/some/project', lastBaseBranch: 'feature' }),
+      );
+    });
+
+    it('should overwrite a previously stored lastBaseBranch', () => {
+      const history = {
+        projects: [
+          {
+            path: '/some/project',
+            name: 'Some',
+            lastAudited: 'date',
+            lastBaseBranch: 'old-branch',
+          },
+        ],
+      };
+      mocks.fs.existsSync.mockReturnValue(true);
+      mocks.fs.readFileSync.mockReturnValue(JSON.stringify(history));
+
+      saveLastBaseBranch('/some/project', 'new-branch');
+
+      const calls = mocks.fs.writeFileSync.mock.calls;
+      if (!calls[0]) throw new Error('writeFileSync not called');
+      const writtenArgument = calls[0][1] as string;
+      const writtenHistory = JSON.parse(writtenArgument) as {
+        projects: ReadonlyArray<{ path: string; lastBaseBranch?: string }>;
+      };
+
+      expect(writtenHistory.projects[0]).toEqual(
+        expect.objectContaining({ path: '/some/project', lastBaseBranch: 'new-branch' }),
+      );
+    });
+
+    it('should create a new entry when project is not in history', () => {
+      mocks.fs.existsSync.mockReturnValue(false);
+
+      saveLastBaseBranch('/new/project', 'main');
+
+      const calls = mocks.fs.writeFileSync.mock.calls;
+      if (!calls[0]) throw new Error('writeFileSync not called');
+      const writtenArgument = calls[0][1] as string;
+      const writtenHistory = JSON.parse(writtenArgument) as {
+        projects: ReadonlyArray<{ path: string; lastBaseBranch?: string }>;
+      };
+
+      expect(writtenHistory.projects).toHaveLength(1);
+      expect(writtenHistory.projects[0]).toEqual(
+        expect.objectContaining({ path: '/new/project', name: 'project', lastBaseBranch: 'main' }),
+      );
     });
   });
 
