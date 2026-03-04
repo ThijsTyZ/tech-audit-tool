@@ -53,6 +53,35 @@ describe('FileSystemAuditContext', () => {
       expect(files).toEqual([]);
     });
 
+    it('returns empty array and logs error when git command fails', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main',
+      );
+
+      vi.spyOn(
+        context as unknown as {
+          execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+        },
+        'execGitCommand',
+      ).mockRejectedValue(new Error('fatal: not a git repository'));
+
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const files = await context.getChangedFiles();
+
+      expect(files).toEqual([]);
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        'Failed to get changed files from git:',
+        expect.any(Error),
+      );
+    });
+
     it('returns absolute paths of changed files within the project', async () => {
       const context = new FileSystemAuditContext(
         mockProjectRoot,
@@ -118,6 +147,35 @@ describe('FileSystemAuditContext', () => {
       expect(diff).toBe('');
     });
 
+    it('returns empty string and logs error when git command fails', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main',
+      );
+
+      vi.spyOn(
+        context as unknown as {
+          execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+        },
+        'execGitCommand',
+      ).mockRejectedValue(new Error('fatal: not a git repository'));
+
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const diff = await context.getDiff();
+
+      expect(diff).toBe('');
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        'Failed to get diff from git:',
+        expect.any(Error),
+      );
+    });
+
     it('calls git diff with correct branches', async () => {
       const context = new FileSystemAuditContext(
         mockProjectRoot,
@@ -175,6 +233,92 @@ describe('FileSystemAuditContext', () => {
         'src/index.ts',
       ]);
       expect(diff).toBe('mock file diff content');
+    });
+
+    it('normalizes absolute file path to relative before passing to git diff', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main',
+      );
+
+      const execGitCommandSpy = vi
+        .spyOn(
+          context as unknown as {
+            execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+          },
+          'execGitCommand',
+        )
+        .mockResolvedValue('mock file diff content');
+
+      const diff = await context.getDiff(`${mockProjectRoot}/src/index.ts`);
+
+      expect(execGitCommandSpy).toHaveBeenCalledWith([
+        'diff',
+        'main',
+        'HEAD',
+        '--',
+        'src/index.ts',
+      ]);
+      expect(diff).toBe('mock file diff content');
+    });
+
+    it('normalizes absolute path outside project root using relative notation', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main',
+      );
+
+      const execGitCommandSpy = vi
+        .spyOn(
+          context as unknown as {
+            execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+          },
+          'execGitCommand',
+        )
+        .mockResolvedValue('mock diff content');
+
+      await context.getDiff('/other/project/file.ts');
+
+      expect(execGitCommandSpy).toHaveBeenCalledWith([
+        'diff',
+        'main',
+        'HEAD',
+        '--',
+        path.relative(mockProjectRoot, '/other/project/file.ts'),
+      ]);
+    });
+
+    it('returns empty string when git command fails', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main',
+      );
+
+      vi.spyOn(
+        context as unknown as {
+          execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+        },
+        'execGitCommand',
+      ).mockRejectedValue(new Error('fatal: outside repository'));
+
+      const diff = await context.getDiff(`${mockProjectRoot}/src/index.ts`);
+
+      expect(diff).toBe('');
     });
   });
 });

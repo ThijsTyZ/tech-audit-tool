@@ -54,7 +54,10 @@ export class FileSystemAuditContext implements AuditContext {
     try {
       const gitArguments = ['diff', this.prBase, this.prHead];
       if (filePath) {
-        gitArguments.push('--', filePath);
+        const normalizedPath = path.isAbsolute(filePath)
+          ? path.relative(this.projectRoot, filePath)
+          : filePath;
+        gitArguments.push('--', normalizedPath);
       }
       return await this.execGitCommand(gitArguments);
     } catch (error) {
@@ -109,13 +112,7 @@ export class FileSystemAuditContext implements AuditContext {
 
   private async execGitCommand(gitArguments: Array<string>): Promise<string> {
     const execFileAsync = promisify(execFile);
-
-    try {
-      const { stdout } = await execFileAsync('git', gitArguments, { cwd: this.projectRoot });
-      return stdout;
-    } catch (error: unknown) {
-      const caughtError = error as { stdout?: string; message?: string };
-      return caughtError.stdout ?? caughtError.message ?? '';
-    }
+    const { stdout } = await execFileAsync('git', gitArguments, { cwd: this.projectRoot });
+    return stdout;
   }
 }
