@@ -59,8 +59,10 @@ export function saveHistory(history: ProjectHistory): void {
 export function addProjectToHistory(projectPath: string, projectName: string): void {
   const history = loadHistory();
   const absolutePath = path.resolve(projectPath);
+  const existing = history.projects.find((project) => project.path === absolutePath);
 
   const newEntry: ProjectHistoryEntry = {
+    ...existing,
     path: absolutePath,
     name: projectName,
     lastAudited: new Date().toISOString(),

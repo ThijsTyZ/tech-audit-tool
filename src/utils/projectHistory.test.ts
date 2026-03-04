@@ -175,6 +175,35 @@ describe('projectHistory', () => {
       );
     });
 
+    it('should preserve existing fields like lastBaseBranch when updating an entry', () => {
+      const existingHistory = {
+        projects: [
+          {
+            path: '/target/project',
+            name: 'Target',
+            lastAudited: 'old-date',
+            lastBaseBranch: 'main',
+          },
+        ],
+      };
+      mocks.fs.existsSync.mockReturnValue(true);
+      mocks.fs.readFileSync.mockReturnValue(JSON.stringify(existingHistory));
+
+      addProjectToHistory('/target/project', 'Target');
+
+      const calls = mocks.fs.writeFileSync.mock.calls;
+      if (!calls[0]) throw new Error('writeFileSync not called');
+      const writtenArgument = calls[0][1] as string;
+      const writtenHistory = JSON.parse(writtenArgument) as {
+        projects: ReadonlyArray<{ path: string; lastBaseBranch?: string }>;
+      };
+
+      expect(writtenHistory.projects).toHaveLength(1);
+      expect(writtenHistory.projects[0]).toEqual(
+        expect.objectContaining({ path: '/target/project', lastBaseBranch: 'main' }),
+      );
+    });
+
     it('should limit history size', () => {
       const manyProjects = Array.from({ length: 25 }, (_, index) => ({
         path: `/p${index}`,
