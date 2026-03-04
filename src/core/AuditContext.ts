@@ -7,6 +7,9 @@ import { type AiService } from '../services/AiService';
 import { type AuditConfig, type AuditContext } from '../types';
 
 export class FileSystemAuditContext implements AuditContext {
+  private changedFilesCache: ReadonlyArray<string> | null = null;
+  private readonly diffCache = new Map<string, string>();
+
   public constructor(
     public projectRoot: string,
     public files: Array<string>,
@@ -27,19 +30,22 @@ export class FileSystemAuditContext implements AuditContext {
       return [];
     }
 
+    if (this.changedFilesCache !== null) {
+      return this.changedFilesCache;
+    }
+
     try {
       const output = await this.execGitCommand(['diff', '--name-only', this.prBase, this.prHead]);
-      return (
-        output
-          .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line.length > 0)
-          // Make paths absolute relative to monorepo root or project root
-          // Note: git diff outputs paths relative to the git root.
-          .map((file) => path.resolve(this.monorepoRoot ?? this.projectRoot, file))
-          // Filter to only include files that are actually in this project's scope
-          .filter((file) => file.startsWith(this.projectRoot) || this.files.includes(file))
-      );
+      this.changedFilesCache = output
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        // Make paths absolute relative to monorepo root or project root
+        // Note: git diff outputs paths relative to the git root.
+        .map((file) => path.resolve(this.monorepoRoot ?? this.projectRoot, file))
+        // Filter to only include files that are actually in this project's scope
+        .filter((file) => file.startsWith(this.projectRoot) || this.files.includes(file));
+      return this.changedFilesCache;
     } catch (error) {
       console.error('Failed to get changed files from git:', error);
       return [];
@@ -51,6 +57,12 @@ export class FileSystemAuditContext implements AuditContext {
       return '';
     }
 
+    const cacheKey = filePath ?? '';
+    const cached = this.diffCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+
     try {
       const gitArguments = ['diff', this.prBase, this.prHead];
       if (filePath) {
@@ -59,7 +71,9 @@ export class FileSystemAuditContext implements AuditContext {
           : filePath;
         gitArguments.push('--', normalizedPath);
       }
-      return await this.execGitCommand(gitArguments);
+      const result = await this.execGitCommand(gitArguments);
+      this.diffCache.set(cacheKey, result);
+      return result;
     } catch (error) {
       console.error('Failed to get diff from git:', error);
       return '';

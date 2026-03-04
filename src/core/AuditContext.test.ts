@@ -138,6 +138,33 @@ describe('FileSystemAuditContext', () => {
       expect(execGitCommandSpy).toHaveBeenCalledWith(['diff', '--name-only', 'main', 'HEAD']);
       expect(files).toEqual([path.resolve('/test', 'project/src/index.ts')]);
     });
+
+    it('memoizes the result and only calls git once on repeated invocations', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        mockProjectRoot,
+        {},
+        'main',
+      );
+
+      const execGitCommandSpy = vi
+        .spyOn(
+          context as unknown as {
+            execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+          },
+          'execGitCommand',
+        )
+        .mockResolvedValue('src/index.ts\n');
+
+      const firstResult = await context.getChangedFiles();
+      const secondResult = await context.getChangedFiles();
+
+      expect(execGitCommandSpy).toHaveBeenCalledTimes(1);
+      expect(firstResult).toBe(secondResult);
+    });
   });
 
   describe('getDiff', () => {
@@ -319,6 +346,64 @@ describe('FileSystemAuditContext', () => {
       const diff = await context.getDiff(`${mockProjectRoot}/src/index.ts`);
 
       expect(diff).toBe('');
+    });
+
+    it('memoizes results per file path and only calls git once per unique key', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main',
+      );
+
+      const execGitCommandSpy = vi
+        .spyOn(
+          context as unknown as {
+            execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+          },
+          'execGitCommand',
+        )
+        .mockResolvedValue('mock diff content');
+
+      const firstResult = await context.getDiff('src/index.ts');
+      const secondResult = await context.getDiff('src/index.ts');
+
+      expect(execGitCommandSpy).toHaveBeenCalledTimes(1);
+      expect(firstResult).toBe(secondResult);
+    });
+
+    it('uses separate cache entries for different file paths', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main',
+      );
+
+      const execGitCommandSpy = vi
+        .spyOn(
+          context as unknown as {
+            execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+          },
+          'execGitCommand',
+        )
+        .mockResolvedValueOnce('diff for index.ts')
+        .mockResolvedValueOnce('diff for package.json');
+
+      const indexDiff = await context.getDiff('src/index.ts');
+      const packageDiff = await context.getDiff('package.json');
+      const indexDiffAgain = await context.getDiff('src/index.ts');
+
+      expect(execGitCommandSpy).toHaveBeenCalledTimes(2);
+      expect(indexDiff).toBe('diff for index.ts');
+      expect(packageDiff).toBe('diff for package.json');
+      expect(indexDiffAgain).toBe('diff for index.ts');
     });
   });
 });
