@@ -44,7 +44,13 @@ export class FileSystemAuditContext implements AuditContext {
         // Note: git diff outputs paths relative to the git root.
         .map((file) => path.resolve(this.monorepoRoot ?? this.projectRoot, file))
         // Filter to only include files that are actually in this project's scope
-        .filter((file) => file.startsWith(this.projectRoot) || this.files.includes(file));
+        .filter((file) => {
+          const relativeToProject = path.relative(this.projectRoot, file);
+          const isWithinProjectRoot =
+            relativeToProject === '' ||
+            (!relativeToProject.startsWith('..') && !path.isAbsolute(relativeToProject));
+          return isWithinProjectRoot;
+        });
       return this.changedFilesCache;
     } catch (error) {
       console.error('Failed to get changed files from git:', error);
