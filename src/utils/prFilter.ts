@@ -17,10 +17,15 @@ export function filterIssuesForPr(
   changedFiles: ReadonlyArray<string>,
   projectRoot: string,
 ): PrFilteredResult {
+  const changedFilesSet: Set<string> = new Set(changedFiles);
+
   const filtered = issues.filter((issue) => {
-    if (!issue.filePath) return false;
+    if (!issue.filePath) {
+      return false;
+    }
+
     const absolutePath = path.resolve(projectRoot, issue.filePath);
-    return changedFiles.includes(absolutePath);
+    return changedFilesSet.has(absolutePath);
   });
 
   return {
