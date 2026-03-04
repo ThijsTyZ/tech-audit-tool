@@ -69,9 +69,38 @@ export class EslintOverridesAspect implements AuditAspect {
         !file.includes('dist'),
     );
 
+    let filesToScan = sourceFiles;
+    if (context.isPrMode) {
+      const changedFiles = await context.getChangedFiles();
+      if (changedFiles.length === 0) {
+        return {
+          aspectId: this.id,
+          aspectName: this.name,
+          score: 100,
+          summary: 'No changed files in this PR.',
+          details: 'Skipped.',
+          issues: [],
+        };
+      }
+      filesToScan = sourceFiles.filter((file) => {
+        const absolutePath = path.resolve(context.projectRoot, file);
+        return changedFiles.includes(absolutePath);
+      });
+      if (filesToScan.length === 0) {
+        return {
+          aspectId: this.id,
+          aspectName: this.name,
+          score: 100,
+          summary: 'No relevant source files changed in this PR.',
+          details: 'No source files with ESLint overrides were modified.',
+          issues: [],
+        };
+      }
+    }
+
     const counts: Record<string, number> = {};
 
-    for (const file of sourceFiles) {
+    for (const file of filesToScan) {
       try {
         const content = await context.readFile(file);
         const lines = content.split('\n');
@@ -123,7 +152,7 @@ export class EslintOverridesAspect implements AuditAspect {
       summary = `Found ${issues.length.toString()} ESLint override(s): ${parts.join(', ')}`;
     }
 
-    const details = `Scanned ${sourceFiles.length.toString()} source files for ESLint disable comments.`;
+    const details = `Scanned ${filesToScan.length.toString()} source files for ESLint disable comments.`;
 
     return {
       aspectId: this.id,

@@ -75,7 +75,30 @@ export class VueEslintAspect implements AuditAspect {
 
       // Parse and process results
       const results = JSON.parse(output) as Array<EslintResult>;
-      const { issues, errorCount, warningCount } = this.processResults(context, results);
+      let { issues, errorCount, warningCount } = this.processResults(context, results);
+
+      // In PR mode, filter issues to only changed files
+      if (context.isPrMode) {
+        const changedFiles = await context.getChangedFiles();
+        issues = issues.filter((issue) => {
+          if (!issue.filePath) return false;
+          const absolutePath = path.resolve(context.projectRoot, issue.filePath);
+          return changedFiles.includes(absolutePath);
+        });
+        errorCount = issues.filter((issue) => issue.severity !== 'low').length;
+        warningCount = issues.filter((issue) => issue.severity === 'low').length;
+
+        if (issues.length === 0) {
+          return {
+            aspectId: this.id,
+            aspectName: this.name,
+            score: 100,
+            summary: 'No Vue ESLint issues in changed files.',
+            details: 'No issues found in files modified in this PR.',
+            issues: [],
+          };
+        }
+      }
 
       // Calculate score deduction
       const totalIssues = errorCount + warningCount;
@@ -213,6 +236,8 @@ export class VueEslintAspect implements AuditAspect {
     return {
       severity: message.severity === 2 ? 'medium' : 'low',
       message: `[Vue] ${message.message}`,
+      filePath: relativePath,
+      line: message.line,
       details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${locationInfo}${sourceLineInfo}`,
       recommendation: 'Fix the reported Vue ESLint issue.',
     };

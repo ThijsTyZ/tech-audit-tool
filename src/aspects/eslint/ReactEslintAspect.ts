@@ -66,7 +66,30 @@ export class ReactEslintAspect implements AuditAspect {
       const output = runDockerContainer(this.dockerImageName, mountRoot, environmentVariables);
 
       const results = JSON.parse(output) as Array<EslintResult>;
-      const { issues, errorCount, warningCount } = this.processResults(context, results);
+      let { issues, errorCount, warningCount } = this.processResults(context, results);
+
+      // In PR mode, filter issues to only changed files
+      if (context.isPrMode) {
+        const changedFiles = await context.getChangedFiles();
+        issues = issues.filter((issue) => {
+          if (!issue.filePath) return false;
+          const absolutePath = path.resolve(context.projectRoot, issue.filePath);
+          return changedFiles.includes(absolutePath);
+        });
+        errorCount = issues.filter((issue) => issue.severity !== 'low').length;
+        warningCount = issues.filter((issue) => issue.severity === 'low').length;
+
+        if (issues.length === 0) {
+          return {
+            aspectId: this.id,
+            aspectName: this.name,
+            score: 100,
+            summary: 'No React ESLint issues in changed files.',
+            details: 'No issues found in files modified in this PR.',
+            issues: [],
+          };
+        }
+      }
 
       const totalIssues = errorCount + warningCount;
       const score = Math.max(0, 100 - totalIssues * 2);
@@ -174,6 +197,8 @@ export class ReactEslintAspect implements AuditAspect {
     return {
       severity: message.severity === 2 ? 'medium' : 'low',
       message: `[React] ${message.message}`,
+      filePath: relativePath,
+      line: message.line,
       details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${locationInfo}`,
       recommendation: 'Fix the reported React ESLint issue.',
     };
