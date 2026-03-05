@@ -125,7 +125,6 @@ export class FileSystemAuditContext implements AuditContext {
         const commandWithArguments = [command, ...commandArguments].join(' ');
         const { stdout } = await execAsync(commandWithArguments, {
           cwd: this.projectRoot,
-          shell: true,
         });
         return stdout;
       }
