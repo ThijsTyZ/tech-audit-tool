@@ -64,7 +64,7 @@ export const githubPrReporter = {
         cwd: projectRoot,
       });
       const repoUrl = stdout.trim();
-      const regex = /github\.com[/:]([a-zA-Z0-9._-]+)\/([a-zA-Z0-9._-]+)(\.git)?$/;
+      const regex = /github\.com[/:]([a-zA-Z0-9._-]+)\/([a-zA-Z0-9._-]+?)(?:\.git)?$/;
       const match = regex.exec(repoUrl);
       if (match?.[1] && match[2]) {
         owner = match[1];
