@@ -70,7 +70,7 @@ export class NamingAnalysisAspect implements AuditAspect {
           ? await context.getDiff(file)
           : await context.readFile(file);
 
-        // Truncate per file to avoid huge payload (reduced from 2000 to 1500)
+        // Truncate per file to avoid huge payload (limit: 2500 characters)
         // Diff output is already pretty focused, but truncation is a safety net.
         const truncated = content.length > 2500 ? `${content.slice(0, 2500)}...` : content;
         codeSample += `\n--- File: ${file} ---\n${truncated}\n`;
