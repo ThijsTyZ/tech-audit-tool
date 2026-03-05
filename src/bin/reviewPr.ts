@@ -11,9 +11,12 @@ import {
   discoverProjects,
   selectAiProvider,
   selectAspectIds,
+  selectLevelFilter,
   selectProjectDirectory,
 } from './shared';
 import { getAvailableAspects } from '../config/aspects';
+import { type Severity } from '../types';
+import { allSeverityLevels } from '../utils/levelFilter';
 import { getLastBaseBranch, saveLastBaseBranch } from '../utils/projectHistory';
 
 // Load environment variables
@@ -48,6 +51,10 @@ program
   .option('--pr-head <branch>', 'Head branch for PR review (defaults to HEAD)')
   .option('--github-token <token>', 'GitHub Token for posting PR comments')
   .option('--pr-number <number>', 'Pull Request number for posting comments')
+  .option(
+    '--level <levels>',
+    'Comma-separated list of issue levels to include (critical,high,medium,low,info)',
+  )
   .action(async (directory: string | undefined, options: CliOptions): Promise<void> => {
     console.log(chalk.cyan.bold('\n🔍 PR Review Mode\n'));
 
@@ -175,6 +182,14 @@ program
       options.prNumber = prNumber;
       console.log(chalk.blue(`GitHub PR #${prNumber} — will post comment after audit`));
     }
+
+    // --- 7b. Level Filter Selection ---
+    options.levelFilter = options.level
+      ? options.level
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter((s): s is Severity => allSeverityLevels.includes(s as Severity))
+      : await selectLevelFilter();
 
     // --- 8. Discover & Run Audit ---
     console.log(chalk.cyan.bold('\nStarting PR review audit...\n'));

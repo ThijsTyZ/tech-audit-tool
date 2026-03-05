@@ -10,8 +10,11 @@ import {
   discoverProjects,
   getAiService,
   selectAspectIds,
+  selectLevelFilter,
 } from './shared';
 import { getAvailableAspects } from '../config/aspects';
+import { type Severity } from '../types';
+import { allSeverityLevels } from '../utils/levelFilter';
 import { getProjectChoices } from '../utils/projectHistory';
 
 // Load environment variables
@@ -33,6 +36,10 @@ program
   .option('--pr-head <branch>', 'Head branch for Pull Request review (defaults to HEAD)')
   .option('--github-token <token>', 'GitHub Token for posting PR comments')
   .option('--pr-number <number>', 'Pull Request number for posting comments')
+  .option(
+    '--level <levels>',
+    'Comma-separated list of issue levels to include (critical,high,medium,low,info)',
+  )
   .action(async (directory: string | undefined, options: CliOptions): Promise<void> => {
     let rootDirectory: string;
 
@@ -208,6 +215,14 @@ program
 
     // --- 2. Project Discovery (Monorepo Support) ---
     const projectsToAudit = await discoverProjects(rootDirectory);
+
+    // --- 2b. Level Filter Selection ---
+    options.levelFilter = options.level
+      ? options.level
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter((s): s is Severity => allSeverityLevels.includes(s as Severity))
+      : await selectLevelFilter();
 
     // --- 3. Execution Loop ---
     for (const project of projectsToAudit) {
