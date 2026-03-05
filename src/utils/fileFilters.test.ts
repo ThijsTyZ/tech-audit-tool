@@ -5,6 +5,7 @@ import {
   ignoredDirectories,
   defaultIgnoreGlobs,
   createGitignoreFilter,
+  toRelativePosixPath,
 } from './fileFilters';
 import { type AuditContext } from '../types';
 
@@ -96,6 +97,27 @@ describe('fileFilters', () => {
       } as unknown as AuditContext;
 
       await expect(createGitignoreFilter(context)).resolves.toBeDefined();
+    });
+  });
+
+  describe('toRelativePosixPath', () => {
+    it('should return relative paths unchanged when already relative', () => {
+      expect(toRelativePosixPath('audit-reports/report.html', '/project')).toBe(
+        'audit-reports/report.html',
+      );
+    });
+
+    it('should convert absolute paths to project-root-relative paths', () => {
+      expect(toRelativePosixPath('/project/audit-reports/report.html', '/project')).toBe(
+        'audit-reports/report.html',
+      );
+    });
+
+    it('should convert backslashes to forward slashes', () => {
+      const windowsRelative = String.raw`audit-reports\report.html`;
+      expect(toRelativePosixPath(windowsRelative, String.raw`C:\project`)).toBe(
+        'audit-reports/report.html',
+      );
     });
   });
 });

@@ -73,4 +73,32 @@ describe('SecretsAspect', () => {
     const secretIssues = result.issues.filter((issue) => issue.severity === 'critical');
     expect(secretIssues).toHaveLength(0);
   });
+
+  it('should not scan gitignored files when paths are absolute (PR mode)', async () => {
+    const projectRoot = '/test';
+    const context: AuditContext = {
+      projectRoot,
+      files: [],
+      isPrMode: true,
+      getChangedFiles: async () => [
+        `${projectRoot}/audit-reports/report.html`,
+        `${projectRoot}/src/config.ts`,
+      ],
+      getDiff: async () => '',
+      readFile: async (filePath: string) => {
+        const map: Record<string, string> = {
+          [`${projectRoot}/audit-reports/report.html`]:
+            '<pre>AWSAccessKeyId=AKIAIOSFODNN7EXAMPLE</pre>',
+          [`${projectRoot}/src/config.ts`]: 'const x = 1;',
+          '.gitignore': 'audit-reports/',
+        };
+        return map[filePath] ?? '';
+      },
+      fileExists: async (filePath: string) => filePath === '.gitignore',
+    } as unknown as AuditContext;
+
+    const result = await aspect.run(context);
+    const secretIssues = result.issues.filter((issue) => issue.severity === 'critical');
+    expect(secretIssues).toHaveLength(0);
+  });
 });
