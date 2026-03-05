@@ -1,4 +1,9 @@
+import ignore from 'ignore';
 import path from 'node:path';
+
+import { type AuditContext } from '../types';
+
+export type GitignoreFilter = ReturnType<typeof ignore>;
 
 /**
  * Utility to filter files for auditing.
@@ -106,3 +111,30 @@ export const fileFilters = {
     return true;
   },
 };
+
+/**
+ * Creates an ignore instance populated with rules from the project's .gitignore file.
+ * Use this to filter out gitignored files before auditing them.
+ */
+export async function createGitignoreFilter(context: AuditContext): Promise<GitignoreFilter> {
+  const ig = ignore();
+  try {
+    if (await context.fileExists('.gitignore')) {
+      const gitignoreContent = await context.readFile('.gitignore');
+      ig.add(gitignoreContent);
+    }
+  } catch {
+    // Ignore errors reading .gitignore
+  }
+  return ig;
+}
+
+/**
+ * Normalizes a file path to a project-root-relative, POSIX-style path suitable
+ * for use with the `ignore` library. Absolute paths are made relative to the
+ * project root; path separators are converted to forward slashes on Windows.
+ */
+export function toRelativePosixPath(filePath: string, projectRoot: string): string {
+  const relativePath = path.isAbsolute(filePath) ? path.relative(projectRoot, filePath) : filePath;
+  return relativePath.replaceAll('\\', '/');
+}
