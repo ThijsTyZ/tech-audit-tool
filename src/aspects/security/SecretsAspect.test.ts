@@ -61,4 +61,16 @@ describe('SecretsAspect', () => {
     const environmentIssues = result.issues.filter((index) => index.message.includes('.env'));
     expect(environmentIssues).toHaveLength(0);
   });
+
+  it('should not scan files in gitignored directories for secrets', async () => {
+    const context = mockContext(['audit-reports/report.html', 'src/config.ts', '.gitignore'], {
+      'audit-reports/report.html': '<pre>AWSAccessKeyId=AKIAIOSFODNN7EXAMPLE</pre>',
+      'src/config.ts': 'const x = 1;',
+      '.gitignore': 'audit-reports/',
+    });
+
+    const result = await aspect.run(context);
+    const secretIssues = result.issues.filter((issue) => issue.severity === 'critical');
+    expect(secretIssues).toHaveLength(0);
+  });
 });

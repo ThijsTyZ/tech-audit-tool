@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest';
 
-import { fileFilters, ignoredDirectories, defaultIgnoreGlobs } from './fileFilters';
+import {
+  fileFilters,
+  ignoredDirectories,
+  defaultIgnoreGlobs,
+  createGitignoreFilter,
+} from './fileFilters';
+import { type AuditContext } from '../types';
 
 describe('fileFilters', () => {
   describe('isSourceFile', () => {
@@ -53,6 +59,43 @@ describe('fileFilters', () => {
 
     it('should contain patterns for test files', () => {
       expect(defaultIgnoreGlobs).toContain('**/*.test.{ts,tsx,js,jsx}');
+    });
+  });
+
+  describe('createGitignoreFilter', () => {
+    const mockContext = (fileContentMap: Record<string, string>): AuditContext =>
+      ({
+        fileExists: async (path: string) => Boolean(fileContentMap[path]),
+        readFile: async (path: string) => fileContentMap[path] ?? '',
+      }) as unknown as AuditContext;
+
+    it('should return an ignore instance that respects .gitignore rules', async () => {
+      const context = mockContext({
+        '.gitignore': 'audit-reports/\n*.log',
+      });
+
+      const ig = await createGitignoreFilter(context);
+      expect(ig.ignores('audit-reports/some-report.html')).toBe(true);
+      expect(ig.ignores('debug.log')).toBe(true);
+      expect(ig.ignores('src/index.ts')).toBe(false);
+    });
+
+    it('should return an empty ignore instance when .gitignore does not exist', async () => {
+      const context = mockContext({});
+
+      const ig = await createGitignoreFilter(context);
+      expect(ig.ignores('audit-reports/some-report.html')).toBe(false);
+    });
+
+    it('should not throw when reading .gitignore fails', async () => {
+      const context = {
+        fileExists: async () => true,
+        readFile: async () => {
+          throw new Error('read error');
+        },
+      } as unknown as AuditContext;
+
+      await expect(createGitignoreFilter(context)).resolves.toBeDefined();
     });
   });
 });
