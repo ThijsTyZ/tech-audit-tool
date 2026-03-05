@@ -17,7 +17,7 @@ export function filterIssuesForPr(
   changedFiles: ReadonlyArray<string>,
   projectRoot: string,
 ): PrFilteredResult {
-  const changedFilesSet: Set<string> = new Set(changedFiles);
+  const changedFilesSet = new Set<string>(changedFiles);
 
   const filtered = issues.filter((issue) => {
     if (!issue.filePath) {
