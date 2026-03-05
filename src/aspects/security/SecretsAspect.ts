@@ -5,6 +5,7 @@ import {
   type AuditIssue,
   type AspectId,
 } from '../../types';
+import { createGitignoreFilter, toRelativePosixPath } from '../../utils/fileFilters';
 
 export class SecretsAspect implements AuditAspect {
   public readonly id = 'secrets' as AspectId;
@@ -58,9 +59,12 @@ export class SecretsAspect implements AuditAspect {
 
     // 2. Scan for hardcoded secrets
     // We'll scan a subset of files to avoid performance issues on large repos
+    const ig = await createGitignoreFilter(context);
     const baseFiles = context.isPrMode ? await context.getChangedFiles() : context.files;
-    const sourceFiles = baseFiles.filter(
-      (f) =>
+    const sourceFiles = baseFiles.filter((f) => {
+      const relativePosixPath = toRelativePosixPath(f, context.projectRoot);
+      return (
+        !ig.ignores(relativePosixPath) &&
         !f.includes('node_modules') &&
         !f.includes('dist') &&
         !f.includes('.git') &&
@@ -70,8 +74,9 @@ export class SecretsAspect implements AuditAspect {
         !f.endsWith('.svg') &&
         !f.includes('__tests__') &&
         !f.includes('.test.') &&
-        !f.includes('.spec.'),
-    );
+        !f.includes('.spec.')
+      );
+    });
 
     const secretPatterns = [
       {

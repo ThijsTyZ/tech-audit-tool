@@ -1,5 +1,3 @@
-import ignore from 'ignore';
-
 import {
   type AuditAspect,
   type AuditContext,
@@ -7,6 +5,11 @@ import {
   type AuditIssue,
   type AspectId,
 } from '../../types';
+import {
+  createGitignoreFilter,
+  toRelativePosixPath,
+  type GitignoreFilter,
+} from '../../utils/fileFilters';
 
 export class HardcodedUrlAspect implements AuditAspect {
   public readonly id = 'hardcoded-urls' as AspectId;
@@ -25,8 +28,10 @@ export class HardcodedUrlAspect implements AuditAspect {
     const issues: Array<AuditIssue> = [];
     let score = 100;
 
-    const ig = await this.getIgnoreInstance(context);
-    const sourceFiles = context.files.filter((f) => !this.isIgnoredFile(f, ig));
+    const ig = await createGitignoreFilter(context);
+    const sourceFiles = context.files.filter(
+      (f) => !this.isIgnoredFile(f, ig, context.projectRoot),
+    );
 
     for (const file of sourceFiles) {
       try {
@@ -52,21 +57,8 @@ export class HardcodedUrlAspect implements AuditAspect {
     };
   }
 
-  private async getIgnoreInstance(context: AuditContext): Promise<ReturnType<typeof ignore>> {
-    const ig = ignore();
-    try {
-      if (await context.fileExists('.gitignore')) {
-        const gitignoreContent = await context.readFile('.gitignore');
-        ig.add(gitignoreContent);
-      }
-    } catch {
-      // Ignore
-    }
-    return ig;
-  }
-
-  private isIgnoredFile(f: string, ig: ReturnType<typeof ignore>): boolean {
-    if (ig.ignores(f)) return true;
+  private isIgnoredFile(f: string, ig: GitignoreFilter, projectRoot: string): boolean {
+    if (ig.ignores(toRelativePosixPath(f, projectRoot))) return true;
     const ignoredSubstrings = [
       'node_modules',
       'dist',
