@@ -5,7 +5,8 @@ import path from 'node:path';
 import { type AiService } from '../services/AiService';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAiService } from '../services/OpenAiService';
-import { type AuditAspect, type AspectId } from '../types';
+import { type AuditAspect, type AspectId, type Severity } from '../types';
+import { allSeverityLevels, filterResultsByLevel } from '../utils/levelFilter';
 
 export interface ProjectInfo {
   readonly name: string;
@@ -29,6 +30,8 @@ export interface CliOptions {
   prHead?: string;
   githubToken?: string;
   prNumber?: string;
+  level?: string;
+  levelFilter?: ReadonlyArray<Severity>;
 }
 
 export function getOutputFilename(
@@ -146,6 +149,39 @@ export async function selectAspectIds(
     },
   ])) as { readonly aspects: ReadonlyArray<string> };
   return answers.aspects as ReadonlyArray<AspectId>;
+}
+
+export async function selectLevelFilter(): Promise<ReadonlyArray<Severity>> {
+  const levelFilterEnvironment = process.env['LEVEL_FILTER'];
+  if (levelFilterEnvironment) {
+    const environmentLevels = levelFilterEnvironment
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter((s): s is Severity => allSeverityLevels.includes(s as Severity));
+    if (environmentLevels.length > 0) return environmentLevels;
+
+    console.warn(
+      chalk.yellow(
+        'Warning: No valid levels found in LEVEL_FILTER. Falling back to interactive selection.',
+      ),
+    );
+  }
+
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const answers = (await inquirer.prompt([
+    {
+      type: 'checkbox',
+      name: 'levels',
+      message: 'Select issue levels to include in the report:',
+      choices: allSeverityLevels.map((level) => ({ name: level, value: level, checked: true })),
+      validate: (answer: ReadonlyArray<string>): string | true => {
+        if (answer.length === 0) return 'You must choose at least one level.';
+        return true;
+      },
+    },
+  ])) as { readonly levels: ReadonlyArray<string> };
+  return answers.levels as ReadonlyArray<Severity>;
 }
 
 export async function discoverProjects(rootDirectory: string): Promise<ReadonlyArray<ProjectInfo>> {
@@ -287,10 +323,15 @@ export async function auditProject(
   }
 
   const initialResult = await runner.run(context);
-  const result = {
+  const baseResult = {
     ...initialResult,
     projectName: project.name,
   };
+
+  const result =
+    options.levelFilter && options.levelFilter.length > 0
+      ? filterResultsByLevel(baseResult, options.levelFilter)
+      : baseResult;
 
   console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
