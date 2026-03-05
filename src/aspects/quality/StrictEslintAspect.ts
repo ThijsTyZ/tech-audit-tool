@@ -12,6 +12,7 @@ import {
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { defaultIgnoreGlobs } from '../../utils/fileFilters';
+import { filterIssuesForPr, noPrIssuesResult } from '../../utils/prFilter';
 import { pluginRules } from '../eslint/PluginRules';
 import { syntaxBasedRules } from '../eslint/SyntaxBasedRules';
 import { typeAwareRules } from '../eslint/TypeAwareRules';
@@ -54,7 +55,7 @@ export class StrictEslintAspect implements AuditAspect {
     }
 
     // Monorepo sub-project isolation
-    const workspaceIgnorePatterns = (context.workspacePaths || []).map(
+    const workspaceIgnorePatterns = (context.workspacePaths ?? []).map(
       (pathString: string) => `${pathString}/**`,
     );
 
@@ -109,7 +110,7 @@ export class StrictEslintAspect implements AuditAspect {
       const fileContent = fs.readFileSync(hostFilePath, 'utf8');
       const lines = fileContent.split('\n');
       if (message.line > 0 && message.line <= lines.length) {
-        sourceLine = lines[message.line - 1]?.trim() || '';
+        sourceLine = lines[message.line - 1]?.trim() ?? '';
       }
     } catch {
       // If we can't read the file, that's okay
@@ -140,7 +141,7 @@ export class StrictEslintAspect implements AuditAspect {
       const dockerfilePath = path.join(__dirname, '../../../docker/Dockerfile');
       ensureDockerImage(dockerfilePath, this.dockerImageName);
 
-      const mountRoot = context.monorepoRoot || context.projectRoot;
+      const mountRoot = context.monorepoRoot ?? context.projectRoot;
       const subProjectPath = path.relative(mountRoot, context.projectRoot);
 
       // Run ESLint in Docker container with environment variables
@@ -156,7 +157,7 @@ export class StrictEslintAspect implements AuditAspect {
       const results = JSON.parse(output) as Array<EslintResult>;
 
       // Process results
-      const { issues, errorCount, warningCount } = StrictEslintAspect.processResults(
+      let { issues, errorCount, warningCount } = StrictEslintAspect.processResults(
         context,
         results,
         mountRoot,
@@ -166,13 +167,34 @@ export class StrictEslintAspect implements AuditAspect {
       // This prevents large projects from being unfairly penalized.
 
       // 1. Count total lintable files
-      const lintPatterns = ['**/*.{js,ts,jsx,tsx,vue,mjs,cjs}'];
-      const lintableFiles = await fg(lintPatterns, {
-        cwd: context.projectRoot,
-        ignore: allIgnorePatterns,
-        onlyFiles: true,
-      });
-      const fileCount = Math.max(1, lintableFiles.length);
+      let fileCount = 1;
+
+      // In PR mode, filter down to only the files that changed
+      if (context.isPrMode) {
+        const changedFiles = await context.getChangedFiles();
+        const filtered = filterIssuesForPr(issues, changedFiles, context.projectRoot);
+        issues = [...filtered.issues];
+        errorCount = filtered.errorCount;
+        warningCount = filtered.warningCount;
+
+        if (issues.length === 0) {
+          return noPrIssuesResult(this.id, this.name, 'strict lint');
+        }
+
+        // Count lintable changed files (PR mode)
+        fileCount = Math.max(
+          1,
+          changedFiles.filter((f) => /\.(js|ts|jsx|tsx|vue|mjs|cjs)$/.test(f)).length,
+        );
+      } else {
+        const lintPatterns = ['**/*.{js,ts,jsx,tsx,vue,mjs,cjs}'];
+        const lintableFiles = await fg(lintPatterns, {
+          cwd: context.projectRoot,
+          ignore: allIgnorePatterns,
+          onlyFiles: true,
+        });
+        fileCount = Math.max(1, lintableFiles.length);
+      }
 
       const totalIssues = errorCount + warningCount;
 

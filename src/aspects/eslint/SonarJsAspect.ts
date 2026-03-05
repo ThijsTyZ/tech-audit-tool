@@ -12,6 +12,7 @@ import {
   type RuleId,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
+import { applyPrFilter, isAspectResult } from '../../utils/prFilter';
 
 interface EslintMessage {
   ruleId: RuleId | null;
@@ -67,7 +68,15 @@ export class SonarJsAspect implements AuditAspect {
 
       // Parse and process results
       const results = JSON.parse(output) as Array<EslintResult>;
-      const { issues, errorCount, warningCount } = this.processResults(context, results);
+      let { issues, errorCount, warningCount } = this.processResults(context, results);
+
+      // In PR mode, filter issues to only changed files
+      if (context.isPrMode) {
+        const prResult = await applyPrFilter(context, issues, this.id, this.name, 'SonarJS');
+        if (isAspectResult(prResult)) return prResult;
+        ({ errorCount, warningCount } = prResult);
+        issues = [...prResult.issues];
+      }
 
       // Calculate score deduction
       const totalIssues = errorCount + warningCount;
@@ -249,6 +258,8 @@ export class SonarJsAspect implements AuditAspect {
     return {
       severity: message.severity === 2 ? 'medium' : 'low',
       message: `[SonarJS] ${message.message}`,
+      filePath: relativePath,
+      line: message.line,
       details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${locationInfo}${sourceLineInfo}`,
       recommendation: 'Refactor code to resolve SonarJS finding.',
     };

@@ -1,10 +1,15 @@
+import { exec, execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 import { type AiService } from '../services/AiService';
 import { type AuditConfig, type AuditContext } from '../types';
 
 export class FileSystemAuditContext implements AuditContext {
+  private changedFilesCache: ReadonlyArray<string> | null = null;
+  private readonly diffCache = new Map<string, string>();
+
   public constructor(
     public projectRoot: string,
     public files: Array<string>,
@@ -12,7 +17,74 @@ export class FileSystemAuditContext implements AuditContext {
     public aiService?: AiService,
     public monorepoRoot?: string,
     public config: AuditConfig = {},
+    public prBase?: string,
+    public prHead = 'HEAD',
   ) {}
+
+  public get isPrMode(): boolean {
+    return Boolean(this.prBase);
+  }
+
+  public async getChangedFiles(): Promise<ReadonlyArray<string>> {
+    if (!this.isPrMode || !this.prBase) {
+      return [];
+    }
+
+    if (this.changedFilesCache !== null) {
+      return this.changedFilesCache;
+    }
+
+    try {
+      const output = await this.execGitCommand(['diff', '--name-only', this.prBase, this.prHead]);
+      this.changedFilesCache = output
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        // Make paths absolute relative to monorepo root or project root
+        // Note: git diff outputs paths relative to the git root.
+        .map((file) => path.resolve(this.monorepoRoot ?? this.projectRoot, file))
+        // Filter to only include files that are actually in this project's scope
+        .filter((file) => {
+          const relativeToProject = path.relative(this.projectRoot, file);
+          const isWithinProjectRoot =
+            relativeToProject === '' ||
+            (!relativeToProject.startsWith('..') && !path.isAbsolute(relativeToProject));
+          return isWithinProjectRoot;
+        });
+      return this.changedFilesCache;
+    } catch (error) {
+      console.error('Failed to get changed files from git:', error);
+      return [];
+    }
+  }
+
+  public async getDiff(filePath?: string): Promise<string> {
+    if (!this.isPrMode || !this.prBase) {
+      return '';
+    }
+
+    const cacheKey = filePath ?? '';
+    const cached = this.diffCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    try {
+      const gitArguments = ['diff', this.prBase, this.prHead];
+      if (filePath) {
+        const normalizedPath = path.isAbsolute(filePath)
+          ? path.relative(this.projectRoot, filePath)
+          : filePath;
+        gitArguments.push('--', normalizedPath);
+      }
+      const result = await this.execGitCommand(gitArguments);
+      this.diffCache.set(cacheKey, result);
+      return result;
+    } catch (error) {
+      console.error('Failed to get diff from git:', error);
+      return '';
+    }
+  }
 
   public async readFile(filePath: string): Promise<string> {
     const fullPath = path.resolve(this.projectRoot, filePath);
@@ -30,8 +102,6 @@ export class FileSystemAuditContext implements AuditContext {
   }
 
   public async execCommand(command: string): Promise<string> {
-    const { exec } = await import('node:child_process');
-    const { promisify } = await import('node:util');
     const execAsync = promisify(exec);
 
     try {
@@ -41,7 +111,29 @@ export class FileSystemAuditContext implements AuditContext {
       // If the command fails (e.g. tsc finds errors), it throws.
       // We still want the output (stdout) if available, or the error message.
       const caughtError = error as { stdout?: string; message?: string };
-      return caughtError.stdout || caughtError.message || '';
+      return caughtError.stdout ?? caughtError.message ?? '';
     }
+  }
+
+  public async execCommandWithArgs(
+    command: string,
+    commandArguments: ReadonlyArray<string>,
+  ): Promise<string> {
+    try {
+      const execFileAsync = promisify(execFile);
+      const { stdout } = await execFileAsync(command, commandArguments, {
+        cwd: this.projectRoot,
+      });
+      return stdout;
+    } catch (error: unknown) {
+      const caughtError = error as { stdout?: string; message?: string };
+      return caughtError.stdout ?? caughtError.message ?? '';
+    }
+  }
+
+  private async execGitCommand(gitArguments: Array<string>): Promise<string> {
+    const execFileAsync = promisify(execFile);
+    const { stdout } = await execFileAsync('git', gitArguments, { cwd: this.projectRoot });
+    return stdout;
   }
 }

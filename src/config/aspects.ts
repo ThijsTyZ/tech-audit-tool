@@ -37,6 +37,7 @@ const availableAspects: ReadonlyArray<{
   id: AspectId;
   name: string;
   value: string;
+  isPrRelevant?: boolean;
   create: () => AuditAspect;
 }> = [
   {
@@ -79,42 +80,49 @@ const availableAspects: ReadonlyArray<{
     id: 'eslint' as AspectId,
     name: 'ESLint Configuration',
     value: 'eslint',
+    isPrRelevant: true,
     create: () => new EslintAspect(),
   },
   {
     id: 'eslint-overrides' as AspectId,
     name: 'ESLint Overrides',
     value: 'eslint-overrides',
+    isPrRelevant: true,
     create: () => new EslintOverridesAspect(),
   },
   {
     id: 'strict-eslint' as AspectId,
     name: 'Strict ESLint Audit',
     value: 'strict-eslint',
+    isPrRelevant: true,
     create: () => new StrictEslintAspect(),
   },
   {
     id: 'sonarjs' as AspectId,
     name: 'SonarJS Analysis',
     value: 'sonarjs',
+    isPrRelevant: true,
     create: () => new SonarJsAspect(),
   },
   {
     id: 'vue-eslint' as AspectId,
     name: 'Vue ESLint Analysis',
     value: 'vue-eslint',
+    isPrRelevant: true,
     create: () => new VueEslintAspect(),
   },
   {
     id: 'react-eslint' as AspectId,
     name: 'React ESLint Analysis',
     value: 'react-eslint',
+    isPrRelevant: true,
     create: () => new ReactEslintAspect(),
   },
   {
     id: 'lodash-eslint' as AspectId,
     name: 'Lodash ESLint Analysis',
     value: 'lodash-eslint',
+    isPrRelevant: true,
     create: () => new LodashEslintAspect(),
   },
   {
@@ -133,6 +141,7 @@ const availableAspects: ReadonlyArray<{
     id: 'dependencies' as AspectId,
     name: 'Dependencies',
     value: 'dependencies',
+    isPrRelevant: true,
     create: () => new DependenciesAspect(),
   },
   {
@@ -187,6 +196,7 @@ const availableAspects: ReadonlyArray<{
     id: 'secrets' as AspectId,
     name: 'Secrets & Security',
     value: 'secrets',
+    isPrRelevant: true,
     create: () => new SecretsAspect(),
   },
   {
@@ -199,18 +209,21 @@ const availableAspects: ReadonlyArray<{
     id: 'npm-audit' as AspectId,
     name: 'NPM Security Audit',
     value: 'npm-audit',
+    isPrRelevant: true,
     create: () => new NpmAuditAspect(),
   },
   {
     id: 'license-check' as AspectId,
     name: 'License Compliance Check',
     value: 'license-check',
+    isPrRelevant: true,
     create: () => new LicenseAspect(),
   },
   {
     id: 'architecture-analysis' as AspectId,
     name: 'Architecture Analysis (AI)',
     value: 'architecture-analysis',
+    isPrRelevant: true,
     create: () => new ArchitectureAspect(),
   },
   {
@@ -233,6 +246,7 @@ export const getAvailableAspects = (
   id: AspectId;
   name: string;
   value: string;
+  isPrRelevant?: boolean;
   create: () => AuditAspect;
 }> => {
   const aspects = [...availableAspects];
@@ -249,6 +263,7 @@ export const getAvailableAspects = (
         id: 'naming-analysis' as AspectId,
         name: 'Naming Conventions (AI)',
         value: 'naming-analysis',
+        isPrRelevant: true,
         create: () => new NamingAnalysisAspect(),
       },
     );
