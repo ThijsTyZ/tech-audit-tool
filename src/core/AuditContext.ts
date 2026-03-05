@@ -120,17 +120,10 @@ export class FileSystemAuditContext implements AuditContext {
     commandArguments: ReadonlyArray<string>,
   ): Promise<string> {
     try {
-      if (process.platform === 'win32') {
-        const execAsync = promisify(exec);
-        const commandWithArguments = [command, ...commandArguments].join(' ');
-        const { stdout } = await execAsync(commandWithArguments, {
-          cwd: this.projectRoot,
-        });
-        return stdout;
-      }
-
       const execFileAsync = promisify(execFile);
-      const { stdout } = await execFileAsync(command, commandArguments, { cwd: this.projectRoot });
+      const { stdout } = await execFileAsync(command, commandArguments, {
+        cwd: this.projectRoot,
+      });
       return stdout;
     } catch (error: unknown) {
       const caughtError = error as { stdout?: string; message?: string };
