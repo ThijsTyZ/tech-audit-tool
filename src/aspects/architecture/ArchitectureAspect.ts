@@ -1,4 +1,5 @@
 import ignore from 'ignore';
+import path from 'node:path';
 
 import {
   type AuditAspect,
@@ -132,7 +133,14 @@ export class ArchitectureAspect implements AuditAspect {
       '.next',
     ]);
 
-    const allFiles = context.files.filter((file) => !ignoreInstance.ignores(file));
+    const baseFiles = context.isPrMode ? await context.getChangedFiles() : context.files;
+    const allFiles = baseFiles.filter((file) => {
+      // The `ignore` package requires paths to be relative to the root it was initialized for.
+      const relativePath = path.relative(context.projectRoot, file);
+      // If the path is outside the project root (e.g. starts with '..'), we shouldn't test it
+      if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) return false;
+      return !ignoreInstance.ignores(relativePath);
+    });
     const codeFiles = allFiles.filter((file) => !this.isMediaFile(file));
 
     // Fix sonarjs/no-misleading-array-reverse by separating sort

@@ -12,6 +12,7 @@ import {
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { defaultIgnoreGlobs, fileFilters } from '../../utils/fileFilters';
+import { applyPrFilter, isAspectResult } from '../../utils/prFilter';
 
 interface EslintMessage {
   ruleId: RuleId | null;
@@ -70,7 +71,15 @@ export class LodashEslintAspect implements AuditAspect {
       const output = runDockerContainer(this.dockerImageName, mountRoot, environmentVariables);
 
       const results = JSON.parse(output) as Array<EslintResult>;
-      const { issues, errorCount, warningCount } = this.processResults(context, results);
+      let { issues, errorCount, warningCount } = this.processResults(context, results);
+
+      // In PR mode, filter issues to only changed files
+      if (context.isPrMode) {
+        const prResult = await applyPrFilter(context, issues, this.id, this.name, 'Lodash ESLint');
+        if (isAspectResult(prResult)) return prResult;
+        ({ errorCount, warningCount } = prResult);
+        issues = [...prResult.issues];
+      }
 
       const totalIssues = errorCount + warningCount;
       const score = Math.max(0, 100 - totalIssues * 2);
@@ -169,6 +178,8 @@ export class LodashEslintAspect implements AuditAspect {
     return {
       severity: message.severity === 2 ? 'medium' : 'low',
       message: `[Lodash] ${message.message}`,
+      filePath: relativePath,
+      line: message.line,
       details: `Rule: ${message.ruleId}\nFile: ${relativePath}:${locationInfo}`,
       recommendation: 'Optimize or fix the reported Lodash usage.',
     };

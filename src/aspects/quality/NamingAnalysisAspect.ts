@@ -40,14 +40,22 @@ export class NamingAnalysisAspect implements AuditAspect {
       };
     }
 
-    // 1. Gather Context (Sampling)
-    // We want to send a representative sample of code to the AI.
-    // We'll prioritize TypeScript/JavaScript files in src/
-    const sourceFiles = context.files.filter(
-      (f) =>
-        (f.endsWith('.ts') || f.endsWith('.tsx') || f.endsWith('.js') || f.endsWith('.jsx')) &&
-        fileFilters.isSourceFile(f),
-    );
+    // 1. Gather Context (Sampling or Diffing)
+    let sourceFiles: Array<string> = [];
+    if (context.isPrMode) {
+      const changedFiles = await context.getChangedFiles();
+      sourceFiles = changedFiles.filter(
+        (f) =>
+          (f.endsWith('.ts') || f.endsWith('.tsx') || f.endsWith('.js') || f.endsWith('.jsx')) &&
+          fileFilters.isSourceFile(f),
+      );
+    } else {
+      sourceFiles = context.files.filter(
+        (f) =>
+          (f.endsWith('.ts') || f.endsWith('.tsx') || f.endsWith('.js') || f.endsWith('.jsx')) &&
+          fileFilters.isSourceFile(f),
+      );
+    }
 
     // Take up to 10 files (reduced from 15 to prevent response truncation)
     // Prefer shorter paths (root/core files)
@@ -58,22 +66,30 @@ export class NamingAnalysisAspect implements AuditAspect {
     let codeSample = '';
     for (const file of sortedFiles) {
       try {
-        const content = await context.readFile(file);
-        // Truncate per file to avoid huge payload (reduced from 2000 to 1500)
-        const truncated = content.length > 1500 ? `${content.slice(0, 1500)}...` : content;
+        const content = context.isPrMode
+          ? await context.getDiff(file)
+          : await context.readFile(file);
+
+        // Truncate per file to avoid huge payload (limit: 2500 characters)
+        // Diff output is already pretty focused, but truncation is a safety net.
+        const truncated = content.length > 2500 ? `${content.slice(0, 2500)}...` : content;
         codeSample += `\n--- File: ${file} ---\n${truncated}\n`;
       } catch {
         // ignore
       }
     }
 
-    if (!codeSample) {
+    if (!codeSample || codeSample.trim() === '') {
       return {
         aspectId: this.id,
         aspectName: this.name,
         score: 100,
-        summary: 'No source code found to analyze.',
-        details: 'Could not find any .ts/.js files to analyze.',
+        summary: context.isPrMode
+          ? 'No naming changes found to analyze in this PR.'
+          : 'No source code found to analyze.',
+        details: context.isPrMode
+          ? 'Could not find any .ts/.js files with diffs to analyze.'
+          : 'Could not find any .ts/.js files to analyze.',
         issues: [],
       };
     }

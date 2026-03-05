@@ -180,7 +180,7 @@ export const htmlReporter = {
 <body>
   <div class="container">
     <header>
-      <h1>${result.projectName}</h1>
+      <h1>${this.escapeHtml(result.projectName)} ${result.isPrMode ? '<span class="tag info" style="font-size: 0.5em; vertical-align: middle;">PR Mode</span>' : ''}</h1>
       <div class="meta">Audit Date: ${dateDisplay}</div>
     </header>
 
@@ -213,7 +213,7 @@ export const htmlReporter = {
       <a href="#${id}" style="text-decoration: none; color: inherit; display: block;">
         <div class="aspect-card">
           <div class="aspect-header">
-            <h3>${aspect.aspectName}</h3>
+            <h3>${this.escapeHtml(aspect.aspectName)}</h3>
             <span class="aspect-score" style="color: ${color}">${aspect.score}</span>
           </div>
           <div class="meta">${aspect.issues.length} issues found</div>
@@ -236,11 +236,11 @@ export const htmlReporter = {
     return `
       <div class="aspect-detail" id="${this.sanitizeId(aspect.aspectName)}">
         <div class="aspect-header">
-          <h3>${aspect.aspectName}</h3>
+          <h3>${this.escapeHtml(aspect.aspectName)}</h3>
           <span class="aspect-score" style="color: ${color}">${aspect.score}/100</span>
         </div>
-        <p>${aspect.summary}</p>
-        ${aspect.details ? `<p><strong>Details:</strong><br>${aspect.details.replaceAll('\n', '<br>')}</p>` : ''}
+        <p>${this.escapeHtml(aspect.summary)}</p>
+        ${aspect.details ? `<p><strong>Details:</strong><br>${this.escapeHtml(aspect.details).replaceAll('\n', '<br>')}</p>` : ''}
         ${issuesHtml}
       </div>
     `;
@@ -250,7 +250,7 @@ export const htmlReporter = {
     let fileInfo = '';
     if (issue.filePath) {
       const location = issue.line ? `${issue.filePath}:${issue.line}` : issue.filePath;
-      fileInfo = `<div style="margin-top: 0.5rem;">File: <code>${location}</code></div>`;
+      fileInfo = `<div style="margin-top: 0.5rem;">File: <code>${this.escapeHtml(location)}</code></div>`;
     }
 
     const snippetHtml = issue.snippet ? `<pre>${this.escapeHtml(issue.snippet)}</pre>` : '';
@@ -258,14 +258,14 @@ export const htmlReporter = {
       ? `<div style="margin-top: 0.5rem; white-space: pre-wrap;">${this.escapeHtml(issue.details)}</div>`
       : '';
     const recommendationHtml = issue.recommendation
-      ? `<div class="recommendation">Recommendation: ${issue.recommendation}</div>`
+      ? `<div class="recommendation">Recommendation: ${this.escapeHtml(issue.recommendation)}</div>`
       : '';
 
     return `
       <div class="issue ${issue.severity}">
         <div>
           <span class="tag ${issue.severity}">${issue.severity}</span>
-          <strong>${issue.message}</strong>
+          <strong>${this.escapeHtml(issue.message)}</strong>
         </div>
         
         ${fileInfo}

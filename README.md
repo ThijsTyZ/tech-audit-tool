@@ -41,6 +41,42 @@ npm link
 tech-audit .
 ```
 
+### PR Review Mode
+
+The tool includes a **dedicated interactive PR review command** that provides a tailored experience for reviewing pull requests:
+
+```bash
+# Launch the interactive PR review tool
+npm run review-pr
+```
+
+This command offers:
+
+- 🔍 **Autocomplete branch selection** — lists remote branches with fuzzy search, remembers the last used base branch
+- 🎯 **Automatic PR-relevant filtering** — only shows audit aspects that apply to changed files
+- 📊 **Report format selection** — choose between Markdown, HTML, or AI Prompt output interactively
+
+You can also pass options directly to skip the interactive prompts:
+
+```bash
+# Run against a base branch (e.g., main)
+npm run review-pr -- --pr-base main
+
+# Optionally specify the head branch (defaults to HEAD)
+npm run review-pr -- --pr-base main --pr-head my-feature-branch
+
+# Automatically post the results to a GitHub PR
+npm run review-pr -- --pr-base main --pr-number 123 --github-token $GITHUB_TOKEN
+```
+
+Alternatively, you can invoke PR mode via the standard audit command:
+
+```bash
+npm run audit -- . --pr-base main
+```
+
+_(Note: If you have globally linked the package via `npm link`, you can use `tech-audit` instead of `npm run audit --`)_
+
 ## Configuration
 
 You can configure the tool by creating a `.techauditrc.json` file in the root of your project.

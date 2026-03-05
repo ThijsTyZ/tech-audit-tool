@@ -136,6 +136,24 @@ export class NpmAuditAspect implements AuditAspect {
   public readonly name = 'NPM/Yarn Security Audit';
 
   public async run(context: AuditContext): Promise<AspectResult> {
+    if (context.isPrMode) {
+      const changedFiles = await context.getChangedFiles();
+      const hasDepChanges = changedFiles.some(
+        (f) =>
+          f.endsWith('package.json') || f.endsWith('package-lock.json') || f.endsWith('yarn.lock'),
+      );
+      if (!hasDepChanges) {
+        return {
+          aspectId: this.id,
+          aspectName: this.name,
+          score: 100,
+          summary: 'No dependency changes in this PR.',
+          details: 'Skipped NPM audit because package.json and lockfiles were not modified.',
+          issues: [],
+        };
+      }
+    }
+
     const lockfileInfo = await this.detectLockfile(context);
 
     if (lockfileInfo.isMissing) {

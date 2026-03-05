@@ -18,10 +18,13 @@ describe('EslintAspect', () => {
       fileExists: async (path: string) => Boolean(fileContentMap[path]),
       execCommand: async () => {
         if (execOutput.includes('problem')) {
-          const error = new Error('Command failed');
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any
-          (error as any).stdout = execOutput;
-          throw error;
+          throw Object.assign(new Error('Command failed'), { stdout: execOutput });
+        }
+        return execOutput;
+      },
+      execCommandWithArgs: async () => {
+        if (execOutput.includes('problem')) {
+          throw Object.assign(new Error('Command failed'), { stdout: execOutput });
         }
         return execOutput;
       },

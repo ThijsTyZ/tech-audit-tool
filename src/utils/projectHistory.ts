@@ -6,6 +6,7 @@ interface ProjectHistoryEntry {
   path: string;
   name: string;
   lastAudited: string;
+  lastBaseBranch?: string;
 }
 
 interface ProjectHistory {
@@ -58,8 +59,10 @@ export function saveHistory(history: ProjectHistory): void {
 export function addProjectToHistory(projectPath: string, projectName: string): void {
   const history = loadHistory();
   const absolutePath = path.resolve(projectPath);
+  const existing = history.projects.find((project) => project.path === absolutePath);
 
   const newEntry: ProjectHistoryEntry = {
+    ...existing,
     path: absolutePath,
     name: projectName,
     lastAudited: new Date().toISOString(),
@@ -102,4 +105,38 @@ export function getProjectChoices(): ReadonlyArray<{ name: string; value: string
       value: project.path,
     };
   });
+}
+
+/**
+ * Get the last used base branch for a project
+ */
+export function getLastBaseBranch(projectPath: string): string | undefined {
+  const history = loadHistory();
+  const absolutePath = path.resolve(projectPath);
+  const entry = history.projects.find((project) => project.path === absolutePath);
+  return entry?.lastBaseBranch;
+}
+
+/**
+ * Save the last used base branch for a project
+ */
+export function saveLastBaseBranch(projectPath: string, branch: string): void {
+  const history = loadHistory();
+  const absolutePath = path.resolve(projectPath);
+  const existing = history.projects.find((project) => project.path === absolutePath);
+
+  if (existing) {
+    const updated = history.projects.map((project) =>
+      project.path === absolutePath ? { ...project, lastBaseBranch: branch } : project,
+    );
+    saveHistory({ projects: updated });
+  } else {
+    const newEntry: ProjectHistoryEntry = {
+      path: absolutePath,
+      name: path.basename(absolutePath),
+      lastAudited: new Date().toISOString(),
+      lastBaseBranch: branch,
+    };
+    saveHistory({ projects: [newEntry, ...history.projects].slice(0, maxHistoryEntries) });
+  }
 }

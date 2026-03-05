@@ -2,7 +2,8 @@ import { type AuditResult, type Severity, type AspectResult, type AuditIssue } f
 
 export const reportGenerator = {
   generateMarkdown(result: AuditResult): string {
-    const lines: Array<string> = [`# Tech Audit Report: ${result.projectName}`];
+    const prBadge = result.isPrMode ? ' **[PR Review Mode]**' : '';
+    const lines: Array<string> = [`# Tech Audit Report: ${result.projectName}${prBadge}`];
 
     // Header
 
