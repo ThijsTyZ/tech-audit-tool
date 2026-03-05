@@ -24,14 +24,16 @@ dotenv.config();
 
 const program = new Command();
 
-function getRemoteBranches(projectPath: string): ReadonlyArray<string> {
+function getRemoteBranches(
+  projectPath: string,
+): ReadonlyArray<{ readonly name: string; readonly value: string }> {
   try {
     const output = execSync('git branch -r', { cwd: projectPath, encoding: 'utf8' });
     return output
       .split('\n')
       .map((b) => b.trim())
       .filter((b) => b.length > 0 && !b.includes('->'))
-      .map((b) => b.replace(/^origin\//, ''));
+      .map((b) => ({ name: b.replace(/^origin\//, ''), value: b }));
   } catch {
     return [];
   }
@@ -76,12 +78,10 @@ program
         const autocompleteModule = await import('inquirer-autocomplete-prompt');
         inquirer.registerPrompt('autocomplete', autocompleteModule.default);
 
-        const allChoices = [
-          ...branches.map((b) => ({ name: b, value: b })),
-          { name: '[Enter manually]', value: '__manual__' },
-        ];
+        const allChoices = [...branches, { name: '[Enter manually]', value: '__manual__' }];
 
-        const defaultBranch = lastBaseBranch ?? (branches.includes('main') ? 'main' : branches[0]);
+        const mainBranch = branches.find((b) => b.name === 'main');
+        const defaultBranch = lastBaseBranch ?? mainBranch?.value ?? branches[0]?.value;
 
         const { baseBranch } = (await inquirer.prompt([
           {
