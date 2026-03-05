@@ -66,7 +66,6 @@ export function addProjectToHistory(projectPath: string, projectName: string): v
     path: absolutePath,
     name: projectName,
     lastAudited: new Date().toISOString(),
-    ...(existing?.lastBaseBranch !== undefined && { lastBaseBranch: existing.lastBaseBranch }),
   };
 
   const updatedProjects = [
