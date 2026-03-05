@@ -5,7 +5,11 @@ import {
   type AuditIssue,
   type AspectId,
 } from '../../types';
-import { createGitignoreFilter, type GitignoreFilter } from '../../utils/fileFilters';
+import {
+  createGitignoreFilter,
+  toRelativePosixPath,
+  type GitignoreFilter,
+} from '../../utils/fileFilters';
 
 export class HardcodedUrlAspect implements AuditAspect {
   public readonly id = 'hardcoded-urls' as AspectId;
@@ -25,7 +29,9 @@ export class HardcodedUrlAspect implements AuditAspect {
     let score = 100;
 
     const ig = await createGitignoreFilter(context);
-    const sourceFiles = context.files.filter((f) => !this.isIgnoredFile(f, ig));
+    const sourceFiles = context.files.filter(
+      (f) => !this.isIgnoredFile(f, ig, context.projectRoot),
+    );
 
     for (const file of sourceFiles) {
       try {
@@ -51,8 +57,8 @@ export class HardcodedUrlAspect implements AuditAspect {
     };
   }
 
-  private isIgnoredFile(f: string, ig: GitignoreFilter): boolean {
-    if (ig.ignores(f)) return true;
+  private isIgnoredFile(f: string, ig: GitignoreFilter, projectRoot: string): boolean {
+    if (ig.ignores(toRelativePosixPath(f, projectRoot))) return true;
     const ignoredSubstrings = [
       'node_modules',
       'dist',

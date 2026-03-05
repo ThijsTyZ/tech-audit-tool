@@ -128,3 +128,13 @@ export async function createGitignoreFilter(context: AuditContext): Promise<Giti
   }
   return ig;
 }
+
+/**
+ * Normalizes a file path to a project-root-relative, POSIX-style path suitable
+ * for use with the `ignore` library. Absolute paths are made relative to the
+ * project root; path separators are converted to forward slashes on Windows.
+ */
+export function toRelativePosixPath(filePath: string, projectRoot: string): string {
+  const relativePath = path.isAbsolute(filePath) ? path.relative(projectRoot, filePath) : filePath;
+  return relativePath.replaceAll('\\', '/');
+}
