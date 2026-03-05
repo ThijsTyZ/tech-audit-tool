@@ -1,0 +1,93 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+Tech Audit Tool is a TypeScript CLI that performs comprehensive code quality audits on frontend web projects. It features AI-powered analysis (Anthropic Claude / OpenAI), multiple output formats, and a dedicated PR review mode.
+
+## Commands
+
+```bash
+npm run build          # Compile TS → dist/ (CommonJS), copies configs and docker files
+npm run dev            # Run CLI via ts-node (no build needed)
+npm run lint           # ESLint check on src/
+npm run lint:fix       # Auto-fix ESLint issues
+npm run format         # Prettier auto-format
+npm run format:check   # Prettier check only
+npm run type-check     # TypeScript type-check without emit
+npm run test           # Vitest with coverage (vitest run --coverage)
+npm run audit          # Run compiled audit CLI
+npm run review-pr      # Run compiled PR review CLI
+npm run dev:review-pr  # PR review via ts-node
+```
+
+Run a single test file: `npx vitest run src/utils/fileFilters.test.ts`
+
+Tests use Vitest with globals enabled — `describe`, `it`, `expect` are available without imports. Test files are co-located: `foo.ts` → `foo.test.ts`.
+
+## Git Hooks
+
+Pre-commit (staged files): type-check + prettier --check + eslint
+Pre-push (all files): format:check + type-check + eslint
+
+## Architecture
+
+**CLI entry points** (`src/bin/`):
+- `cli.ts` — main audit command (Commander.js)
+- `reviewPr.ts` — interactive PR review with branch autocomplete
+- `shared.ts` — shared logic (AI service init, aspect selection, monorepo handling)
+
+**Core engine** (`src/core/`):
+- `AuditRunner` orchestrates aspect execution
+- `AuditContext` / `FileSystemAuditContext` provides file system access, git integration, command execution
+- `ReportGenerator` produces Markdown reports
+- `ConfigLoader` reads `.techauditrc.json`
+
+**Audit flow**: CLI entry → project discovery (monorepo support) → `FileSystemAuditContext` creation → `AuditRunner.run()` executes selected aspects → report generation (Markdown/HTML/GitHub PR comment)
+
+**Aspects** (`src/aspects/`): 30+ audit checks organized by category (architecture, eslint, process, quality, security, typescript). Each implements `AuditAspect` interface with `async run(context: AuditContext): Promise<AspectResult>`. Aspects return a 0-100 score, summary, details, and issues array.
+
+**Aspect registry** (`src/config/aspects.ts`): Maps aspect IDs to metadata including `isPrRelevant` flag for PR mode filtering.
+
+**Services** (`src/services/`): `AiService` interface with `AnthropicService` and `OpenAiService` implementations. AI is optional — aspects degrade gracefully when unavailable.
+
+**Reporters** (`src/reporters/`): `GithubPrReporter` (posts to PR), `HtmlReporter`, `PromptReporter`.
+
+**Types** (`src/types/index.ts`): Core interfaces — `AuditAspect`, `AuditContext`, `AspectResult`, `AuditResult`, `AuditIssue`. Uses branded types (`AspectId`, `RuleId`, `ProjectId`).
+
+## Coding Standards
+
+This project enforces ultra-strict TypeScript and ESLint rules. Full reference: `CODING_STANDARDS.md`.
+
+**TypeScript**: All strict flags + `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`. Target ES2023, build output is CommonJS.
+
+**Critical rules**:
+- `Array<T>` syntax, never `T[]`
+- `ReadonlyArray<T>` for parameters/return types when not mutated; `readonly` on interface properties
+- Explicit return types on all functions
+- Explicit accessibility modifiers on all class members
+- Inline type imports: `import { type MyType } from './module'`
+- No `any` — use proper types or `unknown` with type guards
+- No default exports (only named exports)
+- No abbreviations (`error` not `err`, `index` not `idx`)
+- Boolean naming: prefix with `is`, `has`, `can`, `should`, `will`, `did`, `are`
+- Unused variables: prefix with `_`
+
+**Import organization** (4 groups, alphabetically sorted, blank lines between):
+1. Built-in & External packages
+2. Internal project imports
+3. Relative imports (parent & sibling)
+4. Index, Object, Type
+
+**Style** (Prettier): single quotes, semicolons, trailing commas, 100 char line width, 2 space indent.
+
+**File naming**: camelCase or PascalCase (enforced by `unicorn/filename-case`).
+
+## Verification Before Committing
+
+```bash
+npm run lint       # Zero errors required
+npm run build      # Must compile
+npm run test       # Tests must pass
+```
