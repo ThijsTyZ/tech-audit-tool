@@ -1,4 +1,9 @@
+import ignore from 'ignore';
 import path from 'node:path';
+
+import { type AuditContext } from '../types';
+
+export type GitignoreFilter = ReturnType<typeof ignore>;
 
 /**
  * Utility to filter files for auditing.
@@ -106,3 +111,20 @@ export const fileFilters = {
     return true;
   },
 };
+
+/**
+ * Creates an ignore instance populated with rules from the project's .gitignore file.
+ * Use this to filter out gitignored files before auditing them.
+ */
+export async function createGitignoreFilter(context: AuditContext): Promise<GitignoreFilter> {
+  const ig = ignore();
+  try {
+    if (await context.fileExists('.gitignore')) {
+      const gitignoreContent = await context.readFile('.gitignore');
+      ig.add(gitignoreContent);
+    }
+  } catch {
+    // Ignore errors reading .gitignore
+  }
+  return ig;
+}
