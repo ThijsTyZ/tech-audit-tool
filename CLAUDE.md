@@ -34,11 +34,13 @@ Pre-push (all files): format:check + type-check + eslint
 ## Architecture
 
 **CLI entry points** (`src/bin/`):
+
 - `cli.ts` — main audit command (Commander.js)
 - `reviewPr.ts` — interactive PR review with branch autocomplete
 - `shared.ts` — shared logic (AI service init, aspect selection, monorepo handling)
 
 **Core engine** (`src/core/`):
+
 - `AuditRunner` orchestrates aspect execution
 - `AuditContext` / `FileSystemAuditContext` provides file system access, git integration, command execution
 - `ReportGenerator` produces Markdown reports
@@ -63,6 +65,7 @@ This project enforces ultra-strict TypeScript and ESLint rules. Full reference: 
 **TypeScript**: All strict flags + `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`. Target ES2023, build output is CommonJS.
 
 **Critical rules**:
+
 - `Array<T>` syntax, never `T[]`
 - `ReadonlyArray<T>` for parameters/return types when not mutated; `readonly` on interface properties
 - Explicit return types on all functions
@@ -75,6 +78,7 @@ This project enforces ultra-strict TypeScript and ESLint rules. Full reference: 
 - Unused variables: prefix with `_`
 
 **Import organization** (4 groups, alphabetically sorted, blank lines between):
+
 1. Built-in & External packages
 2. Internal project imports
 3. Relative imports (parent & sibling)
