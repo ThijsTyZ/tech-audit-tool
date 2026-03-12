@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jq -r '.tool_input.file_path' | xargs prettier --write --ignore-unknown",
+            "command": "prettier --write --ignore-unknown \"$(jq -r '.tool_input.file_path')\"",
             "timeout": 10
           }
         ]
