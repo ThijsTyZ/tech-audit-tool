@@ -2,6 +2,26 @@ import Anthropic from '@anthropic-ai/sdk';
 
 import { type AiService } from './AiService';
 
+const maxRateLimitRetries = 3;
+const initialBackoffMs = 5000;
+
+function getRetryDelayMs(headers: Headers, attempt: number): number {
+  const retryAfter = headers.get('retry-after');
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (!Number.isNaN(seconds) && seconds > 0) {
+      return seconds * 1000;
+    }
+  }
+  return initialBackoffMs * 2 ** attempt;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 export class AnthropicService implements AiService {
   private readonly client: Anthropic;
   private model: string | undefined;
@@ -54,28 +74,40 @@ export class AnthropicService implements AiService {
     let lastError: unknown;
 
     for (const model of uniqueModels) {
-      try {
-        const message = await this.client.messages.create({
-          model,
-          max_tokens: 4096,
-          messages: [{ role: 'user', content: prompt }],
-          ...(systemPrompt ? { system: systemPrompt } : {}),
-        });
+      for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
+        try {
+          const message = await this.client.messages.create({
+            model,
+            max_tokens: 4096,
+            messages: [{ role: 'user', content: prompt }],
+            ...(systemPrompt ? { system: systemPrompt } : {}),
+          });
 
-        // Helper to extract text from ContentBlock
-        const textContent = message.content.find((block) => block.type === 'text');
-        return textContent ? textContent.text : '';
-      } catch (error: unknown) {
-        const caughtError = error as { message?: string; status?: number };
-        console.error(`Failed with model ${model}: ${caughtError.message ?? 'Unknown error'}`);
-        lastError = error;
+          // Helper to extract text from ContentBlock
+          const textContent = message.content.find((block) => block.type === 'text');
+          return textContent ? textContent.text : '';
+        } catch (error: unknown) {
+          const caughtError = error as { message?: string; status?: number; headers?: Headers };
+          console.error(`Failed with model ${model}: ${caughtError.message ?? 'Unknown error'}`);
+          lastError = error;
 
-        // Only retry on 404 (Model Not Found) or 400 (Bad Request - sometimes invalid model)
-        // For 401 (Unauthorized) or 429 (Rate Limit), we should stop.
-        if (caughtError.status !== 404 && caughtError.status !== 400) {
-          throw error;
+          if (caughtError.status === 429 && attempt < maxRateLimitRetries) {
+            const retryDelay = getRetryDelayMs(caughtError.headers ?? new Headers(), attempt);
+            console.warn(
+              `Rate limited (429). Retrying in ${Math.round(retryDelay / 1000)}s (attempt ${(attempt + 1).toString()}/${maxRateLimitRetries.toString()})...`,
+            );
+            await delay(retryDelay);
+            continue;
+          }
+
+          // Only retry on 404 (Model Not Found) or 400 (Bad Request - sometimes invalid model)
+          // For 401 (Unauthorized) or persistent 429, we should stop.
+          if (caughtError.status !== 404 && caughtError.status !== 400) {
+            throw error;
+          }
+          console.log('Trying fallback model...');
+          break;
         }
-        console.log('Trying fallback model...');
       }
     }
 
