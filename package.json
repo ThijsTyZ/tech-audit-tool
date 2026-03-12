@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "main": "dist/index.js",
   "bin": {
-    "tech-audit": "./dist/bin/cli.js"
+    "tech-audit": "./dist/bin/cli.js",
+    "review-report": "./dist/bin/reviewReport.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && mkdir -p dist/configs dist/docker && cp src/configs/strictEslint.config.mjs dist/configs/ && cp docker/* dist/docker/ && cp package.json package-lock.json* dist/docker/",
@@ -17,6 +18,8 @@
     "audit": "node dist/bin/cli.js",
     "review-pr": "node dist/bin/reviewPr.js",
     "dev:review-pr": "ts-node src/bin/reviewPr.ts",
+    "review-report": "node dist/bin/reviewReport.js",
+    "dev:review-report": "ts-node src/bin/reviewReport.ts",
     "test": "vitest run --coverage",
     "prepare": "husky"
   },
