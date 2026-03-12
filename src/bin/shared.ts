@@ -430,7 +430,23 @@ export async function auditProject(
   }
 
   // --- AI Report Review ---
-  if (write && aiService && options.review) {
+  let shouldRunReview = write && aiService !== undefined && options.review === true;
+
+  if (write && aiService && !shouldRunReview) {
+    const inquirerModule = await import('inquirer');
+    const inquirer = inquirerModule.default;
+    const { shouldReview } = (await inquirer.prompt([
+      {
+        type: 'confirm',
+        name: 'shouldReview',
+        message: 'Would you like AI to review the audit report for accuracy and quality?',
+        default: false,
+      },
+    ])) as { shouldReview: boolean };
+    shouldRunReview = shouldReview;
+  }
+
+  if (shouldRunReview && aiService) {
     try {
       const { reportReviewer } = await import('../core/ReportReviewer');
       const { reviewReporter } = await import('../reporters/ReviewReporter');
