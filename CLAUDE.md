@@ -28,7 +28,7 @@ Tests use Vitest with globals enabled — `describe`, `it`, `expect` are availab
 
 ## Git Hooks
 
-Pre-commit (staged files): type-check + prettier --check + eslint
+Pre-commit: runs `npm run type-check` then `npx lint-staged` (Prettier + ESLint on staged `*.ts` only)
 Pre-push (all files): format:check + type-check + eslint
 
 ## Architecture
