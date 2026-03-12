@@ -14,7 +14,22 @@ const systemPrompt = `You are a senior developer and tech lead reviewing an auto
 Your job is to validate the quality, accuracy, and consistency of each finding.
 Be critical but constructive. Output ONLY valid JSON with no trailing commas.`;
 
-const batchSize = 5;
+const batchSize = 2;
+const delayBetweenBatchesMs = 2000;
+const maxDetailsLength = 500;
+const maxSnippetLength = 200;
+
+function truncate(value: string | undefined, maxLength: number): string | undefined {
+  if (value === undefined) return undefined;
+  if (value.length <= maxLength) return value;
+  return `${value.slice(0, maxLength)}…`;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
 
 interface AiIssueReview {
   readonly issueIndex: number;
@@ -67,15 +82,15 @@ function buildBatchPrompt(aspects: ReadonlyArray<AspectResult>): string {
     aspectName: aspect.aspectName,
     score: aspect.score,
     summary: aspect.summary,
-    details: aspect.details,
+    details: truncate(aspect.details, maxDetailsLength),
     issues: aspect.issues.map((issue, issueIndex) => ({
       issueIndex,
       severity: issue.severity,
       message: issue.message,
       filePath: issue.filePath,
       line: issue.line,
-      snippet: issue.snippet,
-      details: issue.details,
+      snippet: truncate(issue.snippet, maxSnippetLength),
+      details: truncate(issue.details, maxDetailsLength),
       recommendation: issue.recommendation,
     })),
   }));
@@ -83,7 +98,7 @@ function buildBatchPrompt(aspects: ReadonlyArray<AspectResult>): string {
   return `Review the following audit aspect results and evaluate each finding for quality and accuracy.
 
 Aspect Data:
-${JSON.stringify(aspectData, undefined, 2)}
+${JSON.stringify(aspectData)}
 
 For each aspect, evaluate:
 1. Is the score (0-100) appropriate given the issues found?
@@ -204,6 +219,10 @@ export const reportReviewer = {
 
     // Process aspects in batches
     for (let batchStart = 0; batchStart < aspects.length; batchStart += batchSize) {
+      if (batchStart > 0) {
+        await delay(delayBetweenBatchesMs);
+      }
+
       const batch = aspects.slice(batchStart, batchStart + batchSize);
       const prompt = buildBatchPrompt(batch);
 
