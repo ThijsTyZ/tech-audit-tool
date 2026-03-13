@@ -1,26 +1,7 @@
 import OpenAI from 'openai';
 
+import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
 import { type AiService } from './AiService';
-
-const maxRateLimitRetries = 3;
-const initialBackoffMs = 5000;
-
-function getRetryDelayMs(headers: Headers, attempt: number): number {
-  const retryAfter = headers.get('retry-after');
-  if (retryAfter) {
-    const seconds = Number(retryAfter);
-    if (!Number.isNaN(seconds) && seconds > 0) {
-      return seconds * 1000;
-    }
-  }
-  return initialBackoffMs * 2 ** attempt;
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
 
 export class OpenAiService implements AiService {
   private readonly client: OpenAI;
