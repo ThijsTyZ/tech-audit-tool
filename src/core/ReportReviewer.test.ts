@@ -319,7 +319,7 @@ describe('reportReviewer', () => {
 
     await reportReviewer.review(sampleAuditResult, aiService);
 
-    // 1 batch call (2 aspects < batch size of 5) + 1 summary call = 2 total
+    // 1 batch call (2 aspects, batch size is 2) + 1 summary call = 2 total
     expect(aiService.generate).toHaveBeenCalledTimes(2);
   });
 
