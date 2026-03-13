@@ -241,7 +241,7 @@ function parseAspectSection(
 }
 
 export function parseAuditReport(markdown: string): AuditResult {
-  const lines = markdown.split('\n');
+  const lines = markdown.split(/\r?\n/);
 
   // Parse header: `# Tech Audit Report: {projectName}`
   let projectName = 'Unknown';
