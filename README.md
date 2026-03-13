@@ -77,6 +77,30 @@ npm run audit -- . --pr-base main
 
 _(Note: If you have globally linked the package via `npm link`, you can use `tech-audit` instead of `npm run audit --`)_
 
+### AI Report Review
+
+After running an audit, you can let AI review the report for quality, accuracy, and consistency of findings:
+
+```bash
+# Add --review flag to any audit run
+npm run audit -- . --review
+
+# Also works with PR review
+npm run review-pr -- --pr-base main --review
+```
+
+You can also review an existing audit report separately:
+
+```bash
+# Launch the standalone review tool
+npm run review-report -- path/to/audit-report.md
+
+# Specify AI provider and output path
+npm run review-report -- report.md --provider anthropic --output my-review.md
+```
+
+The review analyzes each aspect's score, validates issue severity, checks for false positives, and produces a `*-review.md` report with suggested improvements.
+
 ## Configuration
 
 You can configure the tool by creating a `.techauditrc.json` file in the root of your project.
