@@ -28,7 +28,10 @@ describe('parseAuditReport', () => {
           {
             severity: 'medium',
             message: 'Missing error handling in async function',
-            details: 'The async function does not have a try-catch block.',
+            details:
+              'The async function does not have a try-catch block.\n' +
+              'This can cause unhandled promise rejections.\n' +
+              'Wrap the body in a try-catch and handle errors appropriately.',
           },
           {
             severity: 'info',
@@ -175,5 +178,15 @@ describe('parseAuditReport', () => {
 
     expect(parsed.aspects[0]?.issues).toHaveLength(0);
     expect(parsed.aspects[0]?.score).toBe(100);
+  });
+  it('parses multi-line issue details correctly', () => {
+    const report: string = reportGenerator.generateReport(sampleResult);
+    const parsed: AuditResult = parseAuditReport(report);
+
+    const originalDetails: string | undefined =
+      sampleResult.aspects[0]?.issues?.[1]?.details;
+    const parsedDetails: string | undefined = parsed.aspects[0]?.issues?.[1]?.details;
+
+    expect(parsedDetails).toBe(originalDetails);
   });
 });
