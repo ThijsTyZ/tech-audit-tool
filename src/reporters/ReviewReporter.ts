@@ -1,6 +1,6 @@
-import { type AspectReviewFinding, type IssueReviewFinding, type ReviewResult } from '../types';
+import { type AspectReviewFinding, type IssueReviewFinding, type ReviewResult, type ReviewVerdict } from '../types';
 
-function verdictIcon(verdict: string): string {
+function verdictIcon(verdict: ReviewVerdict): string {
   switch (verdict) {
     case 'valid': {
       return '✅';
@@ -15,6 +15,7 @@ function verdictIcon(verdict: string): string {
       return '🔄';
     }
     default: {
+      const exhaustiveCheck: never = verdict;
       return '•';
     }
   }
