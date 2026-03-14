@@ -1,4 +1,9 @@
-import { type AspectReviewFinding, type IssueReviewFinding, type ReviewResult, type ReviewVerdict } from '../types';
+import {
+  type AspectReviewFinding,
+  type IssueReviewFinding,
+  type ReviewResult,
+  type ReviewVerdict,
+} from '../types';
 
 function verdictIcon(verdict: ReviewVerdict): string {
   switch (verdict) {
