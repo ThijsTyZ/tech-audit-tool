@@ -180,7 +180,7 @@ describe('parseAuditReport', () => {
     expect(parsed.aspects[0]?.score).toBe(100);
   });
   it('parses multi-line issue details correctly', () => {
-    const report: string = reportGenerator.generateReport(sampleResult);
+    const report: string = reportGenerator.generateMarkdown(sampleResult);
     const parsed: AuditResult = parseAuditReport(report);
 
     const originalDetails: string | undefined =
