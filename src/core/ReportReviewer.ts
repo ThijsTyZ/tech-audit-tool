@@ -168,22 +168,22 @@ Output a JSON object:
 
 function mapAiReviewToFinding(aiReview: AiAspectReview, aspect: AspectResult): AspectReviewFinding {
   const issueReviews: ReadonlyArray<IssueReviewFinding> = (aiReview.issueReviews ?? []).map(
-    (ir) => {
-      const originalIssue = aspect.issues[ir.issueIndex];
-      const suggestedSeverity = toSeverity(ir.suggestedSeverity);
+    (issueReview) => {
+      const originalIssue = aspect.issues[issueReview.issueIndex];
+      const suggestedSeverity = toSeverity(issueReview.suggestedSeverity);
       return {
         aspectId: aspect.aspectId,
-        issueIndex: ir.issueIndex,
+        issueIndex: issueReview.issueIndex,
         originalMessage: originalIssue?.message ?? '',
-        isMessageClear: ir.isMessageClear ?? true,
-        isAccurate: ir.isAccurate ?? true,
-        isConsistent: ir.isConsistent ?? true,
-        isSeverityAppropriate: ir.isSeverityAppropriate ?? true,
-        hasSufficientInfo: ir.hasSufficientInfo ?? true,
-        verdict: toVerdict(ir.verdict),
+        isMessageClear: issueReview.isMessageClear ?? true,
+        isAccurate: issueReview.isAccurate ?? true,
+        isConsistent: issueReview.isConsistent ?? true,
+        isSeverityAppropriate: issueReview.isSeverityAppropriate ?? true,
+        hasSufficientInfo: issueReview.hasSufficientInfo ?? true,
+        verdict: toVerdict(issueReview.verdict),
         ...(suggestedSeverity === undefined ? {} : { suggestedSeverity }),
-        reasoning: ir.reasoning ?? '',
-        ...(ir.suggestion === undefined ? {} : { suggestion: ir.suggestion }),
+        reasoning: issueReview.reasoning ?? '',
+        ...(issueReview.suggestion === undefined ? {} : { suggestion: issueReview.suggestion }),
       };
     },
   );
