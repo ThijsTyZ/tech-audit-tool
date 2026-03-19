@@ -74,4 +74,43 @@ export interface AuditConfig {
   };
 }
 
+export type ReviewVerdict = 'valid' | 'concern' | 'incorrect' | 'needs-revision';
+
+export interface IssueReviewFinding {
+  readonly aspectId: AspectId;
+  readonly issueIndex: number;
+  readonly originalMessage: string;
+  readonly isMessageClear: boolean;
+  readonly isAccurate: boolean;
+  readonly isConsistent: boolean;
+  readonly isSeverityAppropriate: boolean;
+  readonly hasSufficientInfo: boolean;
+  readonly verdict: ReviewVerdict;
+  readonly suggestedSeverity?: Severity;
+  readonly reasoning: string;
+  readonly suggestion?: string;
+}
+
+export interface AspectReviewFinding {
+  readonly aspectId: AspectId;
+  readonly aspectName: string;
+  readonly originalScore: number;
+  readonly isScoreAppropriate: boolean;
+  readonly suggestedScore?: number;
+  readonly scoreReasoning: string;
+  readonly issueReviews: ReadonlyArray<IssueReviewFinding>;
+  readonly overallVerdict: ReviewVerdict;
+}
+
+export interface ReviewResult {
+  readonly projectName: string;
+  readonly timestamp: string;
+  readonly originalOverallScore: number;
+  readonly suggestedOverallScore?: number;
+  readonly aspectReviews: ReadonlyArray<AspectReviewFinding>;
+  readonly overallSummary: string;
+  readonly totalIssuesReviewed: number;
+  readonly totalConcerns: number;
+}
+
 export { type AiService } from '../services/AiService';

@@ -1,5 +1,6 @@
 import OpenAI from 'openai';
 
+import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
 import { type AiService } from './AiService';
 
 export class OpenAiService implements AiService {
@@ -34,20 +35,34 @@ export class OpenAiService implements AiService {
   }
 
   public async generate(prompt: string, systemPrompt?: string): Promise<string> {
-    try {
-      const response = await this.client.chat.completions.create({
-        model: this.model,
-        messages: [
-          { role: 'system', content: systemPrompt ?? 'You are a helpful assistant.' },
-          { role: 'user', content: prompt },
-        ],
-      });
+    for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
+      try {
+        const response = await this.client.chat.completions.create({
+          model: this.model,
+          messages: [
+            { role: 'system', content: systemPrompt ?? 'You are a helpful assistant.' },
+            { role: 'user', content: prompt },
+          ],
+        });
 
-      return response.choices[0]?.message.content ?? '';
-    } catch (error: unknown) {
-      const caughtError = error as { message?: string };
-      console.error('Error calling OpenAI API:', caughtError.message);
-      throw new Error('Failed to generate AI response');
+        return response.choices[0]?.message.content ?? '';
+      } catch (error: unknown) {
+        const caughtError = error as { message?: string; status?: number; headers?: Headers };
+
+        if (caughtError.status === 429 && attempt < maxRateLimitRetries) {
+          const retryDelay = getRetryDelayMs(caughtError.headers ?? new Headers(), attempt);
+          console.warn(
+            `Rate limited (429). Retrying in ${Math.round(retryDelay / 1000)}s (attempt ${(attempt + 1).toString()}/${maxRateLimitRetries.toString()})...`,
+          );
+          await delay(retryDelay);
+          continue;
+        }
+
+        console.error('Error calling OpenAI API:', caughtError.message);
+        throw new Error('Failed to generate AI response');
+      }
     }
+
+    throw new Error('Failed to generate AI response after rate limit retries');
   }
 }
