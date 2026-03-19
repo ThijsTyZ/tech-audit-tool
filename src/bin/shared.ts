@@ -5,7 +5,7 @@ import path from 'node:path';
 import { type AiService } from '../services/AiService';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAiService } from '../services/OpenAiService';
-import { type AuditAspect, type AspectId, type Severity } from '../types';
+import { type AuditAspect, type AspectId, type AuditCategory, type Severity } from '../types';
 import { allSeverityLevels, filterResultsByLevel } from '../utils/levelFilter';
 
 export interface ProjectInfo {
@@ -117,6 +117,7 @@ export async function selectAspectIds(
     readonly value: string;
     readonly create: () => AuditAspect;
     readonly id: AspectId;
+    readonly category: AuditCategory;
   }>,
 ): Promise<ReadonlyArray<AspectId>> {
   const enabledAspectsEnvironment = process.env['ENABLED_ASPECTS'];
@@ -256,6 +257,7 @@ export async function auditProject(
     readonly value: string;
     readonly create: () => AuditAspect;
     readonly id: AspectId;
+    readonly category: AuditCategory;
   }>,
   aiService: AiService | undefined,
   rootDirectory: string,
@@ -265,7 +267,7 @@ export async function auditProject(
   const { reportGenerator } = await import('../core/ReportGenerator');
   const { htmlReporter } = await import('../reporters/HtmlReporter');
   const { promptReporter } = await import('../reporters/PromptReporter');
-  const { ConfigLoader } = await import('../core/ConfigLoader');
+  const { loadConfig } = await import('../core/ConfigLoader');
   const { FileSystemAuditContext } = await import('../core/AuditContext');
   const { AuditRunner } = await import('../core/AuditRunner');
   const { addProjectToHistory } = await import('../utils/projectHistory');
@@ -311,8 +313,7 @@ export async function auditProject(
   );
 
   // Load configuration for this project
-  const configLoader = new ConfigLoader();
-  const config = await configLoader.loadConfig(project.path);
+  const config = await loadConfig(project.path);
   context.config = config;
 
   const runner = new AuditRunner();
@@ -320,7 +321,7 @@ export async function auditProject(
   for (const id of selectedAspectIds) {
     const aspect = availableAspects.find((a) => a.id === id);
     if (aspect) {
-      runner.registerAspect(aspect.create());
+      runner.registerAspect(aspect.create(), aspect.category);
     }
   }
 
