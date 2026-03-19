@@ -75,14 +75,7 @@ export type AuditCategory =
   | 'security'
   | 'typescript';
 
-export interface CategoryWeights {
-  readonly architecture?: number;
-  readonly eslint?: number;
-  readonly process?: number;
-  readonly quality?: number;
-  readonly security?: number;
-  readonly typescript?: number;
-}
+export type CategoryWeights = Partial<Readonly<Record<AuditCategory, number>>>;
 
 export interface AuditConfig {
   readonly licenses?: {
