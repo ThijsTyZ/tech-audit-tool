@@ -67,11 +67,30 @@ export interface AuditAspect {
   readonly run: (context: AuditContext) => Promise<AspectResult>;
 }
 
+export type AuditCategory =
+  | 'architecture'
+  | 'eslint'
+  | 'process'
+  | 'quality'
+  | 'security'
+  | 'typescript';
+
+export interface CategoryWeights {
+  readonly architecture?: number;
+  readonly eslint?: number;
+  readonly process?: number;
+  readonly quality?: number;
+  readonly security?: number;
+  readonly typescript?: number;
+}
+
 export interface AuditConfig {
   readonly licenses?: {
     readonly allowed?: ReadonlyArray<string>;
     readonly highRisk?: ReadonlyArray<string>;
   };
+  readonly weights?: CategoryWeights;
+  readonly aspectWeights?: Readonly<Record<string, number>>;
 }
 
 export { type AiService } from '../services/AiService';
