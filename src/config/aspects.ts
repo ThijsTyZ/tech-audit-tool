@@ -31,12 +31,13 @@ import { TypeScriptAspect } from '../aspects/typescript/TypeScriptAspect';
 import { TypeScriptCastingAspect } from '../aspects/typescript/TypeScriptCastingAspect';
 import { TypeScriptOverridesAspect } from '../aspects/typescript/TypeScriptOverridesAspect';
 import { TypeScriptTypesAspect } from '../aspects/typescript/TypeScriptTypesAspect';
-import { type AspectId, type AuditAspect } from '../types';
+import { type AspectId, type AuditAspect, type AuditCategory } from '../types';
 
 const availableAspects: ReadonlyArray<{
   id: AspectId;
   name: string;
   value: string;
+  category: AuditCategory;
   isPrRelevant?: boolean;
   create: () => AuditAspect;
 }> = [
@@ -44,42 +45,49 @@ const availableAspects: ReadonlyArray<{
     id: 'typescript' as AspectId,
     name: 'TypeScript Configuration',
     value: 'typescript',
+    category: 'typescript',
     create: () => new TypeScriptAspect(),
   },
   {
     id: 'typescript-overrides' as AspectId,
     name: 'TypeScript Overrides',
     value: 'typescript-overrides',
+    category: 'typescript',
     create: () => new TypeScriptOverridesAspect(),
   },
   {
     id: 'typescript-casting' as AspectId,
     name: 'TypeScript Casting',
     value: 'typescript-casting',
+    category: 'typescript',
     create: () => new TypeScriptCastingAspect(),
   },
   {
     id: 'typescript-types' as AspectId,
     name: 'TypeScript Types',
     value: 'typescript-types',
+    category: 'typescript',
     create: () => new TypeScriptTypesAspect(),
   },
   {
     id: 'primitive-obsession' as AspectId,
     name: 'Primitive Obsession Analysis',
     value: 'primitive-obsession',
+    category: 'typescript',
     create: () => new PrimitiveObsessionAspect(),
   },
   {
     id: 'variable-declaration' as AspectId,
     name: 'Variable Declaration',
     value: 'variable-declaration',
+    category: 'quality',
     create: () => new VariableDeclarationAspect(),
   },
   {
     id: 'eslint' as AspectId,
     name: 'ESLint Configuration',
     value: 'eslint',
+    category: 'eslint',
     isPrRelevant: true,
     create: () => new EslintAspect(),
   },
@@ -87,6 +95,7 @@ const availableAspects: ReadonlyArray<{
     id: 'eslint-overrides' as AspectId,
     name: 'ESLint Overrides',
     value: 'eslint-overrides',
+    category: 'eslint',
     isPrRelevant: true,
     create: () => new EslintOverridesAspect(),
   },
@@ -94,6 +103,7 @@ const availableAspects: ReadonlyArray<{
     id: 'strict-eslint' as AspectId,
     name: 'Strict ESLint Audit',
     value: 'strict-eslint',
+    category: 'eslint',
     isPrRelevant: true,
     create: () => new StrictEslintAspect(),
   },
@@ -101,6 +111,7 @@ const availableAspects: ReadonlyArray<{
     id: 'sonarjs' as AspectId,
     name: 'SonarJS Analysis',
     value: 'sonarjs',
+    category: 'eslint',
     isPrRelevant: true,
     create: () => new SonarJsAspect(),
   },
@@ -108,6 +119,7 @@ const availableAspects: ReadonlyArray<{
     id: 'vue-eslint' as AspectId,
     name: 'Vue ESLint Analysis',
     value: 'vue-eslint',
+    category: 'eslint',
     isPrRelevant: true,
     create: () => new VueEslintAspect(),
   },
@@ -115,6 +127,7 @@ const availableAspects: ReadonlyArray<{
     id: 'react-eslint' as AspectId,
     name: 'React ESLint Analysis',
     value: 'react-eslint',
+    category: 'eslint',
     isPrRelevant: true,
     create: () => new ReactEslintAspect(),
   },
@@ -122,6 +135,7 @@ const availableAspects: ReadonlyArray<{
     id: 'lodash-eslint' as AspectId,
     name: 'Lodash ESLint Analysis',
     value: 'lodash-eslint',
+    category: 'eslint',
     isPrRelevant: true,
     create: () => new LodashEslintAspect(),
   },
@@ -129,18 +143,21 @@ const availableAspects: ReadonlyArray<{
     id: 'code-complete' as AspectId,
     name: 'Code Complete Analysis',
     value: 'code-complete',
+    category: 'quality',
     create: () => new CodeCompleteAspect(),
   },
   {
     id: 'prettier' as AspectId,
     name: 'Prettier Configuration',
     value: 'prettier',
+    category: 'quality',
     create: () => new PrettierAspect(),
   },
   {
     id: 'dependencies' as AspectId,
     name: 'Dependencies',
     value: 'dependencies',
+    category: 'architecture',
     isPrRelevant: true,
     create: () => new DependenciesAspect(),
   },
@@ -148,54 +165,63 @@ const availableAspects: ReadonlyArray<{
     id: 'architecture-boundaries' as AspectId,
     name: 'Architecture Boundaries',
     value: 'architecture-boundaries',
+    category: 'architecture',
     create: () => new ArchitectureBoundariesAspect(),
   },
   {
     id: 'git-hooks' as AspectId,
     name: 'Git Hooks',
     value: 'git-hooks',
+    category: 'process',
     create: () => new GitHooksAspect(),
   },
   {
     id: 'complexity' as AspectId,
     name: 'Code Complexity',
     value: 'complexity',
+    category: 'quality',
     create: () => new ComplexityAspect(),
   },
   {
     id: 'commented-code' as AspectId,
     name: 'Commented Code',
     value: 'commented-code',
+    category: 'quality',
     create: () => new CommentedCodeAspect(),
   },
   {
     id: 'todo-comments' as AspectId,
     name: 'TODO Comments',
     value: 'todo-comments',
+    category: 'quality',
     create: () => new TodoCommentsAspect(),
   },
   {
     id: 'test-coverage' as AspectId,
     name: 'Test Coverage',
     value: 'test-coverage',
+    category: 'process',
     create: () => new TestCoverageAspect(),
   },
   {
     id: 'pipeline' as AspectId,
     name: 'CI/CD Pipeline',
     value: 'pipeline',
+    category: 'process',
     create: () => new PipelineAspect(),
   },
   {
     id: 'ai-readiness' as AspectId,
     name: 'AI Readiness',
     value: 'ai-readiness',
+    category: 'quality',
     create: () => new AiReadinessAspect(),
   },
   {
     id: 'secrets' as AspectId,
     name: 'Secrets & Security',
     value: 'secrets',
+    category: 'security',
     isPrRelevant: true,
     create: () => new SecretsAspect(),
   },
@@ -203,12 +229,14 @@ const availableAspects: ReadonlyArray<{
     id: 'hardcoded-urls' as AspectId,
     name: 'Hardcoded URLs',
     value: 'hardcoded-urls',
+    category: 'security',
     create: () => new HardcodedUrlAspect(),
   },
   {
     id: 'npm-audit' as AspectId,
     name: 'NPM Security Audit',
     value: 'npm-audit',
+    category: 'security',
     isPrRelevant: true,
     create: () => new NpmAuditAspect(),
   },
@@ -216,6 +244,7 @@ const availableAspects: ReadonlyArray<{
     id: 'license-check' as AspectId,
     name: 'License Compliance Check',
     value: 'license-check',
+    category: 'security',
     isPrRelevant: true,
     create: () => new LicenseAspect(),
   },
@@ -223,6 +252,7 @@ const availableAspects: ReadonlyArray<{
     id: 'architecture-analysis' as AspectId,
     name: 'Architecture Analysis (AI)',
     value: 'architecture-analysis',
+    category: 'architecture',
     isPrRelevant: true,
     create: () => new ArchitectureAspect(),
   },
@@ -230,12 +260,14 @@ const availableAspects: ReadonlyArray<{
     id: 'circular-dependency' as AspectId,
     name: 'Circular Dependency Check',
     value: 'circular-dependency',
+    category: 'quality',
     create: () => new CircularDependencyAspect(),
   },
   {
     id: 'duplication' as AspectId,
     name: 'Code Duplication Check',
     value: 'duplication',
+    category: 'quality',
     create: () => new DuplicationAspect(),
   },
 ];
@@ -246,6 +278,7 @@ export const getAvailableAspects = (
   id: AspectId;
   name: string;
   value: string;
+  category: AuditCategory;
   isPrRelevant?: boolean;
   create: () => AuditAspect;
 }> => {
@@ -257,12 +290,14 @@ export const getAvailableAspects = (
         id: 'documentation' as AspectId,
         name: 'Documentation (AI)',
         value: 'documentation',
+        category: 'quality' as AuditCategory,
         create: () => new DocumentationAspect(),
       },
       {
         id: 'naming-analysis' as AspectId,
         name: 'Naming Conventions (AI)',
         value: 'naming-analysis',
+        category: 'quality' as AuditCategory,
         isPrRelevant: true,
         create: () => new NamingAnalysisAspect(),
       },
