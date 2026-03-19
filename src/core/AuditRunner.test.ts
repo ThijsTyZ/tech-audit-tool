@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { type AspectId, type AuditAspect, type AuditContext, type AspectResult } from '../types';
 import { AuditRunner, defaultCategoryWeights } from './AuditRunner';
@@ -231,5 +231,9 @@ describe('AuditRunner', () => {
       const result = await runner.run(context);
       expect(result.isPrMode).toBe(false);
     });
+  });
+
+  afterEach((): void => {
+    vi.restoreAllMocks();
   });
 });
