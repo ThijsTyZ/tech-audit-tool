@@ -20,7 +20,7 @@ function verdictIcon(verdict: ReviewVerdict): string {
       return '🔄';
     }
     default: {
-      const exhaustiveCheck: never = verdict;
+      verdict satisfies never;
       return '•';
     }
   }
