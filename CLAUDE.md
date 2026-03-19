@@ -20,6 +20,8 @@ npm run test           # Vitest with coverage (vitest run --coverage)
 npm run audit          # Run compiled audit CLI
 npm run review-pr      # Run compiled PR review CLI
 npm run dev:review-pr  # PR review via ts-node
+npm run review-report  # Run compiled report review CLI
+npm run dev:review-report # Report review via ts-node
 ```
 
 Run a single test file: `npx vitest run src/utils/fileFilters.test.ts`
@@ -35,8 +37,9 @@ Pre-push (all files): format:check + type-check + eslint
 
 **CLI entry points** (`src/bin/`):
 
-- `cli.ts` — main audit command (Commander.js)
-- `reviewPr.ts` — interactive PR review with branch autocomplete
+- `cli.ts` — main audit command (Commander.js), supports `--review` flag for AI report review
+- `reviewPr.ts` — interactive PR review with branch autocomplete, supports `--review` flag
+- `reviewReport.ts` — standalone AI review of existing audit reports
 - `shared.ts` — shared logic (AI service init, aspect selection, monorepo handling)
 
 **Core engine** (`src/core/`):
@@ -44,6 +47,7 @@ Pre-push (all files): format:check + type-check + eslint
 - `AuditRunner` orchestrates aspect execution
 - `AuditContext` / `FileSystemAuditContext` provides file system access, git integration, command execution
 - `ReportGenerator` produces Markdown reports
+- `ReportReviewer` AI-powered review of audit results (validates scores, checks issue accuracy)
 - `ConfigLoader` reads `.techauditrc.json`
 
 **Audit flow**: CLI entry → project discovery (monorepo support) → `FileSystemAuditContext` creation → `AuditRunner.run()` executes selected aspects → report generation (Markdown/HTML/GitHub PR comment)
@@ -54,7 +58,7 @@ Pre-push (all files): format:check + type-check + eslint
 
 **Services** (`src/services/`): `AiService` interface with `AnthropicService` and `OpenAiService` implementations. AI is optional — aspects degrade gracefully when unavailable.
 
-**Reporters** (`src/reporters/`): `GithubPrReporter` (posts to PR), `HtmlReporter`, `PromptReporter`.
+**Reporters** (`src/reporters/`): `GithubPrReporter` (posts to PR), `HtmlReporter`, `PromptReporter`, `ReviewReporter` (AI review output).
 
 **Types** (`src/types/index.ts`): Core interfaces — `AuditAspect`, `AuditContext`, `AspectResult`, `AuditResult`, `AuditIssue`. Uses branded types (`AspectId`, `RuleId`, `ProjectId`).
 

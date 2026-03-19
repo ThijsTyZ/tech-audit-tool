@@ -32,6 +32,8 @@ export interface CliOptions {
   prNumber?: string;
   level?: string;
   levelFilter?: ReadonlyArray<Severity>;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --review flag
+  review?: boolean;
 }
 
 export function getOutputFilename(
@@ -424,6 +426,45 @@ export async function auditProject(
       console.log(chalk.green(`Successfully posted PR comment to GitHub for ${project.name}`));
     } catch (error) {
       console.error(chalk.red(`Failed to post PR comment to GitHub for ${project.name}:`), error);
+    }
+  }
+
+  // --- AI Report Review ---
+  let shouldRunReview = write && aiService !== undefined && options.review === true;
+
+  if (write && aiService && !shouldRunReview) {
+    const inquirerModule = await import('inquirer');
+    const inquirer = inquirerModule.default;
+    const { shouldReview } = (await inquirer.prompt([
+      {
+        type: 'confirm',
+        name: 'shouldReview',
+        message: 'Would you like AI to review the audit report for accuracy and quality?',
+        default: false,
+      },
+    ])) as { shouldReview: boolean };
+    shouldRunReview = shouldReview;
+  }
+
+  if (shouldRunReview && aiService) {
+    try {
+      const { reportReviewer } = await import('../core/ReportReviewer');
+      const { reviewReporter } = await import('../reporters/ReviewReporter');
+
+      console.log(chalk.cyan('\nRunning AI review of audit report...'));
+      const reviewResult = await reportReviewer.review(result, aiService);
+      const reviewMarkdown = reviewReporter.generateMarkdown(reviewResult);
+
+      const reviewPath = outputPath.replace(/\.\w+$/, '-review.md');
+      await fs.writeFile(reviewPath, reviewMarkdown);
+      console.log(chalk.green(`Review report saved to: ${reviewPath}`));
+      console.log(
+        chalk.bold(
+          `Issues Reviewed: ${reviewResult.totalIssuesReviewed.toString()} | Concerns: ${reviewResult.totalConcerns.toString()}`,
+        ),
+      );
+    } catch (error) {
+      console.error(chalk.red('Failed to run AI report review:'), error);
     }
   }
 }
