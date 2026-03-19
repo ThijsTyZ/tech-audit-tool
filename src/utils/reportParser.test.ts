@@ -183,9 +183,8 @@ describe('parseAuditReport', () => {
     const report: string = reportGenerator.generateMarkdown(sampleResult);
     const parsed: AuditResult = parseAuditReport(report);
 
-    const originalDetails: string | undefined =
-      sampleResult.aspects[0]?.issues?.[1]?.details;
-    const parsedDetails: string | undefined = parsed.aspects[0]?.issues?.[1]?.details;
+    const originalDetails: string | undefined = sampleResult.aspects[0]?.issues[1]?.details;
+    const parsedDetails: string | undefined = parsed.aspects[0]?.issues[1]?.details;
 
     expect(parsedDetails).toBe(originalDetails);
   });
