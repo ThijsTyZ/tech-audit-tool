@@ -266,7 +266,9 @@ export async function auditProject(
   const fs = await import('node:fs/promises');
   const { reportGenerator } = await import('../core/ReportGenerator');
   const { htmlReporter } = await import('../reporters/HtmlReporter');
+  const { jsonReporter } = await import('../reporters/JsonReporter');
   const { promptReporter } = await import('../reporters/PromptReporter');
+  const { sarifReporter } = await import('../reporters/SarifReporter');
   const { loadConfig } = await import('../core/ConfigLoader');
   const { FileSystemAuditContext } = await import('../core/AuditContext');
   const { AuditRunner } = await import('../core/AuditRunner');
@@ -342,15 +344,31 @@ export async function auditProject(
   let reportContent: string;
   let extension: string;
 
-  if (options.report === 'html') {
-    reportContent = htmlReporter.generateHtml(result);
-    extension = 'html';
-  } else if (options.report === 'prompt') {
-    reportContent = promptReporter.generatePrompt(result);
-    extension = 'prompt.md';
-  } else {
-    reportContent = reportGenerator.generateMarkdown(result);
-    extension = 'md';
+  switch (options.report) {
+    case 'html': {
+      reportContent = htmlReporter.generateHtml(result);
+      extension = 'html';
+      break;
+    }
+    case 'json': {
+      reportContent = jsonReporter.generateJson(result);
+      extension = 'json';
+      break;
+    }
+    case 'prompt': {
+      reportContent = promptReporter.generatePrompt(result);
+      extension = 'prompt.md';
+      break;
+    }
+    case 'sarif': {
+      reportContent = sarifReporter.generateSarif(result);
+      extension = 'sarif';
+      break;
+    }
+    default: {
+      reportContent = reportGenerator.generateMarkdown(result);
+      extension = 'md';
+    }
   }
 
   const outputFilename = getOutputFilename(options.output, project, allProjects.length, extension);
