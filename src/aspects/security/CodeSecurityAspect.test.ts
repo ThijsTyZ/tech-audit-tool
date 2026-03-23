@@ -125,6 +125,44 @@ describe('CodeSecurityAspect', () => {
     expect(result.issues[0]?.message).toContain('TLS');
   });
 
+  it('should not flag RegExp.prototype.exec() calls', async () => {
+    const context = mockContext(['src/parser.ts'], {
+      'src/parser.ts': [
+        'const match = pattern.exec(line);',
+        'const result = regex.exec(input);',
+        'severityFunctionPattern.exec(line);',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should still flag standalone exec() with variable argument', async () => {
+    const context = mockContext(['src/runner.ts'], {
+      'src/runner.ts': 'exec(command)',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues.some((issue) => issue.message.includes('exec()'))).toBe(true);
+  });
+
+  it('should not flag pattern definition lines', async () => {
+    const context = mockContext(['src/security.ts'], {
+      'src/security.ts': [
+        String.raw`    regex: /\beval\s*\(/,`,
+        "    name: 'eval() usage',",
+        "    recommendation: 'Never use eval() because it is dangerous.',",
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
   it('should skip comment lines', async () => {
     const context = mockContext(['src/safe.ts'], {
       'src/safe.ts': '// eval(code);\n* eval(code);\n/* eval(code); */',

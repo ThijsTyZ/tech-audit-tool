@@ -6,6 +6,7 @@ import {
   defaultIgnoreGlobs,
   createGitignoreFilter,
   toRelativePosixPath,
+  filterSourceFiles,
 } from './fileFilters';
 import { type AuditContext } from '../types';
 
@@ -97,6 +98,57 @@ describe('fileFilters', () => {
       } as unknown as AuditContext;
 
       await expect(createGitignoreFilter(context)).resolves.toBeDefined();
+    });
+  });
+
+  describe('filterSourceFiles', () => {
+    it('should filter by extension and exclude test/vendor files', async () => {
+      const context = {
+        projectRoot: '/project',
+        files: [
+          'src/index.ts',
+          'src/utils.test.ts',
+          'src/helper.js',
+          'node_modules/pkg/index.ts',
+          'dist/bundle.js',
+          'src/data.json',
+          'src/__tests__/foo.ts',
+        ],
+        isPrMode: false,
+        fileExists: async () => false,
+        readFile: async () => '',
+        getChangedFiles: async () => [],
+        getDiff: async () => '',
+      } as unknown as AuditContext;
+
+      const ig = await createGitignoreFilter(context);
+      const result = await filterSourceFiles(context, ig, ['.ts', '.js']);
+
+      expect(result).toContain('src/index.ts');
+      expect(result).toContain('src/helper.js');
+      expect(result).not.toContain('src/utils.test.ts');
+      expect(result).not.toContain('node_modules/pkg/index.ts');
+      expect(result).not.toContain('dist/bundle.js');
+      expect(result).not.toContain('src/data.json');
+      expect(result).not.toContain('src/__tests__/foo.ts');
+    });
+
+    it('should use changed files in PR mode', async () => {
+      const context = {
+        projectRoot: '/project',
+        files: ['src/old.ts'],
+        isPrMode: true,
+        fileExists: async () => false,
+        readFile: async () => '',
+        getChangedFiles: async () => ['src/changed.ts'],
+        getDiff: async () => '',
+      } as unknown as AuditContext;
+
+      const ig = await createGitignoreFilter(context);
+      const result = await filterSourceFiles(context, ig, ['.ts']);
+
+      expect(result).toContain('src/changed.ts');
+      expect(result).not.toContain('src/old.ts');
     });
   });
 

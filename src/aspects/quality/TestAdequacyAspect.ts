@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import {
   type AspectId,
   type AspectResult,
@@ -28,6 +30,19 @@ function extractNamesFromLine(line: string, pattern: RegExp): ReadonlyArray<stri
   return names;
 }
 
+function extractArrowFunctionNames(line: string): ReadonlyArray<string> {
+  if (!line.includes('=>')) return [];
+  const names: Array<string> = [];
+  arrowFunctionPattern.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = arrowFunctionPattern.exec(line)) !== null) {
+    if (match[1]) {
+      names.push(match[1]);
+    }
+  }
+  return names;
+}
+
 function extractAddedDeclarations(diff: string): ReadonlyArray<string> {
   const names: Array<string> = [];
   const lines = diff.split('\n');
@@ -38,7 +53,7 @@ function extractAddedDeclarations(diff: string): ReadonlyArray<string> {
     const addedLine = line.slice(1);
     names.push(
       ...extractNamesFromLine(addedLine, functionPattern),
-      ...extractNamesFromLine(addedLine, arrowFunctionPattern),
+      ...extractArrowFunctionNames(addedLine),
       ...extractNamesFromLine(addedLine, classPattern),
     );
   }
@@ -89,10 +104,10 @@ export class TestAdequacyAspect implements AuditAspect {
         totalNewDeclarations += addedDeclarations.length;
 
         // Check if corresponding test file exists in the PR changes
-        const hasTestFileInPr = this.hasCorrespondingTestFile(file, testFiles);
+        const testFilePath = this.findCorrespondingTestFile(file, testFiles);
 
         // If no test file was changed for this source file, all new declarations are untested
-        if (!hasTestFileInPr) {
+        if (!testFilePath) {
           for (const name of addedDeclarations) {
             untestedDeclarations.push({ name, file });
           }
@@ -100,20 +115,17 @@ export class TestAdequacyAspect implements AuditAspect {
         }
 
         // If a test file exists, check if the new declarations are referenced
-        const testFilePath = this.findCorrespondingTestFile(file, testFiles);
-        if (testFilePath) {
-          try {
-            const testDiff = await context.getDiff(testFilePath);
-            for (const name of addedDeclarations) {
-              if (!testDiff.includes(name)) {
-                untestedDeclarations.push({ name, file });
-              }
-            }
-          } catch {
-            // If we can't read the test diff, assume untested
-            for (const name of addedDeclarations) {
+        try {
+          const testDiff = await context.getDiff(testFilePath);
+          for (const name of addedDeclarations) {
+            if (!testDiff.includes(name)) {
               untestedDeclarations.push({ name, file });
             }
+          }
+        } catch {
+          // If we can't read the test diff, assume untested
+          for (const name of addedDeclarations) {
+            untestedDeclarations.push({ name, file });
           }
         }
       } catch {
@@ -148,20 +160,18 @@ export class TestAdequacyAspect implements AuditAspect {
     };
   }
 
-  private hasCorrespondingTestFile(sourceFile: string, testFiles: ReadonlyArray<string>): boolean {
-    return this.findCorrespondingTestFile(sourceFile, testFiles) !== undefined;
-  }
-
   private findCorrespondingTestFile(
     sourceFile: string,
     testFiles: ReadonlyArray<string>,
   ): string | undefined {
-    // Match by filename: foo.ts -> foo.test.ts or foo.spec.ts
-    const baseName = sourceFile.replace(/\.(ts|tsx|js|jsx)$/, '');
-    return testFiles.find(
-      (testFile) =>
-        testFile.startsWith(`${baseName}.test.`) || testFile.startsWith(`${baseName}.spec.`),
-    );
+    const sourceBaseName = path.basename(sourceFile).replace(/\.(ts|tsx|js|jsx)$/, '');
+    return testFiles.find((testFile) => {
+      const testBaseName = path.basename(testFile);
+      return (
+        testBaseName.startsWith(`${sourceBaseName}.test.`) ||
+        testBaseName.startsWith(`${sourceBaseName}.spec.`)
+      );
+    });
   }
 
   private buildSummary(

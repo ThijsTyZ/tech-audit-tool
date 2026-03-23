@@ -5,7 +5,7 @@ import {
   type AuditContext,
   type AuditIssue,
 } from '../../types';
-import { createGitignoreFilter, toRelativePosixPath } from '../../utils/fileFilters';
+import { createGitignoreFilter, filterSourceFiles } from '../../utils/fileFilters';
 
 interface CallOccurrence {
   readonly filePath: string;
@@ -79,21 +79,8 @@ export class DryAnalysisAspect implements AuditAspect {
     let score = 100;
 
     const ig = await createGitignoreFilter(context);
-    const baseFiles = context.isPrMode ? await context.getChangedFiles() : context.files;
     const sourceExtensions = ['.ts', '.tsx', '.js', '.jsx'];
-
-    const sourceFiles = baseFiles.filter((file) => {
-      const relativePosixPath = toRelativePosixPath(file, context.projectRoot);
-      return (
-        !ig.ignores(relativePosixPath) &&
-        !file.includes('node_modules') &&
-        !file.includes('dist') &&
-        !file.includes('.test.') &&
-        !file.includes('.spec.') &&
-        !file.includes('__tests__') &&
-        sourceExtensions.some((extension) => file.endsWith(extension))
-      );
-    });
+    const sourceFiles = await filterSourceFiles(context, ig, sourceExtensions);
 
     // Collect all call signatures across files
     const signatureMap = new Map<string, Array<CallOccurrence>>();
