@@ -131,8 +131,22 @@ export class TestCoverageAspect implements AuditAspect {
         details,
         issues,
       };
-    } catch {
-      return undefined;
+    } catch (error: unknown) {
+      const errorMessage =
+        error instanceof Error
+          ? error.message
+          : 'Unknown error while parsing coverage-summary.json';
+
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 0,
+        summary: 'Found coverage/coverage-summary.json but failed to parse it.',
+        details:
+          'The file `coverage/coverage-summary.json` exists but could not be parsed as JSON.\n\n' +
+          `Parsing error: ${errorMessage}`,
+        issues: [],
+      };
     }
   }
 
