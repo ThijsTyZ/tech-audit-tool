@@ -1,3 +1,4 @@
+import fastGlob from 'fast-glob';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -64,10 +65,25 @@ export class CodeCompleteAspect implements AuditAspect {
         })),
       );
 
-      // Dummy await to satisfy @typescript-eslint/require-await
-      await Promise.resolve();
+      // Count lintable files for density calculation
+      const lintPatterns = ['**/*.{js,ts,jsx,tsx,vue,mjs,cjs}'];
+      const lintableFiles = await fastGlob(lintPatterns, {
+        cwd: context.projectRoot,
+        ignore: ignorePatterns,
+        onlyFiles: true,
+      });
+      const fileCount = Math.max(1, lintableFiles.length);
 
-      const score = Math.max(0, 100 - issues.length * 5);
+      // Calculate score using weighted density
+      let weightedTotal = 0;
+      for (const issue of issues) {
+        weightedTotal += issue.severity === 'high' ? 5 : 2;
+      }
+      const weightedIssuesPerFile = weightedTotal / fileCount;
+
+      // Multiplier of 1.5 — these are design principle issues, not bugs
+      const deduction = Math.min(100, weightedIssuesPerFile * 1.5);
+      const score = Math.round(Math.max(0, 100 - deduction) * 10) / 10;
 
       return {
         aspectId: this.id,
@@ -77,8 +93,7 @@ export class CodeCompleteAspect implements AuditAspect {
           issues.length === 0
             ? 'No architectural issues found.'
             : `Found ${issues.length.toString()} Code Complete issue(s).`,
-        details:
-          'Ran architectural and design principle analysis using eslint-plugin-code-complete.',
+        details: `Ran architectural and design principle analysis using eslint-plugin-code-complete.\nWeighted Score Calculation:\n- Total Weighted Points: ${weightedTotal.toString()}\n- Files: ${fileCount.toString()}\n- Deducted: ${deduction.toFixed(1)} points`,
         issues,
       };
     } catch (error) {

@@ -1,3 +1,4 @@
+import fastGlob from 'fast-glob';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -12,6 +13,32 @@ import {
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { defaultIgnoreGlobs } from '../../utils/fileFilters';
+
+function getComplexitySeverity(message: string): 'critical' | 'high' | 'medium' | 'low' {
+  // Extract the complexity number from messages like:
+  // "Function has a complexity of 25."
+  // "Refactor this function to reduce its Cognitive Complexity from 38 to the 20 allowed."
+  const complexityMatch = /(?:complexity of |Complexity from )(\d+)/i.exec(message);
+  if (complexityMatch) {
+    const value = Number.parseInt(complexityMatch[1] ?? '0', 10);
+    if (value > 30) return 'critical';
+    if (value > 20) return 'high';
+    if (value > 15) return 'medium';
+    return 'low';
+  }
+
+  // For max-lines, check line count
+  const linesMatch = /> (\d+) lines/.exec(message);
+  if (linesMatch) {
+    const lineCount = Number.parseInt(linesMatch[1] ?? '0', 10);
+    if (lineCount >= 600) return 'high';
+    if (lineCount >= 300) return 'medium';
+    return 'low';
+  }
+
+  // For non-complexity rules (max-depth, max-params etc), check ESLint severity
+  return 'medium';
+}
 
 interface EslintMessage {
   ruleId: RuleId | null;
@@ -68,7 +95,7 @@ export class ComplexityAspect implements AuditAspect {
                 message.ruleId === 'max-lines-per-function'),
           )
           .map((message) => ({
-            severity: message.severity === 2 ? 'high' : 'medium',
+            severity: getComplexitySeverity(message.message),
             message: `[Complexity] ${message.message}`,
             details: `Rule: ${message.ruleId}\nFile: ${fileResult.filePath.replace('/project/', '')}:${message.line}:${message.column}`,
             recommendation: this.getRecommendation(
@@ -80,10 +107,41 @@ export class ComplexityAspect implements AuditAspect {
           })),
       );
 
-      // Dummy await to satisfy @typescript-eslint/require-await
-      await Promise.resolve();
+      // Count lintable files for density calculation
+      const lintPatterns = ['**/*.{js,ts,jsx,tsx,vue,mjs,cjs}'];
+      const lintableFiles = await fastGlob(lintPatterns, {
+        cwd: context.projectRoot,
+        ignore: [...ignorePatterns],
+        onlyFiles: true,
+      });
+      const fileCount = Math.max(1, lintableFiles.length);
 
-      const score = Math.max(0, 100 - issues.length);
+      // Calculate weighted score based on severity
+      let weightedTotal = 0;
+      for (const issue of issues) {
+        switch (issue.severity) {
+          case 'critical': {
+            weightedTotal += 10;
+            break;
+          }
+          case 'high': {
+            weightedTotal += 5;
+            break;
+          }
+          case 'medium': {
+            weightedTotal += 3;
+            break;
+          }
+          default: {
+            weightedTotal += 1;
+            break;
+          }
+        }
+      }
+
+      const weightedIssuesPerFile = weightedTotal / fileCount;
+      const deduction = Math.min(100, weightedIssuesPerFile * 2);
+      const score = Math.round(Math.max(0, 100 - deduction) * 10) / 10;
 
       return {
         aspectId: this.id,
@@ -93,8 +151,7 @@ export class ComplexityAspect implements AuditAspect {
           issues.length === 0
             ? 'No significant complexity issues found.'
             : `Found ${issues.length.toString()} complexity issue(s).`,
-        details:
-          'Analyzed code complexity using cyclomatic and cognitive complexity metrics, as well as structural constraints like nesting depth and function length.',
+        details: `Analyzed code complexity using cyclomatic and cognitive complexity metrics.\nWeighted Score Calculation:\n- Total Weighted Points: ${weightedTotal.toString()}\n- Files: ${fileCount.toString()}\n- Deducted: ${deduction.toFixed(1)} points`,
         issues,
       };
     } catch (error) {

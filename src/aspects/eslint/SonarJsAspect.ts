@@ -1,4 +1,5 @@
 import chalk from 'chalk';
+import fastGlob from 'fast-glob';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -27,6 +28,60 @@ interface EslintResult {
   messages: Array<EslintMessage>;
   errorCount: number;
   warningCount: number;
+}
+
+// Security-sensitive rules deserve higher severity
+const securityRules = new Set([
+  'sonarjs/no-clear-text-protocols',
+  'sonarjs/os-command',
+  'sonarjs/no-os-command-from-path',
+  'sonarjs/sql-injection',
+]);
+
+// Bug-detection rules that indicate likely runtime errors
+const bugRules = new Set([
+  'sonarjs/no-all-duplicated-branches',
+  'sonarjs/no-element-overwrite',
+  'sonarjs/no-extra-arguments',
+  'sonarjs/no-identical-conditions',
+  'sonarjs/no-identical-expressions',
+  'sonarjs/no-use-of-empty-return-value',
+  'sonarjs/no-collection-size-mischeck',
+  'sonarjs/no-gratuitous-expressions',
+  'sonarjs/no-unused-collection',
+  'sonarjs/no-misleading-array-reverse',
+  'sonarjs/updated-loop-counter',
+  'sonarjs/no-ignored-exceptions',
+]);
+
+function getSonarSeverity(
+  ruleId: string | null,
+  eslintSeverity: number,
+  message: string,
+): 'critical' | 'high' | 'medium' | 'low' {
+  if (!ruleId) return 'medium';
+
+  // Security rules are always high
+  if (securityRules.has(ruleId)) return 'high';
+
+  // Bug-detection rules are always high
+  if (bugRules.has(ruleId)) return 'high';
+
+  // Cognitive complexity: tiered by value
+  if (ruleId === 'sonarjs/cognitive-complexity') {
+    const match = /Complexity from (\d+)/i.exec(message);
+    if (match) {
+      const value = Number.parseInt(match[1] ?? '0', 10);
+      if (value > 40) return 'critical';
+      if (value > 30) return 'high';
+      if (value > 20) return 'medium';
+      return 'low';
+    }
+    return 'medium';
+  }
+
+  // Default: ESLint error → medium, warning → low
+  return eslintSeverity === 2 ? 'medium' : 'low';
 }
 
 export class SonarJsAspect implements AuditAspect {
@@ -78,10 +133,24 @@ export class SonarJsAspect implements AuditAspect {
         issues = [...prResult.issues];
       }
 
-      // Calculate score deduction
+      // Count lintable files for density calculation
+      const lintPatterns = ['**/*.{js,ts,jsx,tsx,vue,mjs,cjs}'];
+      const lintableFiles = await fastGlob(lintPatterns, {
+        cwd: context.projectRoot,
+        ignore: ignorePatterns,
+        onlyFiles: true,
+      });
+      const fileCount = Math.max(1, lintableFiles.length);
+
+      // Calculate score using weighted density (consistent with StrictEslintAspect)
       const totalIssues = errorCount + warningCount;
-      const deduction = Math.min(100, totalIssues * 3); // Sonar rules are often more impactful
-      const score = Math.max(0, 100 - deduction);
+      const weightedTotal = errorCount * 3 + warningCount;
+      const weightedIssuesPerFile = weightedTotal / fileCount;
+
+      // Multiplier of 2.5 (slightly higher than StrictEslint's 2) since SonarJS rules are
+      // more impactful (bug detection, security, cognitive complexity)
+      const deduction = Math.min(100, weightedIssuesPerFile * 2.5);
+      const score = Math.round(Math.max(0, 100 - deduction) * 10) / 10;
 
       return {
         aspectId: this.id,
@@ -91,7 +160,7 @@ export class SonarJsAspect implements AuditAspect {
           totalIssues === 0
             ? 'No SonarJS issues found.'
             : `Found ${totalIssues.toString()} SonarJS issues.`,
-        details: `Ran SonarJS bug and quality analysis using Docker.\nErrors: ${errorCount.toString()}, Warnings: ${warningCount.toString()}`,
+        details: `Ran SonarJS bug and quality analysis using Docker.\nErrors: ${errorCount.toString()}, Warnings: ${warningCount.toString()}\nWeighted Score Calculation:\n- Total Weighted Points: ${weightedTotal.toString()}\n- Files: ${fileCount.toString()}\n- Deducted: ${deduction.toFixed(1)} points`,
         issues,
       };
     } catch (error) {
@@ -256,7 +325,7 @@ export class SonarJsAspect implements AuditAspect {
     const locationInfo = line > 0 ? `${line}:${column}` : 'unknown location';
 
     return {
-      severity: message.severity === 2 ? 'medium' : 'low',
+      severity: getSonarSeverity(message.ruleId, message.severity, message.message),
       message: `[SonarJS] ${message.message}`,
       filePath: relativePath,
       line: message.line,

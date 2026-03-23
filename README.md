@@ -192,12 +192,38 @@ npm run lint:fix       # Auto-fix ESLint issues
 
 ### Running Tests
 
-(Tests are coming soon!)
+```bash
+# Run all tests
+npm test
+
+# Run tests in watch mode
+npx vitest
+
+# Run tests with coverage
+npx vitest run --coverage
+```
+
+### Output Formats
+
+The audit tool supports three output formats:
+
+- **Markdown** (`.md`) — structured report with scores, summaries, and detailed issues per aspect
+- **HTML** — interactive report with visual charts and score badges, auto-opens in browser
+- **AI Prompt** (`.prompt.md`) — condensed format optimized for AI review and follow-up analysis
+
+Reports are saved to `audit-reports/<project-name>/` with timestamps.
 
 ## Roadmap
 
-- [ ] AI Integration for architectural analysis
+- [x] AI Integration for architectural and naming analysis
+- [x] Automated report generation (Markdown/HTML)
+- [x] CI/CD integration (GitHub Actions)
+- [x] PR Review Mode
+- [x] AI Report Review
 - [ ] Support for more frameworks (React, Vue, Angular specific checks)
 - [ ] GitFlow analysis
-- [ ] Automated report generation (Markdown/HTML)
-- [ ] CI/CD integration (GitHub Actions)
+- [ ] Plugin system for custom aspects
+
+## License
+
+ISC
