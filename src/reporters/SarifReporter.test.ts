@@ -144,7 +144,9 @@ describe('sarifReporter', () => {
       const output = sarifReporter.generateSarif(mockAuditResult);
       const parsed = JSON.parse(output) as SarifLog;
       const results = parsed.runs[0]?.results ?? [];
-      const criticalResult = results.find((r) => r.message.text === 'Critical security flaw');
+      const criticalResult = results.find(
+        (resultEntry) => resultEntry.message.text === 'Critical security flaw',
+      );
       expect(criticalResult?.level).toBe('error');
     });
 
@@ -152,7 +154,9 @@ describe('sarifReporter', () => {
       const output = sarifReporter.generateSarif(mockAuditResult);
       const parsed = JSON.parse(output) as SarifLog;
       const results = parsed.runs[0]?.results ?? [];
-      const highResult = results.find((r) => r.message.text === 'High severity bug');
+      const highResult = results.find(
+        (resultEntry) => resultEntry.message.text === 'High severity bug',
+      );
       expect(highResult?.level).toBe('error');
     });
 
@@ -160,7 +164,9 @@ describe('sarifReporter', () => {
       const output = sarifReporter.generateSarif(mockAuditResult);
       const parsed = JSON.parse(output) as SarifLog;
       const results = parsed.runs[0]?.results ?? [];
-      const mediumResult = results.find((r) => r.message.text === 'Medium complexity issue');
+      const mediumResult = results.find(
+        (resultEntry) => resultEntry.message.text === 'Medium complexity issue',
+      );
       expect(mediumResult?.level).toBe('warning');
     });
 
@@ -168,7 +174,9 @@ describe('sarifReporter', () => {
       const output = sarifReporter.generateSarif(mockAuditResult);
       const parsed = JSON.parse(output) as SarifLog;
       const results = parsed.runs[0]?.results ?? [];
-      const lowResult = results.find((r) => r.message.text === 'Low priority style issue');
+      const lowResult = results.find(
+        (resultEntry) => resultEntry.message.text === 'Low priority style issue',
+      );
       expect(lowResult?.level).toBe('note');
     });
 
@@ -176,7 +184,9 @@ describe('sarifReporter', () => {
       const output = sarifReporter.generateSarif(mockAuditResult);
       const parsed = JSON.parse(output) as SarifLog;
       const results = parsed.runs[0]?.results ?? [];
-      const infoResult = results.find((r) => r.message.text === 'Informational note');
+      const infoResult = results.find(
+        (resultEntry) => resultEntry.message.text === 'Informational note',
+      );
       expect(infoResult?.level).toBe('note');
     });
 
@@ -192,7 +202,9 @@ describe('sarifReporter', () => {
       const output = sarifReporter.generateSarif(mockAuditResult);
       const parsed = JSON.parse(output) as SarifLog;
       const results = parsed.runs[0]?.results ?? [];
-      const resultWithLocation = results.find((r) => r.message.text === 'Critical security flaw');
+      const resultWithLocation = results.find(
+        (resultEntry) => resultEntry.message.text === 'Critical security flaw',
+      );
       expect(resultWithLocation?.locations[0]?.physicalLocation?.artifactLocation.uri).toBe(
         'src/auth/login.ts',
       );
@@ -203,18 +215,62 @@ describe('sarifReporter', () => {
       const output = sarifReporter.generateSarif(mockAuditResult);
       const parsed = JSON.parse(output) as SarifLog;
       const results = parsed.runs[0]?.results ?? [];
-      const resultWithoutLine = results.find((r) => r.message.text === 'Medium complexity issue');
+      const resultWithoutLine = results.find(
+        (resultEntry) => resultEntry.message.text === 'Medium complexity issue',
+      );
       expect(resultWithoutLine?.locations[0]?.physicalLocation?.artifactLocation.uri).toBe(
         'src/components/App.ts',
       );
       expect(resultWithoutLine?.locations[0]?.physicalLocation?.region).toBeUndefined();
     });
 
+    it('should normalize absolute file paths to relative POSIX paths', () => {
+      const absolutePathResult: AuditResult = {
+        ...mockAuditResult,
+        aspects: [
+          {
+            aspectId: 'code-quality' as AspectId,
+            aspectName: 'Code Quality',
+            score: 80,
+            summary: 'Code quality is good.',
+            details: '',
+            issues: [
+              {
+                severity: 'high',
+                message: 'Issue with absolute path',
+                filePath: `${process.cwd()}/src/utils/helper.ts`,
+              },
+            ],
+          },
+        ],
+      };
+      const output = sarifReporter.generateSarif(absolutePathResult);
+      const parsed = JSON.parse(output) as SarifLog;
+      const results = parsed.runs[0]?.results ?? [];
+      const uri = results[0]?.locations[0]?.physicalLocation?.artifactLocation.uri;
+      expect(uri).toBe('src/utils/helper.ts');
+      expect(uri).not.toContain(process.cwd());
+    });
+
+    it('should keep relative file paths unchanged', () => {
+      const output = sarifReporter.generateSarif(mockAuditResult);
+      const parsed = JSON.parse(output) as SarifLog;
+      const results = parsed.runs[0]?.results ?? [];
+      const resultWithLocation = results.find(
+        (resultEntry) => resultEntry.message.text === 'Critical security flaw',
+      );
+      expect(resultWithLocation?.locations[0]?.physicalLocation?.artifactLocation.uri).toBe(
+        'src/auth/login.ts',
+      );
+    });
+
     it('should include empty location when no file path is given', () => {
       const output = sarifReporter.generateSarif(mockAuditResult);
       const parsed = JSON.parse(output) as SarifLog;
       const results = parsed.runs[0]?.results ?? [];
-      const resultWithNoFile = results.find((r) => r.message.text === 'Low priority style issue');
+      const resultWithNoFile = results.find(
+        (resultEntry) => resultEntry.message.text === 'Low priority style issue',
+      );
       expect(resultWithNoFile?.locations).toHaveLength(1);
       expect(resultWithNoFile?.locations[0]?.physicalLocation).toBeUndefined();
     });
@@ -231,7 +287,7 @@ describe('sarifReporter', () => {
       const parsed = JSON.parse(output) as SarifLog;
       const results = parsed.runs[0]?.results ?? [];
       // security aspect has no issues so only 5 results total from code-quality
-      const securityResults = results.filter((r) => r.ruleId === 'security');
+      const securityResults = results.filter((resultEntry) => resultEntry.ruleId === 'security');
       expect(securityResults).toHaveLength(0);
     });
 

@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { type AuditResult, type AuditIssue, type AspectResult, type Severity } from '../types';
 
 interface SarifArtifactLocation {
@@ -66,8 +68,11 @@ function mapIssueToSarifResult(issue: AuditIssue, aspectId: string): SarifResult
   const locations: Array<SarifLocation> = [];
 
   if (issue.filePath) {
+    const rawPath = path.isAbsolute(issue.filePath)
+      ? path.relative(process.cwd(), issue.filePath).replaceAll('\\', '/')
+      : issue.filePath;
     const physicalLocation: SarifPhysicalLocation = {
-      artifactLocation: { uri: issue.filePath },
+      artifactLocation: { uri: rawPath },
       ...(issue.line !== undefined && { region: { startLine: issue.line } }),
     };
     locations.push({ physicalLocation });
