@@ -1,0 +1,138 @@
+import { describe, it, expect } from 'vitest';
+
+import { ConsistencyAspect } from './ConsistencyAspect';
+import { type AuditContext } from '../../types';
+
+describe('ConsistencyAspect', () => {
+  const aspect = new ConsistencyAspect();
+
+  const mockContext = (
+    files: Array<string>,
+    fileContentMap: Record<string, string>,
+  ): AuditContext =>
+    ({
+      projectRoot: '/test',
+      files,
+      isPrMode: false,
+      readFile: async (path: string) => fileContentMap[path] ?? '',
+      fileExists: async (path: string) => Boolean(fileContentMap[path]),
+      getChangedFiles: async () => [],
+      getDiff: async () => '',
+    }) as unknown as AuditContext;
+
+  it('should detect inconsistent thresholds in similar functions', async () => {
+    const context = mockContext(['src/fileA.ts', 'src/fileB.ts'], {
+      'src/fileA.ts': [
+        'function getComplexitySeverity(value: number) {',
+        '  if (value > 30) return "critical";',
+        '  if (value > 20) return "high";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+      'src/fileB.ts': [
+        'function getSonarSeverity(value: number) {',
+        '  if (value > 40) return "critical";',
+        '  if (value > 30) return "high";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues.length).toBeGreaterThan(0);
+    expect(result.issues[0]?.message).toContain('Inconsistent thresholds');
+  });
+
+  it('should not flag consistent threshold functions', async () => {
+    const context = mockContext(['src/fileA.ts', 'src/fileB.ts'], {
+      'src/fileA.ts': [
+        'function getComplexitySeverity(value: number) {',
+        '  if (value > 30) return "critical";',
+        '  if (value > 20) return "high";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+      'src/fileB.ts': [
+        'function getSonarSeverity(value: number) {',
+        '  if (value > 30) return "critical";',
+        '  if (value > 20) return "high";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should not flag unrelated functions', async () => {
+    const context = mockContext(['src/fileA.ts', 'src/fileB.ts'], {
+      'src/fileA.ts': [
+        'function getComplexitySeverity(value: number) {',
+        '  if (value > 30) return "critical";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+      'src/fileB.ts': [
+        'function calculatePrice(amount: number) {',
+        '  if (amount > 100) return "expensive";',
+        '  return "cheap";',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should ignore test files', async () => {
+    const context = mockContext(['src/fileA.ts', 'src/fileA.test.ts'], {
+      'src/fileA.ts': [
+        'function getSeverity(value: number) {',
+        '  if (value > 30) return "critical";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+      'src/fileA.test.ts': [
+        'function getSeverity(value: number) {',
+        '  if (value > 999) return "critical";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should not flag functions in the same file', async () => {
+    const context = mockContext(['src/fileA.ts'], {
+      'src/fileA.ts': [
+        'function getComplexitySeverity(value: number) {',
+        '  if (value > 30) return "critical";',
+        '  return "low";',
+        '}',
+        'function getSonarSeverity(value: number) {',
+        '  if (value > 40) return "critical";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should return clean result for no files', async () => {
+    const context = mockContext([], {});
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+});
