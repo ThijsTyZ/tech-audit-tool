@@ -97,6 +97,32 @@ describe('TestAdequacyAspect', () => {
     expect(result.issues[0]?.message).toContain('formatResult');
   });
 
+  it('should not count non-arrow assignments as declarations', async () => {
+    const context = mockPrContext(['src/parser.ts'], {
+      'src/parser.ts': [
+        '+const names = entries.map((entry) => entry.name);',
+        '+const definitions = Object.keys(config);',
+        '+const to = path.resolve(destination);',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+    expect(result.summary).toContain('No new function or class declarations');
+  });
+
+  it('should match test files with mixed absolute/relative paths', async () => {
+    const context = mockPrContext(['/project/src/utils.ts', 'src/utils.test.ts'], {
+      '/project/src/utils.ts': '+export function calculate() {',
+      'src/utils.test.ts': "+it('should calculate', () => { calculate(); });",
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
   it('should return clean result when no declarations are added', async () => {
     const context = mockPrContext(['src/utils.ts'], {
       'src/utils.ts': "+const x = 1;\n+console.log('hello');",

@@ -6,7 +6,7 @@ import {
   type AuditIssue,
   type Severity,
 } from '../../types';
-import { createGitignoreFilter, toRelativePosixPath } from '../../utils/fileFilters';
+import { createGitignoreFilter, filterSourceFiles } from '../../utils/fileFilters';
 
 interface SecurityPattern {
   readonly name: string;
@@ -19,7 +19,7 @@ interface SecurityPattern {
 const securityPatterns: ReadonlyArray<SecurityPattern> = [
   {
     name: 'exec() with string interpolation',
-    regex: /\bexec\s*\(\s*(`[^`]*\$\{|['"][^'"]*\+)/,
+    regex: /(?<!\.)\bexec\s*\(\s*(`[^`]*\$\{|['"][^'"]*\+)/,
     severity: 'high',
     recommendation:
       'Use execFile() or execFileSync() instead of exec() with string interpolation to prevent command injection. execFile() does not spawn a shell and handles arguments safely.',
@@ -27,7 +27,7 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
   },
   {
     name: 'exec() with variable argument',
-    regex: /\bexec\s*\(\s*[a-zA-Z_$][a-zA-Z0-9_$]*(?:\s*[,)])/,
+    regex: /(?<!\.)\bexec\s*\(\s*[a-zA-Z_$][a-zA-Z0-9_$]*(?:\s*[,)])/,
     severity: 'medium',
     recommendation:
       'Prefer execFile() over exec() when passing commands as variables. exec() spawns a shell and is vulnerable to command injection if the variable contains user input.',
@@ -107,9 +107,13 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
   },
 ];
 
-function isCommentLine(line: string): boolean {
+function shouldSkipLine(line: string): boolean {
   const trimmed = line.trim();
-  return trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*');
+  if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) {
+    return true;
+  }
+  // Skip object property definition lines (pattern configs, rule definitions)
+  return /^\s*(?:regex|pattern|name|recommendation|message|description)\s*:/.test(line);
 }
 
 export class CodeSecurityAspect implements AuditAspect {
@@ -121,23 +125,8 @@ export class CodeSecurityAspect implements AuditAspect {
     let score = 100;
 
     const ig = await createGitignoreFilter(context);
-    const baseFiles = context.isPrMode ? await context.getChangedFiles() : context.files;
     const sourceExtensions = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte'];
-
-    const sourceFiles = baseFiles.filter((file) => {
-      const relativePosixPath = toRelativePosixPath(file, context.projectRoot);
-      return (
-        !ig.ignores(relativePosixPath) &&
-        !file.includes('node_modules') &&
-        !file.includes('dist') &&
-        !file.includes('.git/') &&
-        !file.endsWith('.lock') &&
-        !file.includes('__tests__') &&
-        !file.includes('.test.') &&
-        !file.includes('.spec.') &&
-        sourceExtensions.some((extension) => file.endsWith(extension))
-      );
-    });
+    const sourceFiles = await filterSourceFiles(context, ig, sourceExtensions);
 
     for (const file of sourceFiles) {
       try {
@@ -148,7 +137,7 @@ export class CodeSecurityAspect implements AuditAspect {
 
         for (const [index, line] of lines.entries()) {
           if (!line || line.length > 500) continue;
-          if (isCommentLine(line)) continue;
+          if (shouldSkipLine(line)) continue;
 
           for (const pattern of securityPatterns) {
             if (pattern.regex.test(line)) {
