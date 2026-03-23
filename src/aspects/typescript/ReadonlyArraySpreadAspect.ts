@@ -128,9 +128,7 @@ export class ReadonlyArraySpreadAspect implements AuditAspect {
 
     for (const file of sourceFiles) {
       try {
-        const content = context.isPrMode
-          ? await context.getDiff(file)
-          : await context.readFile(file);
+        const content = await context.readFile(file);
         const occurrences = detectReadonlySpreadPatterns(content, file);
 
         for (const occurrence of occurrences) {
