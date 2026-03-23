@@ -136,7 +136,7 @@ export class ReadonlyArraySpreadAspect implements AuditAspect {
           issues.push({
             severity: 'low',
             message: `ReadonlyArray spread pattern: ${occurrence.pattern}`,
-            filePath: occurrence.filePath,
+            filePath: toRelativePosixPath(occurrence.filePath, context.projectRoot),
             line: occurrence.line,
             snippet: occurrence.snippet,
             recommendation:
