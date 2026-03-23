@@ -135,6 +135,16 @@ describe('CodeSecurityAspect', () => {
     expect(result.issues).toHaveLength(0);
   });
 
+  it('should skip lines inside multi-line block comments', async () => {
+    const context = mockContext(['src/safe.ts'], {
+      'src/safe.ts': '/*\neval(code);\nconst fn = new Function("return 1");\n*/',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
   it('should report clean score for safe code', async () => {
     const context = mockContext(['src/safe.ts'], {
       'src/safe.ts': 'const result = JSON.parse(data);\nconsole.log(result);',
