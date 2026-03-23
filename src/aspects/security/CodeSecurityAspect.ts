@@ -156,7 +156,7 @@ export class CodeSecurityAspect implements AuditAspect {
               issues.push({
                 severity: pattern.severity,
                 message: `${pattern.name} detected`,
-                filePath: file,
+                filePath: toRelativePosixPath(file, context.projectRoot),
                 line: index + 1,
                 snippet: line.trim().slice(0, 120),
                 recommendation: pattern.recommendation,
