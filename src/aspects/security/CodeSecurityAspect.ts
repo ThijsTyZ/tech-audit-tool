@@ -107,11 +107,6 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
   },
 ];
 
-function isCommentLine(line: string): boolean {
-  const trimmed = line.trim();
-  return trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*');
-}
-
 export class CodeSecurityAspect implements AuditAspect {
   public readonly id = 'code-security' as AspectId;
   public readonly name = 'Code Security Patterns';
@@ -145,10 +140,19 @@ export class CodeSecurityAspect implements AuditAspect {
           ? await context.getDiff(file)
           : await context.readFile(file);
         const lines = content.split('\n');
+        let inBlockComment = false;
 
         for (const [index, line] of lines.entries()) {
           if (!line || line.length > 500) continue;
-          if (isCommentLine(line)) continue;
+
+          const trimmed = line.trim();
+          if (trimmed.includes('/*')) inBlockComment = true;
+
+          const wasInBlockComment = inBlockComment;
+          if (trimmed.includes('*/')) inBlockComment = false;
+
+          if (wasInBlockComment) continue;
+          if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
 
           for (const pattern of securityPatterns) {
             if (pattern.regex.test(line)) {
