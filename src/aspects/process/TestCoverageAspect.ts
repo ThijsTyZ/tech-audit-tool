@@ -159,7 +159,18 @@ export class TestCoverageAspect implements AuditAspect {
       const lfMatches = content.match(/^LF:(\d+)/gm);
       const lhMatches = content.match(/^LH:(\d+)/gm);
 
-      if (!lfMatches || !lhMatches) return undefined;
+      if (!lfMatches || !lhMatches) {
+        return {
+          aspectId: this.id,
+          aspectName: this.name,
+          score: 0,
+          summary: 'Found coverage/lcov.info but could not extract coverage data.',
+          details:
+            'The file `coverage/lcov.info` exists but does not contain the expected `LF` (lines found) ' +
+            'and `LH` (lines hit) records. Ensure your test runner is generating a valid lcov report.',
+          issues: [],
+        };
+      }
 
       const totalLines = parseLcovMetric(lfMatches);
       const coveredLines = parseLcovMetric(lhMatches);
@@ -179,8 +190,19 @@ export class TestCoverageAspect implements AuditAspect {
         details: `**Coverage Summary (lcov):**\n- Lines: ${linePct.toFixed(2)}% (${coveredLines.toString()}/${totalLines.toString()})`,
         issues,
       };
-    } catch {
-      return undefined;
+    } catch (error: unknown) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 0,
+        summary: 'Found coverage/lcov.info but failed to read or parse it.',
+        details:
+          'The file `coverage/lcov.info` exists but could not be read or parsed.\n\n' +
+          `Parsing error: ${errorMessage}`,
+        issues: [],
+      };
     }
   }
 
