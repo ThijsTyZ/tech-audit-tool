@@ -131,12 +131,19 @@ export class DryAnalysisAspect implements AuditAspect {
       score -= deduction;
 
       const locationList = group.occurrences
-        .map((occurrence) => `  - ${occurrence.filePath}:${occurrence.line.toString()}`)
+        .map(
+          (occurrence) =>
+            `  - ${toRelativePosixPath(occurrence.filePath)}:${occurrence.line.toString()}`,
+        )
         .join('\n');
+
+      const uniqueRelativeFiles = new Set(
+        group.occurrences.map((occurrence) => toRelativePosixPath(occurrence.filePath)),
+      );
 
       issues.push({
         severity: group.occurrences.length > 3 ? 'medium' : 'low',
-        message: `Duplicated call pattern found in ${group.occurrences.length.toString()} locations across ${new Set(group.occurrences.map((occurrence) => occurrence.filePath)).size.toString()} files: ${group.pattern.slice(0, 80)}`,
+        message: `Duplicated call pattern found in ${group.occurrences.length.toString()} locations across ${uniqueRelativeFiles.size.toString()} files: ${group.pattern.slice(0, 80)}`,
         details: `Identical call found in:\n${locationList}`,
         recommendation:
           'Extract this repeated call into a shared utility function to reduce duplication and ensure consistency when the pattern needs to change.',
