@@ -156,12 +156,52 @@ export class TestAdequacyAspect implements AuditAspect {
     sourceFile: string,
     testFiles: ReadonlyArray<string>,
   ): string | undefined {
-    // Match by filename: foo.ts -> foo.test.ts or foo.spec.ts
-    const baseName = sourceFile.replace(/\.(ts|tsx|js|jsx)$/, '');
-    return testFiles.find(
-      (testFile) =>
-        testFile.startsWith(`${baseName}.test.`) || testFile.startsWith(`${baseName}.spec.`),
-    );
+    // Match by filename and location:
+    // - Same directory: src/foo.ts -> src/foo.test.ts or src/foo.spec.ts
+    // - __tests__ directory: src/foo.ts -> src/__tests__/foo.test.ts or foo.spec.ts
+    const normalizedSourceFile = sourceFile.replace(/\\/g, '/');
+    const lastSlashIndex = normalizedSourceFile.lastIndexOf('/');
+    const sourceDirectory =
+      lastSlashIndex === -1 ? '' : normalizedSourceFile.slice(0, lastSlashIndex);
+    const sourceFileName =
+      lastSlashIndex === -1
+        ? normalizedSourceFile
+        : normalizedSourceFile.slice(lastSlashIndex + 1);
+    const sourceBaseName = sourceFileName.replace(/\.(ts|tsx|js|jsx)$/, '');
+
+    for (const testFile of testFiles) {
+      const normalizedTestFile = testFile.replace(/\\/g, '/');
+      const testLastSlashIndex = normalizedTestFile.lastIndexOf('/');
+      const testDirectory =
+        testLastSlashIndex === -1 ? '' : normalizedTestFile.slice(0, testLastSlashIndex);
+      const testFileName =
+        testLastSlashIndex === -1
+          ? normalizedTestFile
+          : normalizedTestFile.slice(testLastSlashIndex + 1);
+
+      const match = /^(.+)\.(test|spec)\.(ts|tsx|js|jsx)$/.exec(testFileName);
+      if (match === null) {
+        continue;
+      }
+
+      const testBaseName = match[1];
+      if (testBaseName !== sourceBaseName) {
+        continue;
+      }
+
+      const isSameDirectory = testDirectory === sourceDirectory;
+      const testsDirectorySuffix = '/__tests__';
+      const isTestsSiblingDirectory =
+        testDirectory.endsWith(testsDirectorySuffix) &&
+        testDirectory.slice(0, testDirectory.length - testsDirectorySuffix.length) ===
+          sourceDirectory;
+
+      if (isSameDirectory || isTestsSiblingDirectory) {
+        return testFile;
+      }
+    }
+
+    return undefined;
   }
 
   private buildSummary(
