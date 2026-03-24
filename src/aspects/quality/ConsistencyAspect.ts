@@ -21,10 +21,17 @@ interface ThresholdEntry {
   readonly thresholds: ReadonlyArray<number>;
 }
 
+/** Strip inline // comment from a line, returning only the code portion. */
+function stripInlineComment(line: string): string {
+  const commentIndex = line.indexOf('//');
+  return commentIndex === -1 ? line : line.slice(0, commentIndex);
+}
+
 /** Extract numeric thresholds from severity/threshold functions. */
 function extractThresholds(content: string, filePath: string): ReadonlyArray<ThresholdEntry> {
   const entries: Array<ThresholdEntry> = [];
   const lines = content.split('\n');
+  let inBlockComment = false;
 
   // Look for functions that contain severity-related logic
   const severityFunctionPattern =
@@ -35,8 +42,22 @@ function extractThresholds(content: string, filePath: string): ReadonlyArray<Thr
   const currentThresholds: Array<number> = [];
 
   for (const [index, line] of lines.entries()) {
+    const trimmed = line.trim();
+
+    // Handle block comments: only enter block comment mode if /* is not closed on the same line
+    if (trimmed.includes('/*') && !trimmed.includes('*/')) inBlockComment = true;
+    const wasInBlock = inBlockComment;
+    if (inBlockComment && trimmed.includes('*/')) inBlockComment = false;
+
+    // Skip comment lines
+    if (wasInBlock) continue;
+    if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+
+    // Strip inline comments before processing
+    const codeOnly = stripInlineComment(line);
+
     severityFunctionPattern.lastIndex = 0;
-    const functionMatch = severityFunctionPattern.exec(line);
+    const functionMatch = severityFunctionPattern.exec(codeOnly);
 
     if (functionMatch?.[1]) {
       currentFunction = { name: functionMatch[1], startLine: index + 1 };
@@ -46,7 +67,7 @@ function extractThresholds(content: string, filePath: string): ReadonlyArray<Thr
 
     if (currentFunction) {
       // Track braces to find end of function
-      for (const character of line) {
+      for (const character of codeOnly) {
         if (character === '{') braceDepth++;
         if (character === '}') braceDepth--;
       }
@@ -54,7 +75,7 @@ function extractThresholds(content: string, filePath: string): ReadonlyArray<Thr
       // Extract numeric comparisons (thresholds)
       const comparisonPattern = /[><=]+\s*(\d+)/g;
       let match: RegExpExecArray | null;
-      while ((match = comparisonPattern.exec(line)) !== null) {
+      while ((match = comparisonPattern.exec(codeOnly)) !== null) {
         const value = Number.parseInt(match[1] ?? '0', 10);
         if (value > 0) {
           currentThresholds.push(value);
