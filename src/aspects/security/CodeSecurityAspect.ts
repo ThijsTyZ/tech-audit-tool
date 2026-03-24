@@ -136,9 +136,7 @@ export class CodeSecurityAspect implements AuditAspect {
 
     for (const file of sourceFiles) {
       try {
-        const content = context.isPrMode
-          ? await context.getDiff(file)
-          : await context.readFile(file);
+        const content = await context.readFile(file);
         const lines = content.split('\n');
         let inBlockComment = false;
 
