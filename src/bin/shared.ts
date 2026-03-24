@@ -1,11 +1,19 @@
 import chalk from 'chalk';
-import fg from 'fast-glob';
+import fastGlob from 'fast-glob';
 import path from 'node:path';
 
+import { FileSystemAuditContext } from '../core/AuditContext';
+import { loadConfig } from '../core/ConfigLoader';
 import { type AiService } from '../services/AiService';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAiService } from '../services/OpenAiService';
-import { type AuditAspect, type AspectId, type AuditCategory, type Severity } from '../types';
+import {
+  type AuditAspect,
+  type AspectId,
+  type AuditCategory,
+  type AuditResult,
+  type Severity,
+} from '../types';
 import { allSeverityLevels, filterResultsByLevel } from '../utils/levelFilter';
 
 export interface ProjectInfo {
@@ -225,7 +233,7 @@ export async function discoverProjects(rootDirectory: string): Promise<ReadonlyA
       p.endsWith('/') ? `${p}package.json` : `${p}/package.json`,
     );
 
-    const subProjectFiles = await fg(patterns, { cwd: rootDirectory, absolute: true });
+    const subProjectFiles = await fastGlob(patterns, { cwd: rootDirectory, absolute: true });
 
     for (const file of subProjectFiles) {
       const subDirectory = path.dirname(file);
@@ -246,6 +254,168 @@ export async function discoverProjects(rootDirectory: string): Promise<ReadonlyA
   }
 
   return projectsToAudit;
+}
+
+async function collectProjectFiles(
+  project: ProjectInfo,
+  allProjects: ReadonlyArray<ProjectInfo>,
+): Promise<ReadonlyArray<string>> {
+  const subProjectIgnorePatterns = project.isRoot
+    ? allProjects.filter((p) => !p.isRoot).map((p) => `${path.relative(project.path, p.path)}/**`)
+    : [];
+
+  return fastGlob(['**/*'], {
+    cwd: project.path,
+    ignore: [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/build/**',
+      '**/.git/**',
+      '**/coverage/**',
+      '**/.idea/**',
+      '**/.vscode/**',
+      ...subProjectIgnorePatterns,
+    ],
+    dot: true,
+  });
+}
+
+async function buildAuditContext(
+  project: ProjectInfo,
+  allProjects: ReadonlyArray<ProjectInfo>,
+  files: Array<string>,
+  aiService: AiService | undefined,
+  rootDirectory: string,
+  options: CliOptions,
+): Promise<{ context: FileSystemAuditContext }> {
+  const workspacePaths = allProjects
+    .filter((p) => p.path !== project.path)
+    .map((p) => path.relative(project.path, p.path));
+
+  const context = new FileSystemAuditContext(
+    project.path,
+    files,
+    workspacePaths,
+    aiService,
+    rootDirectory,
+    {},
+    options.prBase,
+    options.prHead,
+  );
+
+  context.config = await loadConfig(project.path);
+  return { context };
+}
+
+function generateReport(
+  result: AuditResult,
+  format: string | undefined,
+  reporters: {
+    htmlReporter: { generateHtml: (result: AuditResult) => string };
+    jsonReporter: { generateJson: (result: AuditResult) => string };
+    promptReporter: { generatePrompt: (result: AuditResult) => string };
+    reportGenerator: { generateMarkdown: (result: AuditResult) => string };
+    sarifReporter: { generateSarif: (result: AuditResult) => string };
+  },
+): { content: string; extension: string } {
+  if (format === 'html') {
+    return { content: reporters.htmlReporter.generateHtml(result), extension: 'html' };
+  }
+  if (format === 'json') {
+    return { content: reporters.jsonReporter.generateJson(result), extension: 'json' };
+  }
+  if (format === 'prompt') {
+    return { content: reporters.promptReporter.generatePrompt(result), extension: 'prompt.md' };
+  }
+  if (format === 'sarif') {
+    return { content: reporters.sarifReporter.generateSarif(result), extension: 'sarif' };
+  }
+  return { content: reporters.reportGenerator.generateMarkdown(result), extension: 'md' };
+}
+
+async function promptOverwrite(outputFilename: string, outputPath: string): Promise<boolean> {
+  const fs = await import('node:fs/promises');
+  try {
+    await fs.access(outputPath);
+    const inquirerModule = await import('inquirer');
+    const inquirer = inquirerModule.default;
+    const { overwrite } = (await inquirer.prompt([
+      {
+        type: 'confirm',
+        name: 'overwrite',
+        message: `File ${outputFilename} already exists. Overwrite?`,
+        default: false,
+      },
+    ])) as { overwrite: boolean };
+    return overwrite;
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'ENOENT') {
+      console.debug(`Unexpected error accessing ${outputPath}:`, error);
+    }
+    return true; // File doesn't exist, safe to write
+  }
+}
+
+async function openReportInBrowser(outputPath: string): Promise<void> {
+  const { exec } = await import('node:child_process');
+  let openCommand = 'xdg-open';
+  if (process.platform === 'darwin') {
+    openCommand = 'open';
+  } else if (process.platform === 'win32') {
+    openCommand = 'start';
+  }
+
+  exec(`${openCommand} "${outputPath}"`, (error) => {
+    if (error) {
+      console.debug('Failed to open report automatically:', error);
+    } else {
+      console.log(chalk.blue(`Opening report in browser...`));
+    }
+  });
+}
+
+async function runAiReview(
+  result: AuditResult,
+  aiService: AiService,
+  outputPath: string,
+): Promise<void> {
+  const fs = await import('node:fs/promises');
+  const { reportReviewer } = await import('../core/ReportReviewer');
+  const { reviewReporter } = await import('../reporters/ReviewReporter');
+
+  console.log(chalk.cyan('\nRunning AI review of audit report...'));
+  const reviewResult = await reportReviewer.review(result, aiService);
+  const reviewMarkdown = reviewReporter.generateMarkdown(reviewResult);
+
+  const reviewPath = outputPath.replace(/\.\w+$/, '-review.md');
+  await fs.writeFile(reviewPath, reviewMarkdown);
+  console.log(chalk.green(`Review report saved to: ${reviewPath}`));
+  console.log(
+    chalk.bold(
+      `Issues Reviewed: ${reviewResult.totalIssuesReviewed.toString()} | Concerns: ${reviewResult.totalConcerns.toString()}`,
+    ),
+  );
+}
+
+async function shouldRunAiReview(
+  write: boolean,
+  aiService: AiService | undefined,
+  options: CliOptions,
+): Promise<boolean> {
+  if (!write || !aiService) return false;
+  if (options.review === true) return true;
+
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const { shouldReview } = (await inquirer.prompt([
+    {
+      type: 'confirm',
+      name: 'shouldReview',
+      message: 'Would you like AI to review the audit report for accuracy and quality?',
+      default: false,
+    },
+  ])) as { shouldReview: boolean };
+  return shouldReview;
 }
 
 export async function auditProject(
@@ -269,8 +439,6 @@ export async function auditProject(
   const { jsonReporter } = await import('../reporters/JsonReporter');
   const { promptReporter } = await import('../reporters/PromptReporter');
   const { sarifReporter } = await import('../reporters/SarifReporter');
-  const { loadConfig } = await import('../core/ConfigLoader');
-  const { FileSystemAuditContext } = await import('../core/AuditContext');
   const { AuditRunner } = await import('../core/AuditRunner');
   const { addProjectToHistory } = await import('../utils/projectHistory');
 
@@ -280,46 +448,17 @@ export async function auditProject(
     ),
   );
 
-  const subProjectIgnorePatterns = project.isRoot
-    ? allProjects.filter((p) => !p.isRoot).map((p) => `${path.relative(project.path, p.path)}/**`)
-    : [];
-
-  const files = await fg(['**/*'], {
-    cwd: project.path,
-    ignore: [
-      '**/node_modules/**',
-      '**/dist/**',
-      '**/build/**',
-      '**/.git/**',
-      '**/coverage/**',
-      '**/.idea/**',
-      '**/.vscode/**',
-      ...subProjectIgnorePatterns,
-    ],
-    dot: true,
-  });
-
-  const workspacePaths = allProjects
-    .filter((p) => p.path !== project.path)
-    .map((p) => path.relative(project.path, p.path));
-
-  const context = new FileSystemAuditContext(
-    project.path,
-    files,
-    workspacePaths,
+  const files = await collectProjectFiles(project, allProjects);
+  const { context } = await buildAuditContext(
+    project,
+    allProjects,
+    [...files],
     aiService,
     rootDirectory,
-    {}, // config will be loaded next
-    options.prBase,
-    options.prHead,
+    options,
   );
 
-  // Load configuration for this project
-  const config = await loadConfig(project.path);
-  context.config = config;
-
   const runner = new AuditRunner();
-
   for (const id of selectedAspectIds) {
     const aspect = availableAspects.find((a) => a.id === id);
     if (aspect) {
@@ -328,11 +467,7 @@ export async function auditProject(
   }
 
   const initialResult = await runner.run(context);
-  const baseResult = {
-    ...initialResult,
-    projectName: project.name,
-  };
-
+  const baseResult = { ...initialResult, projectName: project.name };
   const result =
     options.levelFilter && options.levelFilter.length > 0
       ? filterResultsByLevel(baseResult, options.levelFilter)
@@ -341,35 +476,13 @@ export async function auditProject(
   console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
 
-  let reportContent: string;
-  let extension: string;
-
-  switch (options.report) {
-    case 'html': {
-      reportContent = htmlReporter.generateHtml(result);
-      extension = 'html';
-      break;
-    }
-    case 'json': {
-      reportContent = jsonReporter.generateJson(result);
-      extension = 'json';
-      break;
-    }
-    case 'prompt': {
-      reportContent = promptReporter.generatePrompt(result);
-      extension = 'prompt.md';
-      break;
-    }
-    case 'sarif': {
-      reportContent = sarifReporter.generateSarif(result);
-      extension = 'sarif';
-      break;
-    }
-    default: {
-      reportContent = reportGenerator.generateMarkdown(result);
-      extension = 'md';
-    }
-  }
+  const { content: reportContent, extension } = generateReport(result, options.report, {
+    htmlReporter,
+    jsonReporter,
+    promptReporter,
+    reportGenerator,
+    sarifReporter,
+  });
 
   const outputFilename = getOutputFilename(options.output, project, allProjects.length, extension);
   const reportsDirectory = getReportsDirectory(project);
@@ -381,27 +494,7 @@ export async function auditProject(
   }
 
   const outputPath = path.join(reportsDirectory, outputFilename);
-
-  let write = true;
-  try {
-    await fs.access(outputPath);
-    const inquirerModule = await import('inquirer');
-    const inquirer = inquirerModule.default;
-    const { overwrite } = (await inquirer.prompt([
-      {
-        type: 'confirm',
-        name: 'overwrite',
-        message: `File ${outputFilename} already exists. Overwrite?`,
-        default: false,
-      },
-    ])) as { overwrite: boolean };
-    write = overwrite;
-  } catch (error) {
-    // Silent for ENOENT, it's the expected path when report doesn't exist
-    if ((error as { code?: string }).code !== 'ENOENT') {
-      console.debug(`Unexpected error accessing ${outputPath}:`, error);
-    }
-  }
+  const write = await promptOverwrite(outputFilename, outputPath);
 
   if (write) {
     await fs.writeFile(outputPath, reportContent);
@@ -409,24 +502,8 @@ export async function auditProject(
 
     if (project.isRoot) {
       addProjectToHistory(project.path, project.name);
-
       if (options.report === 'html' || options.report === 'prompt') {
-        const { exec } = await import('node:child_process');
-        // Determine the open command based on platform
-        let openCommand = 'xdg-open';
-        if (process.platform === 'darwin') {
-          openCommand = 'open';
-        } else if (process.platform === 'win32') {
-          openCommand = 'start';
-        }
-
-        exec(`${openCommand} "${outputPath}"`, (error) => {
-          if (error) {
-            console.debug('Failed to open report automatically:', error);
-          } else {
-            console.log(chalk.blue(`Opening report in browser...`));
-          }
-        });
+        await openReportInBrowser(outputPath);
       }
     }
   } else {
@@ -448,40 +525,9 @@ export async function auditProject(
     }
   }
 
-  // --- AI Report Review ---
-  let shouldRunReview = write && aiService !== undefined && options.review === true;
-
-  if (write && aiService && !shouldRunReview) {
-    const inquirerModule = await import('inquirer');
-    const inquirer = inquirerModule.default;
-    const { shouldReview } = (await inquirer.prompt([
-      {
-        type: 'confirm',
-        name: 'shouldReview',
-        message: 'Would you like AI to review the audit report for accuracy and quality?',
-        default: false,
-      },
-    ])) as { shouldReview: boolean };
-    shouldRunReview = shouldReview;
-  }
-
-  if (shouldRunReview && aiService) {
+  if ((await shouldRunAiReview(write, aiService, options)) && aiService) {
     try {
-      const { reportReviewer } = await import('../core/ReportReviewer');
-      const { reviewReporter } = await import('../reporters/ReviewReporter');
-
-      console.log(chalk.cyan('\nRunning AI review of audit report...'));
-      const reviewResult = await reportReviewer.review(result, aiService);
-      const reviewMarkdown = reviewReporter.generateMarkdown(reviewResult);
-
-      const reviewPath = outputPath.replace(/\.\w+$/, '-review.md');
-      await fs.writeFile(reviewPath, reviewMarkdown);
-      console.log(chalk.green(`Review report saved to: ${reviewPath}`));
-      console.log(
-        chalk.bold(
-          `Issues Reviewed: ${reviewResult.totalIssuesReviewed.toString()} | Concerns: ${reviewResult.totalConcerns.toString()}`,
-        ),
-      );
+      await runAiReview(result, aiService, outputPath);
     } catch (error) {
       console.error(chalk.red('Failed to run AI report review:'), error);
     }

@@ -1,4 +1,5 @@
 import chalk from 'chalk';
+import fastGlob from 'fast-glob';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -10,6 +11,7 @@ import {
   type AuditIssue,
   type AspectId,
   type RuleId,
+  type Severity,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { applyPrFilter, isAspectResult } from '../../utils/prFilter';
@@ -27,6 +29,60 @@ interface EslintResult {
   messages: Array<EslintMessage>;
   errorCount: number;
   warningCount: number;
+}
+
+// Security-sensitive rules deserve higher severity
+const securityRules = new Set([
+  'sonarjs/no-clear-text-protocols',
+  'sonarjs/os-command',
+  'sonarjs/no-os-command-from-path',
+  'sonarjs/sql-injection',
+]);
+
+// Bug-detection rules that indicate likely runtime errors
+const bugRules = new Set([
+  'sonarjs/no-all-duplicated-branches',
+  'sonarjs/no-element-overwrite',
+  'sonarjs/no-extra-arguments',
+  'sonarjs/no-identical-conditions',
+  'sonarjs/no-identical-expressions',
+  'sonarjs/no-use-of-empty-return-value',
+  'sonarjs/no-collection-size-mischeck',
+  'sonarjs/no-gratuitous-expressions',
+  'sonarjs/no-unused-collection',
+  'sonarjs/no-misleading-array-reverse',
+  'sonarjs/updated-loop-counter',
+  'sonarjs/no-ignored-exceptions',
+]);
+
+function getSonarSeverity(
+  ruleId: string | null,
+  eslintSeverity: number,
+  message: string,
+): 'critical' | 'high' | 'medium' | 'low' {
+  if (!ruleId) return 'medium';
+
+  // Security rules are always high
+  if (securityRules.has(ruleId)) return 'high';
+
+  // Bug-detection rules are always high
+  if (bugRules.has(ruleId)) return 'high';
+
+  // Cognitive complexity: tiered by value
+  if (ruleId === 'sonarjs/cognitive-complexity') {
+    const match = /Complexity from (\d+)/i.exec(message);
+    if (match) {
+      const value = Number.parseInt(match[1] ?? '0', 10);
+      if (value > 40) return 'critical';
+      if (value > 30) return 'high';
+      if (value > 20) return 'medium';
+      return 'low';
+    }
+    return 'medium';
+  }
+
+  // Default: ESLint error → medium, warning → low
+  return eslintSeverity === 2 ? 'medium' : 'low';
 }
 
 export class SonarJsAspect implements AuditAspect {
@@ -68,20 +124,48 @@ export class SonarJsAspect implements AuditAspect {
 
       // Parse and process results
       const results = JSON.parse(output) as Array<EslintResult>;
-      let { issues, errorCount, warningCount } = this.processResults(context, results);
+      let { issues } = this.processResults(context, results);
 
       // In PR mode, filter issues to only changed files
       if (context.isPrMode) {
         const prResult = await applyPrFilter(context, issues, this.id, this.name, 'SonarJS');
         if (isAspectResult(prResult)) return prResult;
-        ({ errorCount, warningCount } = prResult);
         issues = [...prResult.issues];
       }
 
-      // Calculate score deduction
-      const totalIssues = errorCount + warningCount;
-      const deduction = Math.min(100, totalIssues * 3); // Sonar rules are often more impactful
-      const score = Math.max(0, 100 - deduction);
+      // Count lintable files for density calculation
+      const lintPatterns = ['**/*.{js,ts,jsx,tsx,vue,mjs,cjs}'];
+      const lintableFiles = await fastGlob(lintPatterns, {
+        cwd: context.projectRoot,
+        ignore: ignorePatterns,
+        onlyFiles: true,
+      });
+      const fileCount = Math.max(1, lintableFiles.length);
+
+      // Severity weights: security/bug rules (high) and critical complexity score higher
+      const severityWeights = { critical: 4, high: 3, medium: 2, low: 1, info: 0 } as const;
+
+      // Count per-severity and compute weighted total in a single pass over issues
+      const severityCounts = issues.reduce<Partial<Record<Severity, number>>>((counts, issue) => {
+        counts[issue.severity] = (counts[issue.severity] ?? 0) + 1;
+        return counts;
+      }, {});
+      const criticalCount = severityCounts.critical ?? 0;
+      const highCount = severityCounts.high ?? 0;
+      const mediumCount = severityCounts.medium ?? 0;
+      const lowCount = severityCounts.low ?? 0;
+      const totalIssues = issues.length;
+      const weightedTotal =
+        criticalCount * severityWeights.critical +
+        highCount * severityWeights.high +
+        mediumCount * severityWeights.medium +
+        lowCount * severityWeights.low;
+      const weightedIssuesPerFile = weightedTotal / fileCount;
+
+      // Multiplier of 2.5 (slightly higher than StrictEslint's 2) since SonarJS rules are
+      // more impactful (bug detection, security, cognitive complexity)
+      const deduction = Math.min(100, weightedIssuesPerFile * 2.5);
+      const score = Math.round(Math.max(0, 100 - deduction) * 10) / 10;
 
       return {
         aspectId: this.id,
@@ -91,7 +175,7 @@ export class SonarJsAspect implements AuditAspect {
           totalIssues === 0
             ? 'No SonarJS issues found.'
             : `Found ${totalIssues.toString()} SonarJS issues.`,
-        details: `Ran SonarJS bug and quality analysis using Docker.\nErrors: ${errorCount.toString()}, Warnings: ${warningCount.toString()}`,
+        details: `Ran SonarJS bug and quality analysis using Docker.\nCritical: ${criticalCount.toString()}, High: ${highCount.toString()}, Medium: ${mediumCount.toString()}, Low: ${lowCount.toString()}\nWeighted Score Calculation:\n- Total Weighted Points: ${weightedTotal.toString()} (critical×4, high×3, medium×2, low×1)\n- Files: ${fileCount.toString()}\n- Deducted: ${deduction.toFixed(1)} points`,
         issues,
       };
     } catch (error) {
@@ -172,10 +256,8 @@ export class SonarJsAspect implements AuditAspect {
   private processResults(
     context: AuditContext,
     results: Array<EslintResult>,
-  ): { issues: Array<AuditIssue>; errorCount: number; warningCount: number } {
+  ): { issues: Array<AuditIssue> } {
     const issues: Array<AuditIssue> = [];
-    let errorCount = 0;
-    let warningCount = 0;
 
     for (const result of results) {
       for (const message of result.messages) {
@@ -202,17 +284,11 @@ export class SonarJsAspect implements AuditAspect {
           continue;
         }
 
-        if (message.severity === 2) {
-          errorCount++;
-        } else {
-          warningCount++;
-        }
-
         issues.push(this.mapMessageToIssue(context, result.filePath, message));
       }
     }
 
-    return { issues, errorCount, warningCount };
+    return { issues };
   }
 
   private mapMessageToIssue(
@@ -256,7 +332,7 @@ export class SonarJsAspect implements AuditAspect {
     const locationInfo = line > 0 ? `${line}:${column}` : 'unknown location';
 
     return {
-      severity: message.severity === 2 ? 'medium' : 'low',
+      severity: getSonarSeverity(message.ruleId, message.severity, message.message),
       message: `[SonarJS] ${message.message}`,
       filePath: relativePath,
       line: message.line,
