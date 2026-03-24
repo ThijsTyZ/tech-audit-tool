@@ -9,7 +9,7 @@ import {
 } from '../../types';
 
 const functionPattern = /function\s+(\w+)/g;
-const arrowFunctionPattern = /(?:const|let|var)\s+(\w+)\s*=\s*\(/g;
+const arrowAssignmentPattern = /(?:const|let|var)\s+(\w+)\s*=\s*\(/g;
 const classPattern = /class\s+(\w+)/g;
 
 function isTestFile(filePath: string): boolean {
@@ -30,32 +30,28 @@ function extractNamesFromLine(line: string, pattern: RegExp): ReadonlyArray<stri
   return names;
 }
 
-function extractArrowFunctionNames(line: string): ReadonlyArray<string> {
-  if (!line.includes('=>')) return [];
-  const names: Array<string> = [];
-  arrowFunctionPattern.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = arrowFunctionPattern.exec(line)) !== null) {
-    if (match[1]) {
-      names.push(match[1]);
-    }
-  }
-  return names;
-}
-
 function extractAddedDeclarations(diff: string): ReadonlyArray<string> {
   const names: Array<string> = [];
   const lines = diff.split('\n');
 
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     if (!line.startsWith('+') || line.startsWith('+++')) continue;
 
     const addedLine = line.slice(1);
     names.push(
       ...extractNamesFromLine(addedLine, functionPattern),
-      ...extractArrowFunctionNames(addedLine),
       ...extractNamesFromLine(addedLine, classPattern),
     );
+
+    // Arrow function: match assignment-with-paren and lookahead for arrow
+    arrowAssignmentPattern.lastIndex = 0;
+    const arrowMatch = arrowAssignmentPattern.exec(addedLine);
+    if (arrowMatch?.[1]) {
+      const lookahead = lines.slice(index, index + 6).join('\n');
+      if (lookahead.includes('=>')) {
+        names.push(arrowMatch[1]);
+      }
+    }
   }
 
   return names;

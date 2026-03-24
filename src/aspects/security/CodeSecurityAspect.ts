@@ -107,13 +107,21 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
   },
 ];
 
+const propertyDefinitionPattern =
+  /^\s*(?:regex|pattern|name|recommendation|message|description)\s*:\s*(.+)/;
+
 function shouldSkipLine(line: string): boolean {
   const trimmed = line.trim();
   if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) {
     return true;
   }
-  // Skip object property definition lines (pattern configs, rule definitions)
-  return /^\s*(?:regex|pattern|name|recommendation|message|description)\s*:/.test(line);
+  // Skip object property definition lines only when value is a safe literal (string, regex, number)
+  const propertyMatch = propertyDefinitionPattern.exec(line);
+  if (propertyMatch?.[1]) {
+    const value = propertyMatch[1].trim();
+    return /^['"`/\d]/.test(value);
+  }
+  return false;
 }
 
 export class CodeSecurityAspect implements AuditAspect {

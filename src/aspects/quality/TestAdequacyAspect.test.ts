@@ -97,6 +97,33 @@ describe('TestAdequacyAspect', () => {
     expect(result.issues[0]?.message).toContain('formatResult');
   });
 
+  it('should detect multi-line arrow functions', async () => {
+    const context = mockPrContext(['src/utils.ts'], {
+      'src/utils.ts': [
+        '+const processItems = (',
+        '+  items: ReadonlyArray<Item>,',
+        '+  options: Options,',
+        '+) => {',
+        '+  return items.filter(Boolean);',
+        '+};',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.message).toContain('processItems');
+  });
+
+  it('should not count chained method calls as arrow function declarations', async () => {
+    const context = mockPrContext(['src/parser.ts'], {
+      'src/parser.ts': ['+const items = entries.map((', '+  x', '+) => x.name);'].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
   it('should not count non-arrow assignments as declarations', async () => {
     const context = mockPrContext(['src/parser.ts'], {
       'src/parser.ts': [

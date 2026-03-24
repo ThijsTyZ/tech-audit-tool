@@ -149,7 +149,7 @@ describe('CodeSecurityAspect', () => {
     expect(result.issues.some((issue) => issue.message.includes('exec()'))).toBe(true);
   });
 
-  it('should not flag pattern definition lines', async () => {
+  it('should not flag pattern definition lines with safe literal values', async () => {
     const context = mockContext(['src/security.ts'], {
       'src/security.ts': [
         String.raw`    regex: /\beval\s*\(/,`,
@@ -161,6 +161,28 @@ describe('CodeSecurityAspect', () => {
     const result = await aspect.run(context);
     expect(result.score).toBe(100);
     expect(result.issues).toHaveLength(0);
+  });
+
+  it('should flag property lines with function call values', async () => {
+    const context = mockContext(['src/model.ts'], {
+      'src/model.ts': '    name: eval(dynamicInput),',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.message).toContain('eval()');
+  });
+
+  it('should flag property lines with variable/expression values', async () => {
+    const context = mockContext(['src/query.ts'], {
+      // eslint-disable-next-line no-template-curly-in-string
+      'src/query.ts': '    description: query(`SELECT * FROM ${table}`),',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues.length).toBeGreaterThan(0);
   });
 
   it('should skip comment lines', async () => {
