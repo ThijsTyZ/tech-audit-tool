@@ -12,6 +12,130 @@ function isSeverity(value: string): value is Severity {
   return severityLevels.has(value);
 }
 
+function isSectionBoundary(line: string): boolean {
+  return line.startsWith('### ') || line.startsWith('## ') || line === '---';
+}
+
+function isDetailBoundary(line: string): boolean {
+  // prettier-ignore
+  return line.startsWith('#### ') || line.startsWith('### ') || line.startsWith('## ') || line === '---';
+}
+
+function parseFileSubItem(
+  trimmed: string,
+): { filePath: string; line: number | undefined } | undefined {
+  const fileMatch = /^- File: `(.+?)`(?::(\d+))?$/.exec(trimmed);
+  if (!fileMatch) return undefined;
+  return {
+    filePath: fileMatch[1] ?? '',
+    line: fileMatch[2] ? Number.parseInt(fileMatch[2], 10) : undefined,
+  };
+}
+
+function parseSnippetSubItem(trimmed: string): string | undefined {
+  const snippetMatch = /^- Snippet: `(.+)`$/.exec(trimmed);
+  return snippetMatch?.[1];
+}
+
+function parseRecommendationSubItem(trimmed: string): string | undefined {
+  const recommendationMatch = /^- Recommendation: (.+)$/.exec(trimmed);
+  return recommendationMatch?.[1];
+}
+
+function parseDetailsBlock(
+  lines: ReadonlyArray<string>,
+  trimmed: string,
+  startIndex: number,
+): { details: string; endIndex: number } {
+  const detailLines: Array<string> = [];
+  const inlineDetail = trimmed.slice('- Details:'.length).trim();
+  if (inlineDetail.length > 0) {
+    detailLines.push(inlineDetail);
+  }
+
+  let index = startIndex;
+  while (index < lines.length) {
+    const detailLine = lines[index];
+    if (!detailLine?.startsWith('    ')) {
+      break;
+    }
+    detailLines.push(detailLine.slice(4));
+    index += 1;
+  }
+
+  return { details: detailLines.join('\n'), endIndex: index };
+}
+
+interface IssueSubItems {
+  filePath?: string;
+  line?: number | undefined;
+  snippet?: string;
+  details?: string;
+  recommendation?: string;
+}
+
+function parseIssueSubItems(
+  lines: ReadonlyArray<string>,
+  startIndex: number,
+): { subItems: IssueSubItems; endIndex: number } {
+  const subItems: IssueSubItems = {};
+  let subIndex = startIndex;
+
+  while (subIndex < lines.length) {
+    const subLine = lines[subIndex];
+    if (subLine === undefined || (!subLine.startsWith('  ') && subLine.trim().length > 0)) {
+      break;
+    }
+
+    const trimmed = subLine.trim();
+
+    const fileInfo = parseFileSubItem(trimmed);
+    if (fileInfo) {
+      subItems.filePath = fileInfo.filePath;
+      subItems.line = fileInfo.line;
+      subIndex += 1;
+      continue;
+    }
+
+    const snippet = parseSnippetSubItem(trimmed);
+    if (snippet !== undefined) {
+      subItems.snippet = snippet;
+      subIndex += 1;
+      continue;
+    }
+
+    if (trimmed.startsWith('- Details:')) {
+      const result = parseDetailsBlock(lines, trimmed, subIndex + 1);
+      subItems.details = result.details;
+      subIndex = result.endIndex;
+      continue;
+    }
+
+    const recommendation = parseRecommendationSubItem(trimmed);
+    if (recommendation !== undefined) {
+      subItems.recommendation = recommendation;
+      subIndex += 1;
+      continue;
+    }
+
+    subIndex += 1;
+  }
+
+  return { subItems, endIndex: subIndex };
+}
+
+function buildIssue(severity: Severity, message: string, subItems: IssueSubItems): AuditIssue {
+  return {
+    severity,
+    message,
+    ...(subItems.filePath === undefined ? {} : { filePath: subItems.filePath }),
+    ...(subItems.line === undefined ? {} : { line: subItems.line }),
+    ...(subItems.snippet === undefined ? {} : { snippet: subItems.snippet }),
+    ...(subItems.details === undefined ? {} : { details: subItems.details }),
+    ...(subItems.recommendation === undefined ? {} : { recommendation: subItems.recommendation }),
+  };
+}
+
 function parseIssues(
   lines: ReadonlyArray<string>,
   startIndex: number,
@@ -29,91 +153,19 @@ function parseIssues(
       continue;
     }
 
-    // Stop if we hit a new section header or horizontal rule
-    if (line.startsWith('### ') || line.startsWith('## ') || line === '---') {
+    if (isSectionBoundary(line)) {
       break;
     }
 
-    // Match issue line: `- {icon} **[SEVERITY]** message`
     const issueMatch = /^- .{1,4} \*\*\[(\w+)]\*\* (.+)$/.exec(line);
     if (issueMatch) {
       const severityRaw = (issueMatch[1] ?? '').toLowerCase();
       const severity: Severity = isSeverity(severityRaw) ? severityRaw : 'medium';
       const message = issueMatch[2] ?? '';
 
-      let filePath: string | undefined;
-      let issueLine: number | undefined;
-      let snippet: string | undefined;
-      let details: string | undefined;
-      let recommendation: string | undefined;
-
-      // Parse sub-items
-      let subIndex = index + 1;
-      while (subIndex < lines.length) {
-        const subLine = lines[subIndex];
-        if (subLine === undefined || (!subLine.startsWith('  ') && subLine.trim().length > 0)) {
-          break;
-        }
-
-        const trimmed = subLine.trim();
-
-        const fileMatch = /^- File: `(.+?)`(?::(\d+))?$/.exec(trimmed);
-        if (fileMatch) {
-          filePath = fileMatch[1];
-          issueLine = fileMatch[2] ? Number.parseInt(fileMatch[2], 10) : undefined;
-          subIndex += 1;
-          continue;
-        }
-
-        const snippetMatch = /^- Snippet: `(.+)`$/.exec(trimmed);
-        if (snippetMatch) {
-          snippet = snippetMatch[1];
-          subIndex += 1;
-          continue;
-        }
-
-        if (trimmed.startsWith('- Details:')) {
-          const detailLines: Array<string> = [];
-          const inlineDetail = trimmed.slice('- Details:'.length).trim();
-          if (inlineDetail.length > 0) {
-            detailLines.push(inlineDetail);
-          }
-          subIndex += 1;
-          // Collect indented detail lines (4+ spaces indentation)
-          while (subIndex < lines.length) {
-            const detailLine = lines[subIndex];
-            if (!detailLine?.startsWith('    ')) {
-              break;
-            }
-            detailLines.push(detailLine.slice(4));
-            subIndex += 1;
-          }
-          details = detailLines.join('\n');
-          continue;
-        }
-
-        const recommendationMatch = /^- Recommendation: (.+)$/.exec(trimmed);
-        if (recommendationMatch) {
-          recommendation = recommendationMatch[1];
-          subIndex += 1;
-          continue;
-        }
-
-        // Unknown sub-item or empty line, skip
-        subIndex += 1;
-      }
-
-      issues.push({
-        severity,
-        message,
-        ...(filePath === undefined ? {} : { filePath }),
-        ...(issueLine === undefined ? {} : { line: issueLine }),
-        ...(snippet === undefined ? {} : { snippet }),
-        ...(details === undefined ? {} : { details }),
-        ...(recommendation === undefined ? {} : { recommendation }),
-      });
-
-      index = subIndex;
+      const { subItems, endIndex } = parseIssueSubItems(lines, index + 1);
+      issues.push(buildIssue(severity, message, subItems));
+      index = endIndex;
       continue;
     }
 
@@ -121,6 +173,125 @@ function parseIssues(
   }
 
   return { issues, endIndex: index };
+}
+
+function parseSummaryLine(
+  lines: ReadonlyArray<string>,
+  startIndex: number,
+): { summary: string; endIndex: number } {
+  let index = startIndex;
+
+  while (index < lines.length) {
+    const line = lines[index];
+    if (line === undefined || line.trim().length === 0) {
+      index += 1;
+      continue;
+    }
+    if (
+      isSectionBoundary(line) ||
+      line.startsWith('**Details:**') ||
+      line.startsWith('#### Issues')
+    ) {
+      return { summary: '', endIndex: index };
+    }
+    return { summary: line, endIndex: index + 1 };
+  }
+
+  return { summary: '', endIndex: index };
+}
+
+function parseDetailsSection(
+  lines: ReadonlyArray<string>,
+  startIndex: number,
+): { details: string; endIndex: number } {
+  let index = startIndex;
+  const detailLines: Array<string> = [];
+
+  while (index < lines.length) {
+    const detailLine = lines[index];
+    if (detailLine === undefined) {
+      index += 1;
+      continue;
+    }
+    if (isDetailBoundary(detailLine)) {
+      break;
+    }
+    detailLines.push(detailLine);
+    index += 1;
+  }
+
+  return { details: detailLines.join('\n').trim(), endIndex: index };
+}
+
+function handleHorizontalRule(
+  lines: ReadonlyArray<string>,
+  index: number,
+): { shouldBreak: boolean; nextIndex: number } {
+  const nextIndex = index + 1;
+  const nextLine = lines[nextIndex];
+  if (nextLine?.startsWith('### ') || nextLine?.startsWith('## ')) {
+    return { shouldBreak: true, nextIndex };
+  }
+  return { shouldBreak: false, nextIndex };
+}
+
+function parseAspectBody(
+  lines: ReadonlyArray<string>,
+  startIndex: number,
+): {
+  summary: string;
+  details: string;
+  issues: ReadonlyArray<AuditIssue>;
+  endIndex: number;
+} {
+  const { summary, endIndex: summaryEnd } = parseSummaryLine(lines, startIndex);
+  let details = '';
+  let issues: ReadonlyArray<AuditIssue> = [];
+  let index = summaryEnd;
+
+  while (index < lines.length) {
+    const line = lines[index];
+    if (line === undefined) {
+      index += 1;
+      continue;
+    }
+
+    if (line.startsWith('### ') || line.startsWith('## ')) {
+      break;
+    }
+
+    if (line === '---') {
+      const result = handleHorizontalRule(lines, index);
+      index = result.nextIndex;
+      if (result.shouldBreak) break;
+      continue;
+    }
+
+    if (line.startsWith('**Details:**')) {
+      const result = parseDetailsSection(lines, index + 1);
+      details = result.details;
+      index = result.endIndex;
+      continue;
+    }
+
+    if (line.startsWith('#### Issues')) {
+      const result = parseIssues(lines, index + 1);
+      issues = result.issues;
+      index = result.endIndex;
+      continue;
+    }
+
+    index += 1;
+  }
+
+  return { summary, details, issues, endIndex: index };
+}
+
+function toAspectId(aspectName: string): AspectId {
+  return aspectName
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, '-')
+    .replaceAll(/^-|-$/g, '') as AspectId;
 }
 
 function parseAspectSection(
@@ -131,119 +302,32 @@ function parseAspectSection(
   readonly endIndex: number;
 } {
   const headerLine = lines[startIndex] ?? '';
-  // Match: `### AspectName (X/100)`
   const headerMatch = /^### (.+?) \((\d+)\/100\)$/.exec(headerLine);
 
   const aspectName = headerMatch?.[1] ?? 'Unknown';
   const score = headerMatch?.[2] ? Number.parseInt(headerMatch[2], 10) : 0;
 
-  let summary = '';
-  let details = '';
-  let issues: ReadonlyArray<AuditIssue> = [];
-  let index = startIndex + 1;
-
-  // First non-empty line after header is the summary
-  while (index < lines.length) {
-    const line = lines[index];
-    if (line === undefined || line.trim().length === 0) {
-      index += 1;
-      continue;
-    }
-    if (
-      line.startsWith('### ') ||
-      line.startsWith('## ') ||
-      line === '---' ||
-      line.startsWith('**Details:**') ||
-      line.startsWith('#### Issues')
-    ) {
-      break;
-    }
-    summary = line;
-    index += 1;
-    break;
-  }
-
-  // Parse details and issues
-  while (index < lines.length) {
-    const line = lines[index];
-    if (line === undefined) {
-      index += 1;
-      continue;
-    }
-
-    // Stop at the next aspect section or major section
-    if (line.startsWith('### ') || line.startsWith('## ')) {
-      break;
-    }
-
-    // Skip horizontal rules
-    if (line === '---') {
-      index += 1;
-      // Check if next line is a new section
-      const nextLine = lines[index];
-      if (nextLine?.startsWith('### ') || nextLine?.startsWith('## ')) {
-        break;
-      }
-      continue;
-    }
-
-    if (line.startsWith('**Details:**')) {
-      index += 1;
-      const detailLines: Array<string> = [];
-      while (index < lines.length) {
-        const detailLine = lines[index];
-        if (detailLine === undefined) {
-          index += 1;
-          continue;
-        }
-        if (
-          detailLine.startsWith('#### ') ||
-          detailLine.startsWith('### ') ||
-          detailLine.startsWith('## ') ||
-          detailLine === '---'
-        ) {
-          break;
-        }
-        detailLines.push(detailLine);
-        index += 1;
-      }
-      details = detailLines.join('\n').trim();
-      continue;
-    }
-
-    if (line.startsWith('#### Issues')) {
-      index += 1;
-      const result = parseIssues(lines, index);
-      issues = result.issues;
-      index = result.endIndex;
-      continue;
-    }
-
-    index += 1;
-  }
-
-  const aspectId = aspectName
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/g, '-')
-    .replaceAll(/^-|-$/g, '') as AspectId;
+  const { summary, details, issues, endIndex } = parseAspectBody(lines, startIndex + 1);
 
   return {
     aspect: {
-      aspectId,
+      aspectId: toAspectId(aspectName),
       aspectName,
       score,
       summary,
       details,
       issues,
     },
-    endIndex: index,
+    endIndex,
   };
 }
 
-export function parseAuditReport(markdown: string): AuditResult {
-  const lines = markdown.split(/\r?\n/);
-
-  // Parse header: `# Tech Audit Report: {projectName}`
+function parseReportHeader(lines: ReadonlyArray<string>): {
+  projectName: string;
+  timestamp: string;
+  overallScore: number;
+  isPrMode: boolean;
+} {
   let projectName = 'Unknown';
   let timestamp = new Date().toISOString();
   let overallScore = 0;
@@ -257,7 +341,6 @@ export function parseAuditReport(markdown: string): AuditResult {
     isPrMode = (lines[0] ?? '').includes('[PR Review Mode]');
   }
 
-  // Parse date and overall score from header lines
   for (const line of lines.slice(1, 10)) {
     const dateMatch = /^\*\*Date:\*\* (.+)$/.exec(line);
     if (dateMatch) {
@@ -269,6 +352,14 @@ export function parseAuditReport(markdown: string): AuditResult {
       overallScore = Number.parseInt(scoreMatch[1] ?? '0', 10);
     }
   }
+
+  return { projectName, timestamp, overallScore, isPrMode };
+}
+
+export function parseAuditReport(markdown: string): AuditResult {
+  const lines = markdown.split(/\r?\n/);
+
+  const { projectName, timestamp, overallScore, isPrMode } = parseReportHeader(lines);
 
   // Parse aspect sections
   const aspects: Array<AspectResult> = [];

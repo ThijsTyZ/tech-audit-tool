@@ -72,4 +72,30 @@ describe('TestCoverageAspect', () => {
     expect(result.score).toBe(0);
     expect(result.issues[0]?.message).toBe('No test script found');
   });
+
+  it('should report parse failure when lcov.info exists but has no LF/LH records', async () => {
+    const context = mockContext([], {
+      'coverage/lcov.info': 'SF:src/index.ts\nend_of_record\n',
+    });
+    const result = await aspect.run(context);
+    expect(result.score).toBe(0);
+    expect(result.summary).toContain('could not extract coverage data');
+    expect(result.details).toContain('LF');
+    expect(result.details).toContain('LH');
+  });
+
+  it('should report parse failure when lcov.info exists but readFile throws', async () => {
+    const context = {
+      projectRoot: '/test',
+      files: [],
+      fileExists: async (path: string) => path === 'coverage/lcov.info',
+      readFile: async (_path: string): Promise<string> => {
+        throw new Error('disk read error');
+      },
+    } as unknown as AuditContext;
+    const result = await aspect.run(context);
+    expect(result.score).toBe(0);
+    expect(result.summary).toContain('failed to read or parse');
+    expect(result.details).toContain('disk read error');
+  });
 });

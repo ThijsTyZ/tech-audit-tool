@@ -1,4 +1,4 @@
-import fg from 'fast-glob';
+import fastGlob from 'fast-glob';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -188,7 +188,7 @@ export class StrictEslintAspect implements AuditAspect {
         );
       } else {
         const lintPatterns = ['**/*.{js,ts,jsx,tsx,vue,mjs,cjs}'];
-        const lintableFiles = await fg(lintPatterns, {
+        const lintableFiles = await fastGlob(lintPatterns, {
           cwd: context.projectRoot,
           ignore: allIgnorePatterns,
           onlyFiles: true,
