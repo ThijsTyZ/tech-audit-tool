@@ -144,13 +144,15 @@ export class ConsistencyAspect implements AuditAspect {
 
           const thresholdsMatch = this.arraysEqual(entryA.thresholds, entryB.thresholds);
           if (!thresholdsMatch) {
+            const relativeFilePathA = toRelativePosixPath(entryA.filePath, context.projectRoot);
+            const relativeFilePathB = toRelativePosixPath(entryB.filePath, context.projectRoot);
             score -= 5;
             issues.push({
               severity: 'low',
               message: `Inconsistent thresholds: "${entryA.name}" and "${entryB.name}" serve similar purposes (${normalizedName}) but use different threshold values.`,
-              filePath: entryA.filePath,
+              filePath: relativeFilePathA,
               line: entryA.line,
-              details: `${entryA.name} in ${entryA.filePath} uses thresholds [${entryA.thresholds.join(', ')}]\n${entryB.name} in ${entryB.filePath} uses thresholds [${entryB.thresholds.join(', ')}]`,
+              details: `${entryA.name} in ${relativeFilePathA} uses thresholds [${entryA.thresholds.join(', ')}]\n${entryB.name} in ${relativeFilePathB} uses thresholds [${entryB.thresholds.join(', ')}]`,
               recommendation:
                 'Unify threshold values into shared constants or a configuration object to ensure consistent classification across the codebase.',
             });
