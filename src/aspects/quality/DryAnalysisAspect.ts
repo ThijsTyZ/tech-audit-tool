@@ -133,12 +133,14 @@ export class DryAnalysisAspect implements AuditAspect {
       const locationList = group.occurrences
         .map(
           (occurrence) =>
-            `  - ${toRelativePosixPath(occurrence.filePath)}:${occurrence.line.toString()}`,
+            `  - ${toRelativePosixPath(occurrence.filePath, context.projectRoot)}:${occurrence.line.toString()}`,
         )
         .join('\n');
 
       const uniqueRelativeFiles = new Set(
-        group.occurrences.map((occurrence) => toRelativePosixPath(occurrence.filePath)),
+        group.occurrences.map((occurrence) =>
+          toRelativePosixPath(occurrence.filePath, context.projectRoot),
+        ),
       );
 
       issues.push({
