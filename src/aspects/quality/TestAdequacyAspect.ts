@@ -159,18 +159,16 @@ export class TestAdequacyAspect implements AuditAspect {
     // Match by filename and location:
     // - Same directory: src/foo.ts -> src/foo.test.ts or src/foo.spec.ts
     // - __tests__ directory: src/foo.ts -> src/__tests__/foo.test.ts or foo.spec.ts
-    const normalizedSourceFile = sourceFile.replace(/\\/g, '/');
+    const normalizedSourceFile = sourceFile.replaceAll('\\', '/');
     const lastSlashIndex = normalizedSourceFile.lastIndexOf('/');
     const sourceDirectory =
       lastSlashIndex === -1 ? '' : normalizedSourceFile.slice(0, lastSlashIndex);
     const sourceFileName =
-      lastSlashIndex === -1
-        ? normalizedSourceFile
-        : normalizedSourceFile.slice(lastSlashIndex + 1);
+      lastSlashIndex === -1 ? normalizedSourceFile : normalizedSourceFile.slice(lastSlashIndex + 1);
     const sourceBaseName = sourceFileName.replace(/\.(ts|tsx|js|jsx)$/, '');
 
     for (const testFile of testFiles) {
-      const normalizedTestFile = testFile.replace(/\\/g, '/');
+      const normalizedTestFile = testFile.replaceAll('\\', '/');
       const testLastSlashIndex = normalizedTestFile.lastIndexOf('/');
       const testDirectory =
         testLastSlashIndex === -1 ? '' : normalizedTestFile.slice(0, testLastSlashIndex);
