@@ -102,4 +102,96 @@ describe('DryAnalysisAspect', () => {
     expect(result.score).toBe(100);
     expect(result.issues).toHaveLength(0);
   });
+
+  describe('intra-file structural similarity', () => {
+    it('should detect structurally similar functions with different variable names', async () => {
+      const code = [
+        'function extractNames(items) {',
+        '  const results = [];',
+        '  for (const item of items) {',
+        '    const name = item.name;',
+        '    if (name) {',
+        '      results.push(name);',
+        '    }',
+        '  }',
+        '  return results;',
+        '}',
+        '',
+        'function extractValues(entries) {',
+        '  const output = [];',
+        '  for (const entry of entries) {',
+        '    const value = entry.value;',
+        '    if (value) {',
+        '      output.push(value);',
+        '    }',
+        '  }',
+        '  return output;',
+        '}',
+      ].join('\n');
+
+      const context = mockContext(['src/extract.ts'], {
+        'src/extract.ts': code,
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues.some((issue) => issue.message.includes('Structurally similar'))).toBe(
+        true,
+      );
+    });
+
+    it('should not flag genuinely different functions', async () => {
+      const code = [
+        'function processData(items) {',
+        '  const results = [];',
+        '  for (const item of items) {',
+        '    const value = item.value;',
+        '    if (value > 10) {',
+        '      results.push(value * 2);',
+        '    }',
+        '  }',
+        '  return results;',
+        '}',
+        '',
+        'function formatOutput(config) {',
+        String.raw`  const lines = config.split("\n");`,
+        '  return lines',
+        '    .filter(Boolean)',
+        '    .map((line) => line.trim())',
+        '    .join("; ");',
+        '}',
+      ].join('\n');
+
+      const context = mockContext(['src/different.ts'], {
+        'src/different.ts': code,
+      });
+
+      const result = await aspect.run(context);
+      const hasSimilarity = result.issues.some((issue) =>
+        issue.message.includes('Structurally similar'),
+      );
+      expect(hasSimilarity).toBe(false);
+    });
+
+    it('should ignore functions shorter than 5 lines', async () => {
+      const code = [
+        'function getA(x) {',
+        '  return x.a;',
+        '}',
+        '',
+        'function getB(y) {',
+        '  return y.b;',
+        '}',
+      ].join('\n');
+
+      const context = mockContext(['src/getters.ts'], {
+        'src/getters.ts': code,
+      });
+
+      const result = await aspect.run(context);
+      const hasSimilarity = result.issues.some((issue) =>
+        issue.message.includes('Structurally similar'),
+      );
+      expect(hasSimilarity).toBe(false);
+    });
+  });
 });

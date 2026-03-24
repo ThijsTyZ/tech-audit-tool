@@ -43,6 +43,34 @@ describe('fileFilters', () => {
       expect(fileFilters.isSourceFile('coverage/lcov-report/index.html')).toBe(false);
       expect(fileFilters.isSourceFile('.next/server/pages/index.js')).toBe(false);
     });
+
+    it('should return false for mock files', () => {
+      expect(fileFilters.isSourceFile('src/services/api.mock.ts')).toBe(false);
+    });
+
+    it('should return false for story files', () => {
+      expect(fileFilters.isSourceFile('src/components/Button.stories.tsx')).toBe(false);
+    });
+
+    it('should return false for files in tests/ directory', () => {
+      expect(fileFilters.isSourceFile('tests/integration/login.ts')).toBe(false);
+    });
+
+    it('should return false for files in .git/ directory', () => {
+      expect(fileFilters.isSourceFile('.git/hooks/pre-commit')).toBe(false);
+    });
+
+    it('should return false for files in scripts/ directory', () => {
+      expect(fileFilters.isSourceFile('scripts/deploy.ts')).toBe(false);
+    });
+
+    it('should return false for files in config/ directory', () => {
+      expect(fileFilters.isSourceFile('config/webpack.config.ts')).toBe(false);
+    });
+
+    it('should return false for files in public/ directory', () => {
+      expect(fileFilters.isSourceFile('public/assets/logo.svg')).toBe(false);
+    });
   });
 
   describe('ignoredDirectories', () => {

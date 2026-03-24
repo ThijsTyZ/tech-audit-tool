@@ -20,6 +20,7 @@ import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
 import { DryAnalysisAspect } from '../aspects/quality/DryAnalysisAspect';
 import { DuplicationAspect } from '../aspects/quality/DuplicationAspect';
 import { NamingAnalysisAspect } from '../aspects/quality/NamingAnalysisAspect';
+import { PerformanceAntiPatternAspect } from '../aspects/quality/PerformanceAntiPatternAspect';
 import { PrettierAspect } from '../aspects/quality/PrettierAspect';
 import { StrictEslintAspect } from '../aspects/quality/StrictEslintAspect';
 import { TestAdequacyAspect } from '../aspects/quality/TestAdequacyAspect';
@@ -304,6 +305,14 @@ const availableAspects: ReadonlyArray<{
     category: 'quality',
     isPrRelevant: true,
     create: () => new TestAdequacyAspect(),
+  },
+  {
+    id: 'performance-anti-patterns' as AspectId,
+    name: 'Performance Anti-Patterns',
+    value: 'performance-anti-patterns',
+    category: 'quality',
+    isPrRelevant: true,
+    create: () => new PerformanceAntiPatternAspect(),
   },
   {
     id: 'readonly-array-spread' as AspectId,
