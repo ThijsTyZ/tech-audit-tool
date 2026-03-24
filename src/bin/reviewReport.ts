@@ -2,7 +2,7 @@
 import chalk from 'chalk';
 import { Command } from 'commander';
 import dotenv from 'dotenv';
-import fg from 'fast-glob';
+import fastGlob from 'fast-glob';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -22,7 +22,7 @@ interface ReportEntry {
 }
 
 async function scanReportFiles(): Promise<ReadonlyArray<ReportEntry>> {
-  const reportFiles = await fg('audit-reports/**/*audit*.md', {
+  const reportFiles = await fastGlob('audit-reports/**/*audit*.md', {
     cwd: process.cwd(),
     stats: true,
   });
