@@ -134,6 +134,45 @@ describe('PerformanceAntiPatternAspect', () => {
     expect(result.issues).toHaveLength(0);
   });
 
+  it('should not flag code after a brace-less callback as inside a loop', async () => {
+    const context = mockContext(['src/transform.ts'], {
+      'src/transform.ts': [
+        'const ids = items.map((item) => item.id);',
+        '// The line below is NOT inside a loop',
+        'const regex = new RegExp(pattern);',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should not flag code after a chained brace-less callback as inside a loop', async () => {
+    const context = mockContext(['src/transform.ts'], {
+      'src/transform.ts': [
+        'const active = items.filter((item) => item.active).map((item) => item.id);',
+        'const regex = new RegExp(pattern);',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should still detect issues inside a brace-style .forEach callback', async () => {
+    const context = mockContext(['src/process.ts'], {
+      'src/process.ts': [
+        'items.forEach((item) => {',
+        '  const regex = new RegExp(item.pattern);',
+        '});',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.message).toContain('new RegExp()');
+  });
+
   it('should detect new RegExp() inside while loop', async () => {
     const context = mockContext(['src/reader.ts'], {
       'src/reader.ts': [
