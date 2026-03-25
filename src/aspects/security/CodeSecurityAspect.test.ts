@@ -145,6 +145,103 @@ describe('CodeSecurityAspect', () => {
     expect(result.issues[0]?.message).toContain('TLS');
   });
 
+  it('should detect child_process.exec() with string interpolation', async () => {
+    const context = mockContext(['src/runner.ts'], {
+      // eslint-disable-next-line no-template-curly-in-string
+      'src/runner.ts': 'child_process.exec(`ls ${dir}`)',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues.some((issue) => issue.message.includes('child_process.exec()'))).toBe(
+      true,
+    );
+  });
+
+  it('should detect childProcess.exec() with variable argument', async () => {
+    const context = mockContext(['src/runner.ts'], {
+      'src/runner.ts': 'childProcess.exec(command)',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues.some((issue) => issue.message.includes('child_process.exec()'))).toBe(
+      true,
+    );
+  });
+
+  it('should detect child_process.exec() with a literal string argument', async () => {
+    const context = mockContext(['src/runner.ts'], {
+      'src/runner.ts': "child_process.exec('ls -la')",
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues.some((issue) => issue.message.includes('child_process.exec()'))).toBe(
+      true,
+    );
+  });
+
+  it('should not flag RegExp.prototype.exec() calls', async () => {
+    const context = mockContext(['src/parser.ts'], {
+      'src/parser.ts': [
+        'const match = pattern.exec(line);',
+        'const result = regex.exec(input);',
+        'severityFunctionPattern.exec(line);',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should still flag standalone exec() with variable argument', async () => {
+    const context = mockContext(['src/runner.ts'], {
+      'src/runner.ts': 'exec(command)',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues.some((issue) => issue.message.includes('exec()'))).toBe(true);
+  });
+
+  it('should not flag pattern definition lines with safe literal values', async () => {
+    const context = mockContext(['src/security.ts'], {
+      'src/security.ts': [
+        String.raw`    regex: /\beval\s*\(/,`,
+        "    name: 'eval() usage',",
+        "    recommendation: 'Never use eval() because it is dangerous.',",
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should flag property lines with function call values', async () => {
+    const context = mockContext(['src/model.ts'], {
+      'src/model.ts': '    name: eval(dynamicInput),',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.message).toContain('eval()');
+  });
+
+  it('should flag property lines with variable/expression values', async () => {
+    const context = mockContext(['src/query.ts'], {
+      // eslint-disable-next-line no-template-curly-in-string
+      'src/query.ts': '    description: query(`SELECT * FROM ${table}`),',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues.length).toBeGreaterThan(0);
+  });
+
   it('should skip comment lines', async () => {
     const context = mockContext(['src/safe.ts'], {
       'src/safe.ts': '// eval(code);\n* eval(code);\n/* eval(code); */',

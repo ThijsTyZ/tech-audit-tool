@@ -5,7 +5,11 @@ import {
   type AuditContext,
   type AuditIssue,
 } from '../../types';
-import { createGitignoreFilter, toRelativePosixPath } from '../../utils/fileFilters';
+import {
+  createGitignoreFilter,
+  filterSourceFiles,
+  toRelativePosixPath,
+} from '../../utils/fileFilters';
 
 interface CallOccurrence {
   readonly filePath: string;
@@ -70,6 +74,174 @@ function extractCallSignatures(
   return results;
 }
 
+interface FunctionBody {
+  readonly name: string;
+  readonly filePath: string;
+  readonly startLine: number;
+  readonly normalizedTokens: ReadonlyArray<string>;
+}
+
+const jsKeywords = new Set([
+  'if',
+  'else',
+  'for',
+  'while',
+  'do',
+  'return',
+  'const',
+  'let',
+  'var',
+  'function',
+  'class',
+  'new',
+  'typeof',
+  'instanceof',
+  'in',
+  'of',
+  'break',
+  'continue',
+  'switch',
+  'case',
+  'default',
+  'try',
+  'catch',
+  'throw',
+  'async',
+  'await',
+  'yield',
+  'import',
+  'export',
+  'from',
+  'null',
+  'undefined',
+  'true',
+  'false',
+  'this',
+]);
+
+// Matches strings, numbers, identifiers, and structural punctuation
+const stringTokenPattern = /(['"`])(?:(?!\1).)*\1/g;
+const codeTokenPattern = /\d+(?:\.\d+)?|[a-zA-Z_$]\w*|[{}()[\];,.:<>=+\-*/]/g;
+
+function normalizeTokens(body: string): ReadonlyArray<string> {
+  const tokens: Array<string> = [];
+
+  // First replace string literals with placeholder
+  const withoutStrings = body.replaceAll(stringTokenPattern, '$STR');
+
+  codeTokenPattern.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = codeTokenPattern.exec(withoutStrings)) !== null) {
+    const token = match[0];
+    if (token === '$STR') {
+      tokens.push('$STR');
+    } else if (/^\d/.test(token)) {
+      tokens.push('$NUM');
+    } else if (jsKeywords.has(token)) {
+      tokens.push(token);
+    } else if (/^[a-zA-Z_$]/.test(token)) {
+      tokens.push('$ID');
+    } else {
+      tokens.push(token);
+    }
+  }
+
+  return tokens;
+}
+
+const namedFunctionPattern = /function\s+(\w+)\s*\(/;
+const arrowAssignmentStartPattern = /(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?\(/;
+
+function extractSmallFunctions(content: string, filePath: string): ReadonlyArray<FunctionBody> {
+  const results: Array<FunctionBody> = [];
+  const lines = content.split('\n');
+
+  let currentFunction: { readonly name: string; readonly startLine: number } | undefined;
+  let braceDepth = 0;
+  let functionBraceStart = 0;
+  const bodyLines: Array<string> = [];
+
+  for (const [index, line] of lines.entries()) {
+    if (!currentFunction) {
+      const namedMatch = namedFunctionPattern.exec(line);
+      const arrowMatch = arrowAssignmentStartPattern.exec(line);
+      const match = namedMatch ?? arrowMatch;
+      if (match) {
+        const name = match[1];
+        if (name && line.includes('{')) {
+          currentFunction = { name, startLine: index + 1 };
+          braceDepth = 0;
+          functionBraceStart = 0;
+          bodyLines.length = 0;
+
+          for (const character of line) {
+            if (character === '{') {
+              braceDepth++;
+              if (functionBraceStart === 0) functionBraceStart = braceDepth;
+            }
+            if (character === '}') braceDepth--;
+          }
+          continue;
+        }
+      }
+    }
+
+    if (currentFunction) {
+      bodyLines.push(line);
+
+      for (const character of line) {
+        if (character === '{') braceDepth++;
+        if (character === '}') braceDepth--;
+      }
+
+      if (braceDepth < functionBraceStart) {
+        const bodyLength = bodyLines.length;
+        if (bodyLength >= 5 && bodyLength <= 25) {
+          const normalized = normalizeTokens(bodyLines.join('\n'));
+          if (normalized.length >= 5) {
+            results.push({
+              name: currentFunction.name,
+              filePath,
+              startLine: currentFunction.startLine,
+              normalizedTokens: normalized,
+            });
+          }
+        }
+        currentFunction = undefined;
+        bodyLines.length = 0;
+      }
+    }
+  }
+
+  return results;
+}
+
+function tokenSimilarity(a: ReadonlyArray<string>, b: ReadonlyArray<string>): number {
+  if (a.length === 0 && b.length === 0) return 1;
+  if (a.length === 0 || b.length === 0) return 0;
+
+  const maxLength = Math.max(a.length, b.length);
+  const minLength = Math.min(a.length, b.length);
+
+  // Quick length-ratio check: if lengths differ by more than 40%, skip
+  if (minLength / maxLength < 0.6) return 0;
+
+  let matchCount = 0;
+  const usedIndices = new Set<number>();
+
+  for (const tokenA of a) {
+    for (const [bIndex, tokenB] of b.entries()) {
+      if (!usedIndices.has(bIndex) && tokenB === tokenA) {
+        matchCount++;
+        usedIndices.add(bIndex);
+        break;
+      }
+    }
+  }
+
+  return matchCount / maxLength;
+}
+
 export class DryAnalysisAspect implements AuditAspect {
   public readonly id = 'dry-analysis' as AspectId;
   public readonly name = 'DRY Analysis';
@@ -79,21 +251,8 @@ export class DryAnalysisAspect implements AuditAspect {
     let score = 100;
 
     const ig = await createGitignoreFilter(context);
-    const baseFiles = context.isPrMode ? await context.getChangedFiles() : context.files;
     const sourceExtensions = ['.ts', '.tsx', '.js', '.jsx'];
-
-    const sourceFiles = baseFiles.filter((file) => {
-      const relativePosixPath = toRelativePosixPath(file, context.projectRoot);
-      return (
-        !ig.ignores(relativePosixPath) &&
-        !file.includes('node_modules') &&
-        !file.includes('dist') &&
-        !file.includes('.test.') &&
-        !file.includes('.spec.') &&
-        !file.includes('__tests__') &&
-        sourceExtensions.some((extension) => file.endsWith(extension))
-      );
-    });
+    const sourceFiles = await filterSourceFiles(context, ig, sourceExtensions);
 
     // Collect all call signatures across files
     const signatureMap = new Map<string, Array<CallOccurrence>>();
@@ -152,6 +311,36 @@ export class DryAnalysisAspect implements AuditAspect {
       });
     }
 
+    // Second pass: intra-file structural similarity
+    for (const file of sourceFiles) {
+      try {
+        const content = await context.readFile(file);
+        const functions = extractSmallFunctions(content, file);
+
+        for (const [outerIndex, functionA] of functions.entries()) {
+          for (const functionB of functions.slice(outerIndex + 1)) {
+            const similarity = tokenSimilarity(
+              functionA.normalizedTokens,
+              functionB.normalizedTokens,
+            );
+            if (similarity >= 0.8) {
+              score -= 3;
+              issues.push({
+                severity: 'low',
+                message: `Structurally similar functions "${functionA.name}" (line ${functionA.startLine.toString()}) and "${functionB.name}" (line ${functionB.startLine.toString()}) in ${file}`,
+                filePath: file,
+                line: functionA.startLine,
+                recommendation:
+                  'These functions have very similar structure. Consider extracting the common logic into a shared helper to reduce duplication.',
+              });
+            }
+          }
+        }
+      } catch {
+        // Ignore read errors
+      }
+    }
+
     score = Math.max(0, score);
 
     return {
@@ -160,9 +349,9 @@ export class DryAnalysisAspect implements AuditAspect {
       score,
       summary:
         issues.length > 0
-          ? `Found ${issues.length.toString()} duplicated call pattern(s) across files.`
-          : 'No significant cross-file call duplication found.',
-      details: `Analyzed ${sourceFiles.length.toString()} source files for repeated function call patterns.`,
+          ? `Found ${issues.length.toString()} duplication issue(s).`
+          : 'No significant call duplication or structural similarity found.',
+      details: `Analyzed ${sourceFiles.length.toString()} source files for repeated function call patterns and structurally similar functions.`,
       issues,
     };
   }

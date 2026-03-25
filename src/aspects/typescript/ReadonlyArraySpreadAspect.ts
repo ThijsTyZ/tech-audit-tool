@@ -5,7 +5,11 @@ import {
   type AuditContext,
   type AuditIssue,
 } from '../../types';
-import { createGitignoreFilter, toRelativePosixPath } from '../../utils/fileFilters';
+import {
+  createGitignoreFilter,
+  filterSourceFiles,
+  toRelativePosixPath,
+} from '../../utils/fileFilters';
 
 /**
  * Detects ReadonlyArray-to-Array spread anti-patterns in TypeScript code.
@@ -110,21 +114,8 @@ export class ReadonlyArraySpreadAspect implements AuditAspect {
     let score = 100;
 
     const ig = await createGitignoreFilter(context);
-    const baseFiles = context.isPrMode ? await context.getChangedFiles() : context.files;
     const sourceExtensions = ['.ts', '.tsx'];
-
-    const sourceFiles = baseFiles.filter((file) => {
-      const relativePosixPath = toRelativePosixPath(file, context.projectRoot);
-      return (
-        !ig.ignores(relativePosixPath) &&
-        !file.includes('node_modules') &&
-        !file.includes('dist') &&
-        !file.includes('.test.') &&
-        !file.includes('.spec.') &&
-        !file.includes('__tests__') &&
-        sourceExtensions.some((extension) => file.endsWith(extension))
-      );
-    });
+    const sourceFiles = await filterSourceFiles(context, ig, sourceExtensions);
 
     for (const file of sourceFiles) {
       try {

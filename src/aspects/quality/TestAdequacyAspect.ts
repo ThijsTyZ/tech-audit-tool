@@ -7,7 +7,7 @@ import {
 } from '../../types';
 
 const functionPattern = /function\s+(\w+)/g;
-const arrowFunctionPattern = /(?:const|let|var)\s+(\w+)\s*=\s*\(/g;
+const arrowAssignmentPattern = /(?:const|let|var)\s+(\w+)\s*=\s*\(/g;
 const classPattern = /class\s+(\w+)/g;
 
 function isTestFile(filePath: string): boolean {
@@ -32,15 +32,24 @@ function extractAddedDeclarations(diff: string): ReadonlyArray<string> {
   const names: Array<string> = [];
   const lines = diff.split('\n');
 
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     if (!line.startsWith('+') || line.startsWith('+++')) continue;
 
     const addedLine = line.slice(1);
     names.push(
       ...extractNamesFromLine(addedLine, functionPattern),
-      ...extractNamesFromLine(addedLine, arrowFunctionPattern),
       ...extractNamesFromLine(addedLine, classPattern),
     );
+
+    // Arrow function: match assignment-with-paren and lookahead for arrow
+    arrowAssignmentPattern.lastIndex = 0;
+    const arrowMatch = arrowAssignmentPattern.exec(addedLine);
+    if (arrowMatch?.[1]) {
+      const lookahead = lines.slice(index, index + 6).join('\n');
+      if (lookahead.includes('=>')) {
+        names.push(arrowMatch[1]);
+      }
+    }
   }
 
   return names;
@@ -89,10 +98,10 @@ export class TestAdequacyAspect implements AuditAspect {
         totalNewDeclarations += addedDeclarations.length;
 
         // Check if corresponding test file exists in the PR changes
-        const hasTestFileInPr = this.hasCorrespondingTestFile(file, testFiles);
+        const testFilePath = this.findCorrespondingTestFile(file, testFiles);
 
         // If no test file was changed for this source file, all new declarations are untested
-        if (!hasTestFileInPr) {
+        if (!testFilePath) {
           for (const name of addedDeclarations) {
             untestedDeclarations.push({ name, file });
           }
@@ -100,20 +109,17 @@ export class TestAdequacyAspect implements AuditAspect {
         }
 
         // If a test file exists, check if the new declarations are referenced
-        const testFilePath = this.findCorrespondingTestFile(file, testFiles);
-        if (testFilePath) {
-          try {
-            const testDiff = await context.getDiff(testFilePath);
-            for (const name of addedDeclarations) {
-              if (!testDiff.includes(name)) {
-                untestedDeclarations.push({ name, file });
-              }
-            }
-          } catch {
-            // If we can't read the test diff, assume untested
-            for (const name of addedDeclarations) {
+        try {
+          const testDiff = await context.getDiff(testFilePath);
+          for (const name of addedDeclarations) {
+            if (!testDiff.includes(name)) {
               untestedDeclarations.push({ name, file });
             }
+          }
+        } catch {
+          // If we can't read the test diff, assume untested
+          for (const name of addedDeclarations) {
+            untestedDeclarations.push({ name, file });
           }
         }
       } catch {
@@ -146,10 +152,6 @@ export class TestAdequacyAspect implements AuditAspect {
       details: `Analyzed ${sourceFiles.length.toString()} changed source files and ${testFiles.length.toString()} changed test files. Found ${totalNewDeclarations.toString()} new declarations, ${untestedDeclarations.length.toString()} appear untested.`,
       issues,
     };
-  }
-
-  private hasCorrespondingTestFile(sourceFile: string, testFiles: ReadonlyArray<string>): boolean {
-    return this.findCorrespondingTestFile(sourceFile, testFiles) !== undefined;
   }
 
   private findCorrespondingTestFile(
