@@ -72,8 +72,8 @@ function extractThresholds(content: string, filePath: string): ReadonlyArray<Thr
         if (character === '}') braceDepth--;
       }
 
-      // Extract numeric comparisons (thresholds)
-      const comparisonPattern = /[><=]+\s*(\d+)/g;
+      // Extract numeric comparisons (thresholds) — exclude bare `=` to avoid matching assignments
+      const comparisonPattern = /(?:>=?|<=?|===?|!==?)\s*(\d+)/g;
       let match: RegExpExecArray | null;
       while ((match = comparisonPattern.exec(codeOnly)) !== null) {
         const value = Number.parseInt(match[1] ?? '0', 10);

@@ -136,6 +136,31 @@ describe('ConsistencyAspect', () => {
     expect(result.issues).toHaveLength(0);
   });
 
+  it('should not treat plain variable assignments as thresholds', async () => {
+    const context = mockContext(['src/fileA.ts', 'src/fileB.ts'], {
+      'src/fileA.ts': [
+        'function getComplexitySeverity(value: number) {',
+        '  const limit = 30;',
+        '  if (value > limit) return "critical";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+      'src/fileB.ts': [
+        'function getSonarSeverity(value: number) {',
+        '  const limit = 50;',
+        '  if (value > limit) return "critical";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+    });
+
+    // Both functions have the same comparison threshold (none extracted from bare `=`),
+    // so no inconsistency should be reported.
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
   it('should not flag thresholds found only in single-line comments', async () => {
     const context = mockContext(['src/fileA.ts', 'src/fileB.ts'], {
       'src/fileA.ts': [
