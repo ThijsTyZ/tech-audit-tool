@@ -6,7 +6,11 @@ import {
   type AuditIssue,
   type Severity,
 } from '../../types';
-import { createGitignoreFilter, filterSourceFiles } from '../../utils/fileFilters';
+import {
+  createGitignoreFilter,
+  filterSourceFiles,
+  toRelativePosixPath,
+} from '../../utils/fileFilters';
 
 interface SecurityPattern {
   readonly name: string;
@@ -51,7 +55,7 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
   },
   {
     name: 'innerHTML assignment',
-    regex: /\.innerHTML\s*[=+](?!=)/,
+    regex: /\.innerHTML\s*\+?=(?!=)/,
     severity: 'high',
     recommendation:
       'Avoid direct innerHTML assignments as they can lead to XSS vulnerabilities. Use textContent for plain text, or use a sanitization library (like DOMPurify) for HTML content.',
@@ -67,7 +71,7 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
   },
   {
     name: 'outerHTML assignment',
-    regex: /\.outerHTML\s*[=+](?!=)/,
+    regex: /\.outerHTML\s*\+?=(?!=)/,
     severity: 'high',
     recommendation:
       'Avoid direct outerHTML assignments as they can lead to XSS vulnerabilities. Use DOM manipulation methods instead.',
@@ -112,7 +116,7 @@ const propertyDefinitionPattern =
 
 function shouldSkipLine(line: string): boolean {
   const trimmed = line.trim();
-  if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) {
+  if (trimmed.startsWith('//') || trimmed.startsWith('*')) {
     return true;
   }
   // Skip object property definition lines only when value is a safe literal (string, regex, number)
@@ -142,9 +146,17 @@ export class CodeSecurityAspect implements AuditAspect {
           ? await context.getDiff(file)
           : await context.readFile(file);
         const lines = content.split('\n');
+        let inBlockComment = false;
 
         for (const [index, line] of lines.entries()) {
           if (!line || line.length > 500) continue;
+          const trimmed = line.trim();
+          if (trimmed.includes('/*')) inBlockComment = true;
+
+          const wasInBlockComment = inBlockComment;
+          if (trimmed.includes('*/')) inBlockComment = false;
+
+          if (wasInBlockComment) continue;
           if (shouldSkipLine(line)) continue;
 
           for (const pattern of securityPatterns) {
@@ -153,7 +165,7 @@ export class CodeSecurityAspect implements AuditAspect {
               issues.push({
                 severity: pattern.severity,
                 message: `${pattern.name} detected`,
-                filePath: file,
+                filePath: toRelativePosixPath(file, context.projectRoot),
                 line: index + 1,
                 snippet: line.trim().slice(0, 120),
                 recommendation: pattern.recommendation,

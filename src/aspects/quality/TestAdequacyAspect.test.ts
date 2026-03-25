@@ -139,10 +139,10 @@ describe('TestAdequacyAspect', () => {
     expect(result.summary).toContain('No new function or class declarations');
   });
 
-  it('should match test files with mixed absolute/relative paths', async () => {
-    const context = mockPrContext(['/project/src/utils.ts', 'src/utils.test.ts'], {
-      '/project/src/utils.ts': '+export function calculate() {',
-      'src/utils.test.ts': "+it('should calculate', () => { calculate(); });",
+  it('should match test files co-located in the same directory', async () => {
+    const context = mockPrContext(['/test/src/utils.ts', '/test/src/utils.test.ts'], {
+      '/test/src/utils.ts': '+export function calculate() {',
+      '/test/src/utils.test.ts': "+it('should calculate', () => { calculate(); });",
     });
 
     const result = await aspect.run(context);

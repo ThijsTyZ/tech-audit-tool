@@ -31,7 +31,7 @@ program
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--provider <provider>', 'AI Provider (anthropic or openai)')
   .option('--output <file>', 'Output report filename')
-  .option('--report <type>', 'Report format (markdown, html, prompt)')
+  .option('--report <type>', 'Report format (markdown, html, prompt, json, sarif)')
   .option('--pr-base <branch>', 'Base branch for Pull Request review (e.g., main)')
   .option('--pr-head <branch>', 'Head branch for Pull Request review (defaults to HEAD)')
   .option('--github-token <token>', 'GitHub Token for posting PR comments')
