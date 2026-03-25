@@ -116,7 +116,7 @@ const propertyDefinitionPattern =
 
 function shouldSkipLine(line: string): boolean {
   const trimmed = line.trim();
-  if (trimmed.startsWith('//') || trimmed.startsWith('*')) {
+  if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) {
     return true;
   }
   // Skip object property definition lines only when value is a safe literal (string, regex, number)
@@ -151,10 +151,10 @@ export class CodeSecurityAspect implements AuditAspect {
         for (const [index, line] of lines.entries()) {
           if (!line || line.length > 500) continue;
           const trimmed = line.trim();
-          if (trimmed.includes('/*')) inBlockComment = true;
+          if (trimmed.includes('/*') && !trimmed.includes('*/')) inBlockComment = true;
 
           const wasInBlockComment = inBlockComment;
-          if (trimmed.includes('*/')) inBlockComment = false;
+          if (inBlockComment && trimmed.includes('*/')) inBlockComment = false;
 
           if (wasInBlockComment) continue;
           if (shouldSkipLine(line)) continue;
