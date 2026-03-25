@@ -15,18 +15,23 @@ import { CircularDependencyAspect } from '../aspects/quality/CircularDependencyA
 import { CodeCompleteAspect } from '../aspects/quality/CodeCompleteAspect';
 import { CommentedCodeAspect } from '../aspects/quality/CommentedCodeAspect';
 import { ComplexityAspect } from '../aspects/quality/ComplexityAspect';
+import { ConsistencyAspect } from '../aspects/quality/ConsistencyAspect';
 import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
+import { DryAnalysisAspect } from '../aspects/quality/DryAnalysisAspect';
 import { DuplicationAspect } from '../aspects/quality/DuplicationAspect';
 import { NamingAnalysisAspect } from '../aspects/quality/NamingAnalysisAspect';
 import { PrettierAspect } from '../aspects/quality/PrettierAspect';
 import { StrictEslintAspect } from '../aspects/quality/StrictEslintAspect';
+import { TestAdequacyAspect } from '../aspects/quality/TestAdequacyAspect';
 import { TodoCommentsAspect } from '../aspects/quality/TodoCommentsAspect';
 import { VariableDeclarationAspect } from '../aspects/quality/VariableDeclarationAspect';
+import { CodeSecurityAspect } from '../aspects/security/CodeSecurityAspect';
 import { HardcodedUrlAspect } from '../aspects/security/HardcodedUrlAspect';
 import { LicenseAspect } from '../aspects/security/LicenseAspect';
 import { NpmAuditAspect } from '../aspects/security/NpmAuditAspect';
 import { SecretsAspect } from '../aspects/security/SecretsAspect';
 import { PrimitiveObsessionAspect } from '../aspects/typescript/PrimitiveObsessionAspect';
+import { ReadonlyArraySpreadAspect } from '../aspects/typescript/ReadonlyArraySpreadAspect';
 import { TypeScriptAspect } from '../aspects/typescript/TypeScriptAspect';
 import { TypeScriptCastingAspect } from '../aspects/typescript/TypeScriptCastingAspect';
 import { TypeScriptOverridesAspect } from '../aspects/typescript/TypeScriptOverridesAspect';
@@ -218,6 +223,14 @@ const availableAspects: ReadonlyArray<{
     create: () => new AiReadinessAspect(),
   },
   {
+    id: 'code-security' as AspectId,
+    name: 'Code Security Patterns',
+    value: 'code-security',
+    category: 'security',
+    isPrRelevant: true,
+    create: () => new CodeSecurityAspect(),
+  },
+  {
     id: 'secrets' as AspectId,
     name: 'Secrets & Security',
     value: 'secrets',
@@ -269,6 +282,35 @@ const availableAspects: ReadonlyArray<{
     value: 'duplication',
     category: 'quality',
     create: () => new DuplicationAspect(),
+  },
+  {
+    id: 'consistency' as AspectId,
+    name: 'Cross-file Consistency',
+    value: 'consistency',
+    category: 'quality',
+    create: () => new ConsistencyAspect(),
+  },
+  {
+    id: 'dry-analysis' as AspectId,
+    name: 'DRY Analysis',
+    value: 'dry-analysis',
+    category: 'quality',
+    create: () => new DryAnalysisAspect(),
+  },
+  {
+    id: 'test-adequacy' as AspectId,
+    name: 'Test Adequacy (PR)',
+    value: 'test-adequacy',
+    category: 'quality',
+    isPrRelevant: true,
+    create: () => new TestAdequacyAspect(),
+  },
+  {
+    id: 'readonly-array-spread' as AspectId,
+    name: 'ReadonlyArray Spread Detection',
+    value: 'readonly-array-spread',
+    category: 'typescript',
+    create: () => new ReadonlyArraySpreadAspect(),
   },
 ];
 

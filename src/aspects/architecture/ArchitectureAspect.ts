@@ -208,6 +208,13 @@ ${fileTree}
 CONFIGS:
 ${configContent}
 
+Pay special attention to these architectural anti-patterns and include them in recommendations if found:
+1. Inconsistent import strategies: files mixing static imports (top-level) with dynamic imports (inside functions) for similar modules. Flag when both patterns coexist without clear justification (e.g. lazy loading).
+2. Unnecessary wrapper objects: functions returning single-property objects like { context } that are immediately destructured by callers. The wrapper adds no value.
+3. Single-responsibility violations: files or functions that handle multiple unrelated concerns.
+4. Inconsistent error handling: mixing try/catch, .catch(), and unhandled promises within the same module.
+5. Overly complex module boundaries: circular or deeply nested import chains.
+
 Expected JSON Structure:
 {
   "score": <number 0-100>,
