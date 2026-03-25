@@ -312,15 +312,23 @@ function generateReport(
   format: string | undefined,
   reporters: {
     htmlReporter: { generateHtml: (result: AuditResult) => string };
+    jsonReporter: { generateJson: (result: AuditResult) => string };
     promptReporter: { generatePrompt: (result: AuditResult) => string };
     reportGenerator: { generateMarkdown: (result: AuditResult) => string };
+    sarifReporter: { generateSarif: (result: AuditResult) => string };
   },
 ): { content: string; extension: string } {
   if (format === 'html') {
     return { content: reporters.htmlReporter.generateHtml(result), extension: 'html' };
   }
+  if (format === 'json') {
+    return { content: reporters.jsonReporter.generateJson(result), extension: 'json' };
+  }
   if (format === 'prompt') {
     return { content: reporters.promptReporter.generatePrompt(result), extension: 'prompt.md' };
+  }
+  if (format === 'sarif') {
+    return { content: reporters.sarifReporter.generateSarif(result), extension: 'sarif' };
   }
   return { content: reporters.reportGenerator.generateMarkdown(result), extension: 'md' };
 }
@@ -428,7 +436,9 @@ export async function auditProject(
   const fs = await import('node:fs/promises');
   const { reportGenerator } = await import('../core/ReportGenerator');
   const { htmlReporter } = await import('../reporters/HtmlReporter');
+  const { jsonReporter } = await import('../reporters/JsonReporter');
   const { promptReporter } = await import('../reporters/PromptReporter');
+  const { sarifReporter } = await import('../reporters/SarifReporter');
   const { AuditRunner } = await import('../core/AuditRunner');
   const { addProjectToHistory } = await import('../utils/projectHistory');
 
@@ -468,8 +478,10 @@ export async function auditProject(
 
   const { content: reportContent, extension } = generateReport(result, options.report, {
     htmlReporter,
+    jsonReporter,
     promptReporter,
     reportGenerator,
+    sarifReporter,
   });
 
   const outputFilename = getOutputFilename(options.output, project, allProjects.length, extension);

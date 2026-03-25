@@ -11,6 +11,7 @@ import {
   type AuditIssue,
   type AspectId,
   type RuleId,
+  type Severity,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { applyPrFilter, isAspectResult } from '../../utils/prFilter';
@@ -123,13 +124,12 @@ export class SonarJsAspect implements AuditAspect {
 
       // Parse and process results
       const results = JSON.parse(output) as Array<EslintResult>;
-      let { issues, errorCount, warningCount } = this.processResults(context, results);
+      let { issues } = this.processResults(context, results);
 
       // In PR mode, filter issues to only changed files
       if (context.isPrMode) {
         const prResult = await applyPrFilter(context, issues, this.id, this.name, 'SonarJS');
         if (isAspectResult(prResult)) return prResult;
-        ({ errorCount, warningCount } = prResult);
         issues = [...prResult.issues];
       }
 
@@ -142,9 +142,24 @@ export class SonarJsAspect implements AuditAspect {
       });
       const fileCount = Math.max(1, lintableFiles.length);
 
-      // Calculate score using weighted density (consistent with StrictEslintAspect)
-      const totalIssues = errorCount + warningCount;
-      const weightedTotal = errorCount * 3 + warningCount;
+      // Severity weights: security/bug rules (high) and critical complexity score higher
+      const severityWeights = { critical: 4, high: 3, medium: 2, low: 1, info: 0 } as const;
+
+      // Count per-severity and compute weighted total in a single pass over issues
+      const severityCounts = issues.reduce<Partial<Record<Severity, number>>>((counts, issue) => {
+        counts[issue.severity] = (counts[issue.severity] ?? 0) + 1;
+        return counts;
+      }, {});
+      const criticalCount = severityCounts.critical ?? 0;
+      const highCount = severityCounts.high ?? 0;
+      const mediumCount = severityCounts.medium ?? 0;
+      const lowCount = severityCounts.low ?? 0;
+      const totalIssues = issues.length;
+      const weightedTotal =
+        criticalCount * severityWeights.critical +
+        highCount * severityWeights.high +
+        mediumCount * severityWeights.medium +
+        lowCount * severityWeights.low;
       const weightedIssuesPerFile = weightedTotal / fileCount;
 
       // Multiplier of 2.5 (slightly higher than StrictEslint's 2) since SonarJS rules are
@@ -160,7 +175,7 @@ export class SonarJsAspect implements AuditAspect {
           totalIssues === 0
             ? 'No SonarJS issues found.'
             : `Found ${totalIssues.toString()} SonarJS issues.`,
-        details: `Ran SonarJS bug and quality analysis using Docker.\nErrors: ${errorCount.toString()}, Warnings: ${warningCount.toString()}\nWeighted Score Calculation:\n- Total Weighted Points: ${weightedTotal.toString()}\n- Files: ${fileCount.toString()}\n- Deducted: ${deduction.toFixed(1)} points`,
+        details: `Ran SonarJS bug and quality analysis using Docker.\nCritical: ${criticalCount.toString()}, High: ${highCount.toString()}, Medium: ${mediumCount.toString()}, Low: ${lowCount.toString()}\nWeighted Score Calculation:\n- Total Weighted Points: ${weightedTotal.toString()} (critical×4, high×3, medium×2, low×1)\n- Files: ${fileCount.toString()}\n- Deducted: ${deduction.toFixed(1)} points`,
         issues,
       };
     } catch (error) {
@@ -241,10 +256,8 @@ export class SonarJsAspect implements AuditAspect {
   private processResults(
     context: AuditContext,
     results: Array<EslintResult>,
-  ): { issues: Array<AuditIssue>; errorCount: number; warningCount: number } {
+  ): { issues: Array<AuditIssue> } {
     const issues: Array<AuditIssue> = [];
-    let errorCount = 0;
-    let warningCount = 0;
 
     for (const result of results) {
       for (const message of result.messages) {
@@ -271,17 +284,11 @@ export class SonarJsAspect implements AuditAspect {
           continue;
         }
 
-        if (message.severity === 2) {
-          errorCount++;
-        } else {
-          warningCount++;
-        }
-
         issues.push(this.mapMessageToIssue(context, result.filePath, message));
       }
     }
 
-    return { issues, errorCount, warningCount };
+    return { issues };
   }
 
   private mapMessageToIssue(
