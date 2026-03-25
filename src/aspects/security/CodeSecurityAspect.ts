@@ -38,6 +38,14 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
     scoreDeduction: 5,
   },
   {
+    name: 'child_process.exec() usage',
+    regex: /(?:child_process|childProcess)\.exec\s*\(/,
+    severity: 'high',
+    recommendation:
+      'Use execFile() or execFileSync() instead of child_process.exec() to prevent command injection. exec() spawns a shell and is vulnerable if arguments contain user input.',
+    scoreDeduction: 10,
+  },
+  {
     name: 'eval() usage',
     regex: /\beval\s*\(/,
     severity: 'critical',
