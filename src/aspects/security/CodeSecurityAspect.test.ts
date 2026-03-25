@@ -74,6 +74,26 @@ describe('CodeSecurityAspect', () => {
     expect(result.issues[0]?.message).toContain('innerHTML');
   });
 
+  it('should detect innerHTML += mutation', async () => {
+    const context = mockContext(['src/dom.ts'], {
+      'src/dom.ts': 'element.innerHTML += userInput;',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues[0]?.message).toContain('innerHTML');
+  });
+
+  it('should detect outerHTML += mutation', async () => {
+    const context = mockContext(['src/dom.ts'], {
+      'src/dom.ts': 'element.outerHTML += userInput;',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues[0]?.message).toContain('outerHTML');
+  });
+
   it('should detect document.write()', async () => {
     const context = mockContext(['src/legacy.ts'], {
       'src/legacy.ts': 'document.write("<script>alert(1)</script>");',

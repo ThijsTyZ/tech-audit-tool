@@ -51,7 +51,7 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
   },
   {
     name: 'innerHTML assignment',
-    regex: /\.innerHTML\s*[=+](?!=)/,
+    regex: /\.innerHTML\s*\+?=(?!=)/,
     severity: 'high',
     recommendation:
       'Avoid direct innerHTML assignments as they can lead to XSS vulnerabilities. Use textContent for plain text, or use a sanitization library (like DOMPurify) for HTML content.',
@@ -67,7 +67,7 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
   },
   {
     name: 'outerHTML assignment',
-    regex: /\.outerHTML\s*[=+](?!=)/,
+    regex: /\.outerHTML\s*\+?=(?!=)/,
     severity: 'high',
     recommendation:
       'Avoid direct outerHTML assignments as they can lead to XSS vulnerabilities. Use DOM manipulation methods instead.',
