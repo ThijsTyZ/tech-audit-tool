@@ -5,7 +5,11 @@ import {
   type AuditContext,
   type AuditIssue,
 } from '../../types';
-import { createGitignoreFilter, filterSourceFiles } from '../../utils/fileFilters';
+import {
+  createGitignoreFilter,
+  filterSourceFiles,
+  toRelativePosixPath,
+} from '../../utils/fileFilters';
 
 /**
  * Detects ReadonlyArray-to-Array spread anti-patterns in TypeScript code.
@@ -115,9 +119,7 @@ export class ReadonlyArraySpreadAspect implements AuditAspect {
 
     for (const file of sourceFiles) {
       try {
-        const content = context.isPrMode
-          ? await context.getDiff(file)
-          : await context.readFile(file);
+        const content = await context.readFile(file);
         const occurrences = detectReadonlySpreadPatterns(content, file);
 
         for (const occurrence of occurrences) {
@@ -125,7 +127,7 @@ export class ReadonlyArraySpreadAspect implements AuditAspect {
           issues.push({
             severity: 'low',
             message: `ReadonlyArray spread pattern: ${occurrence.pattern}`,
-            filePath: occurrence.filePath,
+            filePath: toRelativePosixPath(occurrence.filePath, context.projectRoot),
             line: occurrence.line,
             snippet: occurrence.snippet,
             recommendation:

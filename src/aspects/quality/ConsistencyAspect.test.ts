@@ -135,4 +135,98 @@ describe('ConsistencyAspect', () => {
     expect(result.score).toBe(100);
     expect(result.issues).toHaveLength(0);
   });
+
+  it('should not treat plain variable assignments as thresholds', async () => {
+    const context = mockContext(['src/fileA.ts', 'src/fileB.ts'], {
+      'src/fileA.ts': [
+        'function getComplexitySeverity(value: number) {',
+        '  const limit = 30;',
+        '  if (value > limit) return "critical";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+      'src/fileB.ts': [
+        'function getSonarSeverity(value: number) {',
+        '  const limit = 50;',
+        '  if (value > limit) return "critical";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+    });
+
+    // Both functions have the same comparison threshold (none extracted from bare `=`),
+    // so no inconsistency should be reported.
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should not flag thresholds found only in single-line comments', async () => {
+    const context = mockContext(['src/fileA.ts', 'src/fileB.ts'], {
+      'src/fileA.ts': [
+        'function getComplexitySeverity(value: number) {',
+        '  // if (value > 99) return "critical"; // old threshold',
+        '  if (value > 30) return "critical";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+      'src/fileB.ts': [
+        'function getSonarSeverity(value: number) {',
+        '  if (value > 30) return "critical";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should not flag thresholds found only in block comments', async () => {
+    const context = mockContext(['src/fileA.ts', 'src/fileB.ts'], {
+      'src/fileA.ts': [
+        '/*',
+        ' * function getOldSeverity(value: number) {',
+        ' *   if (value > 99) return "critical";',
+        ' * }',
+        ' */',
+        'function getComplexitySeverity(value: number) {',
+        '  if (value > 30) return "critical";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+      'src/fileB.ts': [
+        'function getSonarSeverity(value: number) {',
+        '  if (value > 30) return "critical";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should not include inline comment values in extracted thresholds', async () => {
+    const context = mockContext(['src/fileA.ts', 'src/fileB.ts'], {
+      'src/fileA.ts': [
+        'function getComplexitySeverity(value: number) {',
+        '  if (value > 30) return "critical"; // previously > 99',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+      'src/fileB.ts': [
+        'function getSonarSeverity(value: number) {',
+        '  if (value > 30) return "critical";',
+        '  return "low";',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
 });
