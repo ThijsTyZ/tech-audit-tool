@@ -14,6 +14,7 @@ const callbackLoopPattern = /\.(?:forEach|map|filter|reduce|flatMap|some|every|f
 
 interface LoopContext {
   readonly depth: number;
+  readonly isCallbackStyle: boolean;
 }
 
 function analyzeFile(content: string, filePath: string): ReadonlyArray<AuditIssue> {
@@ -30,12 +31,12 @@ function analyzeFile(content: string, filePath: string): ReadonlyArray<AuditIssu
 
     // Track entering loops (for/while/do)
     if (loopStartPattern.test(trimmed)) {
-      loopStack.push({ depth: overallBraceDepth });
+      loopStack.push({ depth: overallBraceDepth, isCallbackStyle: false });
     }
 
     // Track entering callback-style loops (.forEach, .map, etc.)
     if (callbackLoopPattern.test(trimmed)) {
-      loopStack.push({ depth: overallBraceDepth });
+      loopStack.push({ depth: overallBraceDepth, isCallbackStyle: true });
     }
 
     // Track brace depth
@@ -98,6 +99,18 @@ function analyzeFile(content: string, filePath: string): ReadonlyArray<AuditIssu
           });
         }
       }
+    }
+
+    // Clean up brace-less callback contexts to prevent false positives on subsequent lines.
+    // Single-expression arrow callbacks never open a new brace scope, so their depth remains
+    // equal to overallBraceDepth after line processing. Pop those now so the next line is not
+    // incorrectly treated as being inside a loop.
+    while (
+      loopStack.length > 0 &&
+      loopStack.at(-1)?.isCallbackStyle === true &&
+      (loopStack.at(-1)?.depth ?? -1) >= overallBraceDepth
+    ) {
+      loopStack.pop();
     }
   }
 
