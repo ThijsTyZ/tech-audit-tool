@@ -36,7 +36,7 @@ function getComplexitySeverity(message: string): 'critical' | 'high' | 'medium' 
     return 'low';
   }
 
-  // For non-complexity rules (max-depth, max-params etc), check ESLint severity
+  // For non-complexity rules (max-depth, max-params etc), fall back to a default medium severity
   return 'medium';
 }
 
