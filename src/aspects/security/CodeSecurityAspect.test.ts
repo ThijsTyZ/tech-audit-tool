@@ -145,6 +145,43 @@ describe('CodeSecurityAspect', () => {
     expect(result.issues[0]?.message).toContain('TLS');
   });
 
+  it('should detect child_process.exec() with string interpolation', async () => {
+    const context = mockContext(['src/runner.ts'], {
+      // eslint-disable-next-line no-template-curly-in-string
+      'src/runner.ts': 'child_process.exec(`ls ${dir}`)',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues.some((issue) => issue.message.includes('child_process.exec()'))).toBe(
+      true,
+    );
+  });
+
+  it('should detect childProcess.exec() with variable argument', async () => {
+    const context = mockContext(['src/runner.ts'], {
+      'src/runner.ts': 'childProcess.exec(command)',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues.some((issue) => issue.message.includes('child_process.exec()'))).toBe(
+      true,
+    );
+  });
+
+  it('should detect child_process.exec() with a literal string argument', async () => {
+    const context = mockContext(['src/runner.ts'], {
+      'src/runner.ts': "child_process.exec('ls -la')",
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues.some((issue) => issue.message.includes('child_process.exec()'))).toBe(
+      true,
+    );
+  });
+
   it('should not flag RegExp.prototype.exec() calls', async () => {
     const context = mockContext(['src/parser.ts'], {
       'src/parser.ts': [
