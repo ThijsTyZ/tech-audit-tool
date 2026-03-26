@@ -77,6 +77,30 @@ npm run audit -- . --pr-base main
 
 _(Note: If you have globally linked the package via `npm link`, you can use `tech-audit` instead of `npm run audit --`)_
 
+### AI Report Review
+
+After running an audit, you can let AI review the report for quality, accuracy, and consistency of findings:
+
+```bash
+# Add --review flag to any audit run
+npm run audit -- . --review
+
+# Also works with PR review
+npm run review-pr -- --pr-base main --review
+```
+
+You can also review an existing audit report separately:
+
+```bash
+# Launch the standalone review tool
+npm run review-report -- path/to/audit-report.md
+
+# Specify AI provider and output path
+npm run review-report -- report.md --provider anthropic --output my-review.md
+```
+
+The review analyzes each aspect's score, validates issue severity, checks for false positives, and produces a `*-review.md` report with suggested improvements.
+
 ## Configuration
 
 You can configure the tool by creating a `.techauditrc.json` file in the root of your project.
@@ -168,12 +192,38 @@ npm run lint:fix       # Auto-fix ESLint issues
 
 ### Running Tests
 
-(Tests are coming soon!)
+```bash
+# Run all tests
+npm test
+
+# Run tests in watch mode
+npx vitest
+
+# Run tests with coverage
+npx vitest run --coverage
+```
+
+### Output Formats
+
+The audit tool supports three output formats:
+
+- **Markdown** (`.md`) — structured report with scores, summaries, and detailed issues per aspect
+- **HTML** — interactive report with visual charts and score badges, auto-opens in browser
+- **AI Prompt** (`.prompt.md`) — condensed format optimized for AI review and follow-up analysis
+
+Reports are saved to `audit-reports/<project-name>/` with timestamps.
 
 ## Roadmap
 
-- [ ] AI Integration for architectural analysis
+- [x] AI Integration for architectural and naming analysis
+- [x] Automated report generation (Markdown/HTML)
+- [x] CI/CD integration (GitHub Actions)
+- [x] PR Review Mode
+- [x] AI Report Review
 - [ ] Support for more frameworks (React, Vue, Angular specific checks)
 - [ ] GitFlow analysis
-- [ ] Automated report generation (Markdown/HTML)
-- [ ] CI/CD integration (GitHub Actions)
+- [ ] Plugin system for custom aspects
+
+## License
+
+ISC

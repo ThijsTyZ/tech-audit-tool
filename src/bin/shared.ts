@@ -1,11 +1,19 @@
 import chalk from 'chalk';
-import fg from 'fast-glob';
+import fastGlob from 'fast-glob';
 import path from 'node:path';
 
+import { FileSystemAuditContext } from '../core/AuditContext';
+import { loadConfig } from '../core/ConfigLoader';
 import { type AiService } from '../services/AiService';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAiService } from '../services/OpenAiService';
-import { type AuditAspect, type AspectId, type Severity } from '../types';
+import {
+  type AuditAspect,
+  type AspectId,
+  type AuditCategory,
+  type AuditResult,
+  type Severity,
+} from '../types';
 import { allSeverityLevels, filterResultsByLevel } from '../utils/levelFilter';
 
 export interface ProjectInfo {
@@ -32,6 +40,8 @@ export interface CliOptions {
   prNumber?: string;
   level?: string;
   levelFilter?: ReadonlyArray<Severity>;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --review flag
+  review?: boolean;
 }
 
 export function getOutputFilename(
@@ -115,6 +125,7 @@ export async function selectAspectIds(
     readonly value: string;
     readonly create: () => AuditAspect;
     readonly id: AspectId;
+    readonly category: AuditCategory;
   }>,
 ): Promise<ReadonlyArray<AspectId>> {
   const enabledAspectsEnvironment = process.env['ENABLED_ASPECTS'];
@@ -222,7 +233,7 @@ export async function discoverProjects(rootDirectory: string): Promise<ReadonlyA
       p.endsWith('/') ? `${p}package.json` : `${p}/package.json`,
     );
 
-    const subProjectFiles = await fg(patterns, { cwd: rootDirectory, absolute: true });
+    const subProjectFiles = await fastGlob(patterns, { cwd: rootDirectory, absolute: true });
 
     for (const file of subProjectFiles) {
       const subDirectory = path.dirname(file);
@@ -245,40 +256,15 @@ export async function discoverProjects(rootDirectory: string): Promise<ReadonlyA
   return projectsToAudit;
 }
 
-export async function auditProject(
+async function collectProjectFiles(
   project: ProjectInfo,
   allProjects: ReadonlyArray<ProjectInfo>,
-  selectedAspectIds: ReadonlyArray<AspectId>,
-  availableAspects: ReadonlyArray<{
-    readonly name: string;
-    readonly value: string;
-    readonly create: () => AuditAspect;
-    readonly id: AspectId;
-  }>,
-  aiService: AiService | undefined,
-  rootDirectory: string,
-  options: CliOptions,
-): Promise<void> {
-  const fs = await import('node:fs/promises');
-  const { reportGenerator } = await import('../core/ReportGenerator');
-  const { htmlReporter } = await import('../reporters/HtmlReporter');
-  const { promptReporter } = await import('../reporters/PromptReporter');
-  const { ConfigLoader } = await import('../core/ConfigLoader');
-  const { FileSystemAuditContext } = await import('../core/AuditContext');
-  const { AuditRunner } = await import('../core/AuditRunner');
-  const { addProjectToHistory } = await import('../utils/projectHistory');
-
-  console.log(
-    chalk.magenta.bold(
-      `\n\n>>> Auditing Project: ${project.name} (${project.isRoot ? 'Root' : 'Sub-project'})`,
-    ),
-  );
-
+): Promise<ReadonlyArray<string>> {
   const subProjectIgnorePatterns = project.isRoot
     ? allProjects.filter((p) => !p.isRoot).map((p) => `${path.relative(project.path, p.path)}/**`)
     : [];
 
-  const files = await fg(['**/*'], {
+  return fastGlob(['**/*'], {
     cwd: project.path,
     ignore: [
       '**/node_modules/**',
@@ -292,7 +278,16 @@ export async function auditProject(
     ],
     dot: true,
   });
+}
 
+async function buildAuditContext(
+  project: ProjectInfo,
+  allProjects: ReadonlyArray<ProjectInfo>,
+  files: Array<string>,
+  aiService: AiService | undefined,
+  rootDirectory: string,
+  options: CliOptions,
+): Promise<{ context: FileSystemAuditContext }> {
   const workspacePaths = allProjects
     .filter((p) => p.path !== project.path)
     .map((p) => path.relative(project.path, p.path));
@@ -303,65 +298,43 @@ export async function auditProject(
     workspacePaths,
     aiService,
     rootDirectory,
-    {}, // config will be loaded next
+    {},
     options.prBase,
     options.prHead,
   );
 
-  // Load configuration for this project
-  const configLoader = new ConfigLoader();
-  const config = await configLoader.loadConfig(project.path);
-  context.config = config;
+  context.config = await loadConfig(project.path);
+  return { context };
+}
 
-  const runner = new AuditRunner();
-
-  for (const id of selectedAspectIds) {
-    const aspect = availableAspects.find((a) => a.id === id);
-    if (aspect) {
-      runner.registerAspect(aspect.create());
-    }
+function generateReport(
+  result: AuditResult,
+  format: string | undefined,
+  reporters: {
+    htmlReporter: { generateHtml: (result: AuditResult) => string };
+    jsonReporter: { generateJson: (result: AuditResult) => string };
+    promptReporter: { generatePrompt: (result: AuditResult) => string };
+    reportGenerator: { generateMarkdown: (result: AuditResult) => string };
+    sarifReporter: { generateSarif: (result: AuditResult) => string };
+  },
+): { content: string; extension: string } {
+  if (format === 'html') {
+    return { content: reporters.htmlReporter.generateHtml(result), extension: 'html' };
   }
-
-  const initialResult = await runner.run(context);
-  const baseResult = {
-    ...initialResult,
-    projectName: project.name,
-  };
-
-  const result =
-    options.levelFilter && options.levelFilter.length > 0
-      ? filterResultsByLevel(baseResult, options.levelFilter)
-      : baseResult;
-
-  console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
-  console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
-
-  let reportContent: string;
-  let extension: string;
-
-  if (options.report === 'html') {
-    reportContent = htmlReporter.generateHtml(result);
-    extension = 'html';
-  } else if (options.report === 'prompt') {
-    reportContent = promptReporter.generatePrompt(result);
-    extension = 'prompt.md';
-  } else {
-    reportContent = reportGenerator.generateMarkdown(result);
-    extension = 'md';
+  if (format === 'json') {
+    return { content: reporters.jsonReporter.generateJson(result), extension: 'json' };
   }
-
-  const outputFilename = getOutputFilename(options.output, project, allProjects.length, extension);
-  const reportsDirectory = getReportsDirectory(project);
-
-  try {
-    await fs.mkdir(reportsDirectory, { recursive: true });
-  } catch (error) {
-    console.debug('Failed to create reports directory:', error);
+  if (format === 'prompt') {
+    return { content: reporters.promptReporter.generatePrompt(result), extension: 'prompt.md' };
   }
+  if (format === 'sarif') {
+    return { content: reporters.sarifReporter.generateSarif(result), extension: 'sarif' };
+  }
+  return { content: reporters.reportGenerator.generateMarkdown(result), extension: 'md' };
+}
 
-  const outputPath = path.join(reportsDirectory, outputFilename);
-
-  let write = true;
+async function promptOverwrite(outputFilename: string, outputPath: string): Promise<boolean> {
+  const fs = await import('node:fs/promises');
   try {
     await fs.access(outputPath);
     const inquirerModule = await import('inquirer');
@@ -374,13 +347,154 @@ export async function auditProject(
         default: false,
       },
     ])) as { overwrite: boolean };
-    write = overwrite;
+    return overwrite;
   } catch (error) {
-    // Silent for ENOENT, it's the expected path when report doesn't exist
     if ((error as { code?: string }).code !== 'ENOENT') {
       console.debug(`Unexpected error accessing ${outputPath}:`, error);
     }
+    return true; // File doesn't exist, safe to write
   }
+}
+
+async function openReportInBrowser(outputPath: string): Promise<void> {
+  const { exec } = await import('node:child_process');
+  let openCommand = 'xdg-open';
+  if (process.platform === 'darwin') {
+    openCommand = 'open';
+  } else if (process.platform === 'win32') {
+    openCommand = 'start';
+  }
+
+  exec(`${openCommand} "${outputPath}"`, (error) => {
+    if (error) {
+      console.debug('Failed to open report automatically:', error);
+    } else {
+      console.log(chalk.blue(`Opening report in browser...`));
+    }
+  });
+}
+
+async function runAiReview(
+  result: AuditResult,
+  aiService: AiService,
+  outputPath: string,
+): Promise<void> {
+  const fs = await import('node:fs/promises');
+  const { reportReviewer } = await import('../core/ReportReviewer');
+  const { reviewReporter } = await import('../reporters/ReviewReporter');
+
+  console.log(chalk.cyan('\nRunning AI review of audit report...'));
+  const reviewResult = await reportReviewer.review(result, aiService);
+  const reviewMarkdown = reviewReporter.generateMarkdown(reviewResult);
+
+  const reviewPath = outputPath.replace(/\.\w+$/, '-review.md');
+  await fs.writeFile(reviewPath, reviewMarkdown);
+  console.log(chalk.green(`Review report saved to: ${reviewPath}`));
+  console.log(
+    chalk.bold(
+      `Issues Reviewed: ${reviewResult.totalIssuesReviewed.toString()} | Concerns: ${reviewResult.totalConcerns.toString()}`,
+    ),
+  );
+}
+
+async function shouldRunAiReview(
+  write: boolean,
+  aiService: AiService | undefined,
+  options: CliOptions,
+): Promise<boolean> {
+  if (!write || !aiService) return false;
+  if (options.review === true) return true;
+
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const { shouldReview } = (await inquirer.prompt([
+    {
+      type: 'confirm',
+      name: 'shouldReview',
+      message: 'Would you like AI to review the audit report for accuracy and quality?',
+      default: false,
+    },
+  ])) as { shouldReview: boolean };
+  return shouldReview;
+}
+
+export async function auditProject(
+  project: ProjectInfo,
+  allProjects: ReadonlyArray<ProjectInfo>,
+  selectedAspectIds: ReadonlyArray<AspectId>,
+  availableAspects: ReadonlyArray<{
+    readonly name: string;
+    readonly value: string;
+    readonly create: () => AuditAspect;
+    readonly id: AspectId;
+    readonly category: AuditCategory;
+  }>,
+  aiService: AiService | undefined,
+  rootDirectory: string,
+  options: CliOptions,
+): Promise<void> {
+  const fs = await import('node:fs/promises');
+  const { reportGenerator } = await import('../core/ReportGenerator');
+  const { htmlReporter } = await import('../reporters/HtmlReporter');
+  const { jsonReporter } = await import('../reporters/JsonReporter');
+  const { promptReporter } = await import('../reporters/PromptReporter');
+  const { sarifReporter } = await import('../reporters/SarifReporter');
+  const { AuditRunner } = await import('../core/AuditRunner');
+  const { addProjectToHistory } = await import('../utils/projectHistory');
+
+  console.log(
+    chalk.magenta.bold(
+      `\n\n>>> Auditing Project: ${project.name} (${project.isRoot ? 'Root' : 'Sub-project'})`,
+    ),
+  );
+
+  const files = await collectProjectFiles(project, allProjects);
+  const { context } = await buildAuditContext(
+    project,
+    allProjects,
+    [...files],
+    aiService,
+    rootDirectory,
+    options,
+  );
+
+  const runner = new AuditRunner();
+  for (const id of selectedAspectIds) {
+    const aspect = availableAspects.find((a) => a.id === id);
+    if (aspect) {
+      runner.registerAspect(aspect.create(), aspect.category);
+    }
+  }
+
+  const initialResult = await runner.run(context);
+  const baseResult = { ...initialResult, projectName: project.name };
+  const result =
+    options.levelFilter && options.levelFilter.length > 0
+      ? filterResultsByLevel(baseResult, options.levelFilter)
+      : baseResult;
+
+  console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
+  console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
+
+  const { content: reportContent, extension } = generateReport(result, options.report, {
+    htmlReporter,
+    jsonReporter,
+    promptReporter,
+    reportGenerator,
+    sarifReporter,
+  });
+
+  const outputFilename = getOutputFilename(options.output, project, allProjects.length, extension);
+  const reportsDirectory = getReportsDirectory(project);
+
+  try {
+    await fs.mkdir(reportsDirectory, { recursive: true });
+  } catch (error) {
+    console.debug('Failed to create reports directory:', error);
+  }
+
+  const outputPath = path.join(reportsDirectory, outputFilename);
+  const write = await promptOverwrite(outputFilename, outputPath);
 
   if (write) {
     await fs.writeFile(outputPath, reportContent);
@@ -388,24 +502,8 @@ export async function auditProject(
 
     if (project.isRoot) {
       addProjectToHistory(project.path, project.name);
-
       if (options.report === 'html' || options.report === 'prompt') {
-        const { exec } = await import('node:child_process');
-        // Determine the open command based on platform
-        let openCommand = 'xdg-open';
-        if (process.platform === 'darwin') {
-          openCommand = 'open';
-        } else if (process.platform === 'win32') {
-          openCommand = 'start';
-        }
-
-        exec(`${openCommand} "${outputPath}"`, (error) => {
-          if (error) {
-            console.debug('Failed to open report automatically:', error);
-          } else {
-            console.log(chalk.blue(`Opening report in browser...`));
-          }
-        });
+        await openReportInBrowser(outputPath);
       }
     }
   } else {
@@ -424,6 +522,14 @@ export async function auditProject(
       console.log(chalk.green(`Successfully posted PR comment to GitHub for ${project.name}`));
     } catch (error) {
       console.error(chalk.red(`Failed to post PR comment to GitHub for ${project.name}:`), error);
+    }
+  }
+
+  if ((await shouldRunAiReview(write, aiService, options)) && aiService) {
+    try {
+      await runAiReview(result, aiService, outputPath);
+    } catch (error) {
+      console.error(chalk.red('Failed to run AI report review:'), error);
     }
   }
 }

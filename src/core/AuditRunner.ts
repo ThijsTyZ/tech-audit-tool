@@ -1,10 +1,30 @@
-import { type AuditAspect, type AuditResult, type AspectResult, type AuditContext } from '../types';
+import {
+  type AuditAspect,
+  type AuditResult,
+  type AspectResult,
+  type AuditContext,
+  type AuditCategory,
+  type AspectId,
+} from '../types';
+
+export const defaultCategoryWeights: Readonly<Record<AuditCategory, number>> = {
+  architecture: 1,
+  eslint: 1,
+  process: 1,
+  quality: 1,
+  security: 2,
+  typescript: 1,
+};
 
 export class AuditRunner {
   private readonly aspects: Array<AuditAspect> = [];
+  private readonly aspectCategories = new Map<AspectId, AuditCategory>();
 
-  public registerAspect(aspect: AuditAspect): void {
+  public registerAspect(aspect: AuditAspect, category?: AuditCategory): void {
     this.aspects.push(aspect);
+    if (category !== undefined) {
+      this.aspectCategories.set(aspect.id, category);
+    }
   }
 
   public async run(context: AuditContext): Promise<AuditResult> {
@@ -30,8 +50,7 @@ export class AuditRunner {
       }
     }
 
-    const totalScore = results.reduce((accumulator, r) => accumulator + r.score, 0);
-    const overallScore = this.aspects.length > 0 ? Math.round(totalScore / this.aspects.length) : 0;
+    const overallScore = this.computeWeightedScore(results, context);
 
     let projectName = 'Unknown Project';
     try {
@@ -55,5 +74,50 @@ export class AuditRunner {
       overallScore,
       isPrMode: context.isPrMode,
     };
+  }
+
+  private computeWeightedScore(
+    results: ReadonlyArray<AspectResult>,
+    context: AuditContext,
+  ): number {
+    if (results.length === 0) {
+      return 0;
+    }
+
+    const configWeights = context.config.weights;
+    const aspectWeights = context.config.aspectWeights;
+
+    let totalWeightedScore = 0;
+    let totalWeight = 0;
+
+    for (const result of results) {
+      const weight = this.getEffectiveWeight(result.aspectId, configWeights, aspectWeights);
+      totalWeightedScore += result.score * weight;
+      totalWeight += weight;
+    }
+
+    return totalWeight > 0 ? Math.round(totalWeightedScore / totalWeight) : 0;
+  }
+
+  private getEffectiveWeight(
+    aspectId: AspectId,
+    configWeights: AuditContext['config']['weights'],
+    aspectWeights: AuditContext['config']['aspectWeights'],
+  ): number {
+    const aspectWeight = aspectWeights?.[aspectId];
+    if (aspectWeight !== undefined) {
+      return aspectWeight;
+    }
+
+    const category = this.aspectCategories.get(aspectId);
+    if (category !== undefined) {
+      const configCategoryWeight = configWeights?.[category];
+      if (configCategoryWeight !== undefined) {
+        return configCategoryWeight;
+      }
+      return defaultCategoryWeights[category];
+    }
+
+    return 1;
   }
 }

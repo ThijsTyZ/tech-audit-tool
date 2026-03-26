@@ -31,7 +31,7 @@ program
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--provider <provider>', 'AI Provider (anthropic or openai)')
   .option('--output <file>', 'Output report filename')
-  .option('--report <type>', 'Report format (markdown, html, prompt)')
+  .option('--report <type>', 'Report format (markdown, html, prompt, json, sarif)')
   .option('--pr-base <branch>', 'Base branch for Pull Request review (e.g., main)')
   .option('--pr-head <branch>', 'Head branch for Pull Request review (defaults to HEAD)')
   .option('--github-token <token>', 'GitHub Token for posting PR comments')
@@ -40,6 +40,7 @@ program
     '--level <levels>',
     'Comma-separated list of issue levels to include (critical,high,medium,low,info)',
   )
+  .option('--review', 'Run AI review of the audit report after completion')
   .action(async (directory: string | undefined, options: CliOptions): Promise<void> => {
     let rootDirectory: string;
 

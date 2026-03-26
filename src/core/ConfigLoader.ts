@@ -1,28 +1,113 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { type AuditConfig } from '../types';
+import { type AuditCategory, type AuditConfig } from '../types';
 
-export class ConfigLoader {
-  private static readonly configFiles = ['.techauditrc.json'];
+const configFiles = ['.techauditrc.json'];
 
-  public async loadConfig(projectRoot: string): Promise<AuditConfig> {
-    for (const configFile of ConfigLoader.configFiles) {
-      const configPath = path.join(projectRoot, configFile);
-      try {
-        await fs.access(configPath);
-        const content = await fs.readFile(configPath);
-        // Simple JSON parse for now. Could add validation later.
-        return JSON.parse(content.toString()) as AuditConfig;
-      } catch (error) {
-        // If file doesn't exist, ignore. If parse error, log warning.
-        if ((error as { code?: string }).code !== 'ENOENT') {
-          console.warn(`Warning: Failed to parse configuration file at ${configPath}:`, error);
-        }
+const validCategories = new Set<AuditCategory>([
+  'architecture',
+  'eslint',
+  'process',
+  'quality',
+  'security',
+  'typescript',
+]);
+
+function validateCategoryWeights(config: AuditConfig, configPath: string): AuditConfig['weights'] {
+  if (config.weights === undefined) {
+    return undefined;
+  }
+
+  const validatedEntries: Array<[string, number]> = [];
+  let hasInvalid = false;
+
+  for (const [key, value] of Object.entries(config.weights)) {
+    if (!validCategories.has(key as AuditCategory)) {
+      console.warn(
+        `Warning: Unknown category weight "${key}" in ${configPath}. ` +
+          `Valid categories are: ${[...validCategories].join(', ')}.`,
+      );
+      hasInvalid = true;
+      continue;
+    }
+    if (typeof value !== 'number' || value <= 0 || !Number.isFinite(value)) {
+      console.warn(
+        `Warning: Invalid weight for category "${key}" in ${configPath}: ${String(value)}. ` +
+          `Weight must be a positive finite number. Using default.`,
+      );
+      hasInvalid = true;
+      continue;
+    }
+    validatedEntries.push([key, value]);
+  }
+
+  if (!hasInvalid) {
+    return config.weights;
+  }
+
+  return Object.fromEntries(validatedEntries) as AuditConfig['weights'];
+}
+
+function validateAspectWeights(
+  config: AuditConfig,
+  configPath: string,
+): AuditConfig['aspectWeights'] {
+  if (config.aspectWeights === undefined) {
+    return undefined;
+  }
+
+  const validatedEntries: Array<[string, number]> = [];
+  let hasInvalid = false;
+
+  for (const [key, value] of Object.entries(config.aspectWeights)) {
+    if (typeof value !== 'number' || value <= 0 || !Number.isFinite(value)) {
+      console.warn(
+        `Warning: Invalid weight for aspect "${key}" in ${configPath}: ${String(value)}. ` +
+          `Weight must be a positive finite number. Using default.`,
+      );
+      hasInvalid = true;
+      continue;
+    }
+    validatedEntries.push([key, value]);
+  }
+
+  if (!hasInvalid) {
+    return config.aspectWeights;
+  }
+
+  return Object.fromEntries(validatedEntries) as AuditConfig['aspectWeights'];
+}
+
+function validateAndSanitizeConfig(config: AuditConfig, configPath: string): AuditConfig {
+  const sanitizedWeights = validateCategoryWeights(config, configPath);
+  const sanitizedAspectWeights = validateAspectWeights(config, configPath);
+
+  if (sanitizedWeights === config.weights && sanitizedAspectWeights === config.aspectWeights) {
+    return config;
+  }
+
+  return {
+    ...(config.licenses === undefined ? {} : { licenses: config.licenses }),
+    ...(sanitizedWeights === undefined ? {} : { weights: sanitizedWeights }),
+    ...(sanitizedAspectWeights === undefined ? {} : { aspectWeights: sanitizedAspectWeights }),
+  };
+}
+
+export async function loadConfig(projectRoot: string): Promise<AuditConfig> {
+  for (const configFile of configFiles) {
+    const configPath = path.join(projectRoot, configFile);
+    try {
+      await fs.access(configPath);
+      const content = await fs.readFile(configPath);
+      const parsed = JSON.parse(content.toString()) as AuditConfig;
+      return validateAndSanitizeConfig(parsed, configPath);
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'ENOENT') {
+        console.warn(`Warning: Failed to parse configuration file at ${configPath}:`, error);
       }
     }
-
-    // Return empty config if no file found
-    return {};
   }
+
+  return {};
 }
