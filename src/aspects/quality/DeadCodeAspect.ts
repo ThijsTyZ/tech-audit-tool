@@ -62,10 +62,10 @@ function addBraceExports(
   line: string,
   lineIndex: number,
   seen: Set<string>,
-  result: Array<{ name: string; line: number }>,
-): void {
+): ReadonlyArray<{ readonly name: string; readonly line: number }> {
   const braceContent = /\{([^}]+)\}/.exec(line)?.[1];
-  if (braceContent === undefined) return;
+  if (braceContent === undefined) return [];
+  const entries: Array<{ readonly name: string; readonly line: number }> = [];
   for (const item of braceContent.split(',')) {
     const originalName = item
       .trim()
@@ -77,9 +77,10 @@ function addBraceExports(
       !seen.has(originalName)
     ) {
       seen.add(originalName);
-      result.push({ name: originalName, line: lineIndex + 1 });
+      entries.push({ name: originalName, line: lineIndex + 1 });
     }
   }
+  return entries;
 }
 
 /**
@@ -114,7 +115,7 @@ function extractNamedExports(
     }
 
     // export { name1, name2 as alias } — exclude re-exports with `from`
-    addBraceExports(line, lineIndex, seen, result);
+    result.push(...addBraceExports(line, lineIndex, seen));
   }
 
   return result;
