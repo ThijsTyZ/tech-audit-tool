@@ -7,6 +7,13 @@ import {
   type AspectId,
 } from '../types';
 
+class AspectTimeoutError extends Error {
+  public constructor(aspectName: string, timeoutSeconds: number) {
+    super(`Aspect '${aspectName}' timed out after ${timeoutSeconds.toString()}s`);
+    this.name = 'AspectTimeoutError';
+  }
+}
+
 export const defaultCategoryWeights: Readonly<Record<AuditCategory, number>> = {
   architecture: 1,
   eslint: 1,
@@ -91,7 +98,7 @@ export class AuditRunner {
       }
     };
 
-    const workerCount = Math.min(concurrency, total);
+    const workerCount = Math.max(1, Math.min(concurrency, total));
     const workers = Array.from({ length: workerCount }, () => runWorker());
     await Promise.all(workers);
 
@@ -108,15 +115,16 @@ export class AuditRunner {
     const position = `${(index + 1).toString()}/${total.toString()}`;
     console.log(`Starting aspect ${position}: ${aspect.name}`);
 
-    try {
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => {
-          reject(
-            new Error(`Aspect '${aspect.name}' timed out after ${(timeoutMs / 1000).toString()}s`),
-          );
-        }, timeoutMs);
-      });
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
 
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutHandle = setTimeout(() => {
+        reject(new AspectTimeoutError(aspect.name, timeoutMs / 1000));
+      }, timeoutMs);
+      timeoutHandle.unref();
+    });
+
+    try {
       const result = await Promise.race([aspect.run(context), timeoutPromise]);
       console.log(
         `Completed aspect ${position}: ${aspect.name} (score: ${result.score.toString()})`,
@@ -124,7 +132,7 @@ export class AuditRunner {
       return result;
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      const isTimeout = error instanceof Error && error.message.includes('timed out after');
+      const isTimeout = error instanceof AspectTimeoutError;
 
       if (isTimeout) {
         console.error(`Timeout running aspect ${position}: ${aspect.name}`);
@@ -147,6 +155,8 @@ export class AuditRunner {
           },
         ],
       };
+    } finally {
+      clearTimeout(timeoutHandle);
     }
   }
 
