@@ -84,6 +84,8 @@ export interface AuditConfig {
   };
   readonly weights?: CategoryWeights;
   readonly aspectWeights?: Readonly<Record<string, number>>;
+  readonly concurrency?: number;
+  readonly aspectTimeoutMs?: number;
 }
 
 export type ReviewVerdict = 'valid' | 'concern' | 'incorrect' | 'needs-revision';

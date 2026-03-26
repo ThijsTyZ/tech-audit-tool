@@ -233,6 +233,192 @@ describe('AuditRunner', () => {
     });
   });
 
+  describe('parallel execution', () => {
+    it('runs aspects concurrently up to the configured concurrency limit', async () => {
+      const runner = new AuditRunner();
+      const concurrency = 2;
+      const activeAtSameTime: Array<number> = [];
+      let currentlyActive = 0;
+
+      const trackConcurrency = async (aspectId: string): Promise<AspectResult> => {
+        currentlyActive++;
+        activeAtSameTime.push(currentlyActive);
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 10);
+        });
+        currentlyActive--;
+        return makeAspectResult(aspectId, 100);
+      };
+
+      // Register 4 aspects that each track how many are running concurrently
+      const aspectIds = ['aspect-0', 'aspect-1', 'aspect-2', 'aspect-3'];
+      for (const aspectId of aspectIds) {
+        runner.registerAspect(
+          {
+            id: makeAspectId(aspectId),
+            name: aspectId,
+            run: vi.fn().mockImplementation(() => trackConcurrency(aspectId)),
+          },
+          'quality',
+        );
+      }
+
+      await runner.run(makeContext({ concurrency }));
+
+      // With concurrency=2, at most 2 aspects should run at the same time
+      expect(Math.max(...activeAtSameTime)).toBeLessThanOrEqual(concurrency);
+      // At least 2 aspects should have run simultaneously
+      expect(Math.max(...activeAtSameTime)).toBeGreaterThanOrEqual(2);
+    });
+
+    it('preserves result order regardless of aspect completion order', async () => {
+      const runner = new AuditRunner();
+
+      // Aspect 1 is slow, aspect 2 is fast — result order should match registration order
+      runner.registerAspect(
+        {
+          id: makeAspectId('slow-aspect'),
+          name: 'Slow Aspect',
+          run: vi.fn().mockImplementation(async () => {
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, 20);
+            });
+            return makeAspectResult('slow-aspect', 40);
+          }),
+        },
+        'quality',
+      );
+      runner.registerAspect(
+        {
+          id: makeAspectId('fast-aspect'),
+          name: 'Fast Aspect',
+          run: vi.fn().mockImplementation(async () => {
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, 1);
+            });
+            return makeAspectResult('fast-aspect', 80);
+          }),
+        },
+        'quality',
+      );
+
+      const result = await runner.run(makeContext({ concurrency: 2 }));
+
+      expect(result.aspects[0]?.aspectId).toBe('slow-aspect');
+      expect(result.aspects[1]?.aspectId).toBe('fast-aspect');
+    });
+
+    it('runs all aspects when concurrency equals total aspects', async () => {
+      const runner = new AuditRunner();
+      const aspectCount = 3;
+      for (let index = 0; index < aspectCount; index++) {
+        runner.registerAspect(makeAspect(`aspect-${index.toString()}`, 80), 'quality');
+      }
+
+      const result = await runner.run(makeContext({ concurrency: aspectCount }));
+      expect(result.aspects).toHaveLength(aspectCount);
+    });
+  });
+
+  describe('timeout handling', () => {
+    it('returns score 0 with timeout summary when aspect exceeds timeout', async () => {
+      vi.useFakeTimers();
+
+      const runner = new AuditRunner();
+      const hangingAspect: AuditAspect = {
+        id: makeAspectId('hanging-aspect'),
+        name: 'Hanging Aspect',
+        run: vi.fn().mockImplementation(
+          () =>
+            new Promise<AspectResult>(() => {
+              // intentionally never resolves
+            }),
+        ),
+      };
+      runner.registerAspect(hangingAspect, 'quality');
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const timeoutMs = 5000;
+      const runPromise = runner.run(makeContext({ aspectTimeoutMs: timeoutMs, concurrency: 1 }));
+
+      // Advance timers past the timeout
+      await vi.advanceTimersByTimeAsync(timeoutMs + 100);
+
+      const result = await runPromise;
+
+      expect(result.aspects[0]?.score).toBe(0);
+      expect(result.aspects[0]?.summary).toContain('timed out after');
+      expect(result.aspects[0]?.issues[0]?.message).toBe('Aspect execution timed out');
+
+      vi.useRealTimers();
+    });
+
+    it('includes timeout duration in the summary message', async () => {
+      vi.useFakeTimers();
+
+      const runner = new AuditRunner();
+      runner.registerAspect(
+        {
+          id: makeAspectId('slow-aspect'),
+          name: 'Slow Aspect',
+          run: vi.fn().mockImplementation(
+            () =>
+              new Promise<AspectResult>(() => {
+                // intentionally never resolves
+              }),
+          ),
+        },
+        'quality',
+      );
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const timeoutMs = 10_000;
+      const runPromise = runner.run(makeContext({ aspectTimeoutMs: timeoutMs, concurrency: 1 }));
+      await vi.advanceTimersByTimeAsync(timeoutMs + 100);
+      const result = await runPromise;
+
+      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 10s');
+
+      vi.useRealTimers();
+    });
+
+    it('completes successful aspects even when another times out', async () => {
+      vi.useFakeTimers();
+
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAspect('fast-aspect', 90), 'quality');
+      runner.registerAspect(
+        {
+          id: makeAspectId('hanging-aspect'),
+          name: 'Hanging Aspect',
+          run: vi.fn().mockImplementation(
+            () =>
+              new Promise<AspectResult>(() => {
+                // intentionally never resolves
+              }),
+          ),
+        },
+        'quality',
+      );
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const timeoutMs = 5000;
+      const runPromise = runner.run(makeContext({ aspectTimeoutMs: timeoutMs, concurrency: 2 }));
+      await vi.advanceTimersByTimeAsync(timeoutMs + 100);
+      const result = await runPromise;
+
+      expect(result.aspects).toHaveLength(2);
+      const fastResult = result.aspects.find((a) => a.aspectId === 'fast-aspect');
+      const hangingResult = result.aspects.find((a) => a.aspectId === 'hanging-aspect');
+      expect(fastResult?.score).toBe(90);
+      expect(hangingResult?.score).toBe(0);
+      expect(hangingResult?.summary).toContain('timed out after');
+    });
+  });
+
   afterEach((): void => {
     vi.restoreAllMocks();
   });

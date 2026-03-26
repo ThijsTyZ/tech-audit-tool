@@ -7,6 +7,13 @@ import {
   type AspectId,
 } from '../types';
 
+class AspectTimeoutError extends Error {
+  public constructor(aspectName: string, timeoutSeconds: number) {
+    super(`Aspect '${aspectName}' timed out after ${timeoutSeconds.toString()}s`);
+    this.name = 'AspectTimeoutError';
+  }
+}
+
 export const defaultCategoryWeights: Readonly<Record<AuditCategory, number>> = {
   architecture: 1,
   eslint: 1,
@@ -15,6 +22,9 @@ export const defaultCategoryWeights: Readonly<Record<AuditCategory, number>> = {
   security: 2,
   typescript: 1,
 };
+
+const defaultConcurrency = 5;
+const defaultAspectTimeoutMs = 60_000;
 
 export class AuditRunner {
   private readonly aspects: Array<AuditAspect> = [];
@@ -28,27 +38,15 @@ export class AuditRunner {
   }
 
   public async run(context: AuditContext): Promise<AuditResult> {
-    const results: Array<AspectResult> = [];
+    const total = this.aspects.length;
+    const concurrency = context.config.concurrency ?? defaultConcurrency;
+    const timeoutMs = context.config.aspectTimeoutMs ?? defaultAspectTimeoutMs;
 
-    console.log(`Starting audit with ${this.aspects.length.toString()} aspects...`);
+    console.log(
+      `Starting audit with ${total.toString()} aspects (concurrency: ${concurrency.toString()}, timeout: ${(timeoutMs / 1000).toString()}s)...`,
+    );
 
-    for (const aspect of this.aspects) {
-      try {
-        console.log(`Running aspect: ${aspect.name}...`);
-        const result = await aspect.run(context);
-        results.push(result);
-      } catch (error) {
-        console.error(`Error running aspect ${aspect.name}:`, error);
-        results.push({
-          aspectId: aspect.id,
-          aspectName: aspect.name,
-          score: 0,
-          summary: 'Error executing aspect',
-          details: error instanceof Error ? error.message : String(error),
-          issues: [{ severity: 'critical', message: 'Aspect execution failed' }],
-        });
-      }
-    }
+    const results = await this.runAspectsParallel(context, concurrency, timeoutMs);
 
     const overallScore = this.computeWeightedScore(results, context);
 
@@ -74,6 +72,92 @@ export class AuditRunner {
       overallScore,
       isPrMode: context.isPrMode,
     };
+  }
+
+  private async runAspectsParallel(
+    context: AuditContext,
+    concurrency: number,
+    timeoutMs: number,
+  ): Promise<ReadonlyArray<AspectResult>> {
+    const total = this.aspects.length;
+    if (total === 0) {
+      return [];
+    }
+
+    const resultSlots = Array.from<AspectResult | undefined>({ length: total });
+    let nextIndex = 0;
+
+    const runWorker = async (): Promise<void> => {
+      while (nextIndex < total) {
+        const index = nextIndex++;
+        const aspect = this.aspects[index];
+        if (aspect === undefined) {
+          continue;
+        }
+        resultSlots[index] = await this.runSingleAspect(aspect, context, timeoutMs, index, total);
+      }
+    };
+
+    const workerCount = Math.max(1, Math.min(concurrency, total));
+    const workers = Array.from({ length: workerCount }, () => runWorker());
+    await Promise.all(workers);
+
+    return resultSlots.filter((result): result is AspectResult => result !== undefined);
+  }
+
+  private async runSingleAspect(
+    aspect: AuditAspect,
+    context: AuditContext,
+    timeoutMs: number,
+    index: number,
+    total: number,
+  ): Promise<AspectResult> {
+    const position = `${(index + 1).toString()}/${total.toString()}`;
+    console.log(`Starting aspect ${position}: ${aspect.name}`);
+
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutHandle = setTimeout(() => {
+        reject(new AspectTimeoutError(aspect.name, timeoutMs / 1000));
+      }, timeoutMs);
+      timeoutHandle.unref();
+    });
+
+    try {
+      const result = await Promise.race([aspect.run(context), timeoutPromise]);
+      console.log(
+        `Completed aspect ${position}: ${aspect.name} (score: ${result.score.toString()})`,
+      );
+      return result;
+    } catch (error: unknown) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      const isTimeout = error instanceof AspectTimeoutError;
+
+      if (isTimeout) {
+        console.error(`Timeout running aspect ${position}: ${aspect.name}`);
+      } else {
+        console.error(`Error running aspect ${position}: ${aspect.name}:`, error);
+      }
+
+      return {
+        aspectId: aspect.id,
+        aspectName: aspect.name,
+        score: 0,
+        summary: isTimeout
+          ? `Aspect timed out after ${(timeoutMs / 1000).toString()}s`
+          : 'Error executing aspect',
+        details: errorMessage,
+        issues: [
+          {
+            severity: 'critical',
+            message: isTimeout ? 'Aspect execution timed out' : 'Aspect execution failed',
+          },
+        ],
+      };
+    } finally {
+      clearTimeout(timeoutHandle);
+    }
   }
 
   private computeWeightedScore(
