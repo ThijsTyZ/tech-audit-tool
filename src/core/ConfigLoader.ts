@@ -80,16 +80,16 @@ function validateAspectWeights(
 }
 
 function validatePositiveInteger(
-  value: number | undefined,
+  value: unknown,
   fieldName: string,
   configPath: string,
 ): number | undefined {
   if (value === undefined) {
     return undefined;
   }
-  if (!Number.isInteger(value) || value <= 0) {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
     console.warn(
-      `Warning: Invalid value for "${fieldName}" in ${configPath}: ${value.toString()}. ` +
+      `Warning: Invalid value for "${fieldName}" in ${configPath}: ${JSON.stringify(value)}. ` +
         `Value must be a positive integer. Using default.`,
     );
     return undefined;
