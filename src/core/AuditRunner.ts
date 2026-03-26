@@ -71,7 +71,7 @@ export class AuditRunner {
     context: AuditContext,
     concurrency: number,
     timeoutMs: number,
-  ): Promise<Array<AspectResult>> {
+  ): Promise<ReadonlyArray<AspectResult>> {
     const total = this.aspects.length;
     if (total === 0) {
       return [];
