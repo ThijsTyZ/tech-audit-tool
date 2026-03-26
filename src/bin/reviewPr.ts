@@ -57,6 +57,7 @@ program
     '--level <levels>',
     'Comma-separated list of issue levels to include (critical,high,medium,low,info)',
   )
+  .option('--review', 'Run AI review of the audit report after completion')
   .action(async (directory: string | undefined, options: CliOptions): Promise<void> => {
     console.log(chalk.cyan.bold('\n🔍 PR Review Mode\n'));
 

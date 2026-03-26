@@ -25,6 +25,7 @@ export const ignoredDirectories = [
   'external',
   'third_party',
   'local_modules',
+  '.git',
   '.next',
   'out',
   'docker',
@@ -137,4 +138,24 @@ export async function createGitignoreFilter(context: AuditContext): Promise<Giti
 export function toRelativePosixPath(filePath: string, projectRoot: string): string {
   const relativePath = path.isAbsolute(filePath) ? path.relative(projectRoot, filePath) : filePath;
   return relativePath.replaceAll('\\', '/');
+}
+
+/**
+ * Returns source files from the context, filtered by gitignore rules, file extensions,
+ * and standard source-file checks (excludes test files, vendor dirs, minified files, etc.).
+ */
+export async function filterSourceFiles(
+  context: AuditContext,
+  gitignoreFilter: GitignoreFilter,
+  extensions: ReadonlyArray<string>,
+): Promise<ReadonlyArray<string>> {
+  const baseFiles = context.isPrMode ? await context.getChangedFiles() : context.files;
+  return baseFiles.filter((file) => {
+    const relativePosixPath = toRelativePosixPath(file, context.projectRoot);
+    return (
+      !gitignoreFilter.ignores(relativePosixPath) &&
+      extensions.some((extension) => file.endsWith(extension)) &&
+      fileFilters.isSourceFile(file)
+    );
+  });
 }
