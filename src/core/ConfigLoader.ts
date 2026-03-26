@@ -79,11 +79,44 @@ function validateAspectWeights(
   return Object.fromEntries(validatedEntries) as AuditConfig['aspectWeights'];
 }
 
+function validatePositiveInteger(
+  value: unknown,
+  fieldName: string,
+  configPath: string,
+): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+    console.warn(
+      `Warning: Invalid value for "${fieldName}" in ${configPath}: ${JSON.stringify(value)}. ` +
+        `Value must be a positive integer. Using default.`,
+    );
+    return undefined;
+  }
+  return value;
+}
+
 function validateAndSanitizeConfig(config: AuditConfig, configPath: string): AuditConfig {
   const sanitizedWeights = validateCategoryWeights(config, configPath);
   const sanitizedAspectWeights = validateAspectWeights(config, configPath);
+  const sanitizedConcurrency = validatePositiveInteger(
+    config.concurrency,
+    'concurrency',
+    configPath,
+  );
+  const sanitizedTimeoutMs = validatePositiveInteger(
+    config.aspectTimeoutMs,
+    'aspectTimeoutMs',
+    configPath,
+  );
 
-  if (sanitizedWeights === config.weights && sanitizedAspectWeights === config.aspectWeights) {
+  const hasWeightsChanged =
+    sanitizedWeights !== config.weights || sanitizedAspectWeights !== config.aspectWeights;
+  const hasConcurrencyChanged =
+    sanitizedConcurrency !== config.concurrency || sanitizedTimeoutMs !== config.aspectTimeoutMs;
+
+  if (!hasWeightsChanged && !hasConcurrencyChanged) {
     return config;
   }
 
@@ -91,6 +124,8 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(config.licenses === undefined ? {} : { licenses: config.licenses }),
     ...(sanitizedWeights === undefined ? {} : { weights: sanitizedWeights }),
     ...(sanitizedAspectWeights === undefined ? {} : { aspectWeights: sanitizedAspectWeights }),
+    ...(sanitizedConcurrency === undefined ? {} : { concurrency: sanitizedConcurrency }),
+    ...(sanitizedTimeoutMs === undefined ? {} : { aspectTimeoutMs: sanitizedTimeoutMs }),
   };
 }
 

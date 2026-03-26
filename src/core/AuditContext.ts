@@ -103,9 +103,10 @@ export class FileSystemAuditContext implements AuditContext {
 
   public async execCommand(command: string): Promise<string> {
     const execAsync = promisify(exec);
+    const timeout = this.config.aspectTimeoutMs;
 
     try {
-      const { stdout } = await execAsync(command, { cwd: this.projectRoot });
+      const { stdout } = await execAsync(command, { cwd: this.projectRoot, timeout });
       return stdout;
     } catch (error: unknown) {
       // If the command fails (e.g. tsc finds errors), it throws.
@@ -121,8 +122,10 @@ export class FileSystemAuditContext implements AuditContext {
   ): Promise<string> {
     try {
       const execFileAsync = promisify(execFile);
+      const timeout = this.config.aspectTimeoutMs;
       const { stdout } = await execFileAsync(command, commandArguments, {
         cwd: this.projectRoot,
+        timeout,
       });
       return stdout;
     } catch (error: unknown) {
