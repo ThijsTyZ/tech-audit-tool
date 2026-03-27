@@ -7,7 +7,11 @@ import {
   type AuditContext,
   type AuditIssue,
 } from '../../types';
-import { createGitignoreFilter, filterSourceFiles } from '../../utils/fileFilters';
+import {
+  createGitignoreFilter,
+  filterSourceFiles,
+  toRelativePosixPath,
+} from '../../utils/fileFilters';
 
 const sourceExtensions: ReadonlyArray<string> = ['.ts', '.tsx', '.js', '.jsx'];
 
@@ -306,7 +310,8 @@ export class DeadCodeAspect implements AuditAspect {
     for (const file of files) {
       try {
         const content = await context.readFile(file);
-        issues.push(...findUnreachableCodeInFile(file, content));
+        const relativePath = toRelativePosixPath(file, context.projectRoot);
+        issues.push(...findUnreachableCodeInFile(relativePath, content));
       } catch {
         // Ignore read errors
       }
@@ -354,7 +359,7 @@ export class DeadCodeAspect implements AuditAspect {
         issues.push({
           severity: 'low',
           message: `Unused export: '${entry.name}' is exported but never imported`,
-          filePath: entry.filePath,
+          filePath: toRelativePosixPath(entry.filePath, context.projectRoot),
           line: entry.line,
           recommendation:
             'Remove unused exports to reduce bundle size and improve maintainability.',
@@ -412,6 +417,7 @@ export class DeadCodeAspect implements AuditAspect {
         issues.push({
           severity: 'low',
           message: `Unused dependency: '${dep}' is listed in package.json but never imported`,
+          filePath: 'package.json',
           recommendation: `Remove unused dependencies with \`npm uninstall ${dep}\`.`,
         });
       }
