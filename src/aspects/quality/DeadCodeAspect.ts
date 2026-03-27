@@ -272,10 +272,10 @@ export class DeadCodeAspect implements AuditAspect {
     const sourceFiles = await filterSourceFiles(context, gitignoreFilter, sourceExtensions);
 
     // Include test files so that exports consumed only by tests are not flagged as unused.
-    // context.files already reflects gitignore exclusions from the project's file discovery.
-    const allFiles = context.files.filter((file) =>
-      sourceExtensions.some((extension) => file.endsWith(extension)),
-    );
+    // Apply gitignore filtering here to avoid counting ignored/generated files.
+    const allFiles = context.files
+      .filter((file) => sourceExtensions.some((extension) => file.endsWith(extension)))
+      .filter((file) => gitignoreFilter(toRelativePosixPath(file)));
 
     const fileContentCache = new Map<string, string>();
 
