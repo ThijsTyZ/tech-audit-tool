@@ -164,20 +164,39 @@ function getRootPackageName(packagePath: string): string {
 
 /**
  * Extracts the root package names (e.g. `react`, `@scope/pkg`) from
- * `import … from '…'` and `require('…')` expressions.
+ * `import … from '…'`, side-effect-only `import '…'`, `require('…')`, and
+ * dynamic `import('…')` expressions.
  * Relative imports (starting with `.`) are excluded.
  */
 function extractImportedPackages(content: string): ReadonlyArray<string> {
   const result: Array<string> = [];
 
+  const addImportedPackage = (packagePath: string | undefined): void => {
+    if (packagePath === undefined || packagePath === '') {
+      return;
+    }
+    result.push(getRootPackageName(packagePath));
+  };
+
+  // Static imports: import ... from 'package'
   for (const match of content.matchAll(/from\s+['"]([^'"./][^'"]*)['"]/g)) {
-    result.push(getRootPackageName(match[1] ?? ''));
+    addImportedPackage(match[1]);
   }
 
+  // CommonJS requires: require('package')
   for (const match of content.matchAll(/require\(['"]([^'"./][^'"]*)['"]\)/g)) {
-    result.push(getRootPackageName(match[1] ?? ''));
+    addImportedPackage(match[1]);
   }
 
+  // Side-effect-only imports: import 'package';
+  for (const match of content.matchAll(/import\s+['"]([^'"./][^'"]*)['"]/g)) {
+    addImportedPackage(match[1]);
+  }
+
+  // Dynamic imports: import('package')
+  for (const match of content.matchAll(/import\(\s*['"]([^'"./][^'"]*)['"]\s*\)/g)) {
+    addImportedPackage(match[1]);
+  }
   return result;
 }
 
