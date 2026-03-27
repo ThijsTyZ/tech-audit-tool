@@ -220,6 +220,33 @@ describe('DeadCodeAspect', () => {
       expect(issue).toBeDefined();
     });
 
+    it('should NOT flag a type export that is imported via inline type syntax', async () => {
+      const context = mockContext(['src/types.ts', 'src/app.ts'], {
+        'src/types.ts': 'export type User = { id: number };',
+        'src/app.ts': "import { type User } from './types';",
+      });
+
+      const result = await aspect.run(context);
+      const issue = result.issues.find((item) => item.message.includes("'User'"));
+      expect(issue).toBeUndefined();
+    });
+
+    it('should NOT flag exports imported via mixed inline type and value imports', async () => {
+      const context = mockContext(['src/lib.ts', 'src/consumer.ts'], {
+        'src/lib.ts': [
+          'export type Config = { debug: boolean };',
+          'export const VERSION = "1";',
+        ].join('\n'),
+        'src/consumer.ts': "import { type Config, VERSION } from './lib';",
+      });
+
+      const result = await aspect.run(context);
+      const configIssue = result.issues.find((item) => item.message.includes("'Config'"));
+      const versionIssue = result.issues.find((item) => item.message.includes("'VERSION'"));
+      expect(configIssue).toBeUndefined();
+      expect(versionIssue).toBeUndefined();
+    });
+
     it('should NOT flag re-exports (export { foo } from "...")', async () => {
       const context = mockContext(['src/barrel.ts'], {
         'src/barrel.ts': "export { helper } from './lib';",
