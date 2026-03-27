@@ -13,7 +13,7 @@ import {
   toRelativePosixPath,
 } from '../../utils/fileFilters';
 
-const sourceExtensions: ReadonlyArray<string> = ['.ts', '.tsx', '.js', '.jsx'];
+const sourceExtensions: ReadonlyArray<string> = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'];
 
 const exportKeywords = new Set([
   'function',
