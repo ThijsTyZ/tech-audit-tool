@@ -275,7 +275,7 @@ export class DeadCodeAspect implements AuditAspect {
     // Apply gitignore filtering here to avoid counting ignored/generated files.
     const allFiles = context.files
       .filter((file) => sourceExtensions.some((extension) => file.endsWith(extension)))
-      .filter((file) => gitignoreFilter(toRelativePosixPath(file)));
+      .filter((file) => !gitignoreFilter.ignores(toRelativePosixPath(file, context.projectRoot)));
 
     const fileContentCache = new Map<string, string>();
 
