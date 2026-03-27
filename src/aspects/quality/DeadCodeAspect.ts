@@ -274,10 +274,26 @@ export class DeadCodeAspect implements AuditAspect {
       sourceExtensions.some((extension) => file.endsWith(extension)),
     );
 
+    const fileContentCache: Map<string, string> = new Map();
+
+    const cachedContext: AuditContext = {
+      ...context,
+      async readFile(filePath: string): Promise<string> {
+        const cachedContent = fileContentCache.get(filePath);
+        if (cachedContent !== undefined) {
+          return cachedContent;
+        }
+
+        const content = await context.readFile(filePath);
+        fileContentCache.set(filePath, content);
+        return content;
+      },
+    };
+
     const [unreachableIssues, unusedExportIssues, unusedDepIssues] = await Promise.all([
-      this.detectUnreachableCode(context, sourceFiles),
-      this.detectUnusedExports(context, sourceFiles, allFiles),
-      this.detectUnusedDependencies(context, allFiles),
+      this.detectUnreachableCode(cachedContext, sourceFiles),
+      this.detectUnusedExports(cachedContext, sourceFiles, allFiles),
+      this.detectUnusedDependencies(cachedContext, allFiles),
     ]);
 
     const allIssues = [...unreachableIssues, ...unusedExportIssues, ...unusedDepIssues];
