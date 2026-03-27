@@ -59,7 +59,7 @@ export class TodoCommentsAspect implements AuditAspect {
 
           // Check each action pattern
           for (const { pattern, type, severity } of this.actionPatterns) {
-            const match = line.match(pattern);
+            const match = pattern.exec(line);
             if (match) {
               const comment = match[1]?.trim() || '';
 

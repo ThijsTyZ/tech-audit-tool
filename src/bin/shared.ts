@@ -130,13 +130,11 @@ export async function selectAspectIds(
 ): Promise<ReadonlyArray<AspectId>> {
   const enabledAspectsEnvironment = process.env['ENABLED_ASPECTS'];
   if (enabledAspectsEnvironment) {
-    const environmentAspects = enabledAspectsEnvironment
-      .split(',')
-      .map((s) => s.trim().toLowerCase());
-    const selected = environmentAspects.filter((id) =>
-      availableAspects.some((a) => a.id === (id as AspectId)),
+    const environmentAspects = new Set(
+      enabledAspectsEnvironment.split(',').map((s) => s.trim().toLowerCase()),
     );
-    if (selected.length > 0) return selected as unknown as ReadonlyArray<AspectId>;
+    const selected = availableAspects.filter((a) => environmentAspects.has(a.id)).map((a) => a.id);
+    if (selected.length > 0) return selected;
 
     console.warn(
       chalk.yellow(
@@ -357,7 +355,7 @@ async function promptOverwrite(outputFilename: string, outputPath: string): Prom
 }
 
 async function openReportInBrowser(outputPath: string): Promise<void> {
-  const { exec } = await import('node:child_process');
+  const { execFile } = await import('node:child_process');
   let openCommand = 'xdg-open';
   if (process.platform === 'darwin') {
     openCommand = 'open';
@@ -365,7 +363,7 @@ async function openReportInBrowser(outputPath: string): Promise<void> {
     openCommand = 'start';
   }
 
-  exec(`${openCommand} "${outputPath}"`, (error) => {
+  execFile(openCommand, [outputPath], (error) => {
     if (error) {
       console.debug('Failed to open report automatically:', error);
     } else {

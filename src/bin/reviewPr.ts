@@ -31,9 +31,9 @@ function getRemoteBranches(
     const output = execSync('git branch -r', { cwd: projectPath, encoding: 'utf8' });
     return output
       .split('\n')
-      .map((b) => b.trim())
-      .filter((b) => b.length > 0 && !b.includes('->'))
-      .map((b) => ({ name: b.replace(/^origin\//, ''), value: b }));
+      .map((branch) => branch.trim())
+      .filter((branch) => branch.length > 0 && !branch.includes('->'))
+      .map((branch) => ({ name: branch.replace(/^origin\//, ''), value: branch }));
   } catch {
     return [];
   }
@@ -81,7 +81,7 @@ program
 
         const allChoices = [...branches, { name: '[Enter manually]', value: '__manual__' }];
 
-        const mainBranch = branches.find((b) => b.name === 'main');
+        const mainBranch = branches.find((candidate) => candidate.name === 'main');
         const defaultBranch = lastBaseBranch ?? mainBranch?.value ?? branches[0]?.value;
 
         const { baseBranch } = (await inquirer.prompt([
