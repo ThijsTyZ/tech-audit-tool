@@ -19,6 +19,7 @@ import { ConsistencyAspect } from '../aspects/quality/ConsistencyAspect';
 import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
 import { DryAnalysisAspect } from '../aspects/quality/DryAnalysisAspect';
 import { DuplicationAspect } from '../aspects/quality/DuplicationAspect';
+import { ErrorHandlingAspect } from '../aspects/quality/ErrorHandlingAspect';
 import { NamingAnalysisAspect } from '../aspects/quality/NamingAnalysisAspect';
 import { PerformanceAntiPatternAspect } from '../aspects/quality/PerformanceAntiPatternAspect';
 import { PrettierAspect } from '../aspects/quality/PrettierAspect';
@@ -81,6 +82,14 @@ const availableAspects: ReadonlyArray<{
     value: 'primitive-obsession',
     category: 'typescript',
     create: () => new PrimitiveObsessionAspect(),
+  },
+  {
+    id: 'error-handling' as AspectId,
+    name: 'Error Handling Patterns',
+    value: 'error-handling',
+    category: 'quality',
+    isPrRelevant: true,
+    create: () => new ErrorHandlingAspect(),
   },
   {
     id: 'variable-declaration' as AspectId,
