@@ -71,17 +71,21 @@ function addBraceExports(
   if (braceContent === undefined) return [];
   const entries: Array<{ readonly name: string; readonly line: number }> = [];
   for (const item of braceContent.split(',')) {
-    const originalName = item
-      .trim()
-      .split(/\s+as\s+/)[0]
-      ?.trim();
+    const parts = item.trim().split(/\s+as\s+/);
+    const localName = parts[0]?.trim();
+    const exportedNameRaw = parts[1]?.trim();
+    const exportedName =
+      exportedNameRaw !== undefined && exportedNameRaw !== 'default'
+        ? exportedNameRaw
+        : undefined;
+    const candidateName = exportedName ?? localName;
     if (
-      originalName !== undefined &&
-      /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(originalName) &&
-      !seen.has(originalName)
+      candidateName !== undefined &&
+      /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(candidateName) &&
+      !seen.has(candidateName)
     ) {
-      seen.add(originalName);
-      entries.push({ name: originalName, line: lineIndex + 1 });
+      seen.add(candidateName);
+      entries.push({ name: candidateName, line: lineIndex + 1 });
     }
   }
   return entries;
