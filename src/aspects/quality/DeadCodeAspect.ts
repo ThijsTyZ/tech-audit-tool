@@ -424,12 +424,12 @@ export class DeadCodeAspect implements AuditAspect {
       return [];
     }
 
-    const allDeps = [
+    const allDependencies = [
       ...Object.keys(packageJson.dependencies ?? {}),
       ...Object.keys(packageJson.devDependencies ?? {}),
     ];
 
-    if (allDeps.length === 0) return [];
+    if (allDependencies.length === 0) return [];
 
     // Build the set of packages actually referenced in source files
     const usedPackages = new Set<string>();
@@ -448,19 +448,20 @@ export class DeadCodeAspect implements AuditAspect {
     const scriptContent = Object.values(packageJson.scripts ?? {}).join(' ');
 
     const issues: Array<AuditIssue> = [];
-    for (const dep of allDeps) {
-      if (ignoredDepPatterns.some((pattern) => pattern.test(dep))) continue;
+    for (const dependencyName of allDependencies) {
+      if (ignoredDepPatterns.some((pattern) => pattern.test(dependencyName))) continue;
 
-      const rootName = getRootPackageName(dep);
-      const isUsedInCode = usedPackages.has(rootName) || usedPackages.has(dep);
-      const isUsedInScripts = scriptContent.includes(dep) || scriptContent.includes(rootName);
+      const rootName = getRootPackageName(dependencyName);
+      const isUsedInCode = usedPackages.has(rootName) || usedPackages.has(dependencyName);
+      const isUsedInScripts =
+        scriptContent.includes(dependencyName) || scriptContent.includes(rootName);
 
       if (!isUsedInCode && !isUsedInScripts) {
         issues.push({
           severity: 'low',
           filePath: 'package.json',
-          message: `Unused dependency: '${dep}' is listed in package.json but never imported`,
-          recommendation: `Remove unused dependencies with \`npm uninstall ${dep}\`.`,
+          message: `Unused dependency: '${dependencyName}' is listed in package.json but never imported`,
+          recommendation: `Remove unused dependencies with \`npm uninstall ${dependencyName}\`.`,
         });
       }
     }
