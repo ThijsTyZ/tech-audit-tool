@@ -247,6 +247,29 @@ describe('DeadCodeAspect', () => {
       expect(versionIssue).toBeUndefined();
     });
 
+    it('should detect unused export type { Foo, Bar } brace syntax', async () => {
+      const context = mockContext(['src/types.ts'], {
+        'src/types.ts': 'type Foo = string;\ntype Bar = number;\nexport type { Foo, Bar };',
+      });
+
+      const result = await aspect.run(context);
+      const fooIssue = result.issues.find((item) => item.message.includes("'Foo'"));
+      const barIssue = result.issues.find((item) => item.message.includes("'Bar'"));
+      expect(fooIssue).toBeDefined();
+      expect(barIssue).toBeDefined();
+    });
+
+    it('should NOT flag export type { Foo } when Foo is imported elsewhere', async () => {
+      const context = mockContext(['src/types.ts', 'src/consumer.ts'], {
+        'src/types.ts': 'type Foo = string;\nexport type { Foo };',
+        'src/consumer.ts': "import { type Foo } from './types';",
+      });
+
+      const result = await aspect.run(context);
+      const issue = result.issues.find((item) => item.message.includes("'Foo'"));
+      expect(issue).toBeUndefined();
+    });
+
     it('should NOT flag re-exports (export { foo } from "...")', async () => {
       const context = mockContext(['src/barrel.ts'], {
         'src/barrel.ts': "export { helper } from './lib';",
