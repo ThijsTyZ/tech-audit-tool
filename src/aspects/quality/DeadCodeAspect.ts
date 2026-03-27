@@ -206,9 +206,9 @@ function findNextCodeLine(
 
     if (!trimmed) continue;
 
-    // Stop at comments — cannot reliably determine reachability
+    // Skip comment-only lines and continue scanning for the next code line
     if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) {
-      return null;
+      continue;
     }
 
     const indent = line.length - line.trimStart().length;
