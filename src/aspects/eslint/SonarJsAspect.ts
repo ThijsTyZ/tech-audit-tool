@@ -39,8 +39,8 @@ const securityRules = new Set([
   'sonarjs/sql-injection',
 ]);
 
-// Bug-detection rules that indicate likely runtime errors
-const bugRules = new Set([
+// Defect-detection rules that indicate likely runtime errors
+const defectRules = new Set([
   'sonarjs/no-all-duplicated-branches',
   'sonarjs/no-element-overwrite',
   'sonarjs/no-extra-arguments',
@@ -65,8 +65,8 @@ function getSonarSeverity(
   // Security rules are always high
   if (securityRules.has(ruleId)) return 'high';
 
-  // Bug-detection rules are always high
-  if (bugRules.has(ruleId)) return 'high';
+  // Defect-detection rules are always high
+  if (defectRules.has(ruleId)) return 'high';
 
   // Cognitive complexity: tiered by value
   if (ruleId === 'sonarjs/cognitive-complexity') {
