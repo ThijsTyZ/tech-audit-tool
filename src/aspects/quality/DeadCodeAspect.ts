@@ -420,6 +420,7 @@ export class DeadCodeAspect implements AuditAspect {
       if (!isUsedInCode && !isUsedInScripts) {
         issues.push({
           severity: 'low',
+          filePath: 'package.json',
           message: `Unused dependency: '${dep}' is listed in package.json but never imported`,
           filePath: 'package.json',
           recommendation: `Remove unused dependencies with \`npm uninstall ${dep}\`.`,
