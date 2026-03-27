@@ -75,9 +75,7 @@ function addBraceExports(
     const localName = parts[0]?.trim();
     const exportedNameRaw = parts[1]?.trim();
     const exportedName =
-      exportedNameRaw !== undefined && exportedNameRaw !== 'default'
-        ? exportedNameRaw
-        : undefined;
+      exportedNameRaw !== undefined && exportedNameRaw !== 'default' ? exportedNameRaw : undefined;
     const candidateName = exportedName ?? localName;
     if (
       candidateName !== undefined &&
@@ -113,10 +111,15 @@ function extractNamedExports(
       const keyword = tokenMatch[1];
       if (exportKeywords.has(keyword)) {
         const afterExport = line.slice(tokenMatch.index + tokenMatch[0].length);
-        const nameMatch = /^[\s*]*([A-Za-z_$][A-Za-z0-9_$]*)/.exec(afterExport);
-        if (nameMatch?.[1] !== undefined && !seen.has(nameMatch[1])) {
-          seen.add(nameMatch[1]);
-          result.push({ name: nameMatch[1], line: lineIndex + 1 });
+        // Handle: export type { Foo, Bar } — brace form of type export
+        if (keyword === 'type' && afterExport.trimStart().startsWith('{')) {
+          result.push(...addBraceExports(line, lineIndex, seen));
+        } else {
+          const nameMatch = /^[\s*]*([A-Za-z_$][A-Za-z0-9_$]*)/.exec(afterExport);
+          if (nameMatch?.[1] !== undefined && !seen.has(nameMatch[1])) {
+            seen.add(nameMatch[1]);
+            result.push({ name: nameMatch[1], line: lineIndex + 1 });
+          }
         }
       }
       continue;
@@ -274,7 +277,7 @@ export class DeadCodeAspect implements AuditAspect {
       sourceExtensions.some((extension) => file.endsWith(extension)),
     );
 
-    const fileContentCache: Map<string, string> = new Map();
+    const fileContentCache = new Map<string, string>();
 
     const cachedContext: AuditContext = {
       ...context,
@@ -438,7 +441,6 @@ export class DeadCodeAspect implements AuditAspect {
           severity: 'low',
           filePath: 'package.json',
           message: `Unused dependency: '${dep}' is listed in package.json but never imported`,
-          filePath: 'package.json',
           recommendation: `Remove unused dependencies with \`npm uninstall ${dep}\`.`,
         });
       }
