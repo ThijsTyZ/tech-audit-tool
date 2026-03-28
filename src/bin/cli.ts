@@ -13,12 +13,171 @@ import {
   selectLevelFilter,
 } from './shared';
 import { getAvailableAspects } from '../config/aspects';
-import { type Severity } from '../types';
+import { type AiService } from '../services/AiService';
+import { type AspectId, type AuditAspect, type Severity } from '../types';
 import { allSeverityLevels } from '../utils/levelFilter';
 import { getProjectChoices } from '../utils/projectHistory';
 
 // Load environment variables
 dotenv.config();
+
+async function resolveProjectDirectory(directory: string | undefined): Promise<string> {
+  if (directory) {
+    return path.resolve(process.cwd(), directory);
+  }
+
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+
+  const historyChoices = getProjectChoices();
+  const choices = [...historyChoices, { name: '[Enter new path manually]', value: '__manual__' }];
+
+  if (choices.length === 1) {
+    const { manualPath } = (await inquirer.prompt([
+      {
+        type: 'input',
+        name: 'manualPath',
+        message: 'Enter project directory path:',
+        default: '.',
+      },
+    ])) as { manualPath: string };
+    return path.resolve(process.cwd(), manualPath);
+  }
+
+  const { selectedPath } = (await inquirer.prompt([
+    {
+      type: 'list',
+      name: 'selectedPath',
+      message: 'Select a project to audit:',
+      choices,
+    },
+  ])) as { selectedPath: string };
+
+  if (selectedPath === '__manual__') {
+    const { manualPath } = (await inquirer.prompt([
+      {
+        type: 'input',
+        name: 'manualPath',
+        message: 'Enter project directory path:',
+        default: '.',
+      },
+    ])) as { manualPath: string };
+    return path.resolve(process.cwd(), manualPath);
+  }
+
+  return selectedPath;
+}
+
+async function selectReportFormat(): Promise<string> {
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const { format } = (await inquirer.prompt([
+    {
+      type: 'list',
+      name: 'format',
+      message: 'Select report format:',
+      choices: [
+        { name: 'Markdown', value: 'markdown' },
+        { name: 'HTML', value: 'html' },
+        { name: 'AI Prompt', value: 'prompt' },
+      ],
+      default: 'markdown',
+    },
+  ])) as { format: string };
+  return format;
+}
+
+async function initializeAiService(
+  options: CliOptions,
+  selectedAspectIds: ReadonlyArray<AspectId>,
+  availableAspects: ReadonlyArray<{
+    readonly create: () => AuditAspect;
+    readonly id: AspectId;
+  }>,
+): Promise<AiService | undefined> {
+  const anthropicKey = options.anthropicKey ?? process.env['ANTHROPIC_API_KEY'];
+  const openaiKey = options.openaiKey ?? process.env['OPENAI_API_KEY'];
+  const hasAi = Boolean(anthropicKey || openaiKey);
+
+  const selectedAspects = availableAspects.filter((a) => selectedAspectIds.includes(a.id));
+  const aiAspectsSelected = selectedAspects.some((a) => {
+    const instance = a.create();
+    return instance.isAiPowered;
+  });
+
+  if (!aiAspectsSelected || !hasAi) return getAiService(options);
+
+  const { AnthropicService } = await import('../services/AnthropicService');
+  const { OpenAiService } = await import('../services/OpenAiService');
+
+  let selectedProvider = options.provider ?? process.env['AI_PROVIDER'];
+
+  if (!selectedProvider) {
+    if (anthropicKey && openaiKey) {
+      const inquirerModule = await import('inquirer');
+      const inquirer = inquirerModule.default;
+      const { provider } = (await inquirer.prompt([
+        {
+          type: 'list',
+          name: 'provider',
+          message: 'Select AI Provider:',
+          choices: [
+            { name: 'Anthropic (Claude)', value: 'anthropic' },
+            { name: 'OpenAI (GPT)', value: 'openai' },
+          ],
+          default: 'anthropic',
+        },
+      ])) as { provider: string };
+      selectedProvider = provider;
+    } else if (anthropicKey) {
+      selectedProvider = 'anthropic';
+    } else if (openaiKey) {
+      selectedProvider = 'openai';
+    }
+  }
+
+  let aiService: AiService | undefined;
+  if (selectedProvider === 'openai' && openaiKey) {
+    aiService = new OpenAiService(openaiKey);
+  } else if (selectedProvider === 'anthropic' && anthropicKey) {
+    aiService = new AnthropicService(anthropicKey);
+  }
+
+  if (aiService) {
+    console.log(chalk.blue(`Using AI Provider: ${selectedProvider}`));
+
+    try {
+      const availableModels = await aiService.getAvailableModels();
+      if (availableModels.length > 0) {
+        const inquirerModule = await import('inquirer');
+        const inquirer = inquirerModule.default;
+        const { selectedModel } = (await inquirer.prompt([
+          {
+            type: 'list',
+            name: 'selectedModel',
+            message: 'Select AI Model:',
+            choices: availableModels,
+            default: availableModels[0],
+          },
+        ])) as { selectedModel: string };
+
+        aiService.setModel(selectedModel);
+        console.log(chalk.blue(`AI Model set to: ${selectedModel}`));
+      }
+    } catch (error) {
+      console.warn(
+        chalk.yellow(
+          // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
+          `Warning: Failed to fetch available AI models. Using default. (${error})`,
+        ),
+      );
+    }
+  } else {
+    console.warn(chalk.yellow('Warning: Could not initialize AI service despite having keys.'));
+  }
+
+  return aiService;
+}
 
 const program = new Command();
 
@@ -42,182 +201,27 @@ program
   )
   .option('--review', 'Run AI review of the audit report after completion')
   .action(async (directory: string | undefined, options: CliOptions): Promise<void> => {
-    let rootDirectory: string;
-
-    // If no directory provided, show project history selection
-    if (directory) {
-      rootDirectory = path.resolve(process.cwd(), directory);
-    } else {
-      const inquirerModule = await import('inquirer');
-      const inquirer = inquirerModule.default;
-
-      const historyChoices = getProjectChoices();
-      const choices = [
-        ...historyChoices,
-        { name: '[Enter new path manually]', value: '__manual__' },
-      ];
-
-      if (choices.length === 1) {
-        // No history, ask for manual input
-        const { manualPath } = (await inquirer.prompt([
-          {
-            type: 'input',
-            name: 'manualPath',
-            message: 'Enter project directory path:',
-            default: '.',
-          },
-        ])) as { manualPath: string };
-        rootDirectory = path.resolve(process.cwd(), manualPath);
-      } else {
-        const { selectedPath } = (await inquirer.prompt([
-          {
-            type: 'list',
-            name: 'selectedPath',
-            message: 'Select a project to audit:',
-            choices,
-          },
-        ])) as { selectedPath: string };
-
-        if (selectedPath === '__manual__') {
-          const { manualPath } = (await inquirer.prompt([
-            {
-              type: 'input',
-              name: 'manualPath',
-              message: 'Enter project directory path:',
-              default: '.',
-            },
-          ])) as { manualPath: string };
-          rootDirectory = path.resolve(process.cwd(), manualPath);
-        } else {
-          rootDirectory = selectedPath;
-        }
-      }
-    }
-
+    const rootDirectory = await resolveProjectDirectory(directory);
     console.log(chalk.blue(`Initializing audit at: ${rootDirectory}`));
 
-    let aiService = getAiService(options);
-
-    // Define available aspects
-    // Pass a truthy value if AI keys are present, even if service isn't instantiated yet
     const hasAiKeys = Boolean(
       options.anthropicKey ??
       process.env['ANTHROPIC_API_KEY'] ??
       options.openaiKey ??
       process.env['OPENAI_API_KEY'],
     );
-    const availableAspects = getAvailableAspects(aiService || (hasAiKeys ? {} : undefined));
+    const baseAiService = getAiService(options);
+    const availableAspects = getAvailableAspects(baseAiService || (hasAiKeys ? {} : undefined));
 
     if (!options.report) {
-      const inquirerModule = await import('inquirer');
-      const inquirer = inquirerModule.default;
-      const { format } = (await inquirer.prompt([
-        {
-          type: 'list',
-          name: 'format',
-          message: 'Select report format:',
-          choices: [
-            { name: 'Markdown', value: 'markdown' },
-            { name: 'HTML', value: 'html' },
-            { name: 'AI Prompt', value: 'prompt' },
-          ],
-          default: 'markdown',
-        },
-      ])) as { format: string };
-      options.report = format;
+      options.report = await selectReportFormat();
     }
 
-    // --- 1. Aspect Selection (Once for all projects) ---
     const selectedAspectIds = await selectAspectIds(availableAspects);
+    const aiService = await initializeAiService(options, selectedAspectIds, availableAspects);
 
-    // --- 1b. AI Service Initialization & Model Selection (if applicable) ---
-    const anthropicKey = options.anthropicKey ?? process.env['ANTHROPIC_API_KEY'];
-    const openaiKey = options.openaiKey ?? process.env['OPENAI_API_KEY'];
-    const hasAi = Boolean(anthropicKey || openaiKey);
-
-    const selectedAspects = availableAspects.filter((a) => selectedAspectIds.includes(a.id));
-    const aiAspectsSelected = selectedAspects.some((a) => {
-      const instance = a.create();
-      return instance.isAiPowered;
-    });
-
-    if (aiAspectsSelected && hasAi) {
-      const { AnthropicService } = await import('../services/AnthropicService');
-      const { OpenAiService } = await import('../services/OpenAiService');
-
-      // 1. Select Provider
-      let selectedProvider = options.provider ?? process.env['AI_PROVIDER'];
-
-      if (!selectedProvider) {
-        if (anthropicKey && openaiKey) {
-          const inquirerModule = await import('inquirer');
-          const inquirer = inquirerModule.default;
-          const { provider } = (await inquirer.prompt([
-            {
-              type: 'list',
-              name: 'provider',
-              message: 'Select AI Provider:',
-              choices: [
-                { name: 'Anthropic (Claude)', value: 'anthropic' },
-                { name: 'OpenAI (GPT)', value: 'openai' },
-              ],
-              default: 'anthropic',
-            },
-          ])) as { provider: string };
-          selectedProvider = provider;
-        } else if (anthropicKey) {
-          selectedProvider = 'anthropic';
-        } else if (openaiKey) {
-          selectedProvider = 'openai';
-        }
-      }
-
-      // 2. Instantiate Service
-      if (selectedProvider === 'openai' && openaiKey) {
-        aiService = new OpenAiService(openaiKey);
-      } else if (selectedProvider === 'anthropic' && anthropicKey) {
-        aiService = new AnthropicService(anthropicKey);
-      }
-
-      if (aiService) {
-        console.log(chalk.blue(`Using AI Provider: ${selectedProvider}`));
-
-        // 3. Select Model
-        try {
-          const availableModels = await aiService.getAvailableModels();
-          if (availableModels.length > 0) {
-            const inquirerModule = await import('inquirer');
-            const inquirer = inquirerModule.default;
-            const { selectedModel } = (await inquirer.prompt([
-              {
-                type: 'list',
-                name: 'selectedModel',
-                message: 'Select AI Model:',
-                choices: availableModels,
-                default: availableModels[0],
-              },
-            ])) as { selectedModel: string };
-
-            aiService.setModel(selectedModel);
-            console.log(chalk.blue(`AI Model set to: ${selectedModel}`));
-          }
-        } catch (error) {
-          console.warn(
-            chalk.yellow(
-              // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-              `Warning: Failed to fetch available AI models. Using default. (${error})`,
-            ),
-          );
-        }
-      } else {
-        console.warn(chalk.yellow('Warning: Could not initialize AI service despite having keys.'));
-      }
-    }
-
-    // --- 2. Project Discovery (Monorepo Support) ---
     const projectsToAudit = await discoverProjects(rootDirectory);
 
-    // --- 2b. Level Filter Selection ---
     options.levelFilter = options.level
       ? options.level
           .split(',')
@@ -225,7 +229,6 @@ program
           .filter((s): s is Severity => allSeverityLevels.includes(s as Severity))
       : await selectLevelFilter();
 
-    // --- 3. Execution Loop ---
     for (const project of projectsToAudit) {
       await auditProject(
         project,

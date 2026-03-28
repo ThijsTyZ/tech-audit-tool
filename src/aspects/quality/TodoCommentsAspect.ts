@@ -52,56 +52,11 @@ export class TodoCommentsAspect implements AuditAspect {
     for (const file of sourceFiles) {
       try {
         const content = await context.readFile(file);
-        const lines = content.split('\n');
-
-        for (const [index, line] of lines.entries()) {
-          if (!line) continue;
-
-          // Check each action pattern
-          for (const { pattern, type, severity } of this.actionPatterns) {
-            const match = pattern.exec(line);
-            if (match) {
-              const comment = match[1]?.trim() || '';
-
-              // Track counts by type
-              todosByType[type] = (todosByType[type] || 0) + 1;
-
-              // Calculate score penalty based on severity
-              let penalty = 0;
-
-              switch (severity) {
-                case 'high': {
-                  penalty = 3;
-
-                  break;
-                }
-                case 'medium': {
-                  penalty = 2;
-
-                  break;
-                }
-                case 'low': {
-                  penalty = 1;
-
-                  break;
-                }
-                // No default
-              }
-              score -= penalty;
-
-              issues.push({
-                severity,
-                message: `${type} comment found`,
-                filePath: file,
-                line: index + 1,
-                snippet: line.trim().slice(0, 100),
-                details: comment,
-                recommendation: `Address the ${type} comment or remove it if no longer relevant.`,
-              });
-
-              break; // Only match one pattern per line
-            }
-          }
+        const fileFindings = this.processFileForTodos(content, file);
+        for (const finding of fileFindings) {
+          todosByType[finding.type] = (todosByType[finding.type] || 0) + 1;
+          score -= finding.penalty;
+          issues.push(finding.issue);
         }
       } catch {
         // Ignore read errors
@@ -131,5 +86,51 @@ export class TodoCommentsAspect implements AuditAspect {
       details,
       issues,
     };
+  }
+
+  private processFileForTodos(
+    content: string,
+    file: string,
+  ): ReadonlyArray<{
+    readonly type: string;
+    readonly penalty: number;
+    readonly issue: AuditIssue;
+  }> {
+    const findings: Array<{
+      readonly type: string;
+      readonly penalty: number;
+      readonly issue: AuditIssue;
+    }> = [];
+    const lines = content.split('\n');
+
+    for (const [index, line] of lines.entries()) {
+      if (!line) continue;
+
+      for (const { pattern, type, severity } of this.actionPatterns) {
+        const match = pattern.exec(line);
+        if (match) {
+          const comment = match[1]?.trim() || '';
+          const severityPenalties = { high: 3, medium: 2, low: 1, info: 1, critical: 3 } as const;
+          const penalty = severityPenalties[severity];
+
+          findings.push({
+            type,
+            penalty,
+            issue: {
+              severity,
+              message: `${type} comment found`,
+              filePath: file,
+              line: index + 1,
+              snippet: line.trim().slice(0, 100),
+              details: comment,
+              recommendation: `Address the ${type} comment or remove it if no longer relevant.`,
+            },
+          });
+          break;
+        }
+      }
+    }
+
+    return findings;
   }
 }

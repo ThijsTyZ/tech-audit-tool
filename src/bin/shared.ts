@@ -416,6 +416,59 @@ async function shouldRunAiReview(
   return shouldReview;
 }
 
+async function writeReportToFile(
+  reportsDirectory: string,
+  outputFilename: string,
+  reportContent: string,
+  project: ProjectInfo,
+  addProjectToHistory: (projectPath: string, name: string) => void,
+  options: CliOptions,
+): Promise<string | undefined> {
+  const fs = await import('node:fs/promises');
+
+  try {
+    await fs.mkdir(reportsDirectory, { recursive: true });
+  } catch (error) {
+    console.debug('Failed to create reports directory:', error);
+  }
+
+  const outputPath = path.join(reportsDirectory, outputFilename);
+  const write = await promptOverwrite(outputFilename, outputPath);
+
+  if (!write) {
+    console.log(chalk.bold(`Report generation cancelled for ${project.name}.`));
+    return undefined;
+  }
+
+  await fs.writeFile(outputPath, reportContent);
+  console.log(chalk.green(`Report saved to: ${outputPath}`));
+
+  if (project.isRoot) {
+    addProjectToHistory(project.path, project.name);
+    if (options.report === 'html' || options.report === 'prompt') {
+      await openReportInBrowser(outputPath);
+    }
+  }
+
+  return outputPath;
+}
+
+async function postToGitHub(
+  result: AuditResult,
+  project: ProjectInfo,
+  options: CliOptions,
+): Promise<void> {
+  if (!options.githubToken || !options.prNumber) return;
+
+  try {
+    const { githubPrReporter } = await import('../reporters/GithubPrReporter');
+    await githubPrReporter.postComment(result, options.githubToken, options.prNumber, project.path);
+    console.log(chalk.green(`Successfully posted PR comment to GitHub for ${project.name}`));
+  } catch (error) {
+    console.error(chalk.red(`Failed to post PR comment to GitHub for ${project.name}:`), error);
+  }
+}
+
 export async function auditProject(
   project: ProjectInfo,
   allProjects: ReadonlyArray<ProjectInfo>,
@@ -431,7 +484,6 @@ export async function auditProject(
   rootDirectory: string,
   options: CliOptions,
 ): Promise<void> {
-  const fs = await import('node:fs/promises');
   const { reportGenerator } = await import('../core/ReportGenerator');
   const { htmlReporter } = await import('../reporters/HtmlReporter');
   const { jsonReporter } = await import('../reporters/JsonReporter');
@@ -485,45 +537,18 @@ export async function auditProject(
   const outputFilename = getOutputFilename(options.output, project, allProjects.length, extension);
   const reportsDirectory = getReportsDirectory(project);
 
-  try {
-    await fs.mkdir(reportsDirectory, { recursive: true });
-  } catch (error) {
-    console.debug('Failed to create reports directory:', error);
-  }
+  const outputPath = await writeReportToFile(
+    reportsDirectory,
+    outputFilename,
+    reportContent,
+    project,
+    addProjectToHistory,
+    options,
+  );
 
-  const outputPath = path.join(reportsDirectory, outputFilename);
-  const write = await promptOverwrite(outputFilename, outputPath);
+  await postToGitHub(result, project, options);
 
-  if (write) {
-    await fs.writeFile(outputPath, reportContent);
-    console.log(chalk.green(`Report saved to: ${outputPath}`));
-
-    if (project.isRoot) {
-      addProjectToHistory(project.path, project.name);
-      if (options.report === 'html' || options.report === 'prompt') {
-        await openReportInBrowser(outputPath);
-      }
-    }
-  } else {
-    console.log(chalk.bold(`Report generation cancelled for ${project.name}.`));
-  }
-
-  if (options.githubToken && options.prNumber) {
-    try {
-      const { githubPrReporter } = await import('../reporters/GithubPrReporter');
-      await githubPrReporter.postComment(
-        result,
-        options.githubToken,
-        options.prNumber,
-        project.path,
-      );
-      console.log(chalk.green(`Successfully posted PR comment to GitHub for ${project.name}`));
-    } catch (error) {
-      console.error(chalk.red(`Failed to post PR comment to GitHub for ${project.name}:`), error);
-    }
-  }
-
-  if ((await shouldRunAiReview(write, aiService, options)) && aiService) {
+  if (outputPath && (await shouldRunAiReview(true, aiService, options)) && aiService) {
     try {
       await runAiReview(result, aiService, outputPath);
     } catch (error) {
@@ -577,6 +602,35 @@ export async function selectProjectDirectory(): Promise<string> {
   return selectedPath;
 }
 
+async function selectAiModel(aiService: AiService): Promise<void> {
+  try {
+    const availableModels = await aiService.getAvailableModels();
+    if (availableModels.length === 0) return;
+
+    const inquirerModule = await import('inquirer');
+    const inquirer = inquirerModule.default;
+    const { selectedModel } = (await inquirer.prompt([
+      {
+        type: 'list',
+        name: 'selectedModel',
+        message: 'Select AI Model:',
+        choices: availableModels,
+        default: availableModels[0],
+      },
+    ])) as { selectedModel: string };
+
+    aiService.setModel(selectedModel);
+    console.log(chalk.blue(`AI Model set to: ${selectedModel}`));
+  } catch (error) {
+    console.warn(
+      chalk.yellow(
+        // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
+        `Warning: Failed to fetch available AI models. Using default. (${error})`,
+      ),
+    );
+  }
+}
+
 export async function selectAiProvider(options: CliOptions): Promise<AiService | undefined> {
   const anthropicKey = options.anthropicKey ?? process.env['ANTHROPIC_API_KEY'];
   const openaiKey = options.openaiKey ?? process.env['OPENAI_API_KEY'];
@@ -625,38 +679,12 @@ export async function selectAiProvider(options: CliOptions): Promise<AiService |
     aiService = new AnthropicService(anthropicKey);
   }
 
-  if (aiService) {
-    console.log(chalk.blue(`Using AI Provider: ${selectedProvider}`));
-
-    try {
-      const availableModels = await aiService.getAvailableModels();
-      if (availableModels.length > 0) {
-        const inquirerModule = await import('inquirer');
-        const inquirer = inquirerModule.default;
-        const { selectedModel } = (await inquirer.prompt([
-          {
-            type: 'list',
-            name: 'selectedModel',
-            message: 'Select AI Model:',
-            choices: availableModels,
-            default: availableModels[0],
-          },
-        ])) as { selectedModel: string };
-
-        aiService.setModel(selectedModel);
-        console.log(chalk.blue(`AI Model set to: ${selectedModel}`));
-      }
-    } catch (error) {
-      console.warn(
-        chalk.yellow(
-          // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-          `Warning: Failed to fetch available AI models. Using default. (${error})`,
-        ),
-      );
-    }
-  } else {
+  if (!aiService) {
     console.warn(chalk.yellow('Warning: Could not initialize AI service despite having keys.'));
+    return undefined;
   }
 
+  console.log(chalk.blue(`Using AI Provider: ${selectedProvider}`));
+  await selectAiModel(aiService);
   return aiService;
 }

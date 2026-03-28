@@ -94,56 +94,25 @@ export class LicenseAspect implements AuditAspect {
 
     for (const [packageName, data] of Object.entries(licenses)) {
       totalDependencies++;
-      // Data types from the library aren't strictly typed, so we cast loosely or just access
       // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
       const licenseType = this.extractLicense(data.licenses as string | Array<string> | undefined);
+      const result = this.classifyLicense(
+        packageName,
+        licenseType,
+        effectiveAllowed,
+        effectiveHighRisk,
+      );
 
-      if (!licenseType) {
-        issues.push({
-          severity: 'medium',
-          message: `Package ${packageName} has unknown or missing license.`,
-          filePath: 'package.json',
-        });
-        score -= 2;
-        continue;
+      if (result.issue) {
+        issues.push(result.issue);
+        score -= result.deduction;
       }
 
-      // Check allowed list FIRST (allows overriding high-risk heuristics via config)
-      const cleanLicense = this.normalizeLicense(licenseType);
-
-      if (effectiveAllowed.has(cleanLicense)) {
-        continue;
+      if (result.groupName) {
+        const group = licenseGroups[result.groupName] ?? [];
+        licenseGroups[result.groupName] = group;
+        group.push(packageName);
       }
-
-      // Check against high-risk patterns or explicit high-risk list
-      if (effectiveHighRisk.has(cleanLicense) || this.isHighRisk(licenseType)) {
-        issues.push({
-          severity: 'high',
-          message: `Package ${packageName} uses high-risk license: ${licenseType}. Verify compatibility with your project.`,
-          filePath: 'package.json',
-          recommendation:
-            'High-risk licenses (often "copyleft") may require you to open-source your code. If this is a mistake or you have an exemption, add this license to "licenses.allowed" in your .techauditrc.json. Otherwise, consider replacing this package.',
-        });
-        score -= 10;
-
-        // Use normalized name for grouping if possible, or just raw
-        const groupName = this.normalizeLicense(licenseType);
-        if (!licenseGroups[groupName]) {
-          licenseGroups[groupName] = [];
-        }
-        licenseGroups[groupName].push(packageName);
-        continue;
-      }
-
-      // If not allowed and not high risk, it's unapproved
-      issues.push({
-        severity: 'low',
-        message: `Package ${packageName} uses unapproved license: ${cleanLicense}.`,
-        filePath: 'package.json',
-        recommendation:
-          'This license is not on your allowed list. Check if it is safe for your use case. If it is safe (e.g. permissive like MIT), add it to "licenses.allowed" in .techauditrc.json to suppress this warning.',
-      });
-      score -= 1;
     }
 
     if (issues.length === 0) {
@@ -190,6 +159,61 @@ export class LicenseAspect implements AuditAspect {
         },
       );
     });
+  }
+
+  private classifyLicense(
+    packageName: string,
+    licenseType: string | null,
+    effectiveAllowed: Set<string>,
+    effectiveHighRisk: Set<string>,
+  ): {
+    readonly issue: AuditIssue | undefined;
+    readonly deduction: number;
+    readonly groupName: string | undefined;
+  } {
+    if (!licenseType) {
+      return {
+        issue: {
+          severity: 'medium',
+          message: `Package ${packageName} has unknown or missing license.`,
+          filePath: 'package.json',
+        },
+        deduction: 2,
+        groupName: undefined,
+      };
+    }
+
+    const cleanLicense = this.normalizeLicense(licenseType);
+
+    if (effectiveAllowed.has(cleanLicense)) {
+      return { issue: undefined, deduction: 0, groupName: undefined };
+    }
+
+    if (effectiveHighRisk.has(cleanLicense) || this.isHighRisk(licenseType)) {
+      return {
+        issue: {
+          severity: 'high',
+          message: `Package ${packageName} uses high-risk license: ${licenseType}. Verify compatibility with your project.`,
+          filePath: 'package.json',
+          recommendation:
+            'High-risk licenses (often "copyleft") may require you to open-source your code. If this is a mistake or you have an exemption, add this license to "licenses.allowed" in your .techauditrc.json. Otherwise, consider replacing this package.',
+        },
+        deduction: 10,
+        groupName: cleanLicense,
+      };
+    }
+
+    return {
+      issue: {
+        severity: 'low',
+        message: `Package ${packageName} uses unapproved license: ${cleanLicense}.`,
+        filePath: 'package.json',
+        recommendation:
+          'This license is not on your allowed list. Check if it is safe for your use case. If it is safe (e.g. permissive like MIT), add it to "licenses.allowed" in .techauditrc.json to suppress this warning.',
+      },
+      deduction: 1,
+      groupName: undefined,
+    };
   }
 
   private extractLicense(licenses: string | Array<string> | undefined): string | null {

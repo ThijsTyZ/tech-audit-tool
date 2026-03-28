@@ -84,60 +84,19 @@ export class TestAdequacyAspect implements AuditAspect {
     );
     const testFiles = changedFiles.filter((file) => isTestFile(file));
 
-    const issues: Array<AuditIssue> = [];
-    const untestedDeclarations: Array<{ readonly name: string; readonly file: string }> = [];
-    let totalNewDeclarations = 0;
+    const { untestedDeclarations, totalNewDeclarations } = await this.analyzeDeclarationsForTests(
+      context,
+      sourceFiles,
+      testFiles,
+    );
 
-    for (const file of sourceFiles) {
-      try {
-        const diff = await context.getDiff(file);
-        const addedDeclarations = extractAddedDeclarations(diff);
+    const issues: Array<AuditIssue> = untestedDeclarations.map(({ name, file }) => ({
+      severity: 'medium' as const,
+      message: `New declaration "${name}" appears to have no test coverage in this PR.`,
+      filePath: file,
+      recommendation: `Add tests for "${name}" to ensure it works as expected and to prevent regressions.`,
+    }));
 
-        if (addedDeclarations.length === 0) continue;
-
-        totalNewDeclarations += addedDeclarations.length;
-
-        // Check if corresponding test file exists in the PR changes
-        const testFilePath = this.findCorrespondingTestFile(file, testFiles);
-
-        // If no test file was changed for this source file, all new declarations are untested
-        if (!testFilePath) {
-          for (const name of addedDeclarations) {
-            untestedDeclarations.push({ name, file });
-          }
-          continue;
-        }
-
-        // If a test file exists, check if the new declarations are referenced
-        try {
-          const testDiff = await context.getDiff(testFilePath);
-          for (const name of addedDeclarations) {
-            if (!testDiff.includes(name)) {
-              untestedDeclarations.push({ name, file });
-            }
-          }
-        } catch {
-          // If we can't read the test diff, assume untested
-          for (const name of addedDeclarations) {
-            untestedDeclarations.push({ name, file });
-          }
-        }
-      } catch {
-        // Ignore diff read errors
-      }
-    }
-
-    // Build issues from untested declarations
-    for (const { name, file } of untestedDeclarations) {
-      issues.push({
-        severity: 'medium',
-        message: `New declaration "${name}" appears to have no test coverage in this PR.`,
-        filePath: file,
-        recommendation: `Add tests for "${name}" to ensure it works as expected and to prevent regressions.`,
-      });
-    }
-
-    // Calculate score
     const testedCount = totalNewDeclarations - untestedDeclarations.length;
     const testRatio = totalNewDeclarations > 0 ? testedCount / totalNewDeclarations : 1;
     const score = Math.round(Math.max(0, testRatio * 100));
@@ -152,6 +111,55 @@ export class TestAdequacyAspect implements AuditAspect {
       details: `Analyzed ${sourceFiles.length.toString()} changed source files and ${testFiles.length.toString()} changed test files. Found ${totalNewDeclarations.toString()} new declarations, ${untestedDeclarations.length.toString()} appear untested.`,
       issues,
     };
+  }
+
+  private async analyzeDeclarationsForTests(
+    context: AuditContext,
+    sourceFiles: ReadonlyArray<string>,
+    testFiles: ReadonlyArray<string>,
+  ): Promise<{
+    readonly untestedDeclarations: ReadonlyArray<{ readonly name: string; readonly file: string }>;
+    readonly totalNewDeclarations: number;
+  }> {
+    const untestedDeclarations: Array<{ readonly name: string; readonly file: string }> = [];
+    let totalNewDeclarations = 0;
+
+    for (const file of sourceFiles) {
+      try {
+        const diff = await context.getDiff(file);
+        const addedDeclarations = extractAddedDeclarations(diff);
+
+        if (addedDeclarations.length === 0) continue;
+
+        totalNewDeclarations += addedDeclarations.length;
+
+        const testFilePath = this.findCorrespondingTestFile(file, testFiles);
+
+        if (!testFilePath) {
+          for (const name of addedDeclarations) {
+            untestedDeclarations.push({ name, file });
+          }
+          continue;
+        }
+
+        try {
+          const testDiff = await context.getDiff(testFilePath);
+          for (const name of addedDeclarations) {
+            if (!testDiff.includes(name)) {
+              untestedDeclarations.push({ name, file });
+            }
+          }
+        } catch {
+          for (const name of addedDeclarations) {
+            untestedDeclarations.push({ name, file });
+          }
+        }
+      } catch {
+        // Ignore diff read errors
+      }
+    }
+
+    return { untestedDeclarations, totalNewDeclarations };
   }
 
   private findCorrespondingTestFile(
