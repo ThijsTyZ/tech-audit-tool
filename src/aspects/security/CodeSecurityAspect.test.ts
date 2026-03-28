@@ -300,4 +300,112 @@ describe('CodeSecurityAspect', () => {
     expect(result.score).toBeLessThan(100);
     expect(result.issues.length).toBeGreaterThan(0);
   });
+
+  it('should detect dangerouslySetInnerHTML usage', async () => {
+    const context = mockContext(['src/component.tsx'], {
+      'src/component.tsx': '<div dangerouslySetInnerHTML={ { __html: userInput } } />',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.message).toContain('dangerouslySetInnerHTML');
+  });
+
+  it('should detect setTimeout with string argument', async () => {
+    const context = mockContext(['src/timer.ts'], {
+      'src/timer.ts': 'setTimeout("alert(1)", 1000);',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.message).toContain('setTimeout()');
+  });
+
+  it('should detect setInterval with string argument', async () => {
+    const context = mockContext(['src/timer.ts'], {
+      'src/timer.ts': 'setInterval("doSomething()", 500);',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.message).toContain('setInterval()');
+  });
+
+  it('should not flag setTimeout with function argument', async () => {
+    const context = mockContext(['src/timer.ts'], {
+      'src/timer.ts': 'setTimeout(() => doSomething(), 1000);',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should detect unsafe window.location assignment', async () => {
+    const context = mockContext(['src/redirect.ts'], {
+      'src/redirect.ts': 'window.location = userInput;',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.message).toContain('window.location');
+  });
+
+  it('should detect unsafe window.location.href assignment', async () => {
+    const context = mockContext(['src/redirect.ts'], {
+      'src/redirect.ts': 'window.location.href = url;',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.message).toContain('window.location');
+  });
+
+  it('should detect postMessage with wildcard origin', async () => {
+    const context = mockContext(['src/messaging.ts'], {
+      'src/messaging.ts': "window.postMessage(data, '*');",
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.message).toContain('postMessage');
+  });
+
+  it('should not flag postMessage with specific origin', async () => {
+    const context = mockContext(['src/messaging.ts'], {
+      'src/messaging.ts': "window.postMessage(data, 'https://example.com');",
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should detect target="_blank" without rel="noopener"', async () => {
+    const context = mockContext(['src/link.tsx'], {
+      'src/link.tsx': '<a href="https://example.com" target="_blank">Link</a>',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.message).toContain('target="_blank"');
+  });
+
+  it('should not flag target="_blank" with rel="noopener"', async () => {
+    const context = mockContext(['src/link.tsx'], {
+      'src/link.tsx':
+        '<a href="https://example.com" target="_blank" rel="noopener noreferrer">Link</a>',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
 });
