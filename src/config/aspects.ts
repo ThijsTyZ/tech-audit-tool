@@ -16,6 +16,7 @@ import { CodeCompleteAspect } from '../aspects/quality/CodeCompleteAspect';
 import { CommentedCodeAspect } from '../aspects/quality/CommentedCodeAspect';
 import { ComplexityAspect } from '../aspects/quality/ComplexityAspect';
 import { ConsistencyAspect } from '../aspects/quality/ConsistencyAspect';
+import { DeadCodeAspect } from '../aspects/quality/DeadCodeAspect';
 import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
 import { DryAnalysisAspect } from '../aspects/quality/DryAnalysisAspect';
 import { DuplicationAspect } from '../aspects/quality/DuplicationAspect';
@@ -306,6 +307,13 @@ const availableAspects: ReadonlyArray<{
     value: 'dry-analysis',
     category: 'quality',
     create: () => new DryAnalysisAspect(),
+  },
+  {
+    id: 'dead-code' as AspectId,
+    name: 'Dead Code Detection',
+    value: 'dead-code',
+    category: 'quality',
+    create: () => new DeadCodeAspect(),
   },
   {
     id: 'test-adequacy' as AspectId,
