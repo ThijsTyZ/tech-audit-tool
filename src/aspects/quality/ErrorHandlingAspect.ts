@@ -48,7 +48,8 @@ function countBraces(line: string): { readonly open: number; readonly close: num
   let inString = false;
   let stringChar = '';
 
-  for (let index = 0; index < line.length; index++) {
+  let index = 0;
+  while (index < line.length) {
     const char = line[index] ?? '';
     const nextChar = line[index + 1] ?? '';
 
@@ -57,20 +58,23 @@ function countBraces(line: string): { readonly open: number; readonly close: num
     if (!inString && (char === '"' || char === "'" || char === '`')) {
       inString = true;
       stringChar = char;
+      index++;
       continue;
     }
 
     if (inString) {
       if (char === '\\') {
-        index++;
+        index += 2;
         continue;
       }
       if (char === stringChar) inString = false;
+      index++;
       continue;
     }
 
     if (char === '{') open++;
     else if (char === '}') close++;
+    index++;
   }
 
   return { open, close };

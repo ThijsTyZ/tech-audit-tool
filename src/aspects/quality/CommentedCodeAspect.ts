@@ -22,7 +22,7 @@ export class CommentedCodeAspect implements AuditAspect {
     /\b(import|export)\s+/,
     /\breturn\s+/,
     /\b(if|else|for|while|switch)\s*\(/,
-    /[=]>\s*{/, // eslint-disable-line sonarjs/single-char-in-character-classes
+    /\)\s*=>\s*{/,
     /\w+\s*\([^)]*?\)\s*{/,
     /;\s*$/,
     /{\s*$/,
@@ -84,12 +84,16 @@ export class CommentedCodeAspect implements AuditAspect {
     const issues: Array<AuditIssue> = [];
     let state = { inBlock: false, start: 0, lines: [] as Array<string> };
 
-    for (let index = 0; index < lines.length; index++) {
+    let index = 0;
+    while (index < lines.length) {
       const line = lines[index];
-      if (!line?.trim()) continue;
+      if (!line?.trim()) {
+        index++;
+        continue;
+      }
 
       if (this.isJsDoc(line)) {
-        index = this.skipJsDoc(lines, index);
+        index = this.skipJsDoc(lines, index) + 1;
         continue;
       }
 
@@ -99,6 +103,7 @@ export class CommentedCodeAspect implements AuditAspect {
           this.processBlock(filePath, state, issues);
           state.inBlock = false;
         }
+        index++;
         continue;
       }
 
@@ -108,12 +113,14 @@ export class CommentedCodeAspect implements AuditAspect {
           this.processBlock(filePath, state, issues);
           state.inBlock = false;
         }
+        index++;
         continue;
       }
 
       if (line.trim().startsWith('//')) {
         this.processLine(filePath, line, index + 1, issues);
       }
+      index++;
     }
     return issues;
   }

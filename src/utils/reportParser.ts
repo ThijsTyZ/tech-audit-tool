@@ -291,7 +291,7 @@ function toAspectId(aspectName: string): AspectId {
   return aspectName
     .toLowerCase()
     .replaceAll(/[^a-z0-9]+/g, '-')
-    .replaceAll(/^-|-$/g, '') as AspectId;
+    .replaceAll(/(?:^-)|(?:-$)/g, '') as AspectId;
 }
 
 function parseAspectSection(

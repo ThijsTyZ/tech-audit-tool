@@ -23,6 +23,16 @@ interface NamingAnalysisResult {
   issues?: Array<NamingIssue>;
 }
 
+function isSourceCodeFile(file: string): boolean {
+  return (
+    (file.endsWith('.ts') ||
+      file.endsWith('.tsx') ||
+      file.endsWith('.js') ||
+      file.endsWith('.jsx')) &&
+    fileFilters.isSourceFile(file)
+  );
+}
+
 export class NamingAnalysisAspect implements AuditAspect {
   public readonly id = 'naming-analysis' as AspectId;
   public readonly name = 'Naming Conventions (AI)';
@@ -40,44 +50,7 @@ export class NamingAnalysisAspect implements AuditAspect {
       };
     }
 
-    // 1. Gather Context (Sampling or Diffing)
-    let sourceFiles: Array<string> = [];
-    if (context.isPrMode) {
-      const changedFiles = await context.getChangedFiles();
-      sourceFiles = changedFiles.filter(
-        (f) =>
-          (f.endsWith('.ts') || f.endsWith('.tsx') || f.endsWith('.js') || f.endsWith('.jsx')) &&
-          fileFilters.isSourceFile(f),
-      );
-    } else {
-      sourceFiles = context.files.filter(
-        (f) =>
-          (f.endsWith('.ts') || f.endsWith('.tsx') || f.endsWith('.js') || f.endsWith('.jsx')) &&
-          fileFilters.isSourceFile(f),
-      );
-    }
-
-    // Take up to 10 files (reduced from 15 to prevent response truncation)
-    // Prefer shorter paths (root/core files)
-    const sortedFiles = sourceFiles
-      .toSorted((a: string, b: string) => a.length - b.length)
-      .slice(0, 10);
-
-    let codeSample = '';
-    for (const file of sortedFiles) {
-      try {
-        const content = context.isPrMode
-          ? await context.getDiff(file)
-          : await context.readFile(file);
-
-        // Truncate per file to avoid huge payload (limit: 2500 characters)
-        // Diff output is already pretty focused, but truncation is a safety net.
-        const truncated = content.length > 2500 ? `${content.slice(0, 2500)}...` : content;
-        codeSample += `\n--- File: ${file} ---\n${truncated}\n`;
-      } catch {
-        // ignore
-      }
-    }
+    const { codeSample, fileCount } = await this.collectCodeSample(context);
 
     if (!codeSample || codeSample.trim() === '') {
       return {
@@ -151,7 +124,7 @@ Keep explanations concise to avoid response truncation.
         aspectName: this.name,
         score: result.score ?? 50,
         summary: result.summary ?? 'Naming Analysis Complete',
-        details: `Analyzed ${sortedFiles.length} files for naming conventions.`,
+        details: `Analyzed ${fileCount.toString()} files for naming conventions.`,
         issues,
       };
     } catch (error) {
@@ -165,5 +138,37 @@ Keep explanations concise to avoid response truncation.
         issues: [],
       };
     }
+  }
+
+  private async collectCodeSample(
+    context: AuditContext,
+  ): Promise<{ readonly codeSample: string; readonly fileCount: number }> {
+    let sourceFiles: ReadonlyArray<string>;
+    if (context.isPrMode) {
+      const changedFiles = await context.getChangedFiles();
+      sourceFiles = changedFiles.filter((file) => isSourceCodeFile(file));
+    } else {
+      sourceFiles = context.files.filter((file) => isSourceCodeFile(file));
+    }
+
+    const sortedFiles = sourceFiles
+      .toSorted((a: string, b: string) => a.length - b.length)
+      .slice(0, 10);
+
+    let codeSample = '';
+    for (const file of sortedFiles) {
+      try {
+        const content = context.isPrMode
+          ? await context.getDiff(file)
+          : await context.readFile(file);
+
+        const truncated = content.length > 2500 ? `${content.slice(0, 2500)}...` : content;
+        codeSample += `\n--- File: ${file} ---\n${truncated}\n`;
+      } catch {
+        // ignore
+      }
+    }
+
+    return { codeSample, fileCount: sortedFiles.length };
   }
 }

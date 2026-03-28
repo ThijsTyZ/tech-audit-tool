@@ -22,8 +22,6 @@ import { getLastBaseBranch, saveLastBaseBranch } from '../utils/projectHistory';
 // Load environment variables
 dotenv.config();
 
-const program = new Command();
-
 function getRemoteBranches(
   projectPath: string,
 ): ReadonlyArray<{ readonly name: string; readonly value: string }> {
@@ -31,13 +29,72 @@ function getRemoteBranches(
     const output = execSync('git branch -r', { cwd: projectPath, encoding: 'utf8' });
     return output
       .split('\n')
-      .map((b) => b.trim())
-      .filter((b) => b.length > 0 && !b.includes('->'))
-      .map((b) => ({ name: b.replace(/^origin\//, ''), value: b }));
+      .map((branch) => branch.trim())
+      .filter((branch) => branch.length > 0 && !branch.includes('->'))
+      .map((branch) => ({ name: branch.replace(/^origin\//, ''), value: branch }));
   } catch {
     return [];
   }
 }
+
+async function promptManualBranch(defaultValue: string): Promise<string> {
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const { manualBranch } = (await inquirer.prompt([
+    {
+      type: 'input',
+      name: 'manualBranch',
+      message: 'Enter base branch name:',
+      default: defaultValue,
+    },
+  ])) as { manualBranch: string };
+  return manualBranch;
+}
+
+async function selectBaseBranch(rootDirectory: string): Promise<string> {
+  const lastBaseBranch = getLastBaseBranch(rootDirectory);
+  const branches = getRemoteBranches(rootDirectory);
+
+  if (branches.length === 0) {
+    return promptManualBranch(lastBaseBranch ?? 'main');
+  }
+
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const autocompleteModule = await import('inquirer-autocomplete-prompt');
+  inquirer.registerPrompt('autocomplete', autocompleteModule.default);
+
+  const allChoices = [...branches, { name: '[Enter manually]', value: '__manual__' }];
+  const mainBranch = branches.find((candidate) => candidate.name === 'main');
+  const defaultBranch = lastBaseBranch ?? mainBranch?.value ?? branches[0]?.value;
+
+  const { baseBranch } = (await inquirer.prompt([
+    {
+      type: 'autocomplete',
+      name: 'baseBranch',
+      message: 'Select base branch (the branch you are merging into):',
+      source: (
+        _answers: Record<string, unknown>,
+        input: string | undefined,
+      ): Promise<ReadonlyArray<{ readonly name: string; readonly value: string }>> => {
+        if (!input) {
+          return Promise.resolve(allChoices);
+        }
+        const term = input.toLowerCase();
+        return Promise.resolve(allChoices.filter((c) => c.name.toLowerCase().includes(term)));
+      },
+      default: defaultBranch,
+    },
+  ])) as { baseBranch: string };
+
+  if (baseBranch === '__manual__') {
+    return promptManualBranch(lastBaseBranch ?? 'main');
+  }
+
+  return baseBranch;
+}
+
+const program = new Command();
 
 program
   .name('review-pr')
@@ -68,67 +125,8 @@ program
     console.log(chalk.blue(`Project: ${rootDirectory}`));
 
     // --- 2. Base Branch Selection ---
-    const lastBaseBranch = getLastBaseBranch(rootDirectory);
-
     if (!options.prBase) {
-      const branches = getRemoteBranches(rootDirectory);
-
-      if (branches.length > 0) {
-        const inquirerModule = await import('inquirer');
-        const inquirer = inquirerModule.default;
-        const autocompleteModule = await import('inquirer-autocomplete-prompt');
-        inquirer.registerPrompt('autocomplete', autocompleteModule.default);
-
-        const allChoices = [...branches, { name: '[Enter manually]', value: '__manual__' }];
-
-        const mainBranch = branches.find((b) => b.name === 'main');
-        const defaultBranch = lastBaseBranch ?? mainBranch?.value ?? branches[0]?.value;
-
-        const { baseBranch } = (await inquirer.prompt([
-          {
-            type: 'autocomplete',
-            name: 'baseBranch',
-            message: 'Select base branch (the branch you are merging into):',
-            source: (
-              _answers: Record<string, unknown>,
-              input: string | undefined,
-            ): Promise<ReadonlyArray<{ readonly name: string; readonly value: string }>> => {
-              if (!input) {
-                return Promise.resolve(allChoices);
-              }
-              const term = input.toLowerCase();
-              return Promise.resolve(allChoices.filter((c) => c.name.toLowerCase().includes(term)));
-            },
-            default: defaultBranch,
-          },
-        ])) as { baseBranch: string };
-
-        if (baseBranch === '__manual__') {
-          const { manualBranch } = (await inquirer.prompt([
-            {
-              type: 'input',
-              name: 'manualBranch',
-              message: 'Enter base branch name:',
-              default: lastBaseBranch ?? 'main',
-            },
-          ])) as { manualBranch: string };
-          options.prBase = manualBranch;
-        } else {
-          options.prBase = baseBranch;
-        }
-      } else {
-        const inquirerModule = await import('inquirer');
-        const inquirer = inquirerModule.default;
-        const { manualBranch } = (await inquirer.prompt([
-          {
-            type: 'input',
-            name: 'manualBranch',
-            message: 'Enter base branch name:',
-            default: lastBaseBranch ?? 'main',
-          },
-        ])) as { manualBranch: string };
-        options.prBase = manualBranch;
-      }
+      options.prBase = await selectBaseBranch(rootDirectory);
     }
 
     saveLastBaseBranch(rootDirectory, options.prBase);

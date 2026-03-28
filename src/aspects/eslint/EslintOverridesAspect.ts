@@ -22,7 +22,7 @@ export class EslintOverridesAspect implements AuditAspect {
       penalty: 10,
     },
     {
-      pattern: /\/\*\s*eslint-disable\s+(.*?)\s*\*\//g,
+      pattern: /\/\*\s*eslint-disable\s+([^*]*?)\s*\*\//g,
       type: 'eslint-disable',
       severity: 'high' as const,
       penalty: 5,
@@ -103,38 +103,11 @@ export class EslintOverridesAspect implements AuditAspect {
     for (const file of filesToScan) {
       try {
         const content = await context.readFile(file);
-        const lines = content.split('\n');
-
-        for (const [index, line] of lines.entries()) {
-          if (!line) continue;
-
-          for (const { pattern, type, severity, penalty } of this.overridePatterns) {
-            // Reset regex state
-            pattern.lastIndex = 0;
-
-            const match = pattern.exec(line);
-            if (match) {
-              const specificRule = match[1] ? ` (${match[1].trim()})` : '';
-              const issueType = type + specificRule;
-
-              counts[type] = (counts[type] || 0) + 1;
-              score -= penalty;
-
-              issues.push({
-                severity,
-                message: `ESLint override detected: ${issueType}`,
-                filePath: file,
-                line: index + 1,
-                snippet: line.trim().slice(0, 100),
-                recommendation: type.includes('(all)')
-                  ? 'Do not disable all ESLint rules for a file. Disable specific rules if necessary.'
-                  : 'Avoid disabling ESLint rules. Fix the underlying issue or configure the rule in .eslintrc.',
-              });
-
-              // Only match one pattern per line to avoid duplicates (e.g. disable-line matches disable)
-              break;
-            }
-          }
+        const fileFindings = this.processFileForOverrides(content, file);
+        for (const finding of fileFindings) {
+          counts[finding.type] = (counts[finding.type] || 0) + 1;
+          score -= finding.penalty;
+          issues.push(finding.issue);
         }
       } catch {
         // Ignore read errors
@@ -162,5 +135,50 @@ export class EslintOverridesAspect implements AuditAspect {
       details,
       issues,
     };
+  }
+
+  private processFileForOverrides(
+    content: string,
+    file: string,
+  ): ReadonlyArray<{
+    readonly type: string;
+    readonly penalty: number;
+    readonly issue: AuditIssue;
+  }> {
+    const findings: Array<{
+      readonly type: string;
+      readonly penalty: number;
+      readonly issue: AuditIssue;
+    }> = [];
+    const lines = content.split('\n');
+
+    for (const [index, line] of lines.entries()) {
+      if (!line) continue;
+
+      for (const { pattern, type, severity, penalty } of this.overridePatterns) {
+        pattern.lastIndex = 0;
+        const match = pattern.exec(line);
+        if (match) {
+          const specificRule = match[1] ? ` (${match[1].trim()})` : '';
+          findings.push({
+            type,
+            penalty,
+            issue: {
+              severity,
+              message: `ESLint override detected: ${type}${specificRule}`,
+              filePath: file,
+              line: index + 1,
+              snippet: line.trim().slice(0, 100),
+              recommendation: type.includes('(all)')
+                ? 'Do not disable all ESLint rules for a file. Disable specific rules if necessary.'
+                : 'Avoid disabling ESLint rules. Fix the underlying issue or configure the rule in .eslintrc.',
+            },
+          });
+          break;
+        }
+      }
+    }
+
+    return findings;
   }
 }
