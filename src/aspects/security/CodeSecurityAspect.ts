@@ -117,6 +117,54 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
       'Setting rejectUnauthorized to false disables TLS certificate verification. This should never be used in production.',
     scoreDeduction: 10,
   },
+  {
+    name: 'dangerouslySetInnerHTML usage',
+    regex: /dangerouslySetInnerHTML\s*=\s*\{/,
+    severity: 'high',
+    recommendation:
+      'Avoid dangerouslySetInnerHTML as it can lead to XSS vulnerabilities. Use a sanitization library (like DOMPurify) to sanitize HTML before rendering, or use safe React APIs instead.',
+    scoreDeduction: 8,
+  },
+  {
+    name: 'setTimeout() with string argument',
+    regex: /setTimeout\s*\(\s*['"`]/,
+    severity: 'high',
+    recommendation:
+      'Passing a string to setTimeout() causes implicit eval() and is a security risk. Pass a function reference instead: setTimeout(() => { ... }, delay).',
+    scoreDeduction: 10,
+  },
+  {
+    name: 'setInterval() with string argument',
+    regex: /setInterval\s*\(\s*['"`]/,
+    severity: 'high',
+    recommendation:
+      'Passing a string to setInterval() causes implicit eval() and is a security risk. Pass a function reference instead: setInterval(() => { ... }, interval).',
+    scoreDeduction: 10,
+  },
+  {
+    name: 'Unsafe window.location assignment',
+    regex: /window\.location(?:\.href)?\s*=\s*[^=]/,
+    severity: 'medium',
+    recommendation:
+      'Direct window.location assignments with dynamic values can lead to open redirect vulnerabilities. Validate and sanitize URLs before assigning them to window.location.',
+    scoreDeduction: 5,
+  },
+  {
+    name: 'postMessage without target origin',
+    regex: /\.postMessage\s*\([^,)]+,\s*['"`]\*['"`]\s*\)/,
+    severity: 'high',
+    recommendation:
+      "Using '*' as the target origin in postMessage allows any window to receive the message. Specify the exact target origin to prevent data leakage to untrusted origins.",
+    scoreDeduction: 8,
+  },
+  {
+    name: 'target="_blank" without rel="noopener"',
+    regex: /target\s*=\s*['"]_blank['"](?![^>]*rel\s*=\s*['"][^'"]*noopener)/,
+    severity: 'low',
+    recommendation:
+      'Links with target="_blank" without rel="noopener" can allow the opened page to access window.opener. Add rel="noopener noreferrer" to prevent this.',
+    scoreDeduction: 3,
+  },
 ];
 
 const propertyDefinitionPattern =
@@ -229,7 +277,7 @@ export class CodeSecurityAspect implements AuditAspect {
         issues.length > 0
           ? `Found ${issues.length.toString()} code security issue(s).`
           : 'No code security issues found.',
-      details: `Scanned ${sourceFiles.length.toString()} files for dangerous patterns (exec, eval, innerHTML, SQL injection, weak crypto, TLS bypass).`,
+      details: `Scanned ${sourceFiles.length.toString()} files for dangerous patterns (exec, eval, innerHTML, dangerouslySetInnerHTML, setTimeout/setInterval strings, document.write, window.location, postMessage, target="_blank", SQL injection, weak crypto, TLS bypass).`,
       issues,
     };
   }
