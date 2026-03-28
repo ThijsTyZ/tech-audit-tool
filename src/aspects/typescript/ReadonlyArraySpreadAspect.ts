@@ -27,6 +27,78 @@ interface SpreadOccurrence {
   readonly pattern: string;
 }
 
+const spreadMutatePattern = /\[\.\.\.(\w+)\]\s*\.\s*(sort|reverse|splice|fill|copyWithin)\s*\(/;
+const standaloneSpreadPattern =
+  /(?:const|let|var)\s+(\w+)\s*(?::\s*Array<[^>]+>\s*)?=\s*\[\.\.\.(\w+)\]\s*;/;
+const arrayFromPattern = /Array\.from\s*\(\s*(\w+)\s*\)/;
+const fullCallPattern = /Array\.from\s*\(\s*\w+\s*,/;
+const arrayLikeNamePattern = /(?:s|Items|List|Array|Elements|Entries|Results|Files|Names)$/i;
+
+function checkSpreadMutate(
+  line: string,
+  trimmed: string,
+  index: number,
+  filePath: string,
+): SpreadOccurrence | undefined {
+  const match = spreadMutatePattern.exec(line);
+  if (!match) return undefined;
+  return {
+    filePath,
+    line: index + 1,
+    snippet: trimmed.slice(0, 120),
+    pattern: `Spread-then-mutate: [...${match[1] ?? ''}].${match[2] ?? ''}()`,
+  };
+}
+
+function checkStandaloneSpread(
+  line: string,
+  trimmed: string,
+  index: number,
+  filePath: string,
+): SpreadOccurrence | undefined {
+  const match = standaloneSpreadPattern.exec(line);
+  if (!match) return undefined;
+
+  const variableName = match[1] ?? '';
+  const sourceName = match[2] ?? '';
+
+  if (
+    variableName.toLowerCase().includes(sourceName.toLowerCase()) ||
+    sourceName.toLowerCase().includes(variableName.toLowerCase()) ||
+    variableName.startsWith('mutable') ||
+    variableName.startsWith('writable')
+  ) {
+    return {
+      filePath,
+      line: index + 1,
+      snippet: trimmed.slice(0, 120),
+      pattern: `Likely ReadonlyArray spread conversion: ${sourceName} → ${variableName}`,
+    };
+  }
+  return undefined;
+}
+
+function checkArrayFrom(
+  line: string,
+  trimmed: string,
+  index: number,
+  filePath: string,
+): SpreadOccurrence | undefined {
+  const match = arrayFromPattern.exec(line);
+  if (!match) return undefined;
+
+  const argument = match[1] ?? '';
+  if (arrayLikeNamePattern.test(argument) && !fullCallPattern.test(line)) {
+    return {
+      filePath,
+      line: index + 1,
+      snippet: trimmed.slice(0, 120),
+      pattern: `Array.from() on likely-array: ${argument}`,
+    };
+  }
+  return undefined;
+}
+
 function detectReadonlySpreadPatterns(
   content: string,
   filePath: string,
@@ -40,66 +112,17 @@ function detectReadonlySpreadPatterns(
       continue;
     }
 
-    // Pattern 1: Spread into array followed immediately by a mutating method
-    // e.g., [...items].sort(), [...items].reverse(), [...items].splice()
-    const spreadMutatePattern = /\[\.\.\.(\w+)\]\s*\.\s*(sort|reverse|splice|fill|copyWithin)\s*\(/;
-    const spreadMutateMatch = spreadMutatePattern.exec(line);
-    if (spreadMutateMatch) {
-      occurrences.push({
-        filePath,
-        line: index + 1,
-        snippet: trimmed.slice(0, 120),
-        pattern: `Spread-then-mutate: [...${spreadMutateMatch[1] ?? ''}].${spreadMutateMatch[2] ?? ''}()`,
-      });
+    const spreadMutate = checkSpreadMutate(line, trimmed, index, filePath);
+    if (spreadMutate) {
+      occurrences.push(spreadMutate);
       continue;
     }
 
-    // Standalone spread that looks like a ReadonlyArray-to-Array type conversion
-    // Only flag if the variable name suggests it's for mutability
-    const standaloneSpreadPattern =
-      /(?:const|let|var)\s+(\w+)\s*(?::\s*Array<[^>]+>\s*)?=\s*\[\.\.\.(\w+)\]\s*;/;
-    const standaloneMatch = standaloneSpreadPattern.exec(line);
-    if (standaloneMatch) {
-      const variableName = standaloneMatch[1] ?? '';
-      const sourceName = standaloneMatch[2] ?? '';
-      // Skip if the names are very different (likely a legitimate copy)
-      // Flag if names are similar or suggest type conversion
-      if (
-        variableName.toLowerCase().includes(sourceName.toLowerCase()) ||
-        sourceName.toLowerCase().includes(variableName.toLowerCase()) ||
-        variableName.startsWith('mutable') ||
-        variableName.startsWith('writable')
-      ) {
-        occurrences.push({
-          filePath,
-          line: index + 1,
-          snippet: trimmed.slice(0, 120),
-          pattern: `Likely ReadonlyArray spread conversion: ${sourceName} → ${variableName}`,
-        });
-      }
-    }
+    const standalone = checkStandaloneSpread(line, trimmed, index, filePath);
+    if (standalone) occurrences.push(standalone);
 
-    // Pattern 3: Array.from() used on what looks like an array (not Set/Map/NodeList)
-    // e.g., Array.from(readonlyItems) where readonlyItems is likely already an array
-    const arrayFromPattern = /Array\.from\s*\(\s*(\w+)\s*\)/;
-    const arrayFromMatch = arrayFromPattern.exec(line);
-    if (arrayFromMatch) {
-      const argument = arrayFromMatch[1] ?? '';
-      // Heuristic: if the argument name ends with s, Items, List, Array, etc.
-      // it's likely already an array
-      if (/(?:s|Items|List|Array|Elements|Entries|Results|Files|Names)$/i.test(argument)) {
-        // Only flag if there's no mapping function (second argument)
-        const fullCallPattern = /Array\.from\s*\(\s*\w+\s*,/;
-        if (!fullCallPattern.test(line)) {
-          occurrences.push({
-            filePath,
-            line: index + 1,
-            snippet: trimmed.slice(0, 120),
-            pattern: `Array.from() on likely-array: ${argument}`,
-          });
-        }
-      }
-    }
+    const arrayFrom = checkArrayFrom(line, trimmed, index, filePath);
+    if (arrayFrom) occurrences.push(arrayFrom);
   }
 
   return occurrences;

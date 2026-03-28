@@ -17,6 +17,103 @@ interface LoopContext {
   readonly isCallbackStyle: boolean;
 }
 
+function checkRegExpInLoop(
+  trimmed: string,
+  index: number,
+  isInsideLoop: boolean,
+  filePath: string,
+): AuditIssue | undefined {
+  if (isInsideLoop && newRegExpPattern.test(trimmed)) {
+    return {
+      severity: 'medium',
+      message: 'new RegExp() inside a loop — consider compiling the regex outside the loop.',
+      filePath,
+      line: index + 1,
+      snippet: trimmed.slice(0, 120),
+      recommendation:
+        'Move the RegExp construction outside the loop to avoid recompiling on every iteration.',
+    };
+  }
+  return undefined;
+}
+
+function checkJsonClone(trimmed: string, index: number, filePath: string): AuditIssue | undefined {
+  if (jsonClonePattern.test(trimmed)) {
+    return {
+      severity: 'low',
+      message: 'JSON.parse(JSON.stringify()) used for deep cloning.',
+      filePath,
+      line: index + 1,
+      snippet: trimmed.slice(0, 120),
+      recommendation:
+        'Use structuredClone() (ES2022) for deep cloning. It handles circular references and is more performant.',
+    };
+  }
+  return undefined;
+}
+
+function checkStringConcatInLoop(
+  trimmed: string,
+  index: number,
+  isInsideLoop: boolean,
+  filePath: string,
+): AuditIssue | undefined {
+  if (!isInsideLoop || !trimmed.includes('+=')) return undefined;
+
+  const concatMatch = /(\w+)\s*\+=/.exec(trimmed);
+  if (!concatMatch) return undefined;
+
+  const afterOperator = trimmed.slice(trimmed.indexOf('+=') + 2).trim();
+  const isLikelyNumeric = /^\d+\s*;?\s*$/.test(afterOperator);
+  if (isLikelyNumeric) return undefined;
+
+  return {
+    severity: 'low',
+    message: 'String concatenation with += inside a loop.',
+    filePath,
+    line: index + 1,
+    snippet: trimmed.slice(0, 120),
+    recommendation:
+      'Collect values in an array and use .join() instead of += in loops for better performance.',
+  };
+}
+
+function updateBraceDepthAndLoopStack(
+  line: string,
+  trimmed: string,
+  overallBraceDepth: number,
+  loopStack: Array<LoopContext>,
+): number {
+  if (loopStartPattern.test(trimmed)) {
+    loopStack.push({ depth: overallBraceDepth, isCallbackStyle: false });
+  }
+  if (callbackLoopPattern.test(trimmed)) {
+    loopStack.push({ depth: overallBraceDepth, isCallbackStyle: true });
+  }
+
+  let depth = overallBraceDepth;
+  for (const character of line) {
+    if (character === '{') depth++;
+    if (character === '}') {
+      depth--;
+      while (loopStack.length > 0 && (loopStack.at(-1)?.depth ?? -1) >= depth) {
+        loopStack.pop();
+      }
+    }
+  }
+
+  // Clean up brace-less callback contexts
+  while (
+    loopStack.length > 0 &&
+    loopStack.at(-1)?.isCallbackStyle === true &&
+    (loopStack.at(-1)?.depth ?? -1) >= depth
+  ) {
+    loopStack.pop();
+  }
+
+  return depth;
+}
+
 function analyzeFile(content: string, filePath: string): ReadonlyArray<AuditIssue> {
   const issues: Array<AuditIssue> = [];
   const lines = content.split('\n');
@@ -29,89 +126,17 @@ function analyzeFile(content: string, filePath: string): ReadonlyArray<AuditIssu
       continue;
     }
 
-    // Track entering loops (for/while/do)
-    if (loopStartPattern.test(trimmed)) {
-      loopStack.push({ depth: overallBraceDepth, isCallbackStyle: false });
-    }
-
-    // Track entering callback-style loops (.forEach, .map, etc.)
-    if (callbackLoopPattern.test(trimmed)) {
-      loopStack.push({ depth: overallBraceDepth, isCallbackStyle: true });
-    }
-
-    // Track brace depth
-    for (const character of line) {
-      if (character === '{') overallBraceDepth++;
-      if (character === '}') {
-        overallBraceDepth--;
-        // Pop loop contexts that have closed
-        while (loopStack.length > 0 && (loopStack.at(-1)?.depth ?? -1) >= overallBraceDepth) {
-          loopStack.pop();
-        }
-      }
-    }
-
+    overallBraceDepth = updateBraceDepthAndLoopStack(line, trimmed, overallBraceDepth, loopStack);
     const isInsideLoop = loopStack.length > 0;
 
-    // Detection 1: new RegExp() inside loops
-    if (isInsideLoop && newRegExpPattern.test(trimmed)) {
-      issues.push({
-        severity: 'medium',
-        message: 'new RegExp() inside a loop — consider compiling the regex outside the loop.',
-        filePath,
-        line: index + 1,
-        snippet: trimmed.slice(0, 120),
-        recommendation:
-          'Move the RegExp construction outside the loop to avoid recompiling on every iteration.',
-      });
-    }
+    const regexpIssue = checkRegExpInLoop(trimmed, index, isInsideLoop, filePath);
+    if (regexpIssue) issues.push(regexpIssue);
 
-    // Detection 2: JSON.parse(JSON.stringify()) for deep cloning
-    if (jsonClonePattern.test(trimmed)) {
-      issues.push({
-        severity: 'low',
-        message: 'JSON.parse(JSON.stringify()) used for deep cloning.',
-        filePath,
-        line: index + 1,
-        snippet: trimmed.slice(0, 120),
-        recommendation:
-          'Use structuredClone() (ES2022) for deep cloning. It handles circular references and is more performant.',
-      });
-    }
+    const jsonIssue = checkJsonClone(trimmed, index, filePath);
+    if (jsonIssue) issues.push(jsonIssue);
 
-    // Detection 3: String concatenation in loops
-    if (isInsideLoop && trimmed.includes('+=')) {
-      // Only flag if it looks like string concatenation (not numeric +=)
-      const concatMatch = /(\w+)\s*\+=/.exec(trimmed);
-      if (concatMatch) {
-        // Heuristic: skip obvious numeric patterns like `count += 1` or `sum += value`
-        const afterOperator = trimmed.slice(trimmed.indexOf('+=') + 2).trim();
-        const isLikelyNumeric = /^\d+\s*;?\s*$/.test(afterOperator);
-        if (!isLikelyNumeric) {
-          issues.push({
-            severity: 'low',
-            message: 'String concatenation with += inside a loop.',
-            filePath,
-            line: index + 1,
-            snippet: trimmed.slice(0, 120),
-            recommendation:
-              'Collect values in an array and use .join() instead of += in loops for better performance.',
-          });
-        }
-      }
-    }
-
-    // Clean up brace-less callback contexts to prevent false positives on subsequent lines.
-    // Single-expression arrow callbacks never open a new brace scope, so their depth remains
-    // equal to overallBraceDepth after line processing. Pop those now so the next line is not
-    // incorrectly treated as being inside a loop.
-    while (
-      loopStack.length > 0 &&
-      loopStack.at(-1)?.isCallbackStyle === true &&
-      (loopStack.at(-1)?.depth ?? -1) >= overallBraceDepth
-    ) {
-      loopStack.pop();
-    }
+    const concatIssue = checkStringConcatInLoop(trimmed, index, isInsideLoop, filePath);
+    if (concatIssue) issues.push(concatIssue);
   }
 
   return issues;

@@ -8,8 +8,103 @@ import {
   type AspectResult,
   type AuditIssue,
   type AspectId,
+  type Severity,
 } from '../../types';
 import { fileFilters } from '../../utils/fileFilters';
+
+type TypeCountKey = 'anyType' | 'objectType' | 'functionType';
+
+interface UnsafeTypePattern {
+  readonly regex: RegExp;
+  readonly typeName: string;
+  readonly countKey: TypeCountKey;
+  readonly severity: Severity;
+  readonly deduction: number;
+  readonly recommendation: string;
+}
+
+const unsafeTypePatterns: ReadonlyArray<UnsafeTypePattern> = [
+  {
+    regex: /:\s*any\b/,
+    typeName: 'any',
+    countKey: 'anyType',
+    severity: 'high',
+    deduction: 5,
+    recommendation:
+      'Avoid using "any". It disables type checking. Use "unknown" or a specific type instead.',
+  },
+  {
+    regex: /:\s*object\b/,
+    typeName: 'object',
+    countKey: 'objectType',
+    severity: 'medium',
+    deduction: 2,
+    recommendation:
+      'The "object" type is too generic. Use "Record<string, unknown>" or define an interface/type for better type safety.',
+  },
+  {
+    regex: /:\s*Function\b/,
+    typeName: 'Function',
+    countKey: 'functionType',
+    severity: 'medium',
+    deduction: 2,
+    recommendation:
+      'The "Function" type is unsafe as it accepts any arguments and returns any. Use a specific function signature like "() => void".',
+  },
+];
+
+function lineContainsStringLiteral(line: string): boolean {
+  return line.includes("'") || line.includes('"') || line.includes('`');
+}
+
+function checkLineForUnsafeTypes(
+  line: string,
+  trimmed: string,
+  index: number,
+  filePath: string,
+): ReadonlyArray<{
+  readonly issue: AuditIssue;
+  readonly deduction: number;
+  readonly countKey: TypeCountKey;
+}> {
+  if (lineContainsStringLiteral(line)) return [];
+
+  const results: Array<{
+    readonly issue: AuditIssue;
+    readonly deduction: number;
+    readonly countKey: TypeCountKey;
+  }> = [];
+
+  for (const pattern of unsafeTypePatterns) {
+    if (pattern.regex.test(line)) {
+      results.push({
+        issue: {
+          severity: pattern.severity,
+          message: `Usage of "${pattern.typeName}" type detected`,
+          filePath,
+          line: index + 1,
+          snippet: trimmed.slice(0, 100),
+          recommendation: pattern.recommendation,
+        },
+        deduction: pattern.deduction,
+        countKey: pattern.countKey,
+      });
+      break;
+    }
+  }
+
+  return results;
+}
+
+function buildTypeSummary(counts: Record<TypeCountKey, number>, totalIssues: number): string {
+  if (totalIssues === 0) return 'No unsafe type usage found.';
+
+  const parts: Array<string> = [];
+  if (counts.anyType > 0) parts.push(`${counts.anyType.toString()} "any" types`);
+  if (counts.objectType > 0) parts.push(`${counts.objectType.toString()} "object" types`);
+  if (counts.functionType > 0) parts.push(`${counts.functionType.toString()} "Function" types`);
+  return `Found ${totalIssues.toString()} unsafe type usage(s): ${parts.join(', ')}`;
+}
 
 export class TypeScriptTypesAspect implements AuditAspect {
   public readonly id = 'typescript-types' as AspectId;
@@ -19,7 +114,6 @@ export class TypeScriptTypesAspect implements AuditAspect {
     const issues: Array<AuditIssue> = [];
     let score = 100;
 
-    // Load .gitignore if it exists
     const ig = ignore();
     try {
       const gitignorePath = path.join(context.projectRoot, '.gitignore');
@@ -37,7 +131,7 @@ export class TypeScriptTypesAspect implements AuditAspect {
         fileFilters.isSourceFile(file),
     );
 
-    const counts = {
+    const counts: Record<TypeCountKey, number> = {
       anyType: 0,
       objectType: 0,
       functionType: 0,
@@ -50,74 +144,14 @@ export class TypeScriptTypesAspect implements AuditAspect {
 
         for (const [index, line] of lines.entries()) {
           if (!line) continue;
-
           const trimmed = line.trim();
           if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
 
-          // Check for ": any"
-          // We look for a colon followed by "any", ensuring "any" is a whole word
-          // We also try to avoid matching inside strings or comments (though comments are partly handled above)
-          if (
-            /:\s*any\b/.test(line) &&
-            !line.includes("'") &&
-            !line.includes('"') &&
-            !line.includes('`')
-          ) {
-            counts.anyType++;
-            score -= 5;
-            issues.push({
-              severity: 'high',
-              message: 'Usage of "any" type detected',
-              filePath: file,
-              line: index + 1,
-              snippet: trimmed.slice(0, 100),
-              recommendation:
-                'Avoid using "any". It disables type checking. Use "unknown" or a specific type instead.',
-            });
-            continue;
-          }
-
-          // Check for ": object"
-          // Lowercase "object" is the non-primitive object type
-          if (
-            /:\s*object\b/.test(line) &&
-            !line.includes("'") &&
-            !line.includes('"') &&
-            !line.includes('`')
-          ) {
-            counts.objectType++;
-            score -= 2;
-            issues.push({
-              severity: 'medium',
-              message: 'Usage of "object" type detected',
-              filePath: file,
-              line: index + 1,
-              snippet: trimmed.slice(0, 100),
-              recommendation:
-                'The "object" type is too generic. Use "Record<string, unknown>" or define an interface/type for better type safety.',
-            });
-            continue;
-          }
-
-          // Check for ": Function"
-          // Uppercase "Function" is the global Function type
-          if (
-            /:\s*Function\b/.test(line) &&
-            !line.includes("'") &&
-            !line.includes('"') &&
-            !line.includes('`')
-          ) {
-            counts.functionType++;
-            score -= 2;
-            issues.push({
-              severity: 'medium',
-              message: 'Usage of "Function" type detected',
-              filePath: file,
-              line: index + 1,
-              snippet: trimmed.slice(0, 100),
-              recommendation:
-                'The "Function" type is unsafe as it accepts any arguments and returns any. Use a specific function signature like "() => void".',
-            });
+          const findings = checkLineForUnsafeTypes(line, trimmed, index, file);
+          for (const { issue, deduction, countKey } of findings) {
+            counts[countKey]++;
+            score -= deduction;
+            issues.push(issue);
           }
         }
       } catch {
@@ -127,24 +161,12 @@ export class TypeScriptTypesAspect implements AuditAspect {
 
     score = Math.max(0, score);
 
-    let summary = 'No unsafe type usage found.';
-    const totalIssues = issues.length;
-    if (totalIssues > 0) {
-      const parts: Array<string> = [];
-      if (counts.anyType > 0) parts.push(`${counts.anyType.toString()} "any" types`);
-      if (counts.objectType > 0) parts.push(`${counts.objectType.toString()} "object" types`);
-      if (counts.functionType > 0) parts.push(`${counts.functionType.toString()} "Function" types`);
-      summary = `Found ${totalIssues.toString()} unsafe type usage(s): ${parts.join(', ')}`;
-    }
-
-    const details = `Scanned ${sourceFiles.length.toString()} files for generic types (any, object, Function).`;
-
     return {
       aspectId: this.id,
       aspectName: this.name,
       score,
-      summary,
-      details,
+      summary: buildTypeSummary(counts, issues.length),
+      details: `Scanned ${sourceFiles.length.toString()} files for generic types (any, object, Function).`,
       issues,
     };
   }
