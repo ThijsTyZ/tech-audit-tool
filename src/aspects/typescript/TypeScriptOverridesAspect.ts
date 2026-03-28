@@ -108,6 +108,7 @@ export class TypeScriptOverridesAspect implements AuditAspect {
       if (!line) continue;
 
       for (const { pattern, type, severity, penalty } of this.overridePatterns) {
+        pattern.lastIndex = 0;
         if (pattern.test(line)) {
           const currentLineContent = line.trim();
           const nextLine = lines[index + 1];
