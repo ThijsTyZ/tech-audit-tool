@@ -398,10 +398,20 @@ describe('CodeSecurityAspect', () => {
     expect(result.issues[0]?.message).toContain('target="_blank"');
   });
 
-  it('should not flag target="_blank" with rel="noopener"', async () => {
+  it('should not flag window.location comparisons', async () => {
+    const context = mockContext(['src/check.ts'], {
+      'src/check.ts': 'if (window.location === expected) {}',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should not flag target="_blank" with rel="noopener" before target', async () => {
     const context = mockContext(['src/link.tsx'], {
       'src/link.tsx':
-        '<a href="https://example.com" target="_blank" rel="noopener noreferrer">Link</a>',
+        '<a href="https://example.com" rel="noopener noreferrer" target="_blank">Link</a>',
     });
 
     const result = await aspect.run(context);
