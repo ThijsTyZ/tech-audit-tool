@@ -143,7 +143,7 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
   },
   {
     name: 'Unsafe window.location assignment',
-    regex: /window\.location(?:\.href)?\s*=\s*[^=]/,
+    regex: /window\.location(?:\.href)?\s*=(?!=)/,
     severity: 'medium',
     recommendation:
       'Direct window.location assignments with dynamic values can lead to open redirect vulnerabilities. Validate and sanitize URLs before assigning them to window.location.',
@@ -159,7 +159,7 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
   },
   {
     name: 'target="_blank" without rel="noopener"',
-    regex: /target\s*=\s*['"]_blank['"](?![^>]*rel\s*=\s*['"][^'"]*noopener)/,
+    regex: /^(?=.*target\s*=\s*['"]_blank['"])(?!.*noopener)/,
     severity: 'low',
     recommendation:
       'Links with target="_blank" without rel="noopener" can allow the opened page to access window.opener. Add rel="noopener noreferrer" to prevent this.',
