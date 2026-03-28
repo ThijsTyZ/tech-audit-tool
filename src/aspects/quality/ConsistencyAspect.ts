@@ -29,13 +29,40 @@ function stripInlineComment(line: string): string {
   return commentIndex === -1 ? line : line.slice(0, commentIndex);
 }
 
+function updateBlockCommentState(
+  trimmed: string,
+  inBlockComment: boolean,
+): { readonly shouldSkip: boolean; readonly isInBlockComment: boolean } {
+  let currentState = inBlockComment;
+  if (trimmed.includes('/*') && !trimmed.includes('*/')) currentState = true;
+  const wasInBlock = currentState;
+  if (currentState && trimmed.includes('*/')) currentState = false;
+
+  if (wasInBlock || trimmed.startsWith('//') || trimmed.startsWith('*')) {
+    return { shouldSkip: true, isInBlockComment: currentState };
+  }
+  return { shouldSkip: false, isInBlockComment: currentState };
+}
+
+function extractNumericComparisons(codeOnly: string): ReadonlyArray<number> {
+  const results: Array<number> = [];
+  const comparisonPattern = /(?:>=?|<=?|===?|!==?)\s*(\d+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = comparisonPattern.exec(codeOnly)) !== null) {
+    const value = Number.parseInt(match[1] ?? '0', 10);
+    if (value > 0) {
+      results.push(value);
+    }
+  }
+  return results;
+}
+
 /** Extract numeric thresholds from severity/threshold functions. */
 function extractThresholds(content: string, filePath: string): ReadonlyArray<ThresholdEntry> {
   const entries: Array<ThresholdEntry> = [];
   const lines = content.split('\n');
   let inBlockComment = false;
 
-  // Look for functions that contain severity-related logic
   const severityFunctionPattern =
     /function\s+(get\w*Severity|get\w*Level|get\w*Priority|classify\w*|categorize\w*)\s*\(/g;
 
@@ -45,17 +72,10 @@ function extractThresholds(content: string, filePath: string): ReadonlyArray<Thr
 
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
+    const commentState = updateBlockCommentState(trimmed, inBlockComment);
+    inBlockComment = commentState.isInBlockComment;
+    if (commentState.shouldSkip) continue;
 
-    // Handle block comments: only enter block comment mode if /* is not closed on the same line
-    if (trimmed.includes('/*') && !trimmed.includes('*/')) inBlockComment = true;
-    const wasInBlock = inBlockComment;
-    if (inBlockComment && trimmed.includes('*/')) inBlockComment = false;
-
-    // Skip comment lines
-    if (wasInBlock) continue;
-    if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
-
-    // Strip inline comments before processing
     const codeOnly = stripInlineComment(line);
 
     severityFunctionPattern.lastIndex = 0;
@@ -68,23 +88,13 @@ function extractThresholds(content: string, filePath: string): ReadonlyArray<Thr
     }
 
     if (currentFunction) {
-      // Track braces to find end of function
       for (const character of codeOnly) {
         if (character === '{') braceDepth++;
         if (character === '}') braceDepth--;
       }
 
-      // Extract numeric comparisons (thresholds) — exclude bare `=` to avoid matching assignments
-      const comparisonPattern = /(?:>=?|<=?|===?|!==?)\s*(\d+)/g;
-      let match: RegExpExecArray | null;
-      while ((match = comparisonPattern.exec(codeOnly)) !== null) {
-        const value = Number.parseInt(match[1] ?? '0', 10);
-        if (value > 0) {
-          currentThresholds.push(value);
-        }
-      }
+      currentThresholds.push(...extractNumericComparisons(codeOnly));
 
-      // Function ended
       if (braceDepth <= 0 && currentThresholds.length > 0) {
         entries.push({
           name: currentFunction.name,
@@ -144,30 +154,14 @@ export class ConsistencyAspect implements AuditAspect {
     for (const [normalizedName, entries] of Object.entries(thresholdGroups)) {
       if (entries.length < 2) continue;
 
-      // Compare thresholds between pairs
-      for (let index = 0; index < entries.length; index++) {
-        for (let nextIndex = index + 1; nextIndex < entries.length; nextIndex++) {
-          const entryA = entries[index];
-          const entryB = entries[nextIndex];
-          if (!entryA || !entryB) continue;
-          if (entryA.filePath === entryB.filePath) continue;
-
-          const thresholdsMatch = this.arraysEqual(entryA.thresholds, entryB.thresholds);
-          if (!thresholdsMatch) {
-            const relativeFilePathA = toRelativePosixPath(entryA.filePath, context.projectRoot);
-            const relativeFilePathB = toRelativePosixPath(entryB.filePath, context.projectRoot);
-            score -= 5;
-            issues.push({
-              severity: 'low',
-              message: `Inconsistent thresholds: "${entryA.name}" and "${entryB.name}" serve similar purposes (${normalizedName}) but use different threshold values.`,
-              filePath: relativeFilePathA,
-              line: entryA.line,
-              details: `${entryA.name} in ${relativeFilePathA} uses thresholds [${entryA.thresholds.join(', ')}]\n${entryB.name} in ${relativeFilePathB} uses thresholds [${entryB.thresholds.join(', ')}]`,
-              recommendation:
-                'Unify threshold values into shared constants or a configuration object to ensure consistent classification across the codebase.',
-            });
-          }
-        }
+      const inconsistencies = this.compareThresholdPairs(
+        entries,
+        normalizedName,
+        context.projectRoot,
+      );
+      for (const { issue, deduction } of inconsistencies) {
+        score -= deduction;
+        issues.push(issue);
       }
     }
 
@@ -184,6 +178,42 @@ export class ConsistencyAspect implements AuditAspect {
       details: `Analyzed ${sourceFiles.length.toString()} source files. Found ${allThresholds.length.toString()} threshold functions and checked for consistency.`,
       issues,
     };
+  }
+
+  private compareThresholdPairs(
+    entries: ReadonlyArray<ThresholdEntry>,
+    normalizedName: string,
+    projectRoot: string,
+  ): ReadonlyArray<{ readonly issue: AuditIssue; readonly deduction: number }> {
+    const results: Array<{ readonly issue: AuditIssue; readonly deduction: number }> = [];
+
+    for (let index = 0; index < entries.length; index++) {
+      for (let nextIndex = index + 1; nextIndex < entries.length; nextIndex++) {
+        const entryA = entries[index];
+        const entryB = entries[nextIndex];
+        if (!entryA || !entryB) continue;
+        if (entryA.filePath === entryB.filePath) continue;
+
+        if (!this.arraysEqual(entryA.thresholds, entryB.thresholds)) {
+          const relativeFilePathA = toRelativePosixPath(entryA.filePath, projectRoot);
+          const relativeFilePathB = toRelativePosixPath(entryB.filePath, projectRoot);
+          results.push({
+            issue: {
+              severity: 'low',
+              message: `Inconsistent thresholds: "${entryA.name}" and "${entryB.name}" serve similar purposes (${normalizedName}) but use different threshold values.`,
+              filePath: relativeFilePathA,
+              line: entryA.line,
+              details: `${entryA.name} in ${relativeFilePathA} uses thresholds [${entryA.thresholds.join(', ')}]\n${entryB.name} in ${relativeFilePathB} uses thresholds [${entryB.thresholds.join(', ')}]`,
+              recommendation:
+                'Unify threshold values into shared constants or a configuration object to ensure consistent classification across the codebase.',
+            },
+            deduction: 5,
+          });
+        }
+      }
+    }
+
+    return results;
   }
 
   private groupByNormalizedName(

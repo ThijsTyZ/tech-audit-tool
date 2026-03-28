@@ -152,6 +152,46 @@ function normalizeTokens(body: string): ReadonlyArray<string> {
 const namedFunctionPattern = /function\s+(\w+)\s*\(/;
 const arrowAssignmentStartPattern = /(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?\(/;
 
+function countBracesInLine(line: string): { readonly opens: number; readonly closes: number } {
+  let opens = 0;
+  let closes = 0;
+  for (const character of line) {
+    if (character === '{') opens++;
+    if (character === '}') closes++;
+  }
+  return { opens, closes };
+}
+
+function tryMatchFunctionStart(line: string): string | undefined {
+  const namedMatch = namedFunctionPattern.exec(line);
+  const arrowMatch = arrowAssignmentStartPattern.exec(line);
+  const match = namedMatch ?? arrowMatch;
+  if (match?.[1] && line.includes('{')) {
+    return match[1];
+  }
+  return undefined;
+}
+
+function tryFinalizeFunctionBody(
+  bodyLines: ReadonlyArray<string>,
+  currentFunction: { readonly name: string; readonly startLine: number },
+  filePath: string,
+): FunctionBody | undefined {
+  const bodyLength = bodyLines.length;
+  if (bodyLength >= 5 && bodyLength <= 25) {
+    const normalized = normalizeTokens(bodyLines.join('\n'));
+    if (normalized.length >= 5) {
+      return {
+        name: currentFunction.name,
+        filePath,
+        startLine: currentFunction.startLine,
+        normalizedTokens: normalized,
+      };
+    }
+  }
+  return undefined;
+}
+
 function extractSmallFunctions(content: string, filePath: string): ReadonlyArray<FunctionBody> {
   const results: Array<FunctionBody> = [];
   const lines = content.split('\n');
@@ -163,50 +203,25 @@ function extractSmallFunctions(content: string, filePath: string): ReadonlyArray
 
   for (const [index, line] of lines.entries()) {
     if (!currentFunction) {
-      const namedMatch = namedFunctionPattern.exec(line);
-      const arrowMatch = arrowAssignmentStartPattern.exec(line);
-      const match = namedMatch ?? arrowMatch;
-      if (match) {
-        const name = match[1];
-        if (name && line.includes('{')) {
-          currentFunction = { name, startLine: index + 1 };
-          braceDepth = 0;
-          functionBraceStart = 0;
-          bodyLines.length = 0;
-
-          for (const character of line) {
-            if (character === '{') {
-              braceDepth++;
-              if (functionBraceStart === 0) functionBraceStart = braceDepth;
-            }
-            if (character === '}') braceDepth--;
-          }
-          continue;
-        }
+      const name = tryMatchFunctionStart(line);
+      if (name) {
+        currentFunction = { name, startLine: index + 1 };
+        bodyLines.length = 0;
+        const { opens, closes } = countBracesInLine(line);
+        functionBraceStart = opens > 0 ? 1 : 0;
+        braceDepth = opens - closes;
+        continue;
       }
     }
 
     if (currentFunction) {
       bodyLines.push(line);
-
-      for (const character of line) {
-        if (character === '{') braceDepth++;
-        if (character === '}') braceDepth--;
-      }
+      const { opens, closes } = countBracesInLine(line);
+      braceDepth += opens - closes;
 
       if (braceDepth < functionBraceStart) {
-        const bodyLength = bodyLines.length;
-        if (bodyLength >= 5 && bodyLength <= 25) {
-          const normalized = normalizeTokens(bodyLines.join('\n'));
-          if (normalized.length >= 5) {
-            results.push({
-              name: currentFunction.name,
-              filePath,
-              startLine: currentFunction.startLine,
-              normalizedTokens: normalized,
-            });
-          }
-        }
+        const result = tryFinalizeFunctionBody(bodyLines, currentFunction, filePath);
+        if (result) results.push(result);
         currentFunction = undefined;
         bodyLines.length = 0;
       }
@@ -247,14 +262,38 @@ export class DryAnalysisAspect implements AuditAspect {
   public readonly name = 'DRY Analysis';
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    const issues: Array<AuditIssue> = [];
-    let score = 100;
-
     const ig = await createGitignoreFilter(context);
     const sourceExtensions = ['.ts', '.tsx', '.js', '.jsx'];
     const sourceFiles = await filterSourceFiles(context, ig, sourceExtensions);
 
-    // Collect all call signatures across files
+    const signatureMap = await this.collectSignatures(context, sourceFiles);
+    const { issues: duplicationIssues, deduction: dupDeduction } = this.findDuplicateGroups(
+      signatureMap,
+      context.projectRoot,
+    );
+    const { issues: similarityIssues, deduction: simDeduction } =
+      await this.findStructuralSimilarities(context, sourceFiles);
+
+    const issues = [...duplicationIssues, ...similarityIssues];
+    const score = Math.max(0, 100 - dupDeduction - simDeduction);
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score,
+      summary:
+        issues.length > 0
+          ? `Found ${issues.length.toString()} duplication issue(s).`
+          : 'No significant call duplication or structural similarity found.',
+      details: `Analyzed ${sourceFiles.length.toString()} source files for repeated function call patterns and structurally similar functions.`,
+      issues,
+    };
+  }
+
+  private async collectSignatures(
+    context: AuditContext,
+    sourceFiles: ReadonlyArray<string>,
+  ): Promise<Map<string, Array<CallOccurrence>>> {
     const signatureMap = new Map<string, Array<CallOccurrence>>();
 
     for (const file of sourceFiles) {
@@ -275,30 +314,33 @@ export class DryAnalysisAspect implements AuditAspect {
       }
     }
 
-    // Find duplicates (same call in 2+ different files)
-    const duplicateGroups: Array<DuplicateCallGroup> = [];
-    for (const [signature, occurrences] of signatureMap) {
-      // Only flag when the same pattern appears in multiple different files
-      const uniqueFiles = new Set(occurrences.map((occurrence) => occurrence.filePath));
-      if (uniqueFiles.size >= 2) {
-        duplicateGroups.push({ pattern: signature, occurrences });
-      }
-    }
+    return signatureMap;
+  }
 
-    for (const group of duplicateGroups) {
-      const deduction = Math.min(10, group.occurrences.length * 2);
-      score -= deduction;
+  private findDuplicateGroups(
+    signatureMap: Map<string, Array<CallOccurrence>>,
+    projectRoot: string,
+  ): { readonly issues: ReadonlyArray<AuditIssue>; readonly deduction: number } {
+    const issues: Array<AuditIssue> = [];
+    let deduction = 0;
+
+    for (const [signature, occurrences] of signatureMap) {
+      const uniqueFiles = new Set(occurrences.map((occurrence) => occurrence.filePath));
+      if (uniqueFiles.size < 2) continue;
+
+      const group: DuplicateCallGroup = { pattern: signature, occurrences };
+      deduction += Math.min(10, group.occurrences.length * 2);
 
       const locationList = group.occurrences
         .map(
           (occurrence) =>
-            `  - ${toRelativePosixPath(occurrence.filePath, context.projectRoot)}:${occurrence.line.toString()}`,
+            `  - ${toRelativePosixPath(occurrence.filePath, projectRoot)}:${occurrence.line.toString()}`,
         )
         .join('\n');
 
       const uniqueRelativeFiles = new Set(
         group.occurrences.map((occurrence) =>
-          toRelativePosixPath(occurrence.filePath, context.projectRoot),
+          toRelativePosixPath(occurrence.filePath, projectRoot),
         ),
       );
 
@@ -311,7 +353,16 @@ export class DryAnalysisAspect implements AuditAspect {
       });
     }
 
-    // Second pass: intra-file structural similarity
+    return { issues, deduction };
+  }
+
+  private async findStructuralSimilarities(
+    context: AuditContext,
+    sourceFiles: ReadonlyArray<string>,
+  ): Promise<{ readonly issues: ReadonlyArray<AuditIssue>; readonly deduction: number }> {
+    const issues: Array<AuditIssue> = [];
+    let deduction = 0;
+
     for (const file of sourceFiles) {
       try {
         const content = await context.readFile(file);
@@ -324,7 +375,7 @@ export class DryAnalysisAspect implements AuditAspect {
               functionB.normalizedTokens,
             );
             if (similarity >= 0.8) {
-              score -= 3;
+              deduction += 3;
               issues.push({
                 severity: 'low',
                 message: `Structurally similar functions "${functionA.name}" (line ${functionA.startLine.toString()}) and "${functionB.name}" (line ${functionB.startLine.toString()}) in ${file}`,
@@ -341,18 +392,6 @@ export class DryAnalysisAspect implements AuditAspect {
       }
     }
 
-    score = Math.max(0, score);
-
-    return {
-      aspectId: this.id,
-      aspectName: this.name,
-      score,
-      summary:
-        issues.length > 0
-          ? `Found ${issues.length.toString()} duplication issue(s).`
-          : 'No significant call duplication or structural similarity found.',
-      details: `Analyzed ${sourceFiles.length.toString()} source files for repeated function call patterns and structurally similar functions.`,
-      issues,
-    };
+    return { issues, deduction };
   }
 }

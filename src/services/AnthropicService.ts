@@ -47,52 +47,64 @@ export class AnthropicService implements AiService {
       'claude-3-opus-20240229',
     ];
 
-    const modelsToTry: Array<string> = configuredModels.filter(Boolean) as Array<string>;
-
-    // Remove duplicates
-    const uniqueModels: Array<string> = [...new Set(modelsToTry)];
+    const uniqueModels: Array<string> = [
+      ...new Set(configuredModels.filter(Boolean) as Array<string>),
+    ];
 
     let lastError: unknown;
 
     for (const model of uniqueModels) {
-      for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
-        try {
-          const message = await this.client.messages.create({
-            model,
-            max_tokens: 4096,
-            messages: [{ role: 'user', content: prompt }],
-            ...(systemPrompt ? { system: systemPrompt } : {}),
-          });
+      try {
+        return await this.tryModelWithRetries(model, prompt, systemPrompt);
+      } catch (error: unknown) {
+        const caughtError = error as { message?: string; status?: number };
+        lastError = error;
 
-          // Helper to extract text from ContentBlock
-          const textContent = message.content.find((block) => block.type === 'text');
-          return textContent ? textContent.text : '';
-        } catch (error: unknown) {
-          const caughtError = error as { message?: string; status?: number; headers?: Headers };
-          console.error(`Failed with model ${model}: ${caughtError.message ?? 'Unknown error'}`);
-          lastError = error;
-
-          if (caughtError.status === 429 && attempt < maxRateLimitRetries) {
-            const retryDelay = getRetryDelayMs(caughtError.headers ?? new Headers(), attempt);
-            console.warn(
-              `Rate limited (429). Retrying in ${Math.round(retryDelay / 1000)}s (attempt ${(attempt + 1).toString()}/${maxRateLimitRetries.toString()})...`,
-            );
-            await delay(retryDelay);
-            continue;
-          }
-
-          // Only retry on 404 (Model Not Found) or 400 (Bad Request - sometimes invalid model)
-          // For 401 (Unauthorized) or persistent 429, we should stop.
-          if (caughtError.status !== 404 && caughtError.status !== 400) {
-            throw error;
-          }
-          console.log('Trying fallback model...');
-          break;
+        // Only try fallback on 404 (Model Not Found) or 400 (Bad Request)
+        if (caughtError.status !== 404 && caughtError.status !== 400) {
+          throw error;
         }
+        console.log('Trying fallback model...');
       }
     }
 
     const error = lastError as { message?: string };
     throw new Error(`All models failed. Last error: ${error.message ?? 'Unknown error'}`);
+  }
+
+  private async tryModelWithRetries(
+    model: string,
+    prompt: string,
+    systemPrompt: string | undefined,
+  ): Promise<string> {
+    for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
+      try {
+        const message = await this.client.messages.create({
+          model,
+          max_tokens: 4096,
+          messages: [{ role: 'user', content: prompt }],
+          ...(systemPrompt ? { system: systemPrompt } : {}),
+        });
+
+        const textContent = message.content.find((block) => block.type === 'text');
+        return textContent ? textContent.text : '';
+      } catch (error: unknown) {
+        const caughtError = error as { message?: string; status?: number; headers?: Headers };
+        console.error(`Failed with model ${model}: ${caughtError.message ?? 'Unknown error'}`);
+
+        if (caughtError.status === 429 && attempt < maxRateLimitRetries) {
+          const retryDelay = getRetryDelayMs(caughtError.headers ?? new Headers(), attempt);
+          console.warn(
+            `Rate limited (429). Retrying in ${Math.round(retryDelay / 1000)}s (attempt ${(attempt + 1).toString()}/${maxRateLimitRetries.toString()})...`,
+          );
+          await delay(retryDelay);
+          continue;
+        }
+
+        throw error;
+      }
+    }
+
+    throw new Error(`All retry attempts exhausted for model ${model}`);
   }
 }

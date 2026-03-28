@@ -211,8 +211,7 @@ export class EslintAspect implements AuditAspect {
 
       // Sort rules by frequency
       const sortedRules = Object.entries(ruleCounts)
-        // eslint-disable-next-line unicorn/no-array-sort
-        .sort(([, a], [, b]) => b - a)
+        .toSorted(([, a], [, b]) => b - a)
         .slice(0, 5)
         .map(([rule, count]) => `- ${rule}: ${count} occurrences`);
 

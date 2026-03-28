@@ -136,6 +136,62 @@ function shouldSkipLine(line: string): boolean {
   return false;
 }
 
+interface SecurityFinding {
+  readonly issue: AuditIssue;
+  readonly deduction: number;
+}
+
+function scanLineForPatterns(
+  line: string,
+  index: number,
+  relativePath: string,
+): ReadonlyArray<SecurityFinding> {
+  const findings: Array<SecurityFinding> = [];
+  for (const pattern of securityPatterns) {
+    if (pattern.regex.test(line)) {
+      findings.push({
+        issue: {
+          severity: pattern.severity,
+          message: `${pattern.name} detected`,
+          filePath: relativePath,
+          line: index + 1,
+          snippet: line.trim().slice(0, 120),
+          recommendation: pattern.recommendation,
+        },
+        deduction: pattern.scoreDeduction,
+      });
+    }
+  }
+  return findings;
+}
+
+function processFileForSecurity(
+  content: string,
+  file: string,
+  projectRoot: string,
+): ReadonlyArray<SecurityFinding> {
+  const findings: Array<SecurityFinding> = [];
+  const lines = content.split('\n');
+  const relativePath = toRelativePosixPath(file, projectRoot);
+  let inBlockComment = false;
+
+  for (const [index, line] of lines.entries()) {
+    if (!line || line.length > 500) continue;
+    const trimmed = line.trim();
+    if (trimmed.includes('/*') && !trimmed.includes('*/')) inBlockComment = true;
+
+    const wasInBlockComment = inBlockComment;
+    if (inBlockComment && trimmed.includes('*/')) inBlockComment = false;
+
+    if (wasInBlockComment) continue;
+    if (shouldSkipLine(line)) continue;
+
+    findings.push(...scanLineForPatterns(line, index, relativePath));
+  }
+
+  return findings;
+}
+
 export class CodeSecurityAspect implements AuditAspect {
   public readonly id = 'code-security' as AspectId;
   public readonly name = 'Code Security Patterns';
@@ -153,33 +209,10 @@ export class CodeSecurityAspect implements AuditAspect {
         const content = context.isPrMode
           ? await context.getDiff(file)
           : await context.readFile(file);
-        const lines = content.split('\n');
-        let inBlockComment = false;
-
-        for (const [index, line] of lines.entries()) {
-          if (!line || line.length > 500) continue;
-          const trimmed = line.trim();
-          if (trimmed.includes('/*') && !trimmed.includes('*/')) inBlockComment = true;
-
-          const wasInBlockComment = inBlockComment;
-          if (inBlockComment && trimmed.includes('*/')) inBlockComment = false;
-
-          if (wasInBlockComment) continue;
-          if (shouldSkipLine(line)) continue;
-
-          for (const pattern of securityPatterns) {
-            if (pattern.regex.test(line)) {
-              score -= pattern.scoreDeduction;
-              issues.push({
-                severity: pattern.severity,
-                message: `${pattern.name} detected`,
-                filePath: toRelativePosixPath(file, context.projectRoot),
-                line: index + 1,
-                snippet: line.trim().slice(0, 120),
-                recommendation: pattern.recommendation,
-              });
-            }
-          }
+        const findings = processFileForSecurity(content, file, context.projectRoot);
+        for (const { issue, deduction } of findings) {
+          score -= deduction;
+          issues.push(issue);
         }
       } catch {
         // Ignore read errors

@@ -54,37 +54,11 @@ export class TypeScriptOverridesAspect implements AuditAspect {
     for (const file of sourceFiles) {
       try {
         const content = await context.readFile(file);
-        const lines = content.split('\n');
-
-        for (let index = 0; index < lines.length; index++) {
-          const line = lines[index];
-          if (!line) continue;
-
-          for (const { pattern, type, severity, penalty } of this.overridePatterns) {
-            if (pattern.test(line)) {
-              counts[type] = (counts[type] || 0) + 1;
-              score -= penalty;
-
-              const currentLineContent = line.trim();
-              const nextLine = lines[index + 1];
-              const nextLineContent = nextLine ? nextLine.trim() : '(End of file)';
-
-              const contextSnippet = `Line ${(index + 1).toString()}: ${currentLineContent}\nLine ${(index + 2).toString()}: ${nextLineContent}`;
-
-              issues.push({
-                severity,
-                message: `TypeScript override detected: ${type}`,
-                filePath: file,
-                line: index + 1,
-                snippet: currentLineContent.slice(0, 100),
-                details: `Context:\n\`\`\`typescript\n${contextSnippet}\n\`\`\``,
-                recommendation:
-                  type === '@ts-expect-error'
-                    ? 'Ensure there is a valid reason for expecting an error.'
-                    : `Avoid using ${type}. Fix the underlying type error instead.`,
-              });
-            }
-          }
+        const fileFindings = this.processFileForOverrides(content, file);
+        for (const finding of fileFindings) {
+          counts[finding.type] = (counts[finding.type] || 0) + 1;
+          score -= finding.penalty;
+          issues.push(finding.issue);
         }
       } catch {
         // Ignore read errors
@@ -112,5 +86,56 @@ export class TypeScriptOverridesAspect implements AuditAspect {
       details,
       issues,
     };
+  }
+
+  private processFileForOverrides(
+    content: string,
+    file: string,
+  ): ReadonlyArray<{
+    readonly type: string;
+    readonly penalty: number;
+    readonly issue: AuditIssue;
+  }> {
+    const findings: Array<{
+      readonly type: string;
+      readonly penalty: number;
+      readonly issue: AuditIssue;
+    }> = [];
+    const lines = content.split('\n');
+
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index];
+      if (!line) continue;
+
+      for (const { pattern, type, severity, penalty } of this.overridePatterns) {
+        pattern.lastIndex = 0;
+        if (pattern.test(line)) {
+          const currentLineContent = line.trim();
+          const nextLine = lines[index + 1];
+          const nextLineContent = nextLine ? nextLine.trim() : '(End of file)';
+          const contextSnippet = `Line ${(index + 1).toString()}: ${currentLineContent}\nLine ${(index + 2).toString()}: ${nextLineContent}`;
+
+          findings.push({
+            type,
+            penalty,
+            issue: {
+              severity,
+              message: `TypeScript override detected: ${type}`,
+              filePath: file,
+              line: index + 1,
+              snippet: currentLineContent.slice(0, 100),
+              details: `Context:\n\`\`\`typescript\n${contextSnippet}\n\`\`\``,
+              recommendation:
+                type === '@ts-expect-error'
+                  ? 'Ensure there is a valid reason for expecting an error.'
+                  : `Avoid using ${type}. Fix the underlying type error instead.`,
+            },
+          });
+          break;
+        }
+      }
+    }
+
+    return findings;
   }
 }

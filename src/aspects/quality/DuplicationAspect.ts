@@ -45,84 +45,10 @@ export class DuplicationAspect implements AuditAspect {
   public readonly name = 'Code Duplication Check';
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    const issues: Array<AuditIssue> = [];
-    let summary = '';
-    let score = 100;
-
     try {
-      // Execute jscpd via CLI to avoid programmatic API issues with ignores
-      // We scan 'src' directory explicitly and ignore node_modules
-      // Using --reporters json to get parseable output
-      // Execute jscpd via CLI to avoid programmatic API issues with ignores
-      // We scan 'src' directory explicitly and ignore node_modules
-      // Using --reporters json to get parseable output
-      const outputDirectory = path.join(context.projectRoot, '.jscpd-output');
-      const reportFile = path.join(outputDirectory, 'jscpd-report.json');
-
-      const command = `npx jscpd src --ignore "**/node_modules/**,**/dist/**,**/coverage/**,**/*.test.ts,**/*.spec.ts" --min-lines 20 --reporters json --output "${outputDirectory}" --silent --format "typescript,javascript"`;
-
-      try {
-        await context.execCommand(command);
-      } catch {
-        // jscpd exits with non-zero if duplicates are found. We ignore error here and check file.
-      }
-
-      let output: JscpdJsonOutput;
-      try {
-        // eslint-disable-next-line unicorn/prefer-json-parse-buffer
-        const fileContent = await fs.readFile(reportFile, 'utf8');
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        output = JSON.parse(fileContent);
-
-        // Cleanup
-        await fs.rm(outputDirectory, { recursive: true, force: true });
-      } catch (error) {
-        // Attempt cleanup even on error
-        try {
-          await fs.rm(outputDirectory, { recursive: true, force: true });
-        } catch {
-          // Ignore cleanup errors
-        }
-        throw new Error(
-          `Failed to read/parse jscpd report from ${reportFile}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-
+      const output = await this.runJscpd(context);
       const detectedClones = output.duplicates ?? [];
-
-      if (detectedClones.length > 0) {
-        summary = `Found ${detectedClones.length} duplicated blocks.`;
-        score = Math.max(0, 100 - detectedClones.length * 2); // Deduct 2 points per duplication
-
-        for (const clone of detectedClones) {
-          // Check if file is inside node_modules (double check)
-          if (clone.firstFile.name.includes('node_modules')) continue;
-
-          const duplicationLines = clone.lines;
-          issues.push({
-            severity: 'medium',
-            message: `Found ${duplicationLines} lines of duplicated code.`,
-            filePath: clone.firstFile.name,
-            details: `Clone found in:\n1. ${clone.firstFile.name}:${clone.firstFile.startLoc.line}-${clone.firstFile.endLoc.line}\n2. ${clone.secondFile.name}:${clone.secondFile.startLoc.line}-${clone.secondFile.endLoc.line}`,
-            recommendation:
-              'Refactor the duplicated code into a shared function or component to reduce maintenance burden and improve consistency.',
-          });
-        }
-
-        // Recalculate summary based on filtered issues if necessary
-        if (issues.length !== detectedClones.length) {
-          summary = `Found ${issues.length} relevant duplicated blocks.`;
-          score = Math.max(0, 100 - issues.length * 2);
-        }
-
-        // If filtered issues is 0 but detectedClones > 0 (all were node_modules), update summary
-        if (issues.length === 0 && detectedClones.length > 0) {
-          summary = 'No significant code duplication found (filtered).';
-          score = 100;
-        }
-      } else {
-        summary = 'No significant code duplication found.';
-      }
+      const { issues, score, summary } = this.processClones(detectedClones);
 
       return {
         aspectId: this.id,
@@ -136,7 +62,6 @@ export class DuplicationAspect implements AuditAspect {
             : 'No code duplication detected.',
       };
     } catch (error) {
-      // If usage info is printed (args error), it usually goes to stderr or stdout
       return {
         aspectId: this.id,
         aspectName: this.name,
@@ -152,5 +77,72 @@ export class DuplicationAspect implements AuditAspect {
         ],
       };
     }
+  }
+
+  private async runJscpd(context: AuditContext): Promise<JscpdJsonOutput> {
+    const outputDirectory = path.join(context.projectRoot, '.jscpd-output');
+    const reportFile = path.join(outputDirectory, 'jscpd-report.json');
+    const command = `npx jscpd src --ignore "**/node_modules/**,**/dist/**,**/coverage/**,**/*.test.ts,**/*.spec.ts" --min-lines 20 --reporters json --output "${outputDirectory}" --silent --format "typescript,javascript"`;
+
+    try {
+      await context.execCommand(command);
+    } catch {
+      // jscpd exits with non-zero if duplicates are found. We ignore error here and check file.
+    }
+
+    try {
+      // eslint-disable-next-line unicorn/prefer-json-parse-buffer
+      const fileContent = await fs.readFile(reportFile, 'utf8');
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      const output: JscpdJsonOutput = JSON.parse(fileContent);
+      await fs.rm(outputDirectory, { recursive: true, force: true });
+      return output;
+    } catch (error) {
+      try {
+        await fs.rm(outputDirectory, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup errors
+      }
+      throw new Error(
+        `Failed to read/parse jscpd report from ${reportFile}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  private processClones(detectedClones: ReadonlyArray<JscpdJsonClone>): {
+    readonly issues: ReadonlyArray<AuditIssue>;
+    readonly score: number;
+    readonly summary: string;
+  } {
+    if (detectedClones.length === 0) {
+      return { issues: [], score: 100, summary: 'No significant code duplication found.' };
+    }
+
+    const issues: Array<AuditIssue> = [];
+    for (const clone of detectedClones) {
+      if (clone.firstFile.name.includes('node_modules')) continue;
+      issues.push({
+        severity: 'medium',
+        message: `Found ${clone.lines} lines of duplicated code.`,
+        filePath: clone.firstFile.name,
+        details: `Clone found in:\n1. ${clone.firstFile.name}:${clone.firstFile.startLoc.line}-${clone.firstFile.endLoc.line}\n2. ${clone.secondFile.name}:${clone.secondFile.startLoc.line}-${clone.secondFile.endLoc.line}`,
+        recommendation:
+          'Refactor the duplicated code into a shared function or component to reduce maintenance burden and improve consistency.',
+      });
+    }
+
+    if (issues.length === 0) {
+      return {
+        issues: [],
+        score: 100,
+        summary: 'No significant code duplication found (filtered).',
+      };
+    }
+
+    return {
+      issues,
+      score: Math.max(0, 100 - issues.length * 2),
+      summary: `Found ${issues.length} duplicated blocks.`,
+    };
   }
 }
