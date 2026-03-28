@@ -125,7 +125,8 @@ export class SecretsAspect implements AuditAspect {
         const content = context.isPrMode
           ? await context.getDiff(file)
           : await context.readFile(file);
-        const fileIssues = scanFileContentForSecrets(content, file);
+        const relativePath = toRelativePosixPath(file, context.projectRoot);
+        const fileIssues = scanFileContentForSecrets(content, relativePath);
         for (const issue of fileIssues) {
           score -= 15;
           issues.push(issue);
