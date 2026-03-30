@@ -97,6 +97,163 @@ function validatePositiveInteger(
   return value;
 }
 
+function validateAspectsConfig(config: AuditConfig, configPath: string): AuditConfig['aspects'] {
+  const rawAspects = config.aspects as unknown;
+  if (rawAspects === undefined || rawAspects === null) {
+    if (rawAspects === null) {
+      console.warn(`Warning: Invalid value for "aspects" in ${configPath}. Expected an object.`);
+    }
+    return undefined;
+  }
+
+  if (typeof rawAspects !== 'object' || Array.isArray(rawAspects)) {
+    console.warn(`Warning: Invalid value for "aspects" in ${configPath}. Expected an object.`);
+    return undefined;
+  }
+
+  const aspects = rawAspects as NonNullable<AuditConfig['aspects']>;
+
+  const validateStringArray = (
+    value: unknown,
+    fieldName: string,
+  ): { readonly isValid: boolean; readonly result: ReadonlyArray<string> | undefined } => {
+    if (value === undefined) {
+      return { isValid: true, result: undefined };
+    }
+    if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+      console.warn(
+        `Warning: Invalid value for "aspects.${fieldName}" in ${configPath}. ` +
+          `Expected an array of strings.`,
+      );
+      return { isValid: false, result: undefined };
+    }
+    return { isValid: true, result: value as ReadonlyArray<string> };
+  };
+
+  const enabledValidation = validateStringArray(aspects.enabled, 'enabled');
+  const disabledValidation = validateStringArray(aspects.disabled, 'disabled');
+
+  if (enabledValidation.isValid && disabledValidation.isValid) {
+    return config.aspects;
+  }
+
+  const enabled = enabledValidation.result;
+  const disabled = disabledValidation.result;
+
+  if (enabled === undefined && disabled === undefined) {
+    return undefined;
+  }
+
+  return {
+    ...(enabled === undefined ? {} : { enabled }),
+    ...(disabled === undefined ? {} : { disabled }),
+  };
+}
+
+function validateIgnorePatterns(config: AuditConfig, configPath: string): AuditConfig['ignore'] {
+  if (config.ignore === undefined) {
+    return undefined;
+  }
+
+  if (!Array.isArray(config.ignore) || !config.ignore.every((item) => typeof item === 'string')) {
+    console.warn(
+      `Warning: Invalid value for "ignore" in ${configPath}. Expected an array of strings.`,
+    );
+    return undefined;
+  }
+
+  return config.ignore;
+}
+
+function validateThresholds(config: AuditConfig, configPath: string): AuditConfig['thresholds'] {
+  const rawThresholds = config.thresholds as unknown;
+  if (rawThresholds === undefined || rawThresholds === null) {
+    if (rawThresholds === null) {
+      console.warn(`Warning: Invalid value for "thresholds" in ${configPath}. Expected an object.`);
+    }
+    return undefined;
+  }
+
+  if (typeof rawThresholds !== 'object' || Array.isArray(rawThresholds)) {
+    console.warn(`Warning: Invalid value for "thresholds" in ${configPath}. Expected an object.`);
+    return undefined;
+  }
+
+  const thresholds = rawThresholds as NonNullable<AuditConfig['thresholds']>;
+
+  let isInvalid = false;
+  let overall: number | undefined;
+  let critical: Partial<Readonly<Record<AuditCategory, number>>> | undefined;
+
+  if (thresholds.overall !== undefined) {
+    if (
+      typeof thresholds.overall !== 'number' ||
+      thresholds.overall < 0 ||
+      thresholds.overall > 100
+    ) {
+      console.warn(
+        `Warning: Invalid value for "thresholds.overall" in ${configPath}: ` +
+          `${JSON.stringify(thresholds.overall)}. Must be a number between 0 and 100.`,
+      );
+      isInvalid = true;
+    } else {
+      overall = thresholds.overall;
+    }
+  }
+
+  if (thresholds.critical !== undefined) {
+    const rawCritical = thresholds.critical as unknown;
+    if (rawCritical === null || typeof rawCritical !== 'object' || Array.isArray(rawCritical)) {
+      console.warn(
+        `Warning: Invalid value for "thresholds.critical" in ${configPath}. Expected an object.`,
+      );
+      isInvalid = true;
+    } else {
+      const validatedEntries: Array<[string, number]> = [];
+
+      for (const [key, value] of Object.entries(rawCritical)) {
+        if (!validCategories.has(key as AuditCategory)) {
+          console.warn(
+            `Warning: Unknown category "${key}" in "thresholds.critical" in ${configPath}. ` +
+              `Valid categories are: ${[...validCategories].join(', ')}.`,
+          );
+          isInvalid = true;
+          continue;
+        }
+        if (typeof value !== 'number' || value < 0 || value > 100) {
+          console.warn(
+            `Warning: Invalid threshold for category "${key}" in ${configPath}: ${String(value)}. ` +
+              `Must be a number between 0 and 100.`,
+          );
+          isInvalid = true;
+          continue;
+        }
+        validatedEntries.push([key, value]);
+      }
+
+      critical =
+        validatedEntries.length > 0
+          ? (Object.fromEntries(validatedEntries) as Partial<
+              Readonly<Record<AuditCategory, number>>
+            >)
+          : undefined;
+    }
+  }
+
+  if (!isInvalid) {
+    return thresholds;
+  }
+
+  if (overall === undefined && critical === undefined) {
+    return undefined;
+  }
+
+  return {
+    ...(overall === undefined ? {} : { overall }),
+    ...(critical === undefined ? {} : { critical }),
+  };
+}
+
 function validateAndSanitizeConfig(config: AuditConfig, configPath: string): AuditConfig {
   const sanitizedWeights = validateCategoryWeights(config, configPath);
   const sanitizedAspectWeights = validateAspectWeights(config, configPath);
@@ -110,17 +267,27 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     'aspectTimeoutMs',
     configPath,
   );
+  const sanitizedAspects = validateAspectsConfig(config, configPath);
+  const sanitizedIgnore = validateIgnorePatterns(config, configPath);
+  const sanitizedThresholds = validateThresholds(config, configPath);
 
   const hasWeightsChanged =
     sanitizedWeights !== config.weights || sanitizedAspectWeights !== config.aspectWeights;
   const hasConcurrencyChanged =
     sanitizedConcurrency !== config.concurrency || sanitizedTimeoutMs !== config.aspectTimeoutMs;
+  const hasNewFieldsChanged =
+    sanitizedAspects !== config.aspects ||
+    sanitizedIgnore !== config.ignore ||
+    sanitizedThresholds !== config.thresholds;
 
-  if (!hasWeightsChanged && !hasConcurrencyChanged) {
+  if (!hasWeightsChanged && !hasConcurrencyChanged && !hasNewFieldsChanged) {
     return config;
   }
 
   return {
+    ...(sanitizedAspects === undefined ? {} : { aspects: sanitizedAspects }),
+    ...(sanitizedIgnore === undefined ? {} : { ignore: sanitizedIgnore }),
+    ...(sanitizedThresholds === undefined ? {} : { thresholds: sanitizedThresholds }),
     ...(config.licenses === undefined ? {} : { licenses: config.licenses }),
     ...(sanitizedWeights === undefined ? {} : { weights: sanitizedWeights }),
     ...(sanitizedAspectWeights === undefined ? {} : { aspectWeights: sanitizedAspectWeights }),
