@@ -344,6 +344,38 @@ describe('CodeSecurityAspect', () => {
     expect(result.issues).toHaveLength(0);
   });
 
+  it('should not flag method calls like someObject.setTimeout with string argument', async () => {
+    const context = mockContext(['src/custom.ts'], {
+      'src/custom.ts': 'scheduler.setTimeout("task", 1000);',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should detect window.setTimeout with string argument', async () => {
+    const context = mockContext(['src/timer.ts'], {
+      'src/timer.ts': 'window.setTimeout("alert(1)", 1000);',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.message).toContain('setTimeout()');
+  });
+
+  it('should detect globalThis.setInterval with string argument', async () => {
+    const context = mockContext(['src/timer.ts'], {
+      'src/timer.ts': 'globalThis.setInterval("ping()", 5000);',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.message).toContain('setInterval()');
+  });
+
   it('should detect unsafe window.location assignment', async () => {
     const context = mockContext(['src/redirect.ts'], {
       'src/redirect.ts': 'window.location = userInput;',

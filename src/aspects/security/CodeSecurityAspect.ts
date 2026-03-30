@@ -127,7 +127,7 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
   },
   {
     name: 'setTimeout() with string argument',
-    regex: /setTimeout\s*\(\s*['"`]/,
+    regex: /(?<![.\w])(?:window\.|globalThis\.)?setTimeout\s*\(\s*['"`]/,
     severity: 'high',
     recommendation:
       'Passing a string to setTimeout() causes implicit eval() and is a security risk. Pass a function reference instead: setTimeout(() => { ... }, delay).',
@@ -135,7 +135,7 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
   },
   {
     name: 'setInterval() with string argument',
-    regex: /setInterval\s*\(\s*['"`]/,
+    regex: /(?<![.\w])(?:window\.|globalThis\.)?setInterval\s*\(\s*['"`]/,
     severity: 'high',
     recommendation:
       'Passing a string to setInterval() causes implicit eval() and is a security risk. Pass a function reference instead: setInterval(() => { ... }, interval).',
@@ -156,14 +156,6 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
     recommendation:
       "Using '*' as the target origin in postMessage allows any window to receive the message. Specify the exact target origin to prevent data leakage to untrusted origins.",
     scoreDeduction: 8,
-  },
-  {
-    name: 'target="_blank" without rel="noopener"',
-    regex: /<a[^>]*\btarget\s*=\s*['"]_blank['"][^>]*>(?![^<]*\brel\s*=\s*['"][^'"]*noopener)/,
-    severity: 'low',
-    recommendation:
-      'Links with target="_blank" without rel="noopener" can allow the opened page to access window.opener. Add rel="noopener noreferrer" to prevent this.',
-    scoreDeduction: 3,
   },
 ];
 
@@ -213,6 +205,44 @@ function scanLineForPatterns(
   return findings;
 }
 
+const targetBlankRegex = /target\s*=\s*['"]_blank['"]/g;
+
+function scanForTargetBlankIssues(
+  content: string,
+  relativePath: string,
+): ReadonlyArray<SecurityFinding> {
+  const findings: Array<SecurityFinding> = [];
+  let match: RegExpExecArray | null = targetBlankRegex.exec(content);
+
+  while (match !== null) {
+    const matchIndex = match.index;
+    const tagStart = content.lastIndexOf('<', matchIndex);
+    const tagEnd = content.indexOf('>', matchIndex);
+    if (tagStart !== -1 && tagEnd !== -1) {
+      const tagContent = content.slice(tagStart, tagEnd + 1);
+      if (!tagContent.includes('noopener')) {
+        const lineNumber = content.slice(0, matchIndex).split('\n').length;
+        const line = content.split('\n')[lineNumber - 1] ?? '';
+        findings.push({
+          issue: {
+            severity: 'low',
+            message: 'target="_blank" without rel="noopener" detected',
+            filePath: relativePath,
+            line: lineNumber,
+            snippet: line.trim().slice(0, 120),
+            recommendation:
+              'Links with target="_blank" without rel="noopener" can allow the opened page to access window.opener. Add rel="noopener noreferrer" to prevent this.',
+          },
+          deduction: 3,
+        });
+      }
+    }
+    match = targetBlankRegex.exec(content);
+  }
+
+  return findings;
+}
+
 function processFileForSecurity(
   content: string,
   file: string,
@@ -236,6 +266,8 @@ function processFileForSecurity(
 
     findings.push(...scanLineForPatterns(line, index, relativePath));
   }
+
+  findings.push(...scanForTargetBlankIssues(content, relativePath));
 
   return findings;
 }
