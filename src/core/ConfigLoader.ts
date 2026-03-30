@@ -98,11 +98,20 @@ function validatePositiveInteger(
 }
 
 function validateAspectsConfig(config: AuditConfig, configPath: string): AuditConfig['aspects'] {
-  if (config.aspects === undefined) {
+  const rawAspects = config.aspects as unknown;
+  if (rawAspects === undefined || rawAspects === null) {
+    if (rawAspects === null) {
+      console.warn(`Warning: Invalid value for "aspects" in ${configPath}. Expected an object.`);
+    }
     return undefined;
   }
 
-  const aspects = config.aspects;
+  if (typeof rawAspects !== 'object' || Array.isArray(rawAspects)) {
+    console.warn(`Warning: Invalid value for "aspects" in ${configPath}. Expected an object.`);
+    return undefined;
+  }
+
+  const aspects = rawAspects as NonNullable<AuditConfig['aspects']>;
 
   const validateStringArray = (
     value: unknown,
@@ -157,18 +166,20 @@ function validateIgnorePatterns(config: AuditConfig, configPath: string): AuditC
 }
 
 function validateThresholds(config: AuditConfig, configPath: string): AuditConfig['thresholds'] {
-  if (config.thresholds === undefined) {
+  const rawThresholds = config.thresholds as unknown;
+  if (rawThresholds === undefined || rawThresholds === null) {
+    if (rawThresholds === null) {
+      console.warn(`Warning: Invalid value for "thresholds" in ${configPath}. Expected an object.`);
+    }
     return undefined;
   }
 
-  const thresholds = config.thresholds;
-
-  if (typeof thresholds !== 'object' || thresholds === null) {
-    console.warn(
-      `Warning: Invalid value for "thresholds" in ${configPath}. Expected an object.`,
-    );
+  if (typeof rawThresholds !== 'object' || Array.isArray(rawThresholds)) {
+    console.warn(`Warning: Invalid value for "thresholds" in ${configPath}. Expected an object.`);
     return undefined;
   }
+
+  const thresholds = rawThresholds as NonNullable<AuditConfig['thresholds']>;
 
   let isInvalid = false;
   let overall: number | undefined;
@@ -191,7 +202,8 @@ function validateThresholds(config: AuditConfig, configPath: string): AuditConfi
   }
 
   if (thresholds.critical !== undefined) {
-    if (typeof thresholds.critical !== 'object' || thresholds.critical === null) {
+    const rawCritical = thresholds.critical as unknown;
+    if (rawCritical === null || typeof rawCritical !== 'object' || Array.isArray(rawCritical)) {
       console.warn(
         `Warning: Invalid value for "thresholds.critical" in ${configPath}. Expected an object.`,
       );
@@ -199,7 +211,7 @@ function validateThresholds(config: AuditConfig, configPath: string): AuditConfi
     } else {
       const validatedEntries: Array<[string, number]> = [];
 
-      for (const [key, value] of Object.entries(thresholds.critical)) {
+      for (const [key, value] of Object.entries(rawCritical)) {
         if (!validCategories.has(key as AuditCategory)) {
           console.warn(
             `Warning: Unknown category "${key}" in "thresholds.critical" in ${configPath}. ` +
@@ -210,9 +222,7 @@ function validateThresholds(config: AuditConfig, configPath: string): AuditConfi
         }
         if (typeof value !== 'number' || value < 0 || value > 100) {
           console.warn(
-            `Warning: Invalid threshold for category "${key}" in ${configPath}: ${String(
-              value,
-            )}. ` +
+            `Warning: Invalid threshold for category "${key}" in ${configPath}: ${String(value)}. ` +
               `Must be a number between 0 and 100.`,
           );
           isInvalid = true;
@@ -223,9 +233,9 @@ function validateThresholds(config: AuditConfig, configPath: string): AuditConfi
 
       critical =
         validatedEntries.length > 0
-          ? (Object.fromEntries(
-              validatedEntries,
-            ) as Partial<Readonly<Record<AuditCategory, number>>>)
+          ? (Object.fromEntries(validatedEntries) as Partial<
+              Readonly<Record<AuditCategory, number>>
+            >)
           : undefined;
     }
   }
