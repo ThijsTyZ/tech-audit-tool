@@ -26,6 +26,32 @@ function makeAspect(id: string, score: number): AuditAspect {
   };
 }
 
+function makeAiAspect(id: string, score: number): AuditAspect {
+  return {
+    id: makeAspectId(id),
+    name: id,
+    isAiPowered: true,
+    run: vi.fn().mockResolvedValue(makeAspectResult(id, score)),
+  };
+}
+
+function makeHangingAspect(id: string, options?: { readonly isAiPowered?: boolean }): AuditAspect {
+  const base = {
+    id: makeAspectId(id),
+    name: id,
+    run: vi.fn().mockImplementation(
+      () =>
+        new Promise<AspectResult>(() => {
+          // intentionally never resolves
+        }),
+    ),
+  };
+  if (options?.isAiPowered !== undefined) {
+    return { ...base, isAiPowered: options.isAiPowered };
+  }
+  return base;
+}
+
 function makeContext(config: AuditContext['config'] = {}): AuditContext {
   return {
     projectRoot: '/test',
@@ -416,6 +442,159 @@ describe('AuditRunner', () => {
       expect(fastResult?.score).toBe(90);
       expect(hangingResult?.score).toBe(0);
       expect(hangingResult?.summary).toContain('timed out after');
+    });
+  });
+
+  describe('per-aspect timeout resolution', () => {
+    it('uses higher default timeout for AI-powered aspects', async () => {
+      vi.useFakeTimers();
+
+      const runner = new AuditRunner();
+      runner.registerAspect(makeHangingAspect('ai-aspect', { isAiPowered: true }), 'architecture');
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const runPromise = runner.run(makeContext({ concurrency: 1 }));
+
+      // Advance past the default 60s — AI aspect should NOT have timed out yet
+      await vi.advanceTimersByTimeAsync(60_000 + 100);
+
+      // Advance to 180s — AI aspect default timeout
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      const result = await runPromise;
+
+      expect(result.aspects[0]?.score).toBe(0);
+      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 180s');
+
+      vi.useRealTimers();
+    });
+
+    it('uses global default timeout for non-AI aspects', async () => {
+      vi.useFakeTimers();
+
+      const runner = new AuditRunner();
+      runner.registerAspect(makeHangingAspect('regular-aspect'), 'quality');
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const runPromise = runner.run(makeContext({ concurrency: 1 }));
+
+      await vi.advanceTimersByTimeAsync(60_000 + 100);
+
+      const result = await runPromise;
+
+      expect(result.aspects[0]?.score).toBe(0);
+      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 60s');
+
+      vi.useRealTimers();
+    });
+
+    it('uses aiAspectTimeoutMs config for AI aspects when provided', async () => {
+      vi.useFakeTimers();
+
+      const runner = new AuditRunner();
+      runner.registerAspect(makeHangingAspect('ai-aspect', { isAiPowered: true }), 'architecture');
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const runPromise = runner.run(makeContext({ aiAspectTimeoutMs: 120_000, concurrency: 1 }));
+
+      await vi.advanceTimersByTimeAsync(120_000 + 100);
+
+      const result = await runPromise;
+
+      expect(result.aspects[0]?.score).toBe(0);
+      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 120s');
+
+      vi.useRealTimers();
+    });
+
+    it('uses per-aspect timeout override over AI default', async () => {
+      vi.useFakeTimers();
+
+      const runner = new AuditRunner();
+      runner.registerAspect(makeHangingAspect('ai-aspect', { isAiPowered: true }), 'architecture');
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const runPromise = runner.run(
+        makeContext({
+          aspectTimeouts: { 'ai-aspect': 30_000 },
+          concurrency: 1,
+        }),
+      );
+
+      await vi.advanceTimersByTimeAsync(30_000 + 100);
+
+      const result = await runPromise;
+
+      expect(result.aspects[0]?.score).toBe(0);
+      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 30s');
+
+      vi.useRealTimers();
+    });
+
+    it('uses per-aspect timeout override for non-AI aspects', async () => {
+      vi.useFakeTimers();
+
+      const runner = new AuditRunner();
+      runner.registerAspect(makeHangingAspect('slow-aspect'), 'quality');
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const runPromise = runner.run(
+        makeContext({
+          aspectTimeouts: { 'slow-aspect': 90_000 },
+          concurrency: 1,
+        }),
+      );
+
+      await vi.advanceTimersByTimeAsync(90_000 + 100);
+
+      const result = await runPromise;
+
+      expect(result.aspects[0]?.score).toBe(0);
+      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 90s');
+
+      vi.useRealTimers();
+    });
+
+    it('allows AI and non-AI aspects to have different timeouts in same run', async () => {
+      vi.useFakeTimers();
+
+      const runner = new AuditRunner();
+      runner.registerAspect(makeHangingAspect('regular-aspect'), 'quality');
+      runner.registerAspect(makeHangingAspect('ai-aspect', { isAiPowered: true }), 'architecture');
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const runPromise = runner.run(makeContext({ concurrency: 2 }));
+
+      // After 60s, the regular aspect should time out but the AI aspect should still be running
+      await vi.advanceTimersByTimeAsync(60_000 + 100);
+
+      // After 180s total, the AI aspect should also time out
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      const result = await runPromise;
+
+      const regularResult = result.aspects.find((a) => a.aspectId === 'regular-aspect');
+      const aiResult = result.aspects.find((a) => a.aspectId === 'ai-aspect');
+
+      expect(regularResult?.summary).toBe('Aspect timed out after 60s');
+      expect(aiResult?.summary).toBe('Aspect timed out after 180s');
+
+      vi.useRealTimers();
+    });
+
+    it('completes AI aspect normally when it finishes before timeout', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAiAspect('ai-aspect', 85), 'architecture');
+
+      const result = await runner.run(makeContext({ concurrency: 1 }));
+
+      expect(result.aspects[0]?.score).toBe(85);
     });
   });
 
