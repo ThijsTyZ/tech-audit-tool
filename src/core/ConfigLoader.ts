@@ -97,6 +97,56 @@ function validatePositiveInteger(
   return value;
 }
 
+function validateAspectTimeouts(
+  config: AuditConfig,
+  configPath: string,
+): AuditConfig['aspectTimeouts'] {
+  if (config.aspectTimeouts === undefined) {
+    return undefined;
+  }
+
+  const rawAspectTimeouts: unknown = config.aspectTimeouts;
+
+  if (
+    typeof rawAspectTimeouts !== 'object' ||
+    rawAspectTimeouts === null ||
+    Array.isArray(rawAspectTimeouts)
+  ) {
+    console.warn(
+      `Warning: Invalid value for "aspectTimeouts" in ${configPath}: ${JSON.stringify(
+        rawAspectTimeouts,
+      )}. Expected an object mapping aspect names to positive integer timeouts. ` +
+        `Ignoring aspect timeout overrides.`,
+    );
+    return undefined;
+  }
+
+  const validatedEntries: Array<[string, number]> = [];
+  let hasInvalid = false;
+
+  for (const [key, value] of Object.entries(rawAspectTimeouts as Record<string, unknown>)) {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+      console.warn(
+        `Warning: Invalid timeout for aspect "${key}" in ${configPath}: ${String(value)}. ` +
+          `Value must be a positive integer. Ignoring override.`,
+      );
+      hasInvalid = true;
+      continue;
+    }
+    validatedEntries.push([key, value]);
+  }
+
+  if (!hasInvalid) {
+    return config.aspectTimeouts;
+  }
+
+  if (validatedEntries.length === 0) {
+    return undefined;
+  }
+
+  return Object.fromEntries(validatedEntries) as AuditConfig['aspectTimeouts'];
+}
+
 function validateAspectsConfig(config: AuditConfig, configPath: string): AuditConfig['aspects'] {
   const rawAspects = config.aspects as unknown;
   if (rawAspects === undefined || rawAspects === null) {
@@ -267,20 +317,29 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     'aspectTimeoutMs',
     configPath,
   );
+  const sanitizedAiTimeoutMs = validatePositiveInteger(
+    config.aiAspectTimeoutMs,
+    'aiAspectTimeoutMs',
+    configPath,
+  );
+  const sanitizedAspectTimeouts = validateAspectTimeouts(config, configPath);
   const sanitizedAspects = validateAspectsConfig(config, configPath);
   const sanitizedIgnore = validateIgnorePatterns(config, configPath);
   const sanitizedThresholds = validateThresholds(config, configPath);
 
   const hasWeightsChanged =
     sanitizedWeights !== config.weights || sanitizedAspectWeights !== config.aspectWeights;
-  const hasConcurrencyChanged =
-    sanitizedConcurrency !== config.concurrency || sanitizedTimeoutMs !== config.aspectTimeoutMs;
+  const hasScalarsChanged =
+    sanitizedConcurrency !== config.concurrency ||
+    sanitizedTimeoutMs !== config.aspectTimeoutMs ||
+    sanitizedAiTimeoutMs !== config.aiAspectTimeoutMs;
+  const hasTimeoutsChanged = sanitizedAspectTimeouts !== config.aspectTimeouts;
   const hasNewFieldsChanged =
     sanitizedAspects !== config.aspects ||
     sanitizedIgnore !== config.ignore ||
     sanitizedThresholds !== config.thresholds;
 
-  if (!hasWeightsChanged && !hasConcurrencyChanged && !hasNewFieldsChanged) {
+  if (!hasWeightsChanged && !hasScalarsChanged && !hasTimeoutsChanged && !hasNewFieldsChanged) {
     return config;
   }
 
@@ -293,6 +352,8 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedAspectWeights === undefined ? {} : { aspectWeights: sanitizedAspectWeights }),
     ...(sanitizedConcurrency === undefined ? {} : { concurrency: sanitizedConcurrency }),
     ...(sanitizedTimeoutMs === undefined ? {} : { aspectTimeoutMs: sanitizedTimeoutMs }),
+    ...(sanitizedAiTimeoutMs === undefined ? {} : { aiAspectTimeoutMs: sanitizedAiTimeoutMs }),
+    ...(sanitizedAspectTimeouts === undefined ? {} : { aspectTimeouts: sanitizedAspectTimeouts }),
   };
 }
 
