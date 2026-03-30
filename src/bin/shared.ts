@@ -11,6 +11,7 @@ import {
   type AuditAspect,
   type AspectId,
   type AuditCategory,
+  type AuditConfig,
   type AuditResult,
   type Severity,
 } from '../types';
@@ -257,6 +258,7 @@ export async function discoverProjects(rootDirectory: string): Promise<ReadonlyA
 async function collectProjectFiles(
   project: ProjectInfo,
   allProjects: ReadonlyArray<ProjectInfo>,
+  configIgnorePatterns: ReadonlyArray<string>,
 ): Promise<ReadonlyArray<string>> {
   const subProjectIgnorePatterns = project.isRoot
     ? allProjects.filter((p) => !p.isRoot).map((p) => `${path.relative(project.path, p.path)}/**`)
@@ -273,6 +275,7 @@ async function collectProjectFiles(
       '**/.idea/**',
       '**/.vscode/**',
       ...subProjectIgnorePatterns,
+      ...configIgnorePatterns,
     ],
     dot: true,
   });
@@ -312,9 +315,17 @@ function generateReport(
     htmlReporter: { generateHtml: (result: AuditResult) => string };
     jsonReporter: { generateJson: (result: AuditResult) => string };
     promptReporter: { generatePrompt: (result: AuditResult) => string };
-    reportGenerator: { generateMarkdown: (result: AuditResult) => string };
+    reportGenerator: {
+      generateMarkdown: (
+        result: AuditResult,
+        config?: AuditConfig,
+        aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
+      ) => string;
+    };
     sarifReporter: { generateSarif: (result: AuditResult) => string };
   },
+  config?: AuditConfig,
+  aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
 ): { content: string; extension: string } {
   if (format === 'html') {
     return { content: reporters.htmlReporter.generateHtml(result), extension: 'html' };
@@ -328,7 +339,10 @@ function generateReport(
   if (format === 'sarif') {
     return { content: reporters.sarifReporter.generateSarif(result), extension: 'sarif' };
   }
-  return { content: reporters.reportGenerator.generateMarkdown(result), extension: 'md' };
+  return {
+    content: reporters.reportGenerator.generateMarkdown(result, config, aspectCategories),
+    extension: 'md',
+  };
 }
 
 async function promptOverwrite(outputFilename: string, outputPath: string): Promise<boolean> {
@@ -469,6 +483,29 @@ async function postToGitHub(
   }
 }
 
+export function filterAspectsByConfig(
+  selectedAspectIds: ReadonlyArray<AspectId>,
+  config: AuditConfig,
+): ReadonlyArray<AspectId> {
+  if (config.aspects === undefined) {
+    return selectedAspectIds;
+  }
+
+  let filtered = [...selectedAspectIds];
+
+  if (config.aspects.enabled !== undefined && config.aspects.enabled.length > 0) {
+    const enabledSet = new Set(config.aspects.enabled);
+    filtered = filtered.filter((id) => enabledSet.has(id));
+  }
+
+  if (config.aspects.disabled !== undefined && config.aspects.disabled.length > 0) {
+    const disabledSet = new Set(config.aspects.disabled);
+    filtered = filtered.filter((id) => !disabledSet.has(id));
+  }
+
+  return filtered;
+}
+
 export async function auditProject(
   project: ProjectInfo,
   allProjects: ReadonlyArray<ProjectInfo>,
@@ -498,7 +535,10 @@ export async function auditProject(
     ),
   );
 
-  const files = await collectProjectFiles(project, allProjects);
+  const config = await loadConfig(project.path);
+
+  const configIgnorePatterns = config.ignore ?? [];
+  const files = await collectProjectFiles(project, allProjects, configIgnorePatterns);
   const { context } = await buildAuditContext(
     project,
     allProjects,
@@ -508,8 +548,12 @@ export async function auditProject(
     options,
   );
 
+  context.config = config;
+
+  const filteredAspectIds = filterAspectsByConfig(selectedAspectIds, config);
+
   const runner = new AuditRunner();
-  for (const id of selectedAspectIds) {
+  for (const id of filteredAspectIds) {
     const aspect = availableAspects.find((a) => a.id === id);
     if (aspect) {
       runner.registerAspect(aspect.create(), aspect.category);
@@ -526,13 +570,24 @@ export async function auditProject(
   console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
 
-  const { content: reportContent, extension } = generateReport(result, options.report, {
-    htmlReporter,
-    jsonReporter,
-    promptReporter,
-    reportGenerator,
-    sarifReporter,
-  });
+  const aspectCategoryMap = new Map<AspectId, AuditCategory>();
+  for (const aspect of availableAspects) {
+    aspectCategoryMap.set(aspect.id, aspect.category);
+  }
+
+  const { content: reportContent, extension } = generateReport(
+    result,
+    options.report,
+    {
+      htmlReporter,
+      jsonReporter,
+      promptReporter,
+      reportGenerator,
+      sarifReporter,
+    },
+    config,
+    aspectCategoryMap,
+  );
 
   const outputFilename = getOutputFilename(options.output, project, allProjects.length, extension);
   const reportsDirectory = getReportsDirectory(project);
