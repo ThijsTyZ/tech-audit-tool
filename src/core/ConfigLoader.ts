@@ -161,57 +161,77 @@ function validateThresholds(config: AuditConfig, configPath: string): AuditConfi
     return undefined;
   }
 
+  const thresholds = config.thresholds;
+
+  if (typeof thresholds !== 'object' || thresholds === null) {
+    console.warn(
+      `Warning: Invalid value for "thresholds" in ${configPath}. Expected an object.`,
+    );
+    return undefined;
+  }
+
   let isInvalid = false;
   let overall: number | undefined;
   let critical: Partial<Readonly<Record<AuditCategory, number>>> | undefined;
 
-  if (config.thresholds.overall !== undefined) {
+  if (thresholds.overall !== undefined) {
     if (
-      typeof config.thresholds.overall !== 'number' ||
-      config.thresholds.overall < 0 ||
-      config.thresholds.overall > 100
+      typeof thresholds.overall !== 'number' ||
+      thresholds.overall < 0 ||
+      thresholds.overall > 100
     ) {
       console.warn(
         `Warning: Invalid value for "thresholds.overall" in ${configPath}: ` +
-          `${JSON.stringify(config.thresholds.overall)}. Must be a number between 0 and 100.`,
+          `${JSON.stringify(thresholds.overall)}. Must be a number between 0 and 100.`,
       );
       isInvalid = true;
     } else {
-      overall = config.thresholds.overall;
+      overall = thresholds.overall;
     }
   }
 
-  if (config.thresholds.critical !== undefined) {
-    const validatedEntries: Array<[string, number]> = [];
+  if (thresholds.critical !== undefined) {
+    if (typeof thresholds.critical !== 'object' || thresholds.critical === null) {
+      console.warn(
+        `Warning: Invalid value for "thresholds.critical" in ${configPath}. Expected an object.`,
+      );
+      isInvalid = true;
+    } else {
+      const validatedEntries: Array<[string, number]> = [];
 
-    for (const [key, value] of Object.entries(config.thresholds.critical)) {
-      if (!validCategories.has(key as AuditCategory)) {
-        console.warn(
-          `Warning: Unknown category "${key}" in "thresholds.critical" in ${configPath}. ` +
-            `Valid categories are: ${[...validCategories].join(', ')}.`,
-        );
-        isInvalid = true;
-        continue;
+      for (const [key, value] of Object.entries(thresholds.critical)) {
+        if (!validCategories.has(key as AuditCategory)) {
+          console.warn(
+            `Warning: Unknown category "${key}" in "thresholds.critical" in ${configPath}. ` +
+              `Valid categories are: ${[...validCategories].join(', ')}.`,
+          );
+          isInvalid = true;
+          continue;
+        }
+        if (typeof value !== 'number' || value < 0 || value > 100) {
+          console.warn(
+            `Warning: Invalid threshold for category "${key}" in ${configPath}: ${String(
+              value,
+            )}. ` +
+              `Must be a number between 0 and 100.`,
+          );
+          isInvalid = true;
+          continue;
+        }
+        validatedEntries.push([key, value]);
       }
-      if (typeof value !== 'number' || value < 0 || value > 100) {
-        console.warn(
-          `Warning: Invalid threshold for category "${key}" in ${configPath}: ${String(value)}. ` +
-            `Must be a number between 0 and 100.`,
-        );
-        isInvalid = true;
-        continue;
-      }
-      validatedEntries.push([key, value]);
+
+      critical =
+        validatedEntries.length > 0
+          ? (Object.fromEntries(
+              validatedEntries,
+            ) as Partial<Readonly<Record<AuditCategory, number>>>)
+          : undefined;
     }
-
-    critical =
-      validatedEntries.length > 0
-        ? (Object.fromEntries(validatedEntries) as Partial<Readonly<Record<AuditCategory, number>>>)
-        : undefined;
   }
 
   if (!isInvalid) {
-    return config.thresholds;
+    return thresholds;
   }
 
   if (overall === undefined && critical === undefined) {
