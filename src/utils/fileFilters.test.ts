@@ -142,7 +142,7 @@ describe('fileFilters', () => {
           'src/data.json',
           'src/__tests__/foo.ts',
         ],
-        isPrMode: false,
+        isPullRequestMode: false,
         fileExists: async () => false,
         readFile: async () => '',
         getChangedFiles: async () => [],
@@ -165,7 +165,7 @@ describe('fileFilters', () => {
       const context = {
         projectRoot: '/project',
         files: ['src/old.ts'],
-        isPrMode: true,
+        isPullRequestMode: true,
         fileExists: async () => false,
         readFile: async () => '',
         getChangedFiles: async () => ['src/changed.ts'],

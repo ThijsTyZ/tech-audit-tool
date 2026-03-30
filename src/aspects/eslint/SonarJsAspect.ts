@@ -14,7 +14,7 @@ import {
   type Severity,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
-import { applyPrFilter, isAspectResult } from '../../utils/prFilter';
+import { applyPullRequestFilter, isAspectResult } from '../../utils/pullRequestFilter';
 
 interface EslintMessage {
   ruleId: RuleId | null;
@@ -55,33 +55,30 @@ const defectRules = new Set([
   'sonarjs/no-ignored-exceptions',
 ]);
 
+function getCognitiveComplexitySeverity(message: string): 'critical' | 'high' | 'medium' | 'low' {
+  const match = /Complexity from (\d+)/i.exec(message);
+  if (!match) return 'medium';
+
+  const value = Number.parseInt(match[1] ?? '0', 10);
+  if (value > 40) return 'critical';
+  if (value > 30) return 'high';
+  if (value > 20) return 'medium';
+  return 'low';
+}
+
 function getSonarSeverity(
   ruleId: string | null,
   eslintSeverity: number,
   message: string,
 ): 'critical' | 'high' | 'medium' | 'low' {
   if (!ruleId) return 'medium';
-
-  // Security rules are always high
   if (securityRules.has(ruleId)) return 'high';
-
-  // Defect-detection rules are always high
   if (defectRules.has(ruleId)) return 'high';
 
-  // Cognitive complexity: tiered by value
   if (ruleId === 'sonarjs/cognitive-complexity') {
-    const match = /Complexity from (\d+)/i.exec(message);
-    if (match) {
-      const value = Number.parseInt(match[1] ?? '0', 10);
-      if (value > 40) return 'critical';
-      if (value > 30) return 'high';
-      if (value > 20) return 'medium';
-      return 'low';
-    }
-    return 'medium';
+    return getCognitiveComplexitySeverity(message);
   }
 
-  // Default: ESLint error → medium, warning → low
   return eslintSeverity === 2 ? 'medium' : 'low';
 }
 
@@ -127,10 +124,16 @@ export class SonarJsAspect implements AuditAspect {
       let { issues } = this.processResults(context, results);
 
       // In PR mode, filter issues to only changed files
-      if (context.isPrMode) {
-        const prResult = await applyPrFilter(context, issues, this.id, this.name, 'SonarJS');
-        if (isAspectResult(prResult)) return prResult;
-        issues = [...prResult.issues];
+      if (context.isPullRequestMode) {
+        const pullRequestResult = await applyPullRequestFilter(
+          context,
+          issues,
+          this.id,
+          this.name,
+          'SonarJS',
+        );
+        if (isAspectResult(pullRequestResult)) return pullRequestResult;
+        issues = [...pullRequestResult.issues];
       }
 
       // Count lintable files for density calculation

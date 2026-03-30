@@ -61,7 +61,7 @@ export class TestAdequacyAspect implements AuditAspect {
 
   public async run(context: AuditContext): Promise<AspectResult> {
     // This aspect is only meaningful in PR mode
-    if (!context.isPrMode) {
+    if (!context.isPullRequestMode) {
       return {
         aspectId: this.id,
         aspectName: this.name,
@@ -113,6 +113,46 @@ export class TestAdequacyAspect implements AuditAspect {
     };
   }
 
+  private markAllUntested(
+    declarations: ReadonlyArray<string>,
+    file: string,
+    target: Array<{ readonly name: string; readonly file: string }>,
+  ): void {
+    for (const name of declarations) {
+      target.push({ name, file });
+    }
+  }
+
+  private async processSourceFileDeclarations(
+    context: AuditContext,
+    file: string,
+    testFiles: ReadonlyArray<string>,
+    untestedDeclarations: Array<{ readonly name: string; readonly file: string }>,
+  ): Promise<number> {
+    const diff = await context.getDiff(file);
+    const addedDeclarations = extractAddedDeclarations(diff);
+    if (addedDeclarations.length === 0) return 0;
+
+    const testFilePath = this.findCorrespondingTestFile(file, testFiles);
+    if (!testFilePath) {
+      this.markAllUntested(addedDeclarations, file, untestedDeclarations);
+      return addedDeclarations.length;
+    }
+
+    try {
+      const testDiff = await context.getDiff(testFilePath);
+      for (const name of addedDeclarations) {
+        if (!testDiff.includes(name)) {
+          untestedDeclarations.push({ name, file });
+        }
+      }
+    } catch {
+      this.markAllUntested(addedDeclarations, file, untestedDeclarations);
+    }
+
+    return addedDeclarations.length;
+  }
+
   private async analyzeDeclarationsForTests(
     context: AuditContext,
     sourceFiles: ReadonlyArray<string>,
@@ -126,34 +166,12 @@ export class TestAdequacyAspect implements AuditAspect {
 
     for (const file of sourceFiles) {
       try {
-        const diff = await context.getDiff(file);
-        const addedDeclarations = extractAddedDeclarations(diff);
-
-        if (addedDeclarations.length === 0) continue;
-
-        totalNewDeclarations += addedDeclarations.length;
-
-        const testFilePath = this.findCorrespondingTestFile(file, testFiles);
-
-        if (!testFilePath) {
-          for (const name of addedDeclarations) {
-            untestedDeclarations.push({ name, file });
-          }
-          continue;
-        }
-
-        try {
-          const testDiff = await context.getDiff(testFilePath);
-          for (const name of addedDeclarations) {
-            if (!testDiff.includes(name)) {
-              untestedDeclarations.push({ name, file });
-            }
-          }
-        } catch {
-          for (const name of addedDeclarations) {
-            untestedDeclarations.push({ name, file });
-          }
-        }
+        totalNewDeclarations += await this.processSourceFileDeclarations(
+          context,
+          file,
+          testFiles,
+          untestedDeclarations,
+        );
       } catch {
         // Ignore diff read errors
       }

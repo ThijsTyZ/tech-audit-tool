@@ -133,7 +133,7 @@ export class ArchitectureAspect implements AuditAspect {
       '.next',
     ]);
 
-    const baseFiles = context.isPrMode ? await context.getChangedFiles() : context.files;
+    const baseFiles = context.isPullRequestMode ? await context.getChangedFiles() : context.files;
     const allFiles = baseFiles.filter((file) => {
       // The `ignore` package requires paths to be relative to the root it was initialized for.
       const relativePath = path.relative(context.projectRoot, file);

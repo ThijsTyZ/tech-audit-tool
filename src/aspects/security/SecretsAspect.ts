@@ -102,7 +102,7 @@ export class SecretsAspect implements AuditAspect {
     }
 
     const ig = await createGitignoreFilter(context);
-    const baseFiles = context.isPrMode ? await context.getChangedFiles() : context.files;
+    const baseFiles = context.isPullRequestMode ? await context.getChangedFiles() : context.files;
     const sourceFiles = baseFiles.filter((f) => {
       const relativePosixPath = toRelativePosixPath(f, context.projectRoot);
       return (
@@ -122,7 +122,7 @@ export class SecretsAspect implements AuditAspect {
 
     for (const file of sourceFiles) {
       try {
-        const content = context.isPrMode
+        const content = context.isPullRequestMode
           ? await context.getDiff(file)
           : await context.readFile(file);
         const relativePath = toRelativePosixPath(file, context.projectRoot);

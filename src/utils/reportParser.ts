@@ -326,19 +326,19 @@ function parseReportHeader(lines: ReadonlyArray<string>): {
   projectName: string;
   timestamp: string;
   overallScore: number;
-  isPrMode: boolean;
+  isPullRequestMode: boolean;
 } {
   let projectName = 'Unknown';
   let timestamp = new Date().toISOString();
   let overallScore = 0;
-  let isPrMode = false;
+  let isPullRequestMode = false;
 
   const headerMatch = /^# Tech Audit Report: ([^*]+?)(?:\s+\*\*\[PR Review Mode]\*\*)?$/.exec(
     lines[0] ?? '',
   );
   if (headerMatch) {
     projectName = headerMatch[1] ?? 'Unknown';
-    isPrMode = (lines[0] ?? '').includes('[PR Review Mode]');
+    isPullRequestMode = (lines[0] ?? '').includes('[PR Review Mode]');
   }
 
   for (const line of lines.slice(1, 10)) {
@@ -353,13 +353,13 @@ function parseReportHeader(lines: ReadonlyArray<string>): {
     }
   }
 
-  return { projectName, timestamp, overallScore, isPrMode };
+  return { projectName, timestamp, overallScore, isPullRequestMode };
 }
 
 export function parseAuditReport(markdown: string): AuditResult {
   const lines = markdown.split(/\r?\n/);
 
-  const { projectName, timestamp, overallScore, isPrMode } = parseReportHeader(lines);
+  const { projectName, timestamp, overallScore, isPullRequestMode } = parseReportHeader(lines);
 
   // Parse aspect sections
   const aspects: Array<AspectResult> = [];
@@ -381,6 +381,6 @@ export function parseAuditReport(markdown: string): AuditResult {
     timestamp,
     aspects,
     overallScore,
-    ...(isPrMode ? { isPrMode } : {}),
+    ...(isPullRequestMode ? { isPullRequestMode } : {}),
   };
 }

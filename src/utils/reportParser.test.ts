@@ -131,21 +131,21 @@ describe('parseAuditReport', () => {
   });
 
   it('should detect PR mode', () => {
-    const prResult: AuditResult = {
+    const pullRequestResult: AuditResult = {
       ...sampleResult,
-      isPrMode: true,
+      isPullRequestMode: true,
     };
-    const markdown = reportGenerator.generateMarkdown(prResult);
+    const markdown = reportGenerator.generateMarkdown(pullRequestResult);
     const parsed = parseAuditReport(markdown);
 
-    expect(parsed.isPrMode).toBe(true);
+    expect(parsed.isPullRequestMode).toBe(true);
   });
 
   it('should handle report without PR mode', () => {
     const markdown = reportGenerator.generateMarkdown(sampleResult);
     const parsed = parseAuditReport(markdown);
 
-    expect(parsed.isPrMode).toBeUndefined();
+    expect(parsed.isPullRequestMode).toBeUndefined();
   });
 
   it('should handle empty aspects list', () => {

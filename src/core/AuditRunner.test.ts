@@ -57,7 +57,7 @@ function makeContext(config: AuditContext['config'] = {}): AuditContext {
     projectRoot: '/test',
     files: [],
     config,
-    isPrMode: false,
+    isPullRequestMode: false,
     getChangedFiles: vi.fn().mockResolvedValue([]),
     getDiff: vi.fn().mockResolvedValue(''),
     readFile: vi.fn().mockRejectedValue(new Error('not found')),
@@ -249,13 +249,13 @@ describe('AuditRunner', () => {
       expect(result.projectName).toBe('Unknown Project');
     });
 
-    it('sets isPrMode from context', async () => {
+    it('sets isPullRequestMode from context', async () => {
       const runner = new AuditRunner();
       runner.registerAspect(makeAspect('quality-check', 80), 'quality');
 
       const context = makeContext();
       const result = await runner.run(context);
-      expect(result.isPrMode).toBe(false);
+      expect(result.isPullRequestMode).toBe(false);
     });
   });
 

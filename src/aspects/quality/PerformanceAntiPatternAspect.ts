@@ -155,7 +155,7 @@ export class PerformanceAntiPatternAspect implements AuditAspect {
 
     for (const file of sourceFiles) {
       try {
-        const content = context.isPrMode
+        const content = context.isPullRequestMode
           ? await context.getDiff(file)
           : await context.readFile(file);
         allIssues.push(...analyzeFile(content, file));

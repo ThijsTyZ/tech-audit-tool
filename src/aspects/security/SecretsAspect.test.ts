@@ -79,7 +79,7 @@ describe('SecretsAspect', () => {
     const context: AuditContext = {
       projectRoot,
       files: [],
-      isPrMode: true,
+      isPullRequestMode: true,
       getChangedFiles: async () => [
         `${projectRoot}/audit-reports/report.html`,
         `${projectRoot}/src/config.ts`,

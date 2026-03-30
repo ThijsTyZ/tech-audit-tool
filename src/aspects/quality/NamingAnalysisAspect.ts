@@ -57,10 +57,10 @@ export class NamingAnalysisAspect implements AuditAspect {
         aspectId: this.id,
         aspectName: this.name,
         score: 100,
-        summary: context.isPrMode
+        summary: context.isPullRequestMode
           ? 'No naming changes found to analyze in this PR.'
           : 'No source code found to analyze.',
-        details: context.isPrMode
+        details: context.isPullRequestMode
           ? 'Could not find any .ts/.js files with diffs to analyze.'
           : 'Could not find any .ts/.js files to analyze.',
         issues: [],
@@ -144,7 +144,7 @@ Keep explanations concise to avoid response truncation.
     context: AuditContext,
   ): Promise<{ readonly codeSample: string; readonly fileCount: number }> {
     let sourceFiles: ReadonlyArray<string>;
-    if (context.isPrMode) {
+    if (context.isPullRequestMode) {
       const changedFiles = await context.getChangedFiles();
       sourceFiles = changedFiles.filter((file) => isSourceCodeFile(file));
     } else {
@@ -158,7 +158,7 @@ Keep explanations concise to avoid response truncation.
     let codeSample = '';
     for (const file of sortedFiles) {
       try {
-        const content = context.isPrMode
+        const content = context.isPullRequestMode
           ? await context.getDiff(file)
           : await context.readFile(file);
 

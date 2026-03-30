@@ -34,7 +34,7 @@ export interface AuditResult {
   readonly timestamp: string;
   readonly aspects: ReadonlyArray<AspectResult>;
   readonly overallScore: number;
-  readonly isPrMode?: boolean;
+  readonly isPullRequestMode?: boolean;
 }
 
 export interface AuditContext {
@@ -46,7 +46,7 @@ export interface AuditContext {
   readonly config: AuditConfig;
 
   // PR Review Mode context
-  readonly isPrMode: boolean;
+  readonly isPullRequestMode: boolean;
   readonly getChangedFiles: () => Promise<ReadonlyArray<string>>;
   readonly getDiff: (filePath?: string) => Promise<string>;
 

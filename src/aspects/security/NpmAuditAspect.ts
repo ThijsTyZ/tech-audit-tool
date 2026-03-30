@@ -132,7 +132,7 @@ export class NpmAuditAspect implements AuditAspect {
   public readonly name = 'NPM/Yarn Security Audit';
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    if (context.isPrMode) {
+    if (context.isPullRequestMode) {
       const changedFiles = await context.getChangedFiles();
       const hasDepChanges = changedFiles.some(
         (f) =>
@@ -527,6 +527,32 @@ export class NpmAuditAspect implements AuditAspect {
     return { vulnCounts, advisories };
   }
 
+  private buildVulnerabilityTable(
+    advisories: ReadonlyArray<ReportAdvisory>,
+    defaultRecommendation: string,
+  ): { readonly tableDetails: string; readonly issues: Array<AuditIssue> } {
+    const issues: Array<AuditIssue> = [];
+    let tableDetails = `### Vulnerability Details\n\n`;
+    tableDetails += `| Package | Severity | Version Range | Advisory |\n`;
+    tableDetails += `|---|---|---|---|\n`;
+
+    for (const advisory of advisories) {
+      tableDetails += `| \`${advisory.moduleName}\` | **${advisory.severity.toUpperCase()}** | \`${advisory.vulnerableVersions}\` | ${advisory.title} |\n`;
+
+      if (advisory.severity === 'critical' || advisory.severity === 'high') {
+        const severityLevel: Severity = advisory.severity === 'critical' ? 'critical' : 'high';
+        issues.push({
+          severity: severityLevel,
+          message: `[${advisory.severity.toUpperCase()}] Vulnerability in package '${advisory.moduleName}'`,
+          details: `Advisory: ${advisory.title}\nAffected versions: ${advisory.vulnerableVersions}\nRecommendation: ${advisory.recommendation || defaultRecommendation}`,
+          recommendation: advisory.recommendation || defaultRecommendation,
+        });
+      }
+    }
+
+    return { tableDetails, issues };
+  }
+
   private calculateResult(
     vulns: VulnerabilityCounts,
     advisories: Array<ReportAdvisory>,
@@ -540,39 +566,21 @@ export class NpmAuditAspect implements AuditAspect {
     details += `- Low: ${vulns.low}\n\n`;
 
     const totalVulns = vulns.critical + vulns.high + vulns.moderate + vulns.low + vulns.info;
-    let summary = 'No vulnerabilities found.';
-    const issues: Array<AuditIssue> = [];
 
-    if (totalVulns > 0) {
-      summary = `Found ${totalVulns} vulnerabilities (${vulns.critical} critical, ${vulns.high} high).`;
-      score -= vulns.critical * 30;
-      score -= vulns.high * 15;
-      score -= vulns.moderate * 5;
-      score -= vulns.low;
-
-      if (advisories.length > 0) {
-        details += `### Vulnerability Details\n\n`;
-        details += `| Package | Severity | Version Range | Advisory |\n`;
-        details += `|---|---|---|---|\n`;
-
-        for (const advisory of advisories) {
-          details += `| \`${advisory.moduleName}\` | **${advisory.severity.toUpperCase()}** | \`${advisory.vulnerableVersions}\` | ${advisory.title} |\n`;
-
-          if (advisory.severity === 'critical' || advisory.severity === 'high') {
-            const severityLevel: Severity = advisory.severity === 'critical' ? 'critical' : 'high';
-            issues.push({
-              severity: severityLevel,
-              message: `[${advisory.severity.toUpperCase()}] Vulnerability in package '${advisory.moduleName}'`,
-              details: `Advisory: ${advisory.title}\nAffected versions: ${advisory.vulnerableVersions}\nRecommendation: ${advisory.recommendation || defaultRecommendation}`,
-              recommendation: advisory.recommendation || defaultRecommendation,
-            });
-          }
-        }
-      }
+    if (totalVulns === 0) {
+      return { score, summary: 'No vulnerabilities found.', issues: [], details };
     }
 
-    if (score < 0) score = 0;
+    const summary = `Found ${totalVulns} vulnerabilities (${vulns.critical} critical, ${vulns.high} high).`;
+    score -= vulns.critical * 30 + vulns.high * 15 + vulns.moderate * 5 + vulns.low;
 
-    return { score, summary, issues, details };
+    let issues: Array<AuditIssue> = [];
+    if (advisories.length > 0) {
+      const table = this.buildVulnerabilityTable(advisories, defaultRecommendation);
+      details += table.tableDetails;
+      issues = table.issues;
+    }
+
+    return { score: Math.max(0, score), summary, issues, details };
   }
 }

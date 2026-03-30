@@ -72,7 +72,7 @@ export class AuditRunner {
       timestamp: localIsoTime,
       aspects: results,
       overallScore,
-      isPrMode: context.isPrMode,
+      isPullRequestMode: context.isPullRequestMode,
     };
   }
 

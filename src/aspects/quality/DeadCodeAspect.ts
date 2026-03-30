@@ -89,6 +89,31 @@ function addBraceExports(
   return entries;
 }
 
+function extractKeywordExportName(
+  line: string,
+  tokenMatch: RegExpExecArray,
+  lineIndex: number,
+  seen: Set<string>,
+): ReadonlyArray<{ readonly name: string; readonly line: number }> {
+  const keyword = tokenMatch[1];
+  if (keyword === undefined || !exportKeywords.has(keyword)) return [];
+
+  const afterExport = line.slice(tokenMatch.index + tokenMatch[0].length);
+
+  // Handle: export type { Foo, Bar } — brace form of type export
+  if (keyword === 'type' && afterExport.trimStart().startsWith('{')) {
+    return addBraceExports(line, lineIndex, seen);
+  }
+
+  const nameMatch = /^[\s*]*([A-Za-z_$][A-Za-z0-9_$]*)/.exec(afterExport);
+  if (nameMatch?.[1] !== undefined && !seen.has(nameMatch[1])) {
+    seen.add(nameMatch[1]);
+    return [{ name: nameMatch[1], line: lineIndex + 1 }];
+  }
+
+  return [];
+}
+
 /**
  * Extracts named export identifiers from source file content.
  * Skips re-exports (`export { foo } from '...'`) and default exports.
@@ -108,20 +133,7 @@ function extractNamedExports(
     // Match: export [async|abstract] keyword identifier
     const tokenMatch = /^export\s+(?:(?:async|abstract)\s+)*(\w+)/.exec(line);
     if (tokenMatch?.[1] !== undefined) {
-      const keyword = tokenMatch[1];
-      if (exportKeywords.has(keyword)) {
-        const afterExport = line.slice(tokenMatch.index + tokenMatch[0].length);
-        // Handle: export type { Foo, Bar } — brace form of type export
-        if (keyword === 'type' && afterExport.trimStart().startsWith('{')) {
-          result.push(...addBraceExports(line, lineIndex, seen));
-        } else {
-          const nameMatch = /^[\s*]*([A-Za-z_$][A-Za-z0-9_$]*)/.exec(afterExport);
-          if (nameMatch?.[1] !== undefined && !seen.has(nameMatch[1])) {
-            seen.add(nameMatch[1]);
-            result.push({ name: nameMatch[1], line: lineIndex + 1 });
-          }
-        }
-      }
+      result.push(...extractKeywordExportName(line, tokenMatch, lineIndex, seen));
       continue;
     }
 

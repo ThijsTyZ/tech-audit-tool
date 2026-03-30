@@ -39,7 +39,7 @@ export class LicenseAspect implements AuditAspect {
   ]);
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    if (context.isPrMode) {
+    if (context.isPullRequestMode) {
       const changedFiles = await context.getChangedFiles();
       const hasDepChanges = changedFiles.some(
         (f) =>

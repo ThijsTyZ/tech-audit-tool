@@ -87,6 +87,57 @@ async function selectReportFormat(): Promise<string> {
   return format;
 }
 
+async function determineProvider(
+  options: CliOptions,
+  anthropicKey: string | undefined,
+  openaiKey: string | undefined,
+): Promise<string | undefined> {
+  const fromConfig = options.provider ?? process.env['AI_PROVIDER'];
+  if (fromConfig) return fromConfig;
+
+  if (anthropicKey && openaiKey) {
+    const inquirerModule = await import('inquirer');
+    const inquirer = inquirerModule.default;
+    const { provider } = (await inquirer.prompt([
+      {
+        type: 'list',
+        name: 'provider',
+        message: 'Select AI Provider:',
+        choices: [
+          { name: 'Anthropic (Claude)', value: 'anthropic' },
+          { name: 'OpenAI (GPT)', value: 'openai' },
+        ],
+        default: 'anthropic',
+      },
+    ])) as { provider: string };
+    return provider;
+  }
+
+  if (anthropicKey) return 'anthropic';
+  if (openaiKey) return 'openai';
+  return undefined;
+}
+
+async function selectModel(aiService: AiService): Promise<void> {
+  const availableModels = await aiService.getAvailableModels();
+  if (availableModels.length === 0) return;
+
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const { selectedModel } = (await inquirer.prompt([
+    {
+      type: 'list',
+      name: 'selectedModel',
+      message: 'Select AI Model:',
+      choices: availableModels,
+      default: availableModels[0],
+    },
+  ])) as { selectedModel: string };
+
+  aiService.setModel(selectedModel);
+  console.log(chalk.blue(`AI Model set to: ${selectedModel}`));
+}
+
 async function initializeAiService(
   options: CliOptions,
   selectedAspectIds: ReadonlyArray<AspectId>,
@@ -110,31 +161,7 @@ async function initializeAiService(
   const { AnthropicService } = await import('../services/AnthropicService');
   const { OpenAiService } = await import('../services/OpenAiService');
 
-  let selectedProvider = options.provider ?? process.env['AI_PROVIDER'];
-
-  if (!selectedProvider) {
-    if (anthropicKey && openaiKey) {
-      const inquirerModule = await import('inquirer');
-      const inquirer = inquirerModule.default;
-      const { provider } = (await inquirer.prompt([
-        {
-          type: 'list',
-          name: 'provider',
-          message: 'Select AI Provider:',
-          choices: [
-            { name: 'Anthropic (Claude)', value: 'anthropic' },
-            { name: 'OpenAI (GPT)', value: 'openai' },
-          ],
-          default: 'anthropic',
-        },
-      ])) as { provider: string };
-      selectedProvider = provider;
-    } else if (anthropicKey) {
-      selectedProvider = 'anthropic';
-    } else if (openaiKey) {
-      selectedProvider = 'openai';
-    }
-  }
+  const selectedProvider = await determineProvider(options, anthropicKey, openaiKey);
 
   let aiService: AiService | undefined;
   if (selectedProvider === 'openai' && openaiKey) {
@@ -143,37 +170,21 @@ async function initializeAiService(
     aiService = new AnthropicService(anthropicKey);
   }
 
-  if (aiService) {
-    console.log(chalk.blue(`Using AI Provider: ${selectedProvider}`));
-
-    try {
-      const availableModels = await aiService.getAvailableModels();
-      if (availableModels.length > 0) {
-        const inquirerModule = await import('inquirer');
-        const inquirer = inquirerModule.default;
-        const { selectedModel } = (await inquirer.prompt([
-          {
-            type: 'list',
-            name: 'selectedModel',
-            message: 'Select AI Model:',
-            choices: availableModels,
-            default: availableModels[0],
-          },
-        ])) as { selectedModel: string };
-
-        aiService.setModel(selectedModel);
-        console.log(chalk.blue(`AI Model set to: ${selectedModel}`));
-      }
-    } catch (error) {
-      console.warn(
-        chalk.yellow(
-          // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-          `Warning: Failed to fetch available AI models. Using default. (${error})`,
-        ),
-      );
-    }
-  } else {
+  if (!aiService) {
     console.warn(chalk.yellow('Warning: Could not initialize AI service despite having keys.'));
+    return undefined;
+  }
+
+  console.log(chalk.blue(`Using AI Provider: ${selectedProvider}`));
+
+  try {
+    await selectModel(aiService);
+  } catch (error) {
+    console.warn(
+      chalk.yellow(
+        `Warning: Failed to fetch available AI models. Using default. (${(error as Error).message})`,
+      ),
+    );
   }
 
   return aiService;

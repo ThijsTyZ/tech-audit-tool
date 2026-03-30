@@ -17,16 +17,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
-
-    // Load .gitignore if it exists
-    const ig = ignore();
-    try {
-      const gitignorePath = path.join(context.projectRoot, '.gitignore');
-      const gitignoreContent = await fs.readFile(gitignorePath, 'utf8');
-      ig.add(gitignoreContent);
-    } catch {
-      // Ignore if .gitignore doesn't exist or can't be read
-    }
+    const ig = await this.loadGitignore(context.projectRoot);
 
     const sourceExtensions = ['.ts', '.tsx', '.vue', '.svelte'];
     const sourceFiles = context.files.filter(
@@ -37,21 +28,14 @@ export class TypeScriptCastingAspect implements AuditAspect {
         fileFilters.isSourceFile(file),
     );
 
-    const counts = {
-      forceCast: 0, // as unknown as ...
-      anyCast: 0, // as any
-      regularCast: 0, // as ...
-    };
+    const counts = { forceCast: 0, anyCast: 0, regularCast: 0 };
 
-    // Process each file
     for (const file of sourceFiles) {
       try {
         const content = await context.readFile(file);
         const lines = content.split('\n');
-
         for (const [index, line] of lines.entries()) {
           if (!line) continue;
-
           this.processLine(file, line, index, counts, issues);
         }
       } catch {
@@ -59,36 +43,19 @@ export class TypeScriptCastingAspect implements AuditAspect {
       }
     }
 
-    // Calculate score based on weighted issue density
-    // Weights: Force Cast (5), Any Cast (5), Regular Cast (1)
     const weightedPoints = counts.forceCast * 5 + counts.anyCast * 5 + counts.regularCast;
-
     const fileCount = Math.max(1, sourceFiles.length);
     const density = weightedPoints / fileCount;
-
-    // Apply deduction: Density * 5 (Multiplier)
-    // Example: 100 files, 20 regular casts (20 pts) -> 0.2 density -> -1 point.
-    // Example: 100 files, 5 force casts (25 pts) -> 0.25 density -> -1.25 points.
-    // Example: 10 files, 10 force casts (50 pts) -> 5.0 density -> -25 points.
     const deduction = Math.min(100, density * 5);
     const score = Math.max(0, 100 - deduction);
 
-    let summary = 'No problematic type assertions found.';
-    const totalIssues = issues.length;
-    if (totalIssues > 0) {
-      const parts: Array<string> = [];
-      if (counts.forceCast > 0) parts.push(`${counts.forceCast.toString()} force casts`);
-      if (counts.anyCast > 0) parts.push(`${counts.anyCast.toString()} any casts`);
-      if (counts.regularCast > 0) parts.push(`${counts.regularCast.toString()} regular casts`);
-      summary = `Found ${totalIssues.toString()} type assertion(s) across ${fileCount.toString()} files (Weighted Density: ${density.toFixed(2)}): ${parts.join(', ')}`;
-    }
-
+    const summary = this.buildSummary(counts, issues.length, fileCount, density);
     const details = `Scanned ${sourceFiles.length.toString()} files for type assertions.\n- Force Casts (weight 5): ${counts.forceCast}\n- Any Casts (weight 5): ${counts.anyCast}\n- Regular Casts (weight 1): ${counts.regularCast}\n- JSON.parse(...) casts are ignored.`;
 
     return {
       aspectId: this.id,
       aspectName: this.name,
-      score: Math.round(score), // Round to nearest integer
+      score: Math.round(score),
       summary,
       details,
       issues,
@@ -157,5 +124,32 @@ export class TypeScriptCastingAspect implements AuditAspect {
         });
       }
     }
+  }
+
+  private async loadGitignore(projectRoot: string): Promise<ReturnType<typeof ignore>> {
+    const ig = ignore();
+    try {
+      const gitignorePath = path.join(projectRoot, '.gitignore');
+      const gitignoreContent = await fs.readFile(gitignorePath, 'utf8');
+      ig.add(gitignoreContent);
+    } catch {
+      // Ignore if .gitignore doesn't exist or can't be read
+    }
+    return ig;
+  }
+
+  private buildSummary(
+    counts: { readonly forceCast: number; readonly anyCast: number; readonly regularCast: number },
+    totalIssues: number,
+    fileCount: number,
+    density: number,
+  ): string {
+    if (totalIssues === 0) return 'No problematic type assertions found.';
+
+    const parts: Array<string> = [];
+    if (counts.forceCast > 0) parts.push(`${counts.forceCast.toString()} force casts`);
+    if (counts.anyCast > 0) parts.push(`${counts.anyCast.toString()} any casts`);
+    if (counts.regularCast > 0) parts.push(`${counts.regularCast.toString()} regular casts`);
+    return `Found ${totalIssues.toString()} type assertion(s) across ${fileCount.toString()} files (Weighted Density: ${density.toFixed(2)}): ${parts.join(', ')}`;
   }
 }
