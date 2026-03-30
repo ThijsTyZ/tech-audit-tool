@@ -124,9 +124,7 @@ function validateAspectTimeouts(
   const validatedEntries: Array<[string, number]> = [];
   let hasInvalid = false;
 
-  for (const [key, value] of Object.entries(
-    rawAspectTimeouts as Record<string, unknown>,
-  )) {
+  for (const [key, value] of Object.entries(rawAspectTimeouts as Record<string, unknown>)) {
     if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
       console.warn(
         `Warning: Invalid timeout for aspect "${key}" in ${configPath}: ${String(value)}. ` +
