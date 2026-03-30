@@ -40,7 +40,6 @@ interface NpmAuditJson {
   >;
 }
 
-/* eslint-disable @typescript-eslint/naming-convention */
 // Yarn Classic Output Interfaces (NDJSON)
 interface YarnClassicAuditAdvisory {
   type: 'auditAdvisory';
@@ -95,8 +94,6 @@ interface YarnBerryAuditAdvisory {
     Dependents: Array<string>;
   };
 }
-/* eslint-enable @typescript-eslint/naming-convention */
-
 type YarnClassicAuditLine = YarnClassicAuditAdvisory | YarnClassicAuditSummary | { type: string };
 
 interface ReportAdvisory {
@@ -126,7 +123,6 @@ function isYarnBerryAdvisory(object: unknown): object is YarnBerryAuditAdvisory 
     return false;
   }
 
-  // eslint-disable-next-line @typescript-eslint/naming-convention
   const children = typed.children as { Severity?: unknown; Issue?: unknown };
   return typeof children.Severity === 'string'; // Duck-typing enough to identify
 }

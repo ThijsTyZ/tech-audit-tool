@@ -22,13 +22,13 @@ const secretPatterns = [
   },
   {
     name: 'AWS Secret Key',
-    regex: /(aws_?secret_?access_?key|aws_?session_?token)[\s=:"']+[a-zA-Z0-9/+]{40}/i, // eslint-disable-line sonarjs/duplicates-in-character-class
+    regex: /(aws_?secret_?access_?key|aws_?session_?token)[ \t=:"']+[a-zA-Z0-9/+]{40}/i,
   },
   { name: 'GitHub Token', regex: /ghp_[a-zA-Z0-9]{36}/ },
   { name: 'Slack Token', regex: /xox[baprs]-[a-zA-Z0-9-]{10,}/ },
   {
     name: 'Generic API Key',
-    regex: /(api_?key|auth_?token|secret_?key|access_?token)[\s=:"']+[a-zA-Z0-9_-]{20,}['"]/i, // eslint-disable-line sonarjs/duplicates-in-character-class
+    regex: /(api_?key|auth_?token|secret_?key|access_?token)[ \t=:"']+[a-zA-Z0-9_-]{20,200}['"]/i,
   },
 ];
 
