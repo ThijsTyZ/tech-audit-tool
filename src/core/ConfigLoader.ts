@@ -105,10 +105,28 @@ function validateAspectTimeouts(
     return undefined;
   }
 
+  const rawAspectTimeouts: unknown = config.aspectTimeouts;
+
+  if (
+    typeof rawAspectTimeouts !== 'object' ||
+    rawAspectTimeouts === null ||
+    Array.isArray(rawAspectTimeouts)
+  ) {
+    console.warn(
+      `Warning: Invalid value for "aspectTimeouts" in ${configPath}: ${JSON.stringify(
+        rawAspectTimeouts,
+      )}. Expected an object mapping aspect names to positive integer timeouts. ` +
+        `Ignoring aspect timeout overrides.`,
+    );
+    return undefined;
+  }
+
   const validatedEntries: Array<[string, number]> = [];
   let hasInvalid = false;
 
-  for (const [key, value] of Object.entries(config.aspectTimeouts)) {
+  for (const [key, value] of Object.entries(
+    rawAspectTimeouts as Record<string, unknown>,
+  )) {
     if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
       console.warn(
         `Warning: Invalid timeout for aspect "${key}" in ${configPath}: ${String(value)}. ` +
