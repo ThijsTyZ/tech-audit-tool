@@ -97,6 +97,42 @@ describe('loadConfig', () => {
 
       expect(config.aspects).toBeUndefined();
     });
+
+    it('warns and strips aspects when value is null', async () => {
+      const configData = { aspects: null };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('aspects'));
+      expect(config.aspects).toBeUndefined();
+    });
+
+    it('warns and strips aspects when value is a primitive', async () => {
+      const configData = { aspects: 'not-an-object' };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('aspects'));
+      expect(config.aspects).toBeUndefined();
+    });
+
+    it('warns and strips aspects when value is an array', async () => {
+      const configData = { aspects: ['typescript', 'eslint'] };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('aspects'));
+      expect(config.aspects).toBeUndefined();
+    });
   });
 
   describe('ignore validation', () => {
@@ -208,6 +244,43 @@ describe('loadConfig', () => {
 
       expect(config.thresholds?.overall).toBe(70);
       expect(config.thresholds?.critical).toEqual({ security: 80 });
+    });
+
+    it('warns and strips thresholds when value is null', async () => {
+      const configData = { thresholds: null };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('thresholds'));
+      expect(config.thresholds).toBeUndefined();
+    });
+
+    it('warns and strips thresholds when value is a primitive', async () => {
+      const configData = { thresholds: 'not-an-object' };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('thresholds'));
+      expect(config.thresholds).toBeUndefined();
+    });
+
+    it('warns and strips critical when value is null', async () => {
+      const configData = { thresholds: { overall: 70, critical: null } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('thresholds.critical'));
+      expect(config.thresholds?.overall).toBe(70);
+      expect(config.thresholds?.critical).toBeUndefined();
     });
   });
 
