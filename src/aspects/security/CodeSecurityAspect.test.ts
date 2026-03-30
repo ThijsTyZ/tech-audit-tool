@@ -418,4 +418,35 @@ describe('CodeSecurityAspect', () => {
     expect(result.score).toBe(100);
     expect(result.issues).toHaveLength(0);
   });
+
+  it('should not flag target="_blank" with rel="noopener" after target on the same line', async () => {
+    const context = mockContext(['src/link.tsx'], {
+      'src/link.tsx':
+        '<a href="https://example.com" target="_blank" rel="noopener noreferrer">Link</a>',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should not flag target="_blank" with rel="noopener" in multiline JSX attributes', async () => {
+    const context = mockContext(['src/link.tsx'], {
+      'src/link.tsx': `
+        const LinkComponent = () => (
+          <a
+            href="https://example.com"
+            target="_blank"
+            rel="noopener"
+          >
+            Link
+          </a>
+        );
+      `,
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
 });
