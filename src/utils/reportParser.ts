@@ -333,7 +333,7 @@ function parseReportHeader(lines: ReadonlyArray<string>): {
   let overallScore = 0;
   let isPullRequestMode = false;
 
-  const headerMatch = /^# Tech Audit Report: ([^*]+?)(?:\s+\*\*\[PR Review Mode]\*\*)?$/.exec(
+  const headerMatch = /^# Tech Audit Report: (.+?)(?:\s+\*\*\[PR Review Mode]\*\*)?$/.exec(
     lines[0] ?? '',
   );
   if (headerMatch) {
