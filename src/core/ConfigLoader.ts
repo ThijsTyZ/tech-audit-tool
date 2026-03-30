@@ -161,7 +161,7 @@ function validateThresholds(config: AuditConfig, configPath: string): AuditConfi
     return undefined;
   }
 
-  let hasInvalid = false;
+  let isInvalid = false;
   let overall: number | undefined;
   let critical: Partial<Readonly<Record<AuditCategory, number>>> | undefined;
 
@@ -175,7 +175,7 @@ function validateThresholds(config: AuditConfig, configPath: string): AuditConfi
         `Warning: Invalid value for "thresholds.overall" in ${configPath}: ` +
           `${JSON.stringify(config.thresholds.overall)}. Must be a number between 0 and 100.`,
       );
-      hasInvalid = true;
+      isInvalid = true;
     } else {
       overall = config.thresholds.overall;
     }
@@ -190,7 +190,7 @@ function validateThresholds(config: AuditConfig, configPath: string): AuditConfi
           `Warning: Unknown category "${key}" in "thresholds.critical" in ${configPath}. ` +
             `Valid categories are: ${[...validCategories].join(', ')}.`,
         );
-        hasInvalid = true;
+        isInvalid = true;
         continue;
       }
       if (typeof value !== 'number' || value < 0 || value > 100) {
@@ -198,7 +198,7 @@ function validateThresholds(config: AuditConfig, configPath: string): AuditConfi
           `Warning: Invalid threshold for category "${key}" in ${configPath}: ${String(value)}. ` +
             `Must be a number between 0 and 100.`,
         );
-        hasInvalid = true;
+        isInvalid = true;
         continue;
       }
       validatedEntries.push([key, value]);
@@ -210,7 +210,7 @@ function validateThresholds(config: AuditConfig, configPath: string): AuditConfi
         : undefined;
   }
 
-  if (!hasInvalid) {
+  if (!isInvalid) {
     return config.thresholds;
   }
 

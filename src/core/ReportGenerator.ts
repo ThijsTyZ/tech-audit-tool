@@ -62,14 +62,16 @@ export const reportGenerator = {
     }
 
     if (thresholds.critical !== undefined && aspectCategories !== undefined) {
-      for (const [category, threshold] of Object.entries(thresholds.critical)) {
-        for (const aspect of result.aspects) {
-          const aspectCategory = aspectCategories.get(aspect.aspectId);
-          if (aspectCategory === category && aspect.score < threshold) {
-            warnings.push(
-              `⚠️ ${aspect.aspectName} score (${aspect.score.toString()}) is below the critical threshold for ${category} (${threshold.toString()})`,
-            );
-          }
+      for (const aspect of result.aspects) {
+        const aspectCategory = aspectCategories.get(aspect.aspectId);
+        if (aspectCategory === undefined) {
+          continue;
+        }
+        const threshold = thresholds.critical[aspectCategory];
+        if (threshold !== undefined && aspect.score < threshold) {
+          warnings.push(
+            `⚠️ ${aspect.aspectName} score (${aspect.score.toString()}) is below the critical threshold for ${aspectCategory} (${threshold.toString()})`,
+          );
         }
       }
     }
