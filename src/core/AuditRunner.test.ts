@@ -446,6 +446,10 @@ describe('AuditRunner', () => {
   });
 
   describe('per-aspect timeout resolution', () => {
+    afterEach((): void => {
+      vi.useRealTimers();
+    });
+
     it('uses higher default timeout for AI-powered aspects', async () => {
       vi.useFakeTimers();
 
@@ -466,8 +470,6 @@ describe('AuditRunner', () => {
 
       expect(result.aspects[0]?.score).toBe(0);
       expect(result.aspects[0]?.summary).toBe('Aspect timed out after 300s');
-
-      vi.useRealTimers();
     });
 
     it('uses global default timeout for non-AI aspects', async () => {
@@ -486,8 +488,6 @@ describe('AuditRunner', () => {
 
       expect(result.aspects[0]?.score).toBe(0);
       expect(result.aspects[0]?.summary).toBe('Aspect timed out after 180s');
-
-      vi.useRealTimers();
     });
 
     it('uses aiAspectTimeoutMs config for AI aspects when provided', async () => {
@@ -506,8 +506,6 @@ describe('AuditRunner', () => {
 
       expect(result.aspects[0]?.score).toBe(0);
       expect(result.aspects[0]?.summary).toBe('Aspect timed out after 120s');
-
-      vi.useRealTimers();
     });
 
     it('uses per-aspect timeout override over AI default', async () => {
@@ -531,8 +529,6 @@ describe('AuditRunner', () => {
 
       expect(result.aspects[0]?.score).toBe(0);
       expect(result.aspects[0]?.summary).toBe('Aspect timed out after 30s');
-
-      vi.useRealTimers();
     });
 
     it('uses per-aspect timeout override for non-AI aspects', async () => {
@@ -556,8 +552,6 @@ describe('AuditRunner', () => {
 
       expect(result.aspects[0]?.score).toBe(0);
       expect(result.aspects[0]?.summary).toBe('Aspect timed out after 90s');
-
-      vi.useRealTimers();
     });
 
     it('allows AI and non-AI aspects to have different timeouts in same run', async () => {
@@ -584,8 +578,6 @@ describe('AuditRunner', () => {
 
       expect(regularResult?.summary).toBe('Aspect timed out after 180s');
       expect(aiResult?.summary).toBe('Aspect timed out after 300s');
-
-      vi.useRealTimers();
     });
 
     it('completes AI aspect normally when it finishes before timeout', async () => {
