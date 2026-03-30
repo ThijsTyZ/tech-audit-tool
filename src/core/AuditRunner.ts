@@ -25,8 +25,8 @@ export const defaultCategoryWeights: Readonly<Record<AuditCategory, number>> = {
 };
 
 const defaultConcurrency = 5;
-const defaultAspectTimeoutMs = 60_000;
-const defaultAiAspectTimeoutMs = 180_000;
+const defaultAspectTimeoutMs = 180_000;
+const defaultAiAspectTimeoutMs = 300_000;
 
 export class AuditRunner {
   private readonly aspects: Array<AuditAspect> = [];
