@@ -78,6 +78,15 @@ export type AuditCategory =
 export type CategoryWeights = Partial<Readonly<Record<AuditCategory, number>>>;
 
 export interface AuditConfig {
+  readonly aspects?: {
+    readonly enabled?: ReadonlyArray<string>;
+    readonly disabled?: ReadonlyArray<string>;
+  };
+  readonly ignore?: ReadonlyArray<string>;
+  readonly thresholds?: {
+    readonly overall?: number;
+    readonly critical?: Partial<Readonly<Record<AuditCategory, number>>>;
+  };
   readonly licenses?: {
     readonly allowed?: ReadonlyArray<string>;
     readonly highRisk?: ReadonlyArray<string>;
