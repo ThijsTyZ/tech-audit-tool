@@ -128,7 +128,7 @@ export class EslintAspect implements AuditAspect {
     try {
       // Determine which files to lint
       let eslintTargetArguments: Array<string>;
-      if (context.isPrMode) {
+      if (context.isPullRequestMode) {
         const changedFiles = await context.getChangedFiles();
         if (changedFiles.length === 0) {
           return score; // Nothing to lint

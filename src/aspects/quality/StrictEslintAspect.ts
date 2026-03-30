@@ -12,7 +12,10 @@ import {
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { defaultIgnoreGlobs } from '../../utils/fileFilters';
-import { filterIssuesForPr, noPrIssuesResult } from '../../utils/prFilter';
+import {
+  filterIssuesForPullRequest,
+  noPullRequestIssuesResult,
+} from '../../utils/pullRequestFilter';
 import { pluginRules } from '../eslint/PluginRules';
 import { syntaxBasedRules } from '../eslint/SyntaxBasedRules';
 import { typeAwareRules } from '../eslint/TypeAwareRules';
@@ -170,15 +173,15 @@ export class StrictEslintAspect implements AuditAspect {
       let fileCount = 1;
 
       // In PR mode, filter down to only the files that changed
-      if (context.isPrMode) {
+      if (context.isPullRequestMode) {
         const changedFiles = await context.getChangedFiles();
-        const filtered = filterIssuesForPr(issues, changedFiles, context.projectRoot);
+        const filtered = filterIssuesForPullRequest(issues, changedFiles, context.projectRoot);
         issues = [...filtered.issues];
         errorCount = filtered.errorCount;
         warningCount = filtered.warningCount;
 
         if (issues.length === 0) {
-          return noPrIssuesResult(this.id, this.name, 'strict lint');
+          return noPullRequestIssuesResult(this.id, this.name, 'strict lint');
         }
 
         // Count lintable changed files (PR mode)

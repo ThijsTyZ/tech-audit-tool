@@ -70,7 +70,7 @@ export class EslintOverridesAspect implements AuditAspect {
     );
 
     let filesToScan = sourceFiles;
-    if (context.isPrMode) {
+    if (context.isPullRequestMode) {
       const changedFiles = await context.getChangedFiles();
       if (changedFiles.length === 0) {
         return {

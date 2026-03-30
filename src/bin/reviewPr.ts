@@ -125,18 +125,18 @@ program
     console.log(chalk.blue(`Project: ${rootDirectory}`));
 
     // --- 2. Base Branch Selection ---
-    if (!options.prBase) {
-      options.prBase = await selectBaseBranch(rootDirectory);
+    if (!options.pullRequestBase) {
+      options.pullRequestBase = await selectBaseBranch(rootDirectory);
     }
 
-    saveLastBaseBranch(rootDirectory, options.prBase);
-    console.log(chalk.blue(`Base branch: ${options.prBase}`));
+    saveLastBaseBranch(rootDirectory, options.pullRequestBase);
+    console.log(chalk.blue(`Base branch: ${options.pullRequestBase}`));
 
     // --- 3. Head Branch Selection ---
-    if (!options.prHead) {
-      options.prHead = 'HEAD';
+    if (!options.pullRequestHead) {
+      options.pullRequestHead = 'HEAD';
     }
-    console.log(chalk.blue(`Head: ${options.prHead}`));
+    console.log(chalk.blue(`Head: ${options.pullRequestHead}`));
 
     // --- 4. AI Provider / Model Selection ---
     const aiService = await selectAiProvider(options);
@@ -149,8 +149,8 @@ program
       process.env['OPENAI_API_KEY'],
     );
     const availableAspects = getAvailableAspects(aiService || (hasAiKeys ? {} : undefined));
-    const isPrRelevantAspects = availableAspects.filter((a) => a.isPrRelevant);
-    const selectedAspectIds = await selectAspectIds(isPrRelevantAspects);
+    const isPullRequestRelevantAspects = availableAspects.filter((a) => a.isPullRequestRelevant);
+    const selectedAspectIds = await selectAspectIds(isPullRequestRelevantAspects);
 
     // --- 6. Report Format Selection ---
     if (!options.report) {
@@ -174,12 +174,12 @@ program
 
     // --- 7. GitHub Posting Info ---
     const githubToken = options.githubToken ?? process.env['GITHUB_TOKEN'];
-    const prNumber = options.prNumber ?? process.env['PR_NUMBER'];
+    const pullRequestNumber = options.pullRequestNumber ?? process.env['PR_NUMBER'];
 
-    if (githubToken && prNumber) {
+    if (githubToken && pullRequestNumber) {
       options.githubToken = githubToken;
-      options.prNumber = prNumber;
-      console.log(chalk.blue(`GitHub PR #${prNumber} — will post comment after audit`));
+      options.pullRequestNumber = pullRequestNumber;
+      console.log(chalk.blue(`GitHub PR #${pullRequestNumber} — will post comment after audit`));
     }
 
     // --- 7b. Level Filter Selection ---

@@ -13,7 +13,7 @@ describe('CodeSecurityAspect', () => {
     ({
       projectRoot: '/test',
       files,
-      isPrMode: false,
+      isPullRequestMode: false,
       readFile: async (path: string) => fileContentMap[path] ?? '',
       fileExists: async (path: string) => Boolean(fileContentMap[path]),
       getChangedFiles: async () => [],
@@ -288,7 +288,7 @@ describe('CodeSecurityAspect', () => {
     const context: AuditContext = {
       projectRoot: '/test',
       files: [],
-      isPrMode: true,
+      isPullRequestMode: true,
       getChangedFiles: async () => ['src/unsafe.ts'],
       // eslint-disable-next-line no-template-curly-in-string
       getDiff: async () => '+exec(`open ${filePath}`);',

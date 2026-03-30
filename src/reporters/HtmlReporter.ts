@@ -180,7 +180,7 @@ export const htmlReporter = {
 <body>
   <div class="container">
     <header>
-      <h1>${this.escapeHtml(result.projectName)} ${result.isPrMode ? '<span class="tag info" style="font-size: 0.5em; vertical-align: middle;">PR Mode</span>' : ''}</h1>
+      <h1>${this.escapeHtml(result.projectName)} ${result.isPullRequestMode ? '<span class="tag info" style="font-size: 0.5em; vertical-align: middle;">PR Mode</span>' : ''}</h1>
       <div class="meta">Audit Date: ${dateDisplay}</div>
     </header>
 

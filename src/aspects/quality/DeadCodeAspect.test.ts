@@ -13,7 +13,7 @@ describe('DeadCodeAspect', () => {
     ({
       projectRoot: '/test',
       files,
-      isPrMode: false,
+      isPullRequestMode: false,
       readFile: async (filePath: string) => fileContentMap[filePath] ?? '',
       fileExists: async (filePath: string) => Boolean(fileContentMap[filePath]),
       getChangedFiles: async () => [],
