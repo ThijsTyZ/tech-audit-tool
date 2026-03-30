@@ -67,7 +67,7 @@ function addBraceExports(
   lineIndex: number,
   seen: Set<string>,
 ): ReadonlyArray<{ readonly name: string; readonly line: number }> {
-  const braceContent = /\{([^}]+)\}/.exec(line)?.[1];
+  const braceContent = /\{([^}]{1,500})\}/.exec(line)?.[1];
   if (braceContent === undefined) return [];
   const entries: Array<{ readonly name: string; readonly line: number }> = [];
   for (const item of braceContent.split(',')) {
@@ -205,7 +205,7 @@ function extractImportedPackages(content: string): ReadonlyArray<string> {
  * (i.e. ends with a semicolon), making subsequent sibling code unreachable.
  */
 function isTerminalStatement(trimmed: string): boolean {
-  return /^return(\s+.*)?;$/.test(trimmed) || /^throw\s+.+;$/.test(trimmed);
+  return /^return(?:\s+.+)?;$/.test(trimmed) || /^throw\s+.+;$/.test(trimmed);
 }
 
 /**

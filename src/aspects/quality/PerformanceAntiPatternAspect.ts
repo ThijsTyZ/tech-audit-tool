@@ -64,7 +64,7 @@ function checkStringConcatInLoop(
   if (!concatMatch) return undefined;
 
   const afterOperator = trimmed.slice(trimmed.indexOf('+=') + 2).trim();
-  const isLikelyNumeric = /^\d+\s*;?\s*$/.test(afterOperator);
+  const isLikelyNumeric = /^\d+(?:\s*;)?\s*$/.test(afterOperator);
   if (isLikelyNumeric) return undefined;
 
   return {
