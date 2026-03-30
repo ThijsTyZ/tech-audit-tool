@@ -1,7 +1,19 @@
-import { type AuditResult, type Severity, type AspectResult, type AuditIssue } from '../types';
+import {
+  type AuditConfig,
+  type AuditResult,
+  type Severity,
+  type AspectResult,
+  type AspectId,
+  type AuditIssue,
+  type AuditCategory,
+} from '../types';
 
 export const reportGenerator = {
-  generateMarkdown(result: AuditResult): string {
+  generateMarkdown(
+    result: AuditResult,
+    config?: AuditConfig,
+    aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
+  ): string {
     const prBadge = result.isPullRequestMode ? ' **[PR Review Mode]**' : '';
     const lines: Array<string> = [`# Tech Audit Report: ${result.projectName}${prBadge}`];
 
@@ -18,6 +30,11 @@ export const reportGenerator = {
       '',
     );
 
+    // Threshold warnings
+    if (config?.thresholds !== undefined) {
+      this.addThresholdWarnings(lines, result, config.thresholds, aspectCategories);
+    }
+
     // Summary Table
     this.addSummaryTable(lines, result.aspects);
 
@@ -28,6 +45,44 @@ export const reportGenerator = {
     }
 
     return lines.join('\n');
+  },
+
+  addThresholdWarnings(
+    lines: Array<string>,
+    result: AuditResult,
+    thresholds: NonNullable<AuditConfig['thresholds']>,
+    aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
+  ): void {
+    const warnings: Array<string> = [];
+
+    if (thresholds.overall !== undefined && result.overallScore < thresholds.overall) {
+      warnings.push(
+        `⚠️ Overall score (${result.overallScore.toString()}) is below the configured threshold (${thresholds.overall.toString()})`,
+      );
+    }
+
+    if (thresholds.critical !== undefined && aspectCategories !== undefined) {
+      for (const aspect of result.aspects) {
+        const aspectCategory = aspectCategories.get(aspect.aspectId);
+        if (aspectCategory === undefined) {
+          continue;
+        }
+        const threshold = thresholds.critical[aspectCategory];
+        if (threshold !== undefined && aspect.score < threshold) {
+          warnings.push(
+            `⚠️ ${aspect.aspectName} score (${aspect.score.toString()}) is below the critical threshold for ${aspectCategory} (${threshold.toString()})`,
+          );
+        }
+      }
+    }
+
+    if (warnings.length > 0) {
+      lines.push('## ⚠️ Threshold Warnings', '');
+      for (const warning of warnings) {
+        lines.push(`- ${warning}`);
+      }
+      lines.push('');
+    }
   },
 
   addSummaryTable(lines: Array<string>, aspects: ReadonlyArray<AspectResult>): void {
