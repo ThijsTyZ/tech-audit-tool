@@ -1,5 +1,6 @@
 import {
   type AuditAspect,
+  type AuditConfig,
   type AuditResult,
   type AspectResult,
   type AuditContext,
@@ -24,7 +25,8 @@ export const defaultCategoryWeights: Readonly<Record<AuditCategory, number>> = {
 };
 
 const defaultConcurrency = 5;
-const defaultAspectTimeoutMs = 60_000;
+const defaultAspectTimeoutMs = 180_000;
+const defaultAiAspectTimeoutMs = 300_000;
 
 export class AuditRunner {
   private readonly aspects: Array<AuditAspect> = [];
@@ -40,13 +42,22 @@ export class AuditRunner {
   public async run(context: AuditContext): Promise<AuditResult> {
     const total = this.aspects.length;
     const concurrency = context.config.concurrency ?? defaultConcurrency;
-    const timeoutMs = context.config.aspectTimeoutMs ?? defaultAspectTimeoutMs;
+    const regularTimeoutS = (
+      (context.config.aspectTimeoutMs ?? defaultAspectTimeoutMs) / 1000
+    ).toString();
+    const aiTimeoutS = (
+      (context.config.aiAspectTimeoutMs ?? defaultAiAspectTimeoutMs) / 1000
+    ).toString();
+    const hasPerAspectOverrides =
+      context.config.aspectTimeouts !== undefined &&
+      Object.keys(context.config.aspectTimeouts).length > 0;
+    const perAspectNote = hasPerAspectOverrides ? ', per-aspect overrides active' : '';
 
     console.log(
-      `Starting audit with ${total.toString()} aspects (concurrency: ${concurrency.toString()}, timeout: ${(timeoutMs / 1000).toString()}s)...`,
+      `Starting audit with ${total.toString()} aspects (concurrency: ${concurrency.toString()}, timeout: ${regularTimeoutS}s, AI timeout: ${aiTimeoutS}s${perAspectNote})...`,
     );
 
-    const results = await this.runAspectsParallel(context, concurrency, timeoutMs);
+    const results = await this.runAspectsParallel(context, concurrency);
 
     const overallScore = this.computeWeightedScore(results, context);
 
@@ -77,7 +88,6 @@ export class AuditRunner {
   private async runAspectsParallel(
     context: AuditContext,
     concurrency: number,
-    timeoutMs: number,
   ): Promise<ReadonlyArray<AspectResult>> {
     const total = this.aspects.length;
     if (total === 0) {
@@ -94,7 +104,7 @@ export class AuditRunner {
         if (aspect === undefined) {
           continue;
         }
-        resultSlots[index] = await this.runSingleAspect(aspect, context, timeoutMs, index, total);
+        resultSlots[index] = await this.runSingleAspect(aspect, context, index, total);
       }
     };
 
@@ -108,10 +118,10 @@ export class AuditRunner {
   private async runSingleAspect(
     aspect: AuditAspect,
     context: AuditContext,
-    timeoutMs: number,
     index: number,
     total: number,
   ): Promise<AspectResult> {
+    const timeoutMs = this.resolveTimeout(aspect, context.config);
     const position = `${(index + 1).toString()}/${total.toString()}`;
     console.log(`Starting aspect ${position}: ${aspect.name}`);
 
@@ -158,6 +168,19 @@ export class AuditRunner {
     } finally {
       clearTimeout(timeoutHandle);
     }
+  }
+
+  private resolveTimeout(aspect: AuditAspect, config: AuditConfig): number {
+    const perAspectTimeout = config.aspectTimeouts?.[aspect.id];
+    if (perAspectTimeout !== undefined) {
+      return perAspectTimeout;
+    }
+
+    if (aspect.isAiPowered === true) {
+      return config.aiAspectTimeoutMs ?? defaultAiAspectTimeoutMs;
+    }
+
+    return config.aspectTimeoutMs ?? defaultAspectTimeoutMs;
   }
 
   private computeWeightedScore(

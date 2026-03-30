@@ -95,6 +95,8 @@ export interface AuditConfig {
   readonly aspectWeights?: Readonly<Record<string, number>>;
   readonly concurrency?: number;
   readonly aspectTimeoutMs?: number;
+  readonly aiAspectTimeoutMs?: number;
+  readonly aspectTimeouts?: Readonly<Record<string, number>>;
 }
 
 export type ReviewVerdict = 'valid' | 'concern' | 'incorrect' | 'needs-revision';
