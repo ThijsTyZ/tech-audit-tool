@@ -456,16 +456,16 @@ describe('AuditRunner', () => {
 
       const runPromise = runner.run(makeContext({ concurrency: 1 }));
 
-      // Advance past the default 60s — AI aspect should NOT have timed out yet
-      await vi.advanceTimersByTimeAsync(60_000 + 100);
+      // Advance past the default 180s — AI aspect should NOT have timed out yet
+      await vi.advanceTimersByTimeAsync(180_000 + 100);
 
-      // Advance to 180s — AI aspect default timeout
+      // Advance to 300s — AI aspect default timeout
       await vi.advanceTimersByTimeAsync(120_000);
 
       const result = await runPromise;
 
       expect(result.aspects[0]?.score).toBe(0);
-      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 180s');
+      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 300s');
 
       vi.useRealTimers();
     });
@@ -480,12 +480,12 @@ describe('AuditRunner', () => {
 
       const runPromise = runner.run(makeContext({ concurrency: 1 }));
 
-      await vi.advanceTimersByTimeAsync(60_000 + 100);
+      await vi.advanceTimersByTimeAsync(180_000 + 100);
 
       const result = await runPromise;
 
       expect(result.aspects[0]?.score).toBe(0);
-      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 60s');
+      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 180s');
 
       vi.useRealTimers();
     });
@@ -571,10 +571,10 @@ describe('AuditRunner', () => {
 
       const runPromise = runner.run(makeContext({ concurrency: 2 }));
 
-      // After 60s, the regular aspect should time out but the AI aspect should still be running
-      await vi.advanceTimersByTimeAsync(60_000 + 100);
+      // After 180s, the regular aspect should time out but the AI aspect should still be running
+      await vi.advanceTimersByTimeAsync(180_000 + 100);
 
-      // After 180s total, the AI aspect should also time out
+      // After 300s total, the AI aspect should also time out
       await vi.advanceTimersByTimeAsync(120_000);
 
       const result = await runPromise;
@@ -582,8 +582,8 @@ describe('AuditRunner', () => {
       const regularResult = result.aspects.find((a) => a.aspectId === 'regular-aspect');
       const aiResult = result.aspects.find((a) => a.aspectId === 'ai-aspect');
 
-      expect(regularResult?.summary).toBe('Aspect timed out after 60s');
-      expect(aiResult?.summary).toBe('Aspect timed out after 180s');
+      expect(regularResult?.summary).toBe('Aspect timed out after 180s');
+      expect(aiResult?.summary).toBe('Aspect timed out after 300s');
 
       vi.useRealTimers();
     });
