@@ -117,46 +117,6 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
       'Setting rejectUnauthorized to false disables TLS certificate verification. This should never be used in production.',
     scoreDeduction: 10,
   },
-  {
-    name: 'dangerouslySetInnerHTML usage',
-    regex: /dangerouslySetInnerHTML\s*=\s*\{/,
-    severity: 'high',
-    recommendation:
-      'Avoid dangerouslySetInnerHTML as it can lead to XSS vulnerabilities. Use a sanitization library (like DOMPurify) to sanitize HTML before rendering, or use safe React APIs instead.',
-    scoreDeduction: 8,
-  },
-  {
-    name: 'setTimeout() with string argument',
-    regex: /(?<![.\w])(?:window\.|globalThis\.)?setTimeout\s*\(\s*['"`]/,
-    severity: 'high',
-    recommendation:
-      'Passing a string to setTimeout() causes implicit eval() and is a security risk. Pass a function reference instead: setTimeout(() => { ... }, delay).',
-    scoreDeduction: 10,
-  },
-  {
-    name: 'setInterval() with string argument',
-    regex: /(?<![.\w])(?:window\.|globalThis\.)?setInterval\s*\(\s*['"`]/,
-    severity: 'high',
-    recommendation:
-      'Passing a string to setInterval() causes implicit eval() and is a security risk. Pass a function reference instead: setInterval(() => { ... }, interval).',
-    scoreDeduction: 10,
-  },
-  {
-    name: 'Unsafe window.location assignment',
-    regex: /window\.location(?:\.href)?\s*=(?!=)/,
-    severity: 'medium',
-    recommendation:
-      'Direct window.location assignments with dynamic values can lead to open redirect vulnerabilities. Validate and sanitize URLs before assigning them to window.location.',
-    scoreDeduction: 5,
-  },
-  {
-    name: 'postMessage without target origin',
-    regex: /\.postMessage\s*\([^,)]+,\s*['"`]\*['"`]\s*\)/,
-    severity: 'high',
-    recommendation:
-      "Using '*' as the target origin in postMessage allows any window to receive the message. Specify the exact target origin to prevent data leakage to untrusted origins.",
-    scoreDeduction: 8,
-  },
 ];
 
 const propertyDefinitionPattern =
@@ -205,44 +165,6 @@ function scanLineForPatterns(
   return findings;
 }
 
-const targetBlankRegex = /target\s*=\s*['"]_blank['"]/g;
-
-function scanForTargetBlankIssues(
-  content: string,
-  relativePath: string,
-): ReadonlyArray<SecurityFinding> {
-  const findings: Array<SecurityFinding> = [];
-  let match: RegExpExecArray | null = targetBlankRegex.exec(content);
-
-  while (match !== null) {
-    const matchIndex = match.index;
-    const tagStart = content.lastIndexOf('<', matchIndex);
-    const tagEnd = content.indexOf('>', matchIndex);
-    if (tagStart !== -1 && tagEnd !== -1) {
-      const tagContent = content.slice(tagStart, tagEnd + 1);
-      if (!tagContent.includes('noopener')) {
-        const lineNumber = content.slice(0, matchIndex).split('\n').length;
-        const line = content.split('\n')[lineNumber - 1] ?? '';
-        findings.push({
-          issue: {
-            severity: 'low',
-            message: 'target="_blank" without rel="noopener" detected',
-            filePath: relativePath,
-            line: lineNumber,
-            snippet: line.trim().slice(0, 120),
-            recommendation:
-              'Links with target="_blank" without rel="noopener" can allow the opened page to access window.opener. Add rel="noopener noreferrer" to prevent this.',
-          },
-          deduction: 3,
-        });
-      }
-    }
-    match = targetBlankRegex.exec(content);
-  }
-
-  return findings;
-}
-
 function processFileForSecurity(
   content: string,
   file: string,
@@ -266,8 +188,6 @@ function processFileForSecurity(
 
     findings.push(...scanLineForPatterns(line, index, relativePath));
   }
-
-  findings.push(...scanForTargetBlankIssues(content, relativePath));
 
   return findings;
 }
@@ -309,7 +229,7 @@ export class CodeSecurityAspect implements AuditAspect {
         issues.length > 0
           ? `Found ${issues.length.toString()} code security issue(s).`
           : 'No code security issues found.',
-      details: `Scanned ${sourceFiles.length.toString()} files for dangerous patterns (exec, eval, innerHTML, dangerouslySetInnerHTML, setTimeout/setInterval strings, document.write, window.location, postMessage, target="_blank", SQL injection, weak crypto, TLS bypass).`,
+      details: `Scanned ${sourceFiles.length.toString()} files for dangerous patterns (exec, eval, innerHTML, SQL injection, weak crypto, TLS bypass).`,
       issues,
     };
   }

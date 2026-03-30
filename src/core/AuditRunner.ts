@@ -42,10 +42,19 @@ export class AuditRunner {
   public async run(context: AuditContext): Promise<AuditResult> {
     const total = this.aspects.length;
     const concurrency = context.config.concurrency ?? defaultConcurrency;
-    const defaultTimeout = context.config.aspectTimeoutMs ?? defaultAspectTimeoutMs;
+    const regularTimeoutS = (
+      (context.config.aspectTimeoutMs ?? defaultAspectTimeoutMs) / 1000
+    ).toString();
+    const aiTimeoutS = (
+      (context.config.aiAspectTimeoutMs ?? defaultAiAspectTimeoutMs) / 1000
+    ).toString();
+    const hasPerAspectOverrides =
+      context.config.aspectTimeouts !== undefined &&
+      Object.keys(context.config.aspectTimeouts).length > 0;
+    const perAspectNote = hasPerAspectOverrides ? ', per-aspect overrides active' : '';
 
     console.log(
-      `Starting audit with ${total.toString()} aspects (concurrency: ${concurrency.toString()}, timeout: ${(defaultTimeout / 1000).toString()}s)...`,
+      `Starting audit with ${total.toString()} aspects (concurrency: ${concurrency.toString()}, timeout: ${regularTimeoutS}s, AI timeout: ${aiTimeoutS}s${perAspectNote})...`,
     );
 
     const results = await this.runAspectsParallel(context, concurrency);
