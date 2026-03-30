@@ -159,7 +159,7 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
   },
   {
     name: 'target="_blank" without rel="noopener"',
-    regex: /^(?=.*target\s*=\s*['"]_blank['"])(?!.*noopener)/,
+    regex: /<a[^>]*\btarget\s*=\s*['"]_blank['"][^>]*>(?![^<]*\brel\s*=\s*['"][^'"]*noopener)/,
     severity: 'low',
     recommendation:
       'Links with target="_blank" without rel="noopener" can allow the opened page to access window.opener. Add rel="noopener noreferrer" to prevent this.',
