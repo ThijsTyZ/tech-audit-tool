@@ -103,13 +103,13 @@ The review analyzes each aspect's score, validates issue severity, checks for fa
 
 ## Environment Variables
 
-| Variable | Description |
-|---|---|
-| `ANTHROPIC_API_KEY` | API key for Anthropic Claude AI provider |
-| `OPENAI_API_KEY` | API key for OpenAI GPT provider |
-| `AI_PROVIDER` | Force AI provider (`anthropic` or `openai`) |
-| `GITHUB_TOKEN` | GitHub personal access token for posting PR comments |
-| `PR_NUMBER` | Pull request number (for CI/CD automation) |
+| Variable            | Description                                          |
+| ------------------- | ---------------------------------------------------- |
+| `ANTHROPIC_API_KEY` | API key for Anthropic Claude AI provider             |
+| `OPENAI_API_KEY`    | API key for OpenAI GPT provider                      |
+| `AI_PROVIDER`       | Force AI provider (`anthropic` or `openai`)          |
+| `GITHUB_TOKEN`      | GitHub personal access token for posting PR comments |
+| `PR_NUMBER`         | Pull request number (for CI/CD automation)           |
 
 ## Configuration
 
