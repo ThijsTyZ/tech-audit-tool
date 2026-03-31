@@ -79,7 +79,7 @@ Your Criteria:
 1. **Accuracy**: Does the name perfectly describe what it does? (e.g. 'data' is bad, 'userProfile' is good).
 2. **Clarity**: Is it vague? Is it confusing?
 3. **Spelling**: Are there typos?
-4. **No Abbreviations**: Do NOT use abbreviations (e.g. usage of 'err', 'idx', 'val' is strictly forbidden).
+4. **No Abbreviations**: Do NOT use abbreviations (e.g. usage of 'err', 'idx', 'val' is strictly forbidden). Exceptions: single-letter loop counters (e.g. 'i', 'j'), single-letter callback parameters in short inline arrow functions (e.g. \`.filter(s => ...)\`), and well-known library conventions used consistently across the codebase (e.g. 'ig' for ignore library instances, 'db' for database clients, 'io' for socket.io instances).
 5. **Consistency**: Do similar things have similar names? Are conventions followed?
 6. **Context**: Does the name conflict with other concepts?
 
@@ -98,9 +98,7 @@ Output a JSON object with this format:
   ]
 }
 
-Only report names that are genuinely improvable. Do not report standard things like 'i' in loops unless used inappropriately.
-Do not flag single-letter variable names used as callback parameters in inline arrow functions (e.g., \`.filter(s => ...)\`) — these are acceptable in short closures.
-Do not flag well-known library convention names that are used consistently across the codebase (e.g., \`ig\` for \`ignore\` library instances, \`db\` for database clients, \`io\` for socket.io instances).
+Only report names that are genuinely improvable.
 Do not flag interface or type names that accurately describe their domain concept, even if the name seems unusual.
 Focus on exported functions, classes, and major variables.
 Keep explanations concise to avoid response truncation.
