@@ -18,8 +18,7 @@ import { defaultIgnoreGlobs } from '../../utils/fileFilters';
 function getComplexitySeverity(message: string): 'critical' | 'high' | 'medium' | 'low' {
   // Extract the complexity number from messages like:
   // "Function has a complexity of 25."
-  // "Refactor this function to reduce its Cognitive Complexity from 38 to the 20 allowed."
-  const complexityMatch = /(?:complexity of |Complexity from )(\d+)/i.exec(message);
+  const complexityMatch = /complexity of (\d+)/i.exec(message);
   if (complexityMatch) {
     const value = Number.parseInt(complexityMatch[1] ?? '0', 10);
     if (value > 30) return 'critical';
@@ -87,7 +86,6 @@ export class ComplexityAspect implements AuditAspect {
             (message) =>
               message.ruleId &&
               (message.ruleId === 'complexity' ||
-                message.ruleId === 'sonarjs/cognitive-complexity' ||
                 message.ruleId === 'max-depth' ||
                 message.ruleId === 'max-params' ||
                 message.ruleId === 'max-nested-callbacks' ||
@@ -171,7 +169,7 @@ export class ComplexityAspect implements AuditAspect {
           issues.length === 0
             ? 'No significant complexity issues found.'
             : `Found ${issues.length.toString()} complexity issue(s).`,
-        details: `Analyzed code complexity using cyclomatic and cognitive complexity metrics.\nWeighted Score Calculation:\n- Total Weighted Points: ${weightedTotal.toString()}\n- Files: ${fileCount.toString()}\n- Deducted: ${deduction.toFixed(1)} points`,
+        details: `Analyzed code complexity using cyclomatic complexity metrics.\nWeighted Score Calculation:\n- Total Weighted Points: ${weightedTotal.toString()}\n- Files: ${fileCount.toString()}\n- Deducted: ${deduction.toFixed(1)} points`,
         issues,
       };
     } catch (error) {
@@ -207,8 +205,7 @@ export class ComplexityAspect implements AuditAspect {
 
   private getRecommendation(ruleId: RuleId, _message: string): string {
     switch (ruleId) {
-      case 'complexity':
-      case 'sonarjs/cognitive-complexity': {
+      case 'complexity': {
         return 'Break down this function into smaller, more focused sub-functions. Use extraction to move complex logic into well-named helper methods.';
       }
       case 'max-depth': {
