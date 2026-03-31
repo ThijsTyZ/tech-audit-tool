@@ -100,6 +100,8 @@ Output a JSON object with this format:
 
 Only report names that are genuinely improvable. Do not report standard things like 'i' in loops unless used inappropriately.
 Do not flag single-letter variable names used as callback parameters in inline arrow functions (e.g., \`.filter(s => ...)\`) — these are acceptable in short closures.
+Do not flag well-known library convention names that are used consistently across the codebase (e.g., \`ig\` for \`ignore\` library instances, \`db\` for database clients, \`io\` for socket.io instances).
+Do not flag interface or type names that accurately describe their domain concept, even if the name seems unusual.
 Focus on exported functions, classes, and major variables.
 Keep explanations concise to avoid response truncation.
 `;

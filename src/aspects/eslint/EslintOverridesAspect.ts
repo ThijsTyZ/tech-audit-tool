@@ -160,18 +160,31 @@ export class EslintOverridesAspect implements AuditAspect {
         const match = pattern.exec(line);
         if (match) {
           const specificRule = match[1] ? ` (${match[1].trim()})` : '';
+          const isDisableAll = type.includes('(all)');
+
+          // Check if the disable comment includes a justification (-- reason syntax)
+          const hasJustification = /--\s+\S/.test(line);
+          const shouldDowngrade = hasJustification && !isDisableAll;
+
+          let recommendation =
+            'Avoid disabling ESLint rules. Fix the underlying issue or configure the rule in .eslintrc.';
+          if (isDisableAll) {
+            recommendation =
+              'Do not disable all ESLint rules for a file. Disable specific rules if necessary.';
+          } else if (shouldDowngrade) {
+            recommendation = 'Justified ESLint override — verify the justification is still valid.';
+          }
+
           findings.push({
             type,
-            penalty,
+            penalty: shouldDowngrade ? 1 : penalty,
             issue: {
-              severity,
+              severity: shouldDowngrade ? 'low' : severity,
               message: `ESLint override detected: ${type}${specificRule}`,
               filePath: file,
               line: index + 1,
               snippet: line.trim().slice(0, 100),
-              recommendation: type.includes('(all)')
-                ? 'Do not disable all ESLint rules for a file. Disable specific rules if necessary.'
-                : 'Avoid disabling ESLint rules. Fix the underlying issue or configure the rule in .eslintrc.',
+              recommendation,
             },
           });
           break;
