@@ -56,7 +56,7 @@ export class CodeCompleteAspect implements AuditAspect {
 
       const issues: Array<AuditIssue> = results.flatMap((fileResult) =>
         fileResult.messages
-          .filter((message) => message.ruleId.startsWith('code-complete/'))
+          .filter((message) => message.ruleId?.startsWith('code-complete/') === true)
           .map((message) => ({
             severity: message.severity === 2 ? 'high' : 'medium',
             message: `[Code Complete] ${message.message}`,
