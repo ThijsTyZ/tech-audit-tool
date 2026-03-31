@@ -206,7 +206,7 @@ export class CodeSecurityAspect implements AuditAspect {
 
     for (const file of sourceFiles) {
       try {
-        const content = context.isPrMode
+        const content = context.isPullRequestMode
           ? await context.getDiff(file)
           : await context.readFile(file);
         const findings = processFileForSecurity(content, file, context.projectRoot);

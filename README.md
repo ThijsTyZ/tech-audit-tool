@@ -101,6 +101,16 @@ npm run review-report -- report.md --provider anthropic --output my-review.md
 
 The review analyzes each aspect's score, validates issue severity, checks for false positives, and produces a `*-review.md` report with suggested improvements.
 
+## Environment Variables
+
+| Variable            | Description                                          |
+| ------------------- | ---------------------------------------------------- |
+| `ANTHROPIC_API_KEY` | API key for Anthropic Claude AI provider             |
+| `OPENAI_API_KEY`    | API key for OpenAI GPT provider                      |
+| `AI_PROVIDER`       | Force AI provider (`anthropic` or `openai`)          |
+| `GITHUB_TOKEN`      | GitHub personal access token for posting PR comments |
+| `PR_NUMBER`         | Pull request number (for CI/CD automation)           |
+
 ## Configuration
 
 You can configure the tool by creating a `.techauditrc.json` file in the root of your project.

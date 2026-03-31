@@ -42,35 +42,39 @@ function isCommentLine(trimmed: string): boolean {
   );
 }
 
+function isStringStart(char: string): boolean {
+  return char === '"' || char === "'" || char === '`';
+}
+
+function skipStringLiteral(line: string, startIndex: number, quoteChar: string): number {
+  let index = startIndex + 1;
+  while (index < line.length) {
+    const char = line[index] ?? '';
+    if (char === '\\') {
+      index += 2;
+      continue;
+    }
+    if (char === quoteChar) return index + 1;
+    index++;
+  }
+  return index;
+}
+
 function countBraces(line: string): { readonly open: number; readonly close: number } {
   let open = 0;
   let close = 0;
-  let inString = false;
-  let stringChar = '';
 
   let index = 0;
   while (index < line.length) {
     const char = line[index] ?? '';
     const nextChar = line[index + 1] ?? '';
 
-    if (!inString && char === '/' && nextChar === '/') break;
-
-    if (!inString && (char === '"' || char === "'" || char === '`')) {
-      inString = true;
-      stringChar = char;
-      index++;
+    if (isStringStart(char)) {
+      index = skipStringLiteral(line, index, char);
       continue;
     }
 
-    if (inString) {
-      if (char === '\\') {
-        index += 2;
-        continue;
-      }
-      if (char === stringChar) inString = false;
-      index++;
-      continue;
-    }
+    if (char === '/' && nextChar === '/') break;
 
     if (char === '{') open++;
     else if (char === '}') close++;
@@ -106,6 +110,34 @@ function isLogOnlyCatchContent(bodyLines: ReadonlyArray<string>): boolean {
   }
 
   return hasConsole;
+}
+
+function finalizeCatchBlock(
+  bodyLines: ReadonlyArray<string>,
+  startLine: number,
+  filePath: string,
+): AuditIssue | undefined {
+  if (isTrivialCatchContent(bodyLines)) {
+    return {
+      severity: 'high',
+      message: 'Empty catch block silently swallows errors.',
+      filePath,
+      line: startLine,
+      recommendation:
+        'Handle the error explicitly: log it, re-throw it, or take corrective action.',
+    };
+  }
+  if (isLogOnlyCatchContent(bodyLines)) {
+    return {
+      severity: 'medium',
+      message: 'Catch block only logs the error without re-throwing or recovering.',
+      filePath,
+      line: startLine,
+      recommendation:
+        'Consider re-throwing the error or returning a meaningful fallback so callers can handle failures.',
+    };
+  }
+  return undefined;
 }
 
 function analyzeCatchBlocks(
@@ -152,29 +184,9 @@ function analyzeCatchBlocks(
       activeCatch = { startLine: pendingCatchLine, braceDepth, lines: [] };
       pendingCatch = false;
     } else if (activeCatch !== null && braceDepth < activeCatch.braceDepth) {
-      const bodyLines = activeCatch.lines;
-      const startLine = activeCatch.startLine;
+      const issue = finalizeCatchBlock(activeCatch.lines, activeCatch.startLine, filePath);
+      if (issue) issues.push(issue);
       activeCatch = null;
-
-      if (isTrivialCatchContent(bodyLines)) {
-        issues.push({
-          severity: 'high',
-          message: 'Empty catch block silently swallows errors.',
-          filePath,
-          line: startLine,
-          recommendation:
-            'Handle the error explicitly: log it, re-throw it, or take corrective action.',
-        });
-      } else if (isLogOnlyCatchContent(bodyLines)) {
-        issues.push({
-          severity: 'medium',
-          message: 'Catch block only logs the error without re-throwing or recovering.',
-          filePath,
-          line: startLine,
-          recommendation:
-            'Consider re-throwing the error or returning a meaningful fallback so callers can handle failures.',
-        });
-      }
     } else if (activeCatch !== null && !isComment) {
       activeCatch.lines.push(trimmed);
     }
@@ -341,7 +353,7 @@ export class ErrorHandlingAspect implements AuditAspect {
 
     for (const file of sourceFiles) {
       try {
-        const content = context.isPrMode
+        const content = context.isPullRequestMode
           ? await context.getDiff(file)
           : await context.readFile(file);
         allIssues.push(...analyzeFile(content, file));

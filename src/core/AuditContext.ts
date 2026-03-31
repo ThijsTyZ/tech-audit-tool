@@ -17,16 +17,16 @@ export class FileSystemAuditContext implements AuditContext {
     public aiService?: AiService,
     public monorepoRoot?: string,
     public config: AuditConfig = {},
-    public prBase?: string,
-    public prHead = 'HEAD',
+    public pullRequestBase?: string,
+    public pullRequestHead = 'HEAD',
   ) {}
 
-  public get isPrMode(): boolean {
-    return Boolean(this.prBase);
+  public get isPullRequestMode(): boolean {
+    return Boolean(this.pullRequestBase);
   }
 
   public async getChangedFiles(): Promise<ReadonlyArray<string>> {
-    if (!this.isPrMode || !this.prBase) {
+    if (!this.isPullRequestMode || !this.pullRequestBase) {
       return [];
     }
 
@@ -35,7 +35,12 @@ export class FileSystemAuditContext implements AuditContext {
     }
 
     try {
-      const output = await this.execGitCommand(['diff', '--name-only', this.prBase, this.prHead]);
+      const output = await this.execGitCommand([
+        'diff',
+        '--name-only',
+        this.pullRequestBase,
+        this.pullRequestHead,
+      ]);
       this.changedFilesCache = output
         .split('\n')
         .map((line) => line.trim())
@@ -59,7 +64,7 @@ export class FileSystemAuditContext implements AuditContext {
   }
 
   public async getDiff(filePath?: string): Promise<string> {
-    if (!this.isPrMode || !this.prBase) {
+    if (!this.isPullRequestMode || !this.pullRequestBase) {
       return '';
     }
 
@@ -70,7 +75,7 @@ export class FileSystemAuditContext implements AuditContext {
     }
 
     try {
-      const gitArguments = ['diff', this.prBase, this.prHead];
+      const gitArguments = ['diff', this.pullRequestBase, this.pullRequestHead];
       if (filePath) {
         const normalizedPath = path.isAbsolute(filePath)
           ? path.relative(this.projectRoot, filePath)

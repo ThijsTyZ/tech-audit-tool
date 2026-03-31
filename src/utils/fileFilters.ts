@@ -149,7 +149,7 @@ export async function filterSourceFiles(
   gitignoreFilter: GitignoreFilter,
   extensions: ReadonlyArray<string>,
 ): Promise<ReadonlyArray<string>> {
-  const baseFiles = context.isPrMode ? await context.getChangedFiles() : context.files;
+  const baseFiles = context.isPullRequestMode ? await context.getChangedFiles() : context.files;
   return baseFiles.filter((file) => {
     const relativePosixPath = toRelativePosixPath(file, context.projectRoot);
     return (

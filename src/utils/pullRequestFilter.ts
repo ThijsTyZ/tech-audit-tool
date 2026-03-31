@@ -2,7 +2,7 @@ import path from 'node:path';
 
 import { type AspectId, type AspectResult, type AuditContext, type AuditIssue } from '../types';
 
-interface PrFilteredResult {
+interface PullRequestFilteredResult {
   readonly issues: ReadonlyArray<AuditIssue>;
   readonly errorCount: number;
   readonly warningCount: number;
@@ -12,11 +12,11 @@ interface PrFilteredResult {
  * Filters issues to only those in files changed in the current PR.
  * Returns the filtered issues with recalculated error/warning counts.
  */
-export function filterIssuesForPr(
+export function filterIssuesForPullRequest(
   issues: ReadonlyArray<AuditIssue>,
   changedFiles: ReadonlyArray<string>,
   projectRoot: string,
-): PrFilteredResult {
+): PullRequestFilteredResult {
   const changedFilesSet = new Set<string>(changedFiles);
 
   const filtered = issues.filter((issue) => {
@@ -38,7 +38,7 @@ export function filterIssuesForPr(
 /**
  * Creates an AspectResult indicating no issues were found in changed files.
  */
-export function noPrIssuesResult(
+export function noPullRequestIssuesResult(
   aspectId: AspectId,
   aspectName: string,
   label: string,
@@ -57,18 +57,18 @@ export function noPrIssuesResult(
  * Applies PR-mode post-filtering to issues from a Docker-based aspect.
  * Returns a filtered result or an early-return AspectResult if no issues remain.
  */
-export async function applyPrFilter(
+export async function applyPullRequestFilter(
   context: AuditContext,
   issues: ReadonlyArray<AuditIssue>,
   aspectId: AspectId,
   aspectName: string,
   label: string,
-): Promise<PrFilteredResult | AspectResult> {
+): Promise<PullRequestFilteredResult | AspectResult> {
   const changedFiles = await context.getChangedFiles();
-  const filtered = filterIssuesForPr(issues, changedFiles, context.projectRoot);
+  const filtered = filterIssuesForPullRequest(issues, changedFiles, context.projectRoot);
 
   if (filtered.issues.length === 0) {
-    return noPrIssuesResult(aspectId, aspectName, label);
+    return noPullRequestIssuesResult(aspectId, aspectName, label);
   }
 
   return filtered;
@@ -76,8 +76,10 @@ export async function applyPrFilter(
 
 /**
  * Type guard: checks whether the result is a full AspectResult (early return)
- * or a PrFilteredResult (continue processing).
+ * or a PullRequestFilteredResult (continue processing).
  */
-export function isAspectResult(result: PrFilteredResult | AspectResult): result is AspectResult {
+export function isAspectResult(
+  result: PullRequestFilteredResult | AspectResult,
+): result is AspectResult {
   return 'score' in result;
 }

@@ -31,3 +31,4 @@ coverage/
 
 # Reports
 audit-reports/
+lint-results.json

@@ -11,7 +11,7 @@ import {
   type RuleId,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
-import { applyPrFilter, isAspectResult } from '../../utils/prFilter';
+import { applyPullRequestFilter, isAspectResult } from '../../utils/pullRequestFilter';
 
 interface EslintMessage {
   ruleId: RuleId | null;
@@ -70,11 +70,17 @@ export class ReactEslintAspect implements AuditAspect {
       let { issues, errorCount, warningCount } = this.processResults(context, results);
 
       // In PR mode, filter issues to only changed files
-      if (context.isPrMode) {
-        const prResult = await applyPrFilter(context, issues, this.id, this.name, 'React ESLint');
-        if (isAspectResult(prResult)) return prResult;
-        ({ errorCount, warningCount } = prResult);
-        issues = [...prResult.issues];
+      if (context.isPullRequestMode) {
+        const pullRequestResult = await applyPullRequestFilter(
+          context,
+          issues,
+          this.id,
+          this.name,
+          'React ESLint',
+        );
+        if (isAspectResult(pullRequestResult)) return pullRequestResult;
+        ({ errorCount, warningCount } = pullRequestResult);
+        issues = [...pullRequestResult.issues];
       }
 
       const totalIssues = errorCount + warningCount;

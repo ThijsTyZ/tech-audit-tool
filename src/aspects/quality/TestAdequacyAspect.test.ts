@@ -13,7 +13,7 @@ describe('TestAdequacyAspect', () => {
     ({
       projectRoot: '/test',
       files: [],
-      isPrMode: true,
+      isPullRequestMode: true,
       getChangedFiles: async () => changedFiles,
       getDiff: async (file: string) => diffMap[file] ?? '',
       readFile: async () => '',
@@ -24,7 +24,7 @@ describe('TestAdequacyAspect', () => {
     const context = {
       projectRoot: '/test',
       files: [],
-      isPrMode: false,
+      isPullRequestMode: false,
       getChangedFiles: async () => [],
       getDiff: async () => '',
       readFile: async () => '',

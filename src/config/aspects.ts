@@ -46,7 +46,7 @@ const availableAspects: ReadonlyArray<{
   name: string;
   value: string;
   category: AuditCategory;
-  isPrRelevant?: boolean;
+  isPullRequestRelevant?: boolean;
   create: () => AuditAspect;
 }> = [
   {
@@ -89,7 +89,7 @@ const availableAspects: ReadonlyArray<{
     name: 'Error Handling Patterns',
     value: 'error-handling',
     category: 'quality',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new ErrorHandlingAspect(),
   },
   {
@@ -104,7 +104,7 @@ const availableAspects: ReadonlyArray<{
     name: 'ESLint Configuration',
     value: 'eslint',
     category: 'eslint',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new EslintAspect(),
   },
   {
@@ -112,7 +112,7 @@ const availableAspects: ReadonlyArray<{
     name: 'ESLint Overrides',
     value: 'eslint-overrides',
     category: 'eslint',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new EslintOverridesAspect(),
   },
   {
@@ -120,7 +120,7 @@ const availableAspects: ReadonlyArray<{
     name: 'Strict ESLint Audit',
     value: 'strict-eslint',
     category: 'eslint',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new StrictEslintAspect(),
   },
   {
@@ -128,7 +128,7 @@ const availableAspects: ReadonlyArray<{
     name: 'SonarJS Analysis',
     value: 'sonarjs',
     category: 'eslint',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new SonarJsAspect(),
   },
   {
@@ -136,7 +136,7 @@ const availableAspects: ReadonlyArray<{
     name: 'Vue ESLint Analysis',
     value: 'vue-eslint',
     category: 'eslint',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new VueEslintAspect(),
   },
   {
@@ -144,7 +144,7 @@ const availableAspects: ReadonlyArray<{
     name: 'React ESLint Analysis',
     value: 'react-eslint',
     category: 'eslint',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new ReactEslintAspect(),
   },
   {
@@ -152,7 +152,7 @@ const availableAspects: ReadonlyArray<{
     name: 'Lodash ESLint Analysis',
     value: 'lodash-eslint',
     category: 'eslint',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new LodashEslintAspect(),
   },
   {
@@ -174,7 +174,7 @@ const availableAspects: ReadonlyArray<{
     name: 'Dependencies',
     value: 'dependencies',
     category: 'architecture',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new DependenciesAspect(),
   },
   {
@@ -238,7 +238,7 @@ const availableAspects: ReadonlyArray<{
     name: 'Code Security Patterns',
     value: 'code-security',
     category: 'security',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new CodeSecurityAspect(),
   },
   {
@@ -246,7 +246,7 @@ const availableAspects: ReadonlyArray<{
     name: 'Secrets & Security',
     value: 'secrets',
     category: 'security',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new SecretsAspect(),
   },
   {
@@ -261,7 +261,7 @@ const availableAspects: ReadonlyArray<{
     name: 'NPM Security Audit',
     value: 'npm-audit',
     category: 'security',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new NpmAuditAspect(),
   },
   {
@@ -269,7 +269,7 @@ const availableAspects: ReadonlyArray<{
     name: 'License Compliance Check',
     value: 'license-check',
     category: 'security',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new LicenseAspect(),
   },
   {
@@ -277,7 +277,7 @@ const availableAspects: ReadonlyArray<{
     name: 'Architecture Analysis (AI)',
     value: 'architecture-analysis',
     category: 'architecture',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new ArchitectureAspect(),
   },
   {
@@ -320,7 +320,7 @@ const availableAspects: ReadonlyArray<{
     name: 'Test Adequacy (PR)',
     value: 'test-adequacy',
     category: 'quality',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new TestAdequacyAspect(),
   },
   {
@@ -328,7 +328,7 @@ const availableAspects: ReadonlyArray<{
     name: 'Performance Anti-Patterns',
     value: 'performance-anti-patterns',
     category: 'quality',
-    isPrRelevant: true,
+    isPullRequestRelevant: true,
     create: () => new PerformanceAntiPatternAspect(),
   },
   {
@@ -347,7 +347,7 @@ export const getAvailableAspects = (
   name: string;
   value: string;
   category: AuditCategory;
-  isPrRelevant?: boolean;
+  isPullRequestRelevant?: boolean;
   create: () => AuditAspect;
 }> => {
   const aspects = [...availableAspects];
@@ -366,7 +366,7 @@ export const getAvailableAspects = (
         name: 'Naming Conventions (AI)',
         value: 'naming-analysis',
         category: 'quality' as AuditCategory,
-        isPrRelevant: true,
+        isPullRequestRelevant: true,
         create: () => new NamingAnalysisAspect(),
       },
     );

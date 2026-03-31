@@ -113,7 +113,7 @@ describe('filterResultsByLevel', () => {
 
     expect(filtered.projectName).toBe(result.projectName);
     expect(filtered.timestamp).toBe(result.timestamp);
-    expect(filtered.isPrMode).toBe(result.isPrMode);
+    expect(filtered.isPullRequestMode).toBe(result.isPullRequestMode);
   });
 
   it('should handle multiple aspects independently', () => {

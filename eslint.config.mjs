@@ -363,6 +363,12 @@ export default [
     },
   },
   {
+    files: ['**/NpmAuditAspect.ts'],
+    rules: {
+      '@typescript-eslint/naming-convention': 'off',
+    },
+  },
+  {
     ignores: ['dist/', 'node_modules/', 'coverage/', 'audit-reports/'],
   }
 ];
