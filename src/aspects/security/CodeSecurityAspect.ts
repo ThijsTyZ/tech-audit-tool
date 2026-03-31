@@ -202,7 +202,8 @@ export class CodeSecurityAspect implements AuditAspect {
 
     const ig = await createGitignoreFilter(context);
     const sourceExtensions = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte'];
-    const sourceFiles = await filterSourceFiles(context, ig, sourceExtensions);
+    const allSourceFiles = await filterSourceFiles(context, ig, sourceExtensions);
+    const sourceFiles = allSourceFiles.filter((file) => !file.endsWith('CodeSecurityAspect.ts'));
 
     for (const file of sourceFiles) {
       try {

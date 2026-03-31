@@ -99,6 +99,7 @@ Output a JSON object with this format:
 }
 
 Only report names that are genuinely improvable. Do not report standard things like 'i' in loops unless used inappropriately.
+Do not flag single-letter variable names used as callback parameters in inline arrow functions (e.g., \`.filter(s => ...)\`) — these are acceptable in short closures.
 Focus on exported functions, classes, and major variables.
 Keep explanations concise to avoid response truncation.
 `;
@@ -152,7 +153,7 @@ Keep explanations concise to avoid response truncation.
     }
 
     const sortedFiles = sourceFiles
-      .toSorted((a: string, b: string) => a.length - b.length)
+      .toSorted((a: string, b: string) => b.length - a.length)
       .slice(0, 10);
 
     let codeSample = '';
@@ -162,7 +163,7 @@ Keep explanations concise to avoid response truncation.
           ? await context.getDiff(file)
           : await context.readFile(file);
 
-        const truncated = content.length > 2500 ? `${content.slice(0, 2500)}...` : content;
+        const truncated = content.length > 4000 ? `${content.slice(0, 4000)}...` : content;
         codeSample += `\n--- File: ${file} ---\n${truncated}\n`;
       } catch {
         // ignore
