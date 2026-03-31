@@ -1,6 +1,5 @@
 export const complexityRules: Record<string, unknown> = {
   // Cyclomatic Complexity (ESLint Core)
-  // Cyclomatic Complexity (ESLint Core)
   complexity: ['warn', { max: 15 }],
 
   // Other Structural Constraints
