@@ -264,6 +264,7 @@ export class SonarJsAspect implements AuditAspect {
     results: Array<EslintResult>,
   ): { issues: Array<AuditIssue> } {
     const issues: Array<AuditIssue> = [];
+    const seen = new Set<string>();
 
     for (const result of results) {
       for (const message of result.messages) {
@@ -297,6 +298,11 @@ export class SonarJsAspect implements AuditAspect {
         ) {
           continue;
         }
+
+        // Deduplicate issues by ruleId:filePath:line
+        const deduplicationKey = `${message.ruleId}:${result.filePath}:${message.line}`;
+        if (seen.has(deduplicationKey)) continue;
+        seen.add(deduplicationKey);
 
         issues.push(this.mapMessageToIssue(context, result.filePath, message));
       }
