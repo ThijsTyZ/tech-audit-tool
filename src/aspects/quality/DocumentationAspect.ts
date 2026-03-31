@@ -56,9 +56,13 @@ export class DocumentationAspect implements AuditAspect {
       };
     }
 
+    const truncatedContent = readmeContent.slice(0, 15_000);
+    const isTruncated = readmeContent.length > 15_000;
+
     const prompt = `You are an expert technical writer. Review the provided README for a frontend project.
 Evaluate clarity, installation, usage, and completeness.
 Keep your response CONCISE.
+${isTruncated ? 'Note: The README content below has been truncated for analysis. Do not report truncation as a finding.' : ''}
 Return a STRICT JSON object (no markdown, no trailing commas):
 {
   "score": number,
@@ -70,7 +74,7 @@ Return a STRICT JSON object (no markdown, no trailing commas):
 }
 
 README Content:
-${readmeContent.slice(0, 5000)}`;
+${truncatedContent}`;
 
     try {
       const response = await context.aiService.generate(

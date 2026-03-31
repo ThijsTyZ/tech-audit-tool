@@ -39,6 +39,9 @@ const securityRules = new Set([
   'sonarjs/sql-injection',
 ]);
 
+// OS command rules suppressed when the call uses a string literal (no injection risk)
+const osCommandRules = new Set(['sonarjs/os-command', 'sonarjs/no-os-command-from-path']);
+
 // Defect-detection rules that indicate likely runtime errors
 const defectRules = new Set([
   'sonarjs/no-all-duplicated-branches',
@@ -261,8 +264,22 @@ export class SonarJsAspect implements AuditAspect {
     results: Array<EslintResult>,
   ): { issues: Array<AuditIssue> } {
     const issues: Array<AuditIssue> = [];
+    // Cache file lines per docker filePath to avoid repeated readFileSync calls
+    const fileLinesCache = new Map<string, ReadonlyArray<string>>();
 
     for (const result of results) {
+      const hostFilePath = this.resolveHostFilePath(context, result.filePath);
+      if (!fileLinesCache.has(result.filePath)) {
+        try {
+          fileLinesCache.set(result.filePath, fs.readFileSync(hostFilePath, 'utf8').split('\n'));
+        } catch {
+          fileLinesCache.set(result.filePath, []);
+        }
+      }
+      // fileLinesCache always has an entry for result.filePath after the block above;
+      // the fallback satisfies TypeScript's Map.get() return type
+      const fileLines = fileLinesCache.get(result.filePath) ?? [];
+
       for (const message of result.messages) {
         // Skip issues that are not from sonarjs
         if (message.ruleId && !message.ruleId.startsWith('sonarjs/')) {
@@ -287,45 +304,52 @@ export class SonarJsAspect implements AuditAspect {
           continue;
         }
 
-        issues.push(this.mapMessageToIssue(context, result.filePath, message));
+        // Suppress os-command rules for hardcoded string literal commands (no injection risk)
+        if (
+          osCommandRules.has(message.ruleId as string) &&
+          this.isLiteralCommandCall(fileLines, message.line)
+        ) {
+          continue;
+        }
+
+        issues.push(this.mapMessageToIssue(context, hostFilePath, fileLines, message));
       }
     }
 
     return { issues };
   }
 
+  private resolveHostFilePath(context: AuditContext, dockerFilePath: string): string {
+    const mountRoot = context.monorepoRoot || context.projectRoot;
+    if (dockerFilePath.startsWith('/project/')) {
+      return path.join(mountRoot, dockerFilePath.replace('/project/', ''));
+    }
+    if (dockerFilePath.startsWith('/project')) {
+      return path.join(mountRoot, dockerFilePath.replace('/project', ''));
+    }
+    if (path.isAbsolute(dockerFilePath)) {
+      return dockerFilePath;
+    }
+    return path.join(context.projectRoot, dockerFilePath);
+  }
+
+  private isLiteralCommandCall(fileLines: ReadonlyArray<string>, line: number): boolean {
+    const sourceLine = fileLines[line - 1] ?? '';
+    // Check if the exec/execSync call uses only a string literal argument (no interpolation)
+    return /exec(?:Sync)?\s*\(\s*['"][^'"]*['"]\s*[,)]/.test(sourceLine);
+  }
+
   private mapMessageToIssue(
     context: AuditContext,
-    filePath: string,
+    hostFilePath: string,
+    fileLines: ReadonlyArray<string>,
     message: EslintMessage,
   ): AuditIssue {
-    // Map Docker path to host path
-    let hostFilePath = filePath;
-    const mountRoot = context.monorepoRoot || context.projectRoot;
-
-    if (hostFilePath.startsWith('/project/')) {
-      hostFilePath = path.join(mountRoot, hostFilePath.replace('/project/', ''));
-    } else if (hostFilePath.startsWith('/project')) {
-      hostFilePath = path.join(mountRoot, hostFilePath.replace('/project', ''));
-    } else if (hostFilePath.startsWith('/')) {
-      // If it's another absolute path in the container, it's probably a temporary file or internal
-      // Leave it as is or try to map if it's in /tmp
-    } else if (!path.isAbsolute(hostFilePath)) {
-      hostFilePath = path.join(context.projectRoot, hostFilePath);
-    }
-
     const relativePath = path.relative(context.projectRoot, hostFilePath);
 
-    // Try to read the source line
     let sourceLine = '';
-    try {
-      const fileContent = fs.readFileSync(hostFilePath, 'utf8');
-      const lines = fileContent.split('\n');
-      if (message.line > 0 && message.line <= lines.length) {
-        sourceLine = lines[message.line - 1]?.trim() || '';
-      }
-    } catch {
-      // If we can't read the file, that's okay
+    if (message.line > 0 && message.line <= fileLines.length) {
+      sourceLine = fileLines[message.line - 1]?.trim() ?? '';
     }
 
     const sourceLineInfo = sourceLine ? `\nCode: \`${sourceLine}\`` : '';

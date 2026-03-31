@@ -15,6 +15,7 @@ export class HardcodedUrlAspect implements AuditAspect {
   public readonly id = 'hardcoded-urls' as AspectId;
   public readonly name = 'Hardcoded URLs';
 
+  /* eslint-disable sonarjs/no-clear-text-protocols -- These are detection patterns, not actual URLs */
   private readonly ignoredPatterns = [
     'http://www.w3.org',
     'http://localhost',
@@ -23,6 +24,7 @@ export class HardcodedUrlAspect implements AuditAspect {
     'http://schema.org',
     'https://schema.org',
   ];
+  /* eslint-enable sonarjs/no-clear-text-protocols */
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
