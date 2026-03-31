@@ -55,14 +55,16 @@ export class CodeCompleteAspect implements AuditAspect {
       const results = JSON.parse(output) as Array<EslintResult>;
 
       const issues: Array<AuditIssue> = results.flatMap((fileResult) =>
-        fileResult.messages.map((message) => ({
-          severity: message.severity === 2 ? 'high' : 'medium',
-          message: `[Code Complete] ${message.message}`,
-          details: `Rule: ${message.ruleId}\nFile: ${fileResult.filePath.replace('/project/', '')}:${message.line}:${message.column}`,
-          recommendation: this.getRecommendation(message.ruleId),
-          filePath: fileResult.filePath.replace('/project/', ''),
-          line: message.line,
-        })),
+        fileResult.messages
+          .filter((message) => message.ruleId.startsWith('code-complete/'))
+          .map((message) => ({
+            severity: message.severity === 2 ? 'high' : 'medium',
+            message: `[Code Complete] ${message.message}`,
+            details: `Rule: ${message.ruleId}\nFile: ${fileResult.filePath.replace('/project/', '')}:${message.line}:${message.column}`,
+            recommendation: this.getRecommendation(message.ruleId),
+            filePath: fileResult.filePath.replace('/project/', ''),
+            line: message.line,
+          })),
       );
 
       // Count lintable files for density calculation

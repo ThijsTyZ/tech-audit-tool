@@ -39,6 +39,9 @@ const securityRules = new Set([
   'sonarjs/sql-injection',
 ]);
 
+// OS command rules suppressed when the call uses a string literal (no injection risk)
+const osCommandRules = new Set(['sonarjs/os-command', 'sonarjs/no-os-command-from-path']);
+
 // Defect-detection rules that indicate likely runtime errors
 const defectRules = new Set([
   'sonarjs/no-all-duplicated-branches',
@@ -287,11 +290,43 @@ export class SonarJsAspect implements AuditAspect {
           continue;
         }
 
+        // Suppress os-command rules for hardcoded string literal commands (no injection risk)
+        if (
+          osCommandRules.has(message.ruleId as string) &&
+          this.isLiteralCommandCall(context, result.filePath, message.line)
+        ) {
+          continue;
+        }
+
         issues.push(this.mapMessageToIssue(context, result.filePath, message));
       }
     }
 
     return { issues };
+  }
+
+  private isLiteralCommandCall(
+    context: AuditContext,
+    dockerFilePath: string,
+    line: number,
+  ): boolean {
+    try {
+      const mountRoot = context.monorepoRoot || context.projectRoot;
+      let hostFilePath = dockerFilePath;
+      if (hostFilePath.startsWith('/project/')) {
+        hostFilePath = path.join(mountRoot, hostFilePath.replace('/project/', ''));
+      } else if (hostFilePath.startsWith('/project')) {
+        hostFilePath = path.join(mountRoot, hostFilePath.replace('/project', ''));
+      }
+
+      const fileContent = fs.readFileSync(hostFilePath, 'utf8');
+      const sourceLine = fileContent.split('\n')[line - 1] ?? '';
+
+      // Check if the exec/execSync call uses only a string literal argument (no interpolation)
+      return /exec(?:Sync)?\s*\(\s*['"][^'"]*['"]\s*[,)]/.test(sourceLine);
+    } catch {
+      return false;
+    }
   }
 
   private mapMessageToIssue(
