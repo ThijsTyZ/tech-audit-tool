@@ -23,7 +23,7 @@ export class CommentedCodeAspect implements AuditAspect {
     /\breturn\s+/,
     /\b(if|else|for|while|switch)\s*\(/,
     /\)\s*=>\s*{/,
-    /\w+\s*\([^)]*?\)\s*{/,
+    /\w+\s*\([^)]*\)\s*{/,
     /;\s*$/,
     /{\s*$/,
     /}\s*$/,
@@ -79,10 +79,23 @@ export class CommentedCodeAspect implements AuditAspect {
     return ig;
   }
 
+  private handleBlockCommentLine(
+    line: string,
+    state: { isInBlock: boolean; start: number; lines: Array<string> },
+    filePath: string,
+    issues: Array<AuditIssue>,
+  ): void {
+    state.lines.push(line);
+    if (line.includes('*/')) {
+      this.processBlock(filePath, state, issues);
+      state.isInBlock = false;
+    }
+  }
+
   private analyzeFile(filePath: string, content: string): Array<AuditIssue> {
     const lines = content.split('\n');
     const issues: Array<AuditIssue> = [];
-    let state = { inBlock: false, start: 0, lines: [] as Array<string> };
+    let state = { isInBlock: false, start: 0, lines: [] as Array<string> };
 
     let index = 0;
     while (index < lines.length) {
@@ -98,21 +111,17 @@ export class CommentedCodeAspect implements AuditAspect {
       }
 
       if (line.includes('/*')) {
-        state = { inBlock: true, start: index + 1, lines: [line] };
+        state = { isInBlock: true, start: index + 1, lines: [line] };
         if (line.includes('*/')) {
           this.processBlock(filePath, state, issues);
-          state.inBlock = false;
+          state.isInBlock = false;
         }
         index++;
         continue;
       }
 
-      if (state.inBlock) {
-        state.lines.push(line);
-        if (line.includes('*/')) {
-          this.processBlock(filePath, state, issues);
-          state.inBlock = false;
-        }
+      if (state.isInBlock) {
+        this.handleBlockCommentLine(line, state, filePath, issues);
         index++;
         continue;
       }

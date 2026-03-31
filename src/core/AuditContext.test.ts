@@ -14,12 +14,12 @@ describe('FileSystemAuditContext', () => {
   });
 
   describe('PR Mode Initialization', () => {
-    it('sets isPrMode to false when prBase is not provided', () => {
+    it('sets isPullRequestMode to false when pullRequestBase is not provided', () => {
       const context = new FileSystemAuditContext(mockProjectRoot, mockFiles);
-      expect(context.isPrMode).toBe(false);
+      expect(context.isPullRequestMode).toBe(false);
     });
 
-    it('sets isPrMode to true when prBase is provided', () => {
+    it('sets isPullRequestMode to true when pullRequestBase is provided', () => {
       const context = new FileSystemAuditContext(
         mockProjectRoot,
         mockFiles,
@@ -29,10 +29,10 @@ describe('FileSystemAuditContext', () => {
         {},
         'main',
       );
-      expect(context.isPrMode).toBe(true);
+      expect(context.isPullRequestMode).toBe(true);
     });
 
-    it('uses HEAD as default prHead', () => {
+    it('uses HEAD as default pullRequestHead', () => {
       const context = new FileSystemAuditContext(
         mockProjectRoot,
         mockFiles,
@@ -42,7 +42,7 @@ describe('FileSystemAuditContext', () => {
         {},
         'main',
       );
-      expect(context.prHead).toBe('HEAD');
+      expect(context.pullRequestHead).toBe('HEAD');
     });
   });
 

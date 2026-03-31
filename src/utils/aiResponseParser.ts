@@ -1,3 +1,29 @@
+function handleStructureChar(char: string, openStructures: Array<'{' | '['>): void {
+  switch (char) {
+    case '{': {
+      openStructures.push('{');
+
+      break;
+    }
+    case '}': {
+      if (openStructures.at(-1) === '{') openStructures.pop();
+
+      break;
+    }
+    case '[': {
+      openStructures.push('[');
+
+      break;
+    }
+    case ']': {
+      if (openStructures.at(-1) === '[') openStructures.pop();
+
+      break;
+    }
+    // No default
+  }
+}
+
 /**
  * Helper to track the depth of JSON structures (objects and arrays).
  * Returns a stack of currently open brackets/braces.
@@ -24,31 +50,7 @@ function getOpenStructures(jsonString: string): Array<'{' | '['> {
     }
 
     if (!inString) {
-      switch (char) {
-        case '{': {
-          openStructures.push('{');
-          break;
-        }
-        case '}': {
-          if (openStructures.at(-1) === '{') {
-            openStructures.pop();
-          }
-          break;
-        }
-        case '[': {
-          openStructures.push('[');
-          break;
-        }
-        case ']': {
-          if (openStructures.at(-1) === '[') {
-            openStructures.pop();
-          }
-          break;
-        }
-        default: {
-          break;
-        }
-      }
+      handleStructureChar(char, openStructures);
     }
   }
 

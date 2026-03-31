@@ -24,7 +24,7 @@ const mockAuditResult: AuditResult = {
   projectName: 'test-project',
   timestamp: '2024-01-01T00:00:00.000Z',
   overallScore: 85,
-  isPrMode: false,
+  isPullRequestMode: false,
   aspects: [],
 };
 

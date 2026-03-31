@@ -7,7 +7,7 @@ const mockAuditResult: AuditResult = {
   projectName: 'test-project',
   timestamp: '2024-01-01T00:00:00.000Z',
   overallScore: 75,
-  isPrMode: false,
+  isPullRequestMode: false,
   aspects: [
     {
       aspectId: 'code-quality' as AspectId,
@@ -75,10 +75,10 @@ describe('jsonReporter', () => {
       expect(parsed.timestamp).toBe('2024-01-01T00:00:00.000Z');
     });
 
-    it('should include isPrMode flag', () => {
+    it('should include isPullRequestMode flag', () => {
       const output = jsonReporter.generateJson(mockAuditResult);
       const parsed = JSON.parse(output) as AuditResult;
-      expect(parsed.isPrMode).toBe(false);
+      expect(parsed.isPullRequestMode).toBe(false);
     });
 
     it('should include all aspects', () => {

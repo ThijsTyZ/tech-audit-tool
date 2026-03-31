@@ -13,7 +13,7 @@ describe('DryAnalysisAspect', () => {
     ({
       projectRoot: '/test',
       files,
-      isPrMode: false,
+      isPullRequestMode: false,
       readFile: async (path: string) => fileContentMap[path] ?? '',
       fileExists: async (path: string) => Boolean(fileContentMap[path]),
       getChangedFiles: async () => [],

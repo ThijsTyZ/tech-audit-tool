@@ -35,10 +35,10 @@ export interface CliOptions {
   provider?: string;
   output?: string;
   report?: string;
-  prBase?: string;
-  prHead?: string;
+  pullRequestBase?: string;
+  pullRequestHead?: string;
   githubToken?: string;
-  prNumber?: string;
+  pullRequestNumber?: string;
   level?: string;
   levelFilter?: ReadonlyArray<Severity>;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --review flag
@@ -300,8 +300,8 @@ async function buildAuditContext(
     aiService,
     rootDirectory,
     {},
-    options.prBase,
-    options.prHead,
+    options.pullRequestBase,
+    options.pullRequestHead,
   );
 
   context.config = await loadConfig(project.path);
@@ -472,11 +472,16 @@ async function postToGitHub(
   project: ProjectInfo,
   options: CliOptions,
 ): Promise<void> {
-  if (!options.githubToken || !options.prNumber) return;
+  if (!options.githubToken || !options.pullRequestNumber) return;
 
   try {
     const { githubPrReporter } = await import('../reporters/GithubPrReporter');
-    await githubPrReporter.postComment(result, options.githubToken, options.prNumber, project.path);
+    await githubPrReporter.postComment(
+      result,
+      options.githubToken,
+      options.pullRequestNumber,
+      project.path,
+    );
     console.log(chalk.green(`Successfully posted PR comment to GitHub for ${project.name}`));
   } catch (error) {
     console.error(chalk.red(`Failed to post PR comment to GitHub for ${project.name}:`), error);

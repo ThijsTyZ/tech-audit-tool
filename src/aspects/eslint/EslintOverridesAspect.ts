@@ -22,7 +22,7 @@ export class EslintOverridesAspect implements AuditAspect {
       penalty: 10,
     },
     {
-      pattern: /\/\*\s*eslint-disable\s+([^*]*?)\s*\*\//g,
+      pattern: /\/\*\s*eslint-disable\s+([^*]*)\*\//g,
       type: 'eslint-disable',
       severity: 'high' as const,
       penalty: 5,
@@ -70,7 +70,7 @@ export class EslintOverridesAspect implements AuditAspect {
     );
 
     let filesToScan = sourceFiles;
-    if (context.isPrMode) {
+    if (context.isPullRequestMode) {
       const changedFiles = await context.getChangedFiles();
       if (changedFiles.length === 0) {
         return {

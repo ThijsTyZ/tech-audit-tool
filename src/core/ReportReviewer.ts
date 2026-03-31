@@ -212,53 +212,67 @@ function createErrorFinding(aspect: AspectResult): AspectReviewFinding {
   };
 }
 
+export async function processBatch(
+  batch: ReadonlyArray<AspectResult>,
+  aiService: AiService,
+): Promise<ReadonlyArray<AspectReviewFinding>> {
+  try {
+    const prompt = buildBatchPrompt(batch);
+    const response = await aiService.generate(prompt, systemPrompt);
+    const parsed = parseAiResponse<AiBatchResponse>(response);
+
+    return batch.map((aspect, index) => {
+      const aiReview = (parsed.aspectReviews ?? [])[index];
+      return aiReview ? mapAiReviewToFinding(aiReview, aspect) : createErrorFinding(aspect);
+    });
+  } catch (error) {
+    console.error('Report review batch failed:', error);
+    return batch.map((aspect) => createErrorFinding(aspect));
+  }
+}
+
+async function generateSummary(
+  auditResult: AuditResult,
+  allAspectReviews: ReadonlyArray<AspectReviewFinding>,
+  aiService: AiService,
+): Promise<{
+  readonly overallSummary: string;
+  readonly suggestedOverallScore: number | undefined;
+}> {
+  try {
+    const summaryPrompt = buildSummaryPrompt(auditResult, allAspectReviews);
+    const summaryResponse = await aiService.generate(summaryPrompt, systemPrompt);
+    const summaryParsed = parseAiResponse<AiSummaryResponse>(summaryResponse);
+    return {
+      overallSummary: summaryParsed.overallSummary ?? 'Review completed.',
+      suggestedOverallScore: summaryParsed.suggestedOverallScore,
+    };
+  } catch (error) {
+    console.error('Report review summary failed:', error);
+    return { overallSummary: 'Review completed.', suggestedOverallScore: undefined };
+  }
+}
+
 export const reportReviewer = {
   async review(auditResult: AuditResult, aiService: AiService): Promise<ReviewResult> {
     const aspects = auditResult.aspects;
     const allAspectReviews: Array<AspectReviewFinding> = [];
 
-    // Process aspects in batches
     for (let batchStart = 0; batchStart < aspects.length; batchStart += batchSize) {
       if (batchStart > 0) {
         await delay(delayBetweenBatchesMs);
       }
 
       const batch = aspects.slice(batchStart, batchStart + batchSize);
-      const prompt = buildBatchPrompt(batch);
-
-      try {
-        const response = await aiService.generate(prompt, systemPrompt);
-        const parsed = parseAiResponse<AiBatchResponse>(response);
-
-        for (const [index, aspect] of batch.entries()) {
-          const aiReview = (parsed.aspectReviews ?? [])[index];
-          if (aiReview) {
-            allAspectReviews.push(mapAiReviewToFinding(aiReview, aspect));
-          } else {
-            allAspectReviews.push(createErrorFinding(aspect));
-          }
-        }
-      } catch (error) {
-        console.error('Report review batch failed:', error);
-        for (const aspect of batch) {
-          allAspectReviews.push(createErrorFinding(aspect));
-        }
-      }
+      const batchResults = await processBatch(batch, aiService);
+      allAspectReviews.push(...batchResults);
     }
 
-    // Generate overall summary
-    let overallSummary = 'Review completed.';
-    let suggestedOverallScore: number | undefined;
-
-    try {
-      const summaryPrompt = buildSummaryPrompt(auditResult, allAspectReviews);
-      const summaryResponse = await aiService.generate(summaryPrompt, systemPrompt);
-      const summaryParsed = parseAiResponse<AiSummaryResponse>(summaryResponse);
-      overallSummary = summaryParsed.overallSummary ?? overallSummary;
-      suggestedOverallScore = summaryParsed.suggestedOverallScore;
-    } catch (error) {
-      console.error('Report review summary failed:', error);
-    }
+    const { overallSummary, suggestedOverallScore } = await generateSummary(
+      auditResult,
+      allAspectReviews,
+      aiService,
+    );
 
     const totalIssuesReviewed = allAspectReviews.reduce(
       (sum, review) => sum + review.issueReviews.length,

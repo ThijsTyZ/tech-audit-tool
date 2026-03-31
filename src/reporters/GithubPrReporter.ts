@@ -20,10 +20,10 @@ async function sendRequest(
   repo: string,
   markdown: string,
   token: string,
-  prNumber: string,
+  pullRequestNumber: string,
   projectName = 'Root',
 ): Promise<void> {
-  const apiUrl = `https://api.github.com/repos/${owner}/${repo}/issues/${prNumber}/comments`;
+  const apiUrl = `https://api.github.com/repos/${owner}/${repo}/issues/${pullRequestNumber}/comments`;
 
   const commentBody = `<details>\n<summary><b>🤖 Tech Audit Report: ${escapeHtml(projectName)}</b></summary>\n\n${markdown}\n</details>`;
 
@@ -50,7 +50,7 @@ export const githubPrReporter = {
   async postComment(
     result: AuditResult,
     token: string,
-    prNumber: string,
+    pullRequestNumber: string,
     projectRoot?: string,
   ): Promise<void> {
     const markdownReport = reportGenerator.generateMarkdown(result);
@@ -92,6 +92,6 @@ export const githubPrReporter = {
       );
     }
 
-    await sendRequest(owner, repo, markdownReport, token, prNumber, result.projectName);
+    await sendRequest(owner, repo, markdownReport, token, pullRequestNumber, result.projectName);
   },
 };

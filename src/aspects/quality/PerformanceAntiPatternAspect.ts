@@ -64,7 +64,7 @@ function checkStringConcatInLoop(
   if (!concatMatch) return undefined;
 
   const afterOperator = trimmed.slice(trimmed.indexOf('+=') + 2).trim();
-  const isLikelyNumeric = /^\d+\s*;?\s*$/.test(afterOperator);
+  const isLikelyNumeric = /^\d+(?:\s*;)?\s*$/.test(afterOperator);
   if (isLikelyNumeric) return undefined;
 
   return {
@@ -155,7 +155,7 @@ export class PerformanceAntiPatternAspect implements AuditAspect {
 
     for (const file of sourceFiles) {
       try {
-        const content = context.isPrMode
+        const content = context.isPullRequestMode
           ? await context.getDiff(file)
           : await context.readFile(file);
         allIssues.push(...analyzeFile(content, file));

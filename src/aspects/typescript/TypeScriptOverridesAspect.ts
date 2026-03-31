@@ -88,6 +88,29 @@ export class TypeScriptOverridesAspect implements AuditAspect {
     };
   }
 
+  private createOverrideIssue(
+    type: string,
+    severity: 'critical' | 'high' | 'medium',
+    file: string,
+    index: number,
+    currentLineContent: string,
+    nextLineContent: string,
+  ): AuditIssue {
+    const contextSnippet = `Line ${(index + 1).toString()}: ${currentLineContent}\nLine ${(index + 2).toString()}: ${nextLineContent}`;
+    return {
+      severity,
+      message: `TypeScript override detected: ${type}`,
+      filePath: file,
+      line: index + 1,
+      snippet: currentLineContent.slice(0, 100),
+      details: `Context:\n\`\`\`typescript\n${contextSnippet}\n\`\`\``,
+      recommendation:
+        type === '@ts-expect-error'
+          ? 'Ensure there is a valid reason for expecting an error.'
+          : `Avoid using ${type}. Fix the underlying type error instead.`,
+    };
+  }
+
   private processFileForOverrides(
     content: string,
     file: string,
@@ -113,24 +136,15 @@ export class TypeScriptOverridesAspect implements AuditAspect {
           const currentLineContent = line.trim();
           const nextLine = lines[index + 1];
           const nextLineContent = nextLine ? nextLine.trim() : '(End of file)';
-          const contextSnippet = `Line ${(index + 1).toString()}: ${currentLineContent}\nLine ${(index + 2).toString()}: ${nextLineContent}`;
-
-          findings.push({
+          const issue = this.createOverrideIssue(
             type,
-            penalty,
-            issue: {
-              severity,
-              message: `TypeScript override detected: ${type}`,
-              filePath: file,
-              line: index + 1,
-              snippet: currentLineContent.slice(0, 100),
-              details: `Context:\n\`\`\`typescript\n${contextSnippet}\n\`\`\``,
-              recommendation:
-                type === '@ts-expect-error'
-                  ? 'Ensure there is a valid reason for expecting an error.'
-                  : `Avoid using ${type}. Fix the underlying type error instead.`,
-            },
-          });
+            severity,
+            file,
+            index,
+            currentLineContent,
+            nextLineContent,
+          );
+          findings.push({ type, penalty, issue });
           break;
         }
       }
