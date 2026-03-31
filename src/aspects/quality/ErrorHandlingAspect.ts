@@ -69,12 +69,12 @@ function countBraces(line: string): { readonly open: number; readonly close: num
     const char = line[index] ?? '';
     const nextChar = line[index + 1] ?? '';
 
-    if (char === '/' && nextChar === '/') break;
-
     if (isStringStart(char)) {
       index = skipStringLiteral(line, index, char);
       continue;
     }
+
+    if (char === '/' && nextChar === '/') break;
 
     if (char === '{') open++;
     else if (char === '}') close++;
