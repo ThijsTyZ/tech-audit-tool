@@ -17,7 +17,7 @@ import { defaultIgnoreGlobs } from '../../utils/fileFilters';
 export interface EslintResult {
   filePath: string;
   messages: Array<{
-    ruleId: RuleId;
+    ruleId: RuleId | null;
     severity: number;
     message: string;
     line: number;
@@ -56,7 +56,7 @@ export class CodeCompleteAspect implements AuditAspect {
 
       const issues: Array<AuditIssue> = results.flatMap((fileResult) =>
         fileResult.messages
-          .filter((message) => message.ruleId.startsWith('code-complete/'))
+          .filter((message) => message.ruleId?.startsWith('code-complete/'))
           .map((message) => ({
             severity: message.severity === 2 ? 'high' : 'medium',
             message: `[Code Complete] ${message.message}`,
@@ -129,7 +129,7 @@ export class CodeCompleteAspect implements AuditAspect {
     return [...new Set([...defaultIgnoreGlobs, ...gitignorePatterns])];
   }
 
-  private getRecommendation(ruleId: RuleId): string {
+  private getRecommendation(ruleId: RuleId | null): string {
     switch (ruleId) {
       case 'code-complete/no-boolean-params': {
         return 'Avoid using boolean parameters. Use a configuration object or an enum for better readability.';
