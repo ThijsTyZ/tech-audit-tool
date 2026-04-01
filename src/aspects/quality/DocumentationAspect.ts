@@ -62,6 +62,7 @@ export class DocumentationAspect implements AuditAspect {
     const prompt = `You are an expert technical writer. Review the provided README for a frontend project.
 Evaluate clarity, installation, usage, and completeness.
 Keep your response CONCISE.
+Do not flag optional AI/LLM integration as a critical documentation gap if API keys and environment variables are already documented.
 ${isTruncated ? 'Note: The README content below has been truncated for analysis. Do not report truncation as a finding.' : ''}
 Return a STRICT JSON object (no markdown, no trailing commas):
 {

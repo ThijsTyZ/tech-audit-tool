@@ -264,6 +264,7 @@ export class SonarJsAspect implements AuditAspect {
     results: Array<EslintResult>,
   ): { issues: Array<AuditIssue> } {
     const issues: Array<AuditIssue> = [];
+    const seen = new Set<string>();
     // Cache file lines per docker filePath to avoid repeated readFileSync calls
     const fileLinesCache = new Map<string, ReadonlyArray<string>>();
 
@@ -311,6 +312,11 @@ export class SonarJsAspect implements AuditAspect {
         ) {
           continue;
         }
+
+        // Deduplicate issues by ruleId:filePath:line
+        const deduplicationKey = `${message.ruleId}:${result.filePath}:${message.line}`;
+        if (seen.has(deduplicationKey)) continue;
+        seen.add(deduplicationKey);
 
         issues.push(this.mapMessageToIssue(context, hostFilePath, fileLines, message));
       }

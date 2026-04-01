@@ -95,4 +95,73 @@ describe('ComplexityAspect', () => {
     expect(result.score).toBe(100);
     expect(result.issues).toHaveLength(0);
   });
+
+  it('should deduplicate issues at the same file:line, keeping only the highest severity', async () => {
+    const context = mockContext(['src/complex.ts'], {});
+
+    (dockerUtilities.runDockerContainer as Mock).mockReturnValue(
+      JSON.stringify([
+        {
+          filePath: '/project/src/complex.ts',
+          messages: [
+            {
+              ruleId: 'max-params',
+              severity: 2,
+              message: 'Function has too many parameters',
+              line: 10,
+              column: 1,
+            },
+            {
+              ruleId: 'complexity',
+              severity: 2,
+              message: 'Function has a complexity of 25.',
+              line: 10,
+              column: 1,
+            },
+          ],
+        },
+      ]),
+    );
+
+    const result = await aspect.run(context);
+
+    // Both messages are on the same file:line — only the highest severity should remain
+    const issuesAtLine10 = result.issues.filter((issue) => issue.line === 10);
+    expect(issuesAtLine10).toHaveLength(1);
+    // 'complexity of 25' → high; 'max-params' → medium; high wins
+    expect(issuesAtLine10[0]?.severity).toBe('high');
+  });
+
+  it('should keep issues at different file:line locations as separate issues', async () => {
+    const context = mockContext(['src/complex.ts'], {});
+
+    (dockerUtilities.runDockerContainer as Mock).mockReturnValue(
+      JSON.stringify([
+        {
+          filePath: '/project/src/complex.ts',
+          messages: [
+            {
+              ruleId: 'complexity',
+              severity: 2,
+              message: 'Function has a complexity of 25.',
+              line: 5,
+              column: 1,
+            },
+            {
+              ruleId: 'complexity',
+              severity: 2,
+              message: 'Function has a complexity of 22.',
+              line: 50,
+              column: 1,
+            },
+          ],
+        },
+      ]),
+    );
+
+    const result = await aspect.run(context);
+
+    // Two different lines — both issues should be kept
+    expect(result.issues).toHaveLength(2);
+  });
 });
