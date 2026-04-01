@@ -97,9 +97,9 @@ function updateLoopStack(
   let depth = currentDepth;
   const braces = countBraces(trimmed);
 
-  if (loopStartPattern.test(trimmed) || callbackLoopPattern.test(trimmed)) {
-    const isCallback = callbackLoopPattern.test(trimmed);
-    loopStack.push({ depth, isCallbackStyle: isCallback });
+  const isCallbackLoop = callbackLoopPattern.test(trimmed);
+  if (loopStartPattern.test(trimmed) || isCallbackLoop) {
+    loopStack.push({ depth, isCallbackStyle: isCallbackLoop });
   }
 
   depth += braces.open;
@@ -194,6 +194,7 @@ function severityWeight(severity: string): number {
 }
 
 function computeScore(issues: ReadonlyArray<AuditIssue>, fileCount: number): number {
+  if (fileCount === 0) return 100;
   const rawDeduction = issues.reduce((sum, issue) => sum + severityWeight(issue.severity), 0);
   const densityFactor = Math.min(
     rawDeduction,
