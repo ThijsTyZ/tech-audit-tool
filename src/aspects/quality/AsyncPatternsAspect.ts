@@ -1,0 +1,370 @@
+import {
+  type AspectId,
+  type AspectResult,
+  type AuditAspect,
+  type AuditContext,
+  type AuditIssue,
+} from '../../types';
+import {
+  createGitignoreFilter,
+  filterSourceFiles,
+  toRelativePosixPath,
+} from '../../utils/fileFilters';
+
+/* ------------------------------------------------------------------ */
+/*  Regex patterns                                                     */
+/* ------------------------------------------------------------------ */
+
+const asyncFunctionPattern = /\basync\s+(?:function\b|\(|\w+\s*(?:=>|\())/;
+const awaitPattern = /\bawait\b/;
+const loopStartPattern = /\b(?:for|while|do)\s*[({]/;
+const callbackLoopPattern = /\.(?:forEach|map|filter|reduce|flatMap|some|every|find)\s*\(/;
+const thenCatchPattern = /\.(?:then|catch)\s*\(/;
+const promiseConstructorAsyncPattern = /new\s+Promise\s*\(\s*async\b/;
+
+/** Number of source files per unit used to normalise the raw deduction score. */
+const scoreNormalisationFilesPerUnit = 10;
+
+/* ------------------------------------------------------------------ */
+/*  Helper utilities                                                   */
+/* ------------------------------------------------------------------ */
+
+function isCommentLine(trimmed: string): boolean {
+  return (
+    trimmed.startsWith('//') ||
+    trimmed.startsWith('*') ||
+    trimmed.startsWith('/*') ||
+    trimmed.startsWith('*/')
+  );
+}
+
+function isStringStart(char: string): boolean {
+  return char === '"' || char === "'" || char === '`';
+}
+
+function skipStringLiteral(line: string, startIndex: number, quoteChar: string): number {
+  let index = startIndex + 1;
+  while (index < line.length) {
+    const char = line[index] ?? '';
+    if (char === '\\') {
+      index += 2;
+      continue;
+    }
+    if (char === quoteChar) return index + 1;
+    index++;
+  }
+  return index;
+}
+
+function countBraces(line: string): { readonly open: number; readonly close: number } {
+  let open = 0;
+  let close = 0;
+
+  let index = 0;
+  while (index < line.length) {
+    const char = line[index] ?? '';
+    const nextChar = line[index + 1] ?? '';
+
+    if (isStringStart(char)) {
+      index = skipStringLiteral(line, index, char);
+      continue;
+    }
+
+    if (char === '/' && nextChar === '/') break;
+
+    if (char === '{') open++;
+    else if (char === '}') close++;
+    index++;
+  }
+
+  return { open, close };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Loop-context tracking (for "await in loop" detection)              */
+/* ------------------------------------------------------------------ */
+
+interface LoopContext {
+  readonly depth: number;
+  readonly isCallbackStyle: boolean;
+}
+
+function updateLoopStack(
+  trimmed: string,
+  loopStack: Array<LoopContext>,
+  currentDepth: number,
+): { readonly loopStack: Array<LoopContext>; readonly depth: number } {
+  let depth = currentDepth;
+  const braces = countBraces(trimmed);
+
+  if (loopStartPattern.test(trimmed) || callbackLoopPattern.test(trimmed)) {
+    const isCallback = callbackLoopPattern.test(trimmed);
+    loopStack.push({ depth, isCallbackStyle: isCallback });
+  }
+
+  depth += braces.open;
+  depth -= braces.close;
+
+  while (loopStack.length > 0) {
+    const top = loopStack.at(-1);
+    if (top && depth <= top.depth) {
+      loopStack.pop();
+    } else {
+      break;
+    }
+  }
+
+  return { loopStack, depth };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Function-scope tracking (for async/await/then analysis)            */
+/* ------------------------------------------------------------------ */
+
+interface FunctionScope {
+  readonly startLine: number;
+  readonly braceDepth: number;
+  readonly isAsync: boolean;
+  hasAwait: boolean;
+  hasThenCatch: boolean;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Individual checks                                                  */
+/* ------------------------------------------------------------------ */
+
+function checkAwaitInLoop(
+  trimmed: string,
+  lineIndex: number,
+  isInsideLoop: boolean,
+  filePath: string,
+): AuditIssue | undefined {
+  if (isInsideLoop && awaitPattern.test(trimmed) && !isCommentLine(trimmed)) {
+    return {
+      severity: 'medium',
+      message: 'await inside a loop — sequential async calls harm performance.',
+      filePath,
+      line: lineIndex + 1,
+      snippet: trimmed.slice(0, 120),
+      recommendation:
+        'Collect promises and use Promise.all() (or Promise.allSettled()) to run them concurrently.',
+    };
+  }
+  return undefined;
+}
+
+function checkPromiseConstructorAntiPattern(
+  trimmed: string,
+  lineIndex: number,
+  filePath: string,
+): AuditIssue | undefined {
+  if (promiseConstructorAsyncPattern.test(trimmed) && !isCommentLine(trimmed)) {
+    return {
+      severity: 'high',
+      message: 'Promise constructor with async executor — errors may be silently swallowed.',
+      filePath,
+      line: lineIndex + 1,
+      snippet: trimmed.slice(0, 120),
+      recommendation:
+        'Remove the Promise wrapper; async functions already return a Promise. Errors inside an async executor are not caught by the Promise constructor.',
+    };
+  }
+  return undefined;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Score computation                                                  */
+/* ------------------------------------------------------------------ */
+
+function severityWeight(severity: string): number {
+  switch (severity) {
+    case 'high': {
+      return 10;
+    }
+    case 'medium': {
+      return 5;
+    }
+    case 'low': {
+      return 2;
+    }
+    default: {
+      return 1;
+    }
+  }
+}
+
+function computeScore(issues: ReadonlyArray<AuditIssue>, fileCount: number): number {
+  const rawDeduction = issues.reduce((sum, issue) => sum + severityWeight(issue.severity), 0);
+  const densityFactor = Math.min(
+    rawDeduction,
+    rawDeduction / (fileCount / scoreNormalisationFilesPerUnit),
+  );
+  return Math.max(0, Math.round(100 - densityFactor));
+}
+
+/* ------------------------------------------------------------------ */
+/*  Per-file analysis helpers                                          */
+/* ------------------------------------------------------------------ */
+
+interface AnalysisState {
+  readonly loopStack: Array<LoopContext>;
+  readonly functionStack: Array<FunctionScope>;
+  braceDepth: number;
+  isInBlockComment: boolean;
+}
+
+function shouldSkipLine(trimmed: string, state: AnalysisState): boolean {
+  if (state.isInBlockComment) {
+    if (trimmed.includes('*/')) {
+      state.isInBlockComment = false;
+    }
+    return true;
+  }
+  if (trimmed.startsWith('/*') && !trimmed.includes('*/')) {
+    state.isInBlockComment = true;
+    return true;
+  }
+  return isCommentLine(trimmed);
+}
+
+function trackFunctionScopes(trimmed: string, index: number, state: AnalysisState): void {
+  if (asyncFunctionPattern.test(trimmed)) {
+    state.functionStack.push({
+      startLine: index,
+      braceDepth: state.braceDepth,
+      isAsync: true,
+      hasAwait: false,
+      hasThenCatch: false,
+    });
+  }
+
+  const currentFunction = state.functionStack.at(-1);
+  if (currentFunction) {
+    if (awaitPattern.test(trimmed)) {
+      currentFunction.hasAwait = true;
+    }
+    if (thenCatchPattern.test(trimmed)) {
+      currentFunction.hasThenCatch = true;
+    }
+  }
+}
+
+function emitClosedFunctionIssues(
+  top: FunctionScope,
+  lines: ReadonlyArray<string>,
+  filePath: string,
+  issues: Array<AuditIssue>,
+): void {
+  if (top.isAsync && !top.hasAwait) {
+    issues.push({
+      severity: 'low',
+      message: 'async function does not use await — the async keyword is unnecessary.',
+      filePath,
+      line: top.startLine + 1,
+      snippet: (lines[top.startLine] ?? '').trim().slice(0, 120),
+      recommendation: 'Remove the async keyword or add the necessary await expressions.',
+    });
+  }
+
+  if (top.isAsync && top.hasAwait && top.hasThenCatch) {
+    issues.push({
+      severity: 'medium',
+      message: 'Mixing .then()/.catch() with async/await in the same function reduces readability.',
+      filePath,
+      line: top.startLine + 1,
+      snippet: (lines[top.startLine] ?? '').trim().slice(0, 120),
+      recommendation:
+        'Refactor to use only async/await with try/catch for consistent error handling.',
+    });
+  }
+}
+
+function popClosedFunctions(
+  index: number,
+  state: AnalysisState,
+  lines: ReadonlyArray<string>,
+  filePath: string,
+  issues: Array<AuditIssue>,
+): void {
+  while (state.functionStack.length > 0) {
+    const top = state.functionStack.at(-1);
+    if (top && state.braceDepth <= top.braceDepth && index > top.startLine) {
+      state.functionStack.pop();
+      emitClosedFunctionIssues(top, lines, filePath, issues);
+    } else {
+      break;
+    }
+  }
+}
+
+function analyzeFile(content: string, filePath: string): Array<AuditIssue> {
+  const issues: Array<AuditIssue> = [];
+  const lines = content.split('\n');
+
+  const state: AnalysisState = {
+    loopStack: [],
+    functionStack: [],
+    braceDepth: 0,
+    isInBlockComment: false,
+  };
+
+  for (let index = 0; index < lines.length; index++) {
+    const rawLine = lines[index] ?? '';
+    const trimmed = rawLine.trim();
+
+    if (shouldSkipLine(trimmed, state)) continue;
+
+    trackFunctionScopes(trimmed, index, state);
+
+    const loopResult = updateLoopStack(trimmed, state.loopStack, state.braceDepth);
+    state.braceDepth = loopResult.depth;
+
+    const awaitInLoopIssue = checkAwaitInLoop(trimmed, index, state.loopStack.length > 0, filePath);
+    if (awaitInLoopIssue) issues.push(awaitInLoopIssue);
+
+    const promiseAntiIssue = checkPromiseConstructorAntiPattern(trimmed, index, filePath);
+    if (promiseAntiIssue) issues.push(promiseAntiIssue);
+
+    popClosedFunctions(index, state, lines, filePath, issues);
+  }
+
+  return issues;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Aspect implementation                                              */
+/* ------------------------------------------------------------------ */
+
+export class AsyncPatternsAspect implements AuditAspect {
+  public readonly id = 'async-patterns' as AspectId;
+  public readonly name = 'Async/Await Anti-Patterns';
+
+  public async run(context: AuditContext): Promise<AspectResult> {
+    const issues: Array<AuditIssue> = [];
+
+    const gitignoreFilter = await createGitignoreFilter(context);
+    const sourceExtensions = ['.ts', '.tsx', '.js', '.jsx'];
+    const sourceFiles = await filterSourceFiles(context, gitignoreFilter, sourceExtensions);
+
+    for (const file of sourceFiles) {
+      const content = await context.readFile(file);
+      const relativePath = toRelativePosixPath(file, context.projectRoot);
+      const fileIssues = analyzeFile(content, relativePath);
+      issues.push(...fileIssues);
+    }
+
+    const score = sourceFiles.length > 0 ? computeScore(issues, sourceFiles.length) : 100;
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score,
+      summary:
+        issues.length > 0
+          ? `Found ${issues.length.toString()} async/await anti-pattern(s).`
+          : 'No async/await anti-patterns found.',
+      details: `Analyzed ${sourceFiles.length.toString()} source files for async/await anti-patterns.`,
+      issues,
+    };
+  }
+}

@@ -11,6 +11,7 @@ import { GitHooksAspect } from '../aspects/process/GitHooksAspect';
 import { PipelineAspect } from '../aspects/process/PipelineAspect';
 import { TestCoverageAspect } from '../aspects/process/TestCoverageAspect';
 import { AiReadinessAspect } from '../aspects/quality/AiReadinessAspect';
+import { AsyncPatternsAspect } from '../aspects/quality/AsyncPatternsAspect';
 import { CircularDependencyAspect } from '../aspects/quality/CircularDependencyAspect';
 import { CodeCompleteAspect } from '../aspects/quality/CodeCompleteAspect';
 import { CommentedCodeAspect } from '../aspects/quality/CommentedCodeAspect';
@@ -330,6 +331,14 @@ const availableAspects: ReadonlyArray<{
     category: 'quality',
     isPullRequestRelevant: true,
     create: () => new PerformanceAntiPatternAspect(),
+  },
+  {
+    id: 'async-patterns' as AspectId,
+    name: 'Async/Await Anti-Patterns',
+    value: 'async-patterns',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    create: () => new AsyncPatternsAspect(),
   },
   {
     id: 'readonly-array-spread' as AspectId,
