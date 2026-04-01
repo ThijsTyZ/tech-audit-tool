@@ -62,4 +62,33 @@ describe('EslintOverridesAspect', () => {
     expect(result.score).toBe(100);
     expect(result.issues).toHaveLength(0);
   });
+
+  it('should downgrade severity and penalty for justified eslint-disable-next-line overrides', async () => {
+    const context = mockContext(['src/justified.ts'], {
+      'src/justified.ts':
+        '// eslint-disable-next-line no-explicit-any -- legacy type, safe to ignore',
+    });
+
+    const result = await aspect.run(context);
+
+    const issue = result.issues.find((item) => item.message.includes('eslint-disable-next-line'));
+    expect(issue).toBeDefined();
+    expect(issue?.severity).toBe('low');
+    // Normal penalty for eslint-disable-next-line is 2; with justification it should be 1
+    expect(result.score).toBe(99);
+  });
+
+  it('should NOT downgrade eslint-disable (all) even when a justification is present', async () => {
+    const context = mockContext(['src/all-disabled.ts'], {
+      'src/all-disabled.ts': '/* eslint-disable */ -- legacy file, covered by separate review',
+    });
+
+    const result = await aspect.run(context);
+
+    const issue = result.issues.find((item) => item.message.includes('eslint-disable (all)'));
+    expect(issue).toBeDefined();
+    expect(issue?.severity).toBe('critical');
+    // Normal penalty for eslint-disable (all) is 10; must not be reduced
+    expect(result.score).toBe(90);
+  });
 });

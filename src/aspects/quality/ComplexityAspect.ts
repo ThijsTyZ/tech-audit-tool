@@ -10,6 +10,7 @@ import {
   type AuditIssue,
   type AspectId,
   type RuleId,
+  type Severity,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { defaultIgnoreGlobs } from '../../utils/fileFilters';
@@ -79,7 +80,7 @@ export class ComplexityAspect implements AuditAspect {
       const output = runDockerContainer(this.dockerImageName, mountRoot, environmentVariables);
       const results = JSON.parse(output) as Array<EslintResult>;
 
-      const issues: Array<AuditIssue> = results.flatMap((fileResult) =>
+      const allIssues: Array<AuditIssue> = results.flatMap((fileResult) =>
         fileResult.messages
           .filter(
             (message) =>
@@ -104,6 +105,25 @@ export class ComplexityAspect implements AuditAspect {
             line: message.line,
           })),
       );
+
+      // Deduplicate: when multiple complexity rules flag the same function (same file:line),
+      // keep only the issue with the highest severity
+      const severityOrder: Record<Severity, number> = {
+        info: 0,
+        low: 1,
+        medium: 2,
+        high: 3,
+        critical: 4,
+      };
+      const issuesByLocation = new Map<string, AuditIssue>();
+      for (const issue of allIssues) {
+        const key = `${issue.filePath}:${String(issue.line)}`;
+        const existing = issuesByLocation.get(key);
+        if (!existing || severityOrder[issue.severity] > severityOrder[existing.severity]) {
+          issuesByLocation.set(key, issue);
+        }
+      }
+      const issues: Array<AuditIssue> = [...issuesByLocation.values()];
 
       // Count lintable files for density calculation
       const lintPatterns = ['**/*.{js,ts,jsx,tsx,vue,mjs,cjs}'];
