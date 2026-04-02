@@ -93,8 +93,8 @@ interface LoopContext {
 function isInPromiseCombinatorContext(lines: ReadonlyArray<string>, currentIndex: number): boolean {
   const lookbackWindow = 3;
   const start = Math.max(0, currentIndex - lookbackWindow);
-  for (let lineIndex = start; lineIndex <= currentIndex; lineIndex++) {
-    const line = (lines[lineIndex] ?? '').trim();
+  for (let index = start; index <= currentIndex; index++) {
+    const line = (lines[index] ?? '').trim();
     if (promiseCombinatorPattern.test(line)) return true;
   }
   return false;
@@ -104,20 +104,20 @@ function updateLoopStack(
   trimmed: string,
   loopStack: Array<LoopContext>,
   currentDepth: number,
+  hasCallbackLoop: boolean,
   isCallbackLoopExempt: boolean,
 ): { readonly loopStack: Array<LoopContext>; readonly depth: number } {
   let depth = currentDepth;
   const braces = countBraces(trimmed);
 
-  const isCallbackLoop = callbackLoopPattern.test(trimmed);
-  if (loopStartPattern.test(trimmed) || (isCallbackLoop && !isCallbackLoopExempt)) {
-    loopStack.push({ depth, isCallbackStyle: isCallbackLoop });
+  if (loopStartPattern.test(trimmed) || (hasCallbackLoop && !isCallbackLoopExempt)) {
+    loopStack.push({ depth, isCallbackStyle: hasCallbackLoop });
   }
 
   depth += braces.open;
   depth -= braces.close;
 
-  const shouldDeferPop: boolean = isCallbackLoop && braces.open === 0 && braces.close === 0;
+  const shouldDeferPop: boolean = hasCallbackLoop && braces.open === 0 && braces.close === 0;
 
   if (!shouldDeferPop) {
     while (loopStack.length > 0) {
@@ -348,6 +348,7 @@ function analyzeFile(content: string, filePath: string): Array<AuditIssue> {
       trimmed,
       state.loopStack,
       state.braceDepth,
+      hasCallbackLoop,
       isCallbackLoopExempt,
     );
     state.braceDepth = loopResult.depth;
