@@ -12,9 +12,9 @@ import {
   selectAspectIds,
   selectLevelFilter,
 } from './shared';
-import { getAvailableAspects } from '../config/aspects';
+import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
 import { type AiService } from '../services/AiService';
-import { type AspectId, type AuditAspect, type Severity } from '../types';
+import { type AspectId, type Severity } from '../types';
 import { allSeverityLevels } from '../utils/levelFilter';
 import { getProjectChoices } from '../utils/projectHistory';
 
@@ -141,10 +141,7 @@ async function selectModel(aiService: AiService): Promise<void> {
 async function initializeAiService(
   options: CliOptions,
   selectedAspectIds: ReadonlyArray<AspectId>,
-  availableAspects: ReadonlyArray<{
-    readonly create: () => AuditAspect;
-    readonly id: AspectId;
-  }>,
+  availableAspects: ReadonlyArray<AspectMetadata>,
 ): Promise<AiService | undefined> {
   const anthropicKey = options.anthropicKey ?? process.env['ANTHROPIC_API_KEY'];
   const openaiKey = options.openaiKey ?? process.env['OPENAI_API_KEY'];
