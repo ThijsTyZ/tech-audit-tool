@@ -147,12 +147,16 @@ function checkAwaitInLoop(
   if (isInsideLoop && awaitPattern.test(trimmed) && !isCommentLine(trimmed)) {
     return {
       severity: 'medium',
-      message: 'await inside a loop — sequential async calls harm performance.',
+      message:
+        'await used inside an iteration — ensure async work is handled safely and efficiently.',
       filePath,
       line: lineIndex + 1,
       snippet: trimmed.slice(0, 120),
       recommendation:
-        'Collect promises and use Promise.all() (or Promise.allSettled()) to run them concurrently.',
+        'For standard loops, consider collecting promises and using Promise.all() or Promise.allSettled() '
+        + 'to run them concurrently where appropriate. For callback-style iterations (forEach, map, etc.), '
+        + 'ensure that async callbacks correctly return or await promises so that work is not left un-awaited '
+        + 'and errors are properly handled.',
     };
   }
   return undefined;
