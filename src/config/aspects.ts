@@ -376,6 +376,8 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
   {
     id: 'async-patterns' as AspectId,
     name: 'Async/Await Anti-Patterns',
+    description:
+      'Detects common async/await mistakes like await-in-loop, unnecessary async, mixed styles',
     value: 'async-patterns',
     category: 'quality',
     isPullRequestRelevant: true,

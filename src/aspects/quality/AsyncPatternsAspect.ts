@@ -4,6 +4,7 @@ import {
   type AuditAspect,
   type AuditContext,
   type AuditIssue,
+  type Severity,
 } from '../../types';
 import {
   createGitignoreFilter,
@@ -226,7 +227,7 @@ function checkPromiseConstructorAntiPattern(
 /*  Score computation                                                  */
 /* ------------------------------------------------------------------ */
 
-function severityWeight(severity: string): number {
+function severityWeight(severity: Severity): number {
   switch (severity) {
     case 'high': {
       return 10;
