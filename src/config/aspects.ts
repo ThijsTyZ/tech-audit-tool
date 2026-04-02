@@ -41,17 +41,21 @@ import { TypeScriptOverridesAspect } from '../aspects/typescript/TypeScriptOverr
 import { TypeScriptTypesAspect } from '../aspects/typescript/TypeScriptTypesAspect';
 import { type AspectId, type AuditAspect, type AuditCategory } from '../types';
 
-const availableAspects: ReadonlyArray<{
-  id: AspectId;
-  name: string;
-  value: string;
-  category: AuditCategory;
-  isPullRequestRelevant?: boolean;
-  create: () => AuditAspect;
-}> = [
+export interface AspectMetadata {
+  readonly id: AspectId;
+  readonly name: string;
+  readonly description: string;
+  readonly value: string;
+  readonly category: AuditCategory;
+  readonly isPullRequestRelevant?: boolean;
+  readonly create: () => AuditAspect;
+}
+
+const availableAspects: ReadonlyArray<AspectMetadata> = [
   {
     id: 'typescript' as AspectId,
     name: 'TypeScript Configuration',
+    description: 'Checks tsconfig.json strictness and compiler options',
     value: 'typescript',
     category: 'typescript',
     create: () => new TypeScriptAspect(),
@@ -59,6 +63,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'typescript-overrides' as AspectId,
     name: 'TypeScript Overrides',
+    description: 'Detects tsconfig overrides that weaken strict settings',
     value: 'typescript-overrides',
     category: 'typescript',
     create: () => new TypeScriptOverridesAspect(),
@@ -66,6 +71,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'typescript-casting' as AspectId,
     name: 'TypeScript Casting',
+    description: 'Finds type assertions (as X) and non-null assertions (!)',
     value: 'typescript-casting',
     category: 'typescript',
     create: () => new TypeScriptCastingAspect(),
@@ -73,6 +79,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'typescript-types' as AspectId,
     name: 'TypeScript Types',
+    description: 'Analyzes type coverage and any/unknown usage',
     value: 'typescript-types',
     category: 'typescript',
     create: () => new TypeScriptTypesAspect(),
@@ -80,6 +87,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'primitive-obsession' as AspectId,
     name: 'Primitive Obsession Analysis',
+    description: 'Detects primitive types used where branded types fit',
     value: 'primitive-obsession',
     category: 'typescript',
     create: () => new PrimitiveObsessionAspect(),
@@ -87,6 +95,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'error-handling' as AspectId,
     name: 'Error Handling Patterns',
+    description: 'Checks try/catch usage, error typing, and propagation',
     value: 'error-handling',
     category: 'quality',
     isPullRequestRelevant: true,
@@ -95,6 +104,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'variable-declaration' as AspectId,
     name: 'Variable Declaration',
+    description: 'Checks const/let usage and immutability patterns',
     value: 'variable-declaration',
     category: 'quality',
     create: () => new VariableDeclarationAspect(),
@@ -102,6 +112,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'eslint' as AspectId,
     name: 'ESLint Configuration',
+    description: 'Checks ESLint setup and rule configuration',
     value: 'eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
@@ -110,6 +121,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'eslint-overrides' as AspectId,
     name: 'ESLint Overrides',
+    description: 'Detects eslint-disable comments in source files',
     value: 'eslint-overrides',
     category: 'eslint',
     isPullRequestRelevant: true,
@@ -118,6 +130,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'strict-eslint' as AspectId,
     name: 'Strict ESLint Audit',
+    description: 'Runs strict ESLint rules via Docker',
     value: 'strict-eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
@@ -126,6 +139,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'sonarjs' as AspectId,
     name: 'SonarJS Analysis',
+    description: 'Bug detection and cognitive complexity (Docker)',
     value: 'sonarjs',
     category: 'eslint',
     isPullRequestRelevant: true,
@@ -134,6 +148,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'vue-eslint' as AspectId,
     name: 'Vue ESLint Analysis',
+    description: 'Vue-specific linting rules via Docker',
     value: 'vue-eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
@@ -142,6 +157,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'react-eslint' as AspectId,
     name: 'React ESLint Analysis',
+    description: 'React-specific linting rules via Docker',
     value: 'react-eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
@@ -150,6 +166,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'lodash-eslint' as AspectId,
     name: 'Lodash ESLint Analysis',
+    description: 'Detects inefficient Lodash usage patterns',
     value: 'lodash-eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
@@ -158,6 +175,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'code-complete' as AspectId,
     name: 'Code Complete Analysis',
+    description: 'Checks for TODOs, stubs, and incomplete implementations',
     value: 'code-complete',
     category: 'quality',
     create: () => new CodeCompleteAspect(),
@@ -165,6 +183,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'prettier' as AspectId,
     name: 'Prettier Configuration',
+    description: 'Checks Prettier setup and formatting consistency',
     value: 'prettier',
     category: 'quality',
     create: () => new PrettierAspect(),
@@ -172,6 +191,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'dependencies' as AspectId,
     name: 'Dependencies',
+    description: 'Analyzes dependency health, updates, and bloat',
     value: 'dependencies',
     category: 'architecture',
     isPullRequestRelevant: true,
@@ -180,6 +200,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'architecture-boundaries' as AspectId,
     name: 'Architecture Boundaries',
+    description: 'Checks module boundaries and import restrictions',
     value: 'architecture-boundaries',
     category: 'architecture',
     create: () => new ArchitectureBoundariesAspect(),
@@ -187,6 +208,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'git-hooks' as AspectId,
     name: 'Git Hooks',
+    description: 'Checks for pre-commit and pre-push hook setup',
     value: 'git-hooks',
     category: 'process',
     create: () => new GitHooksAspect(),
@@ -194,6 +216,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'complexity' as AspectId,
     name: 'Code Complexity',
+    description: 'Cyclomatic complexity, nesting depth, function size',
     value: 'complexity',
     category: 'quality',
     create: () => new ComplexityAspect(),
@@ -201,6 +224,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'commented-code' as AspectId,
     name: 'Commented Code',
+    description: 'Finds commented-out code blocks in source files',
     value: 'commented-code',
     category: 'quality',
     create: () => new CommentedCodeAspect(),
@@ -208,6 +232,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'todo-comments' as AspectId,
     name: 'TODO Comments',
+    description: 'Finds TODO, FIXME, and HACK comments in code',
     value: 'todo-comments',
     category: 'quality',
     create: () => new TodoCommentsAspect(),
@@ -215,6 +240,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'test-coverage' as AspectId,
     name: 'Test Coverage',
+    description: 'Evaluates test file presence and coverage setup',
     value: 'test-coverage',
     category: 'process',
     create: () => new TestCoverageAspect(),
@@ -222,6 +248,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'pipeline' as AspectId,
     name: 'CI/CD Pipeline',
+    description: 'Checks for CI/CD configuration and automation',
     value: 'pipeline',
     category: 'process',
     create: () => new PipelineAspect(),
@@ -229,6 +256,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'ai-readiness' as AspectId,
     name: 'AI Readiness',
+    description: 'Checks AI coding assistant configuration files',
     value: 'ai-readiness',
     category: 'quality',
     create: () => new AiReadinessAspect(),
@@ -236,6 +264,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'code-security' as AspectId,
     name: 'Code Security Patterns',
+    description: 'Detects XSS, injection, and insecure patterns',
     value: 'code-security',
     category: 'security',
     isPullRequestRelevant: true,
@@ -244,6 +273,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'secrets' as AspectId,
     name: 'Secrets & Security',
+    description: 'Scans for hardcoded API keys and credentials',
     value: 'secrets',
     category: 'security',
     isPullRequestRelevant: true,
@@ -252,6 +282,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'hardcoded-urls' as AspectId,
     name: 'Hardcoded URLs',
+    description: 'Finds hardcoded URLs that should be configurable',
     value: 'hardcoded-urls',
     category: 'security',
     create: () => new HardcodedUrlAspect(),
@@ -259,6 +290,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'npm-audit' as AspectId,
     name: 'NPM Security Audit',
+    description: 'Runs npm audit for known vulnerabilities',
     value: 'npm-audit',
     category: 'security',
     isPullRequestRelevant: true,
@@ -267,6 +299,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'license-check' as AspectId,
     name: 'License Compliance Check',
+    description: 'Checks dependency licenses for compliance risks',
     value: 'license-check',
     category: 'security',
     isPullRequestRelevant: true,
@@ -275,6 +308,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'architecture-analysis' as AspectId,
     name: 'Architecture Analysis (AI)',
+    description: 'AI-powered architecture and design review',
     value: 'architecture-analysis',
     category: 'architecture',
     isPullRequestRelevant: true,
@@ -283,6 +317,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'circular-dependency' as AspectId,
     name: 'Circular Dependency Check',
+    description: 'Detects circular import chains between modules',
     value: 'circular-dependency',
     category: 'quality',
     create: () => new CircularDependencyAspect(),
@@ -290,6 +325,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'duplication' as AspectId,
     name: 'Code Duplication Check',
+    description: 'Finds duplicate code blocks across source files',
     value: 'duplication',
     category: 'quality',
     create: () => new DuplicationAspect(),
@@ -297,6 +333,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'consistency' as AspectId,
     name: 'Cross-file Consistency',
+    description: 'Checks naming and pattern consistency across files',
     value: 'consistency',
     category: 'quality',
     create: () => new ConsistencyAspect(),
@@ -304,6 +341,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'dry-analysis' as AspectId,
     name: 'DRY Analysis',
+    description: 'Detects repeated logic that could be abstracted',
     value: 'dry-analysis',
     category: 'quality',
     create: () => new DryAnalysisAspect(),
@@ -311,6 +349,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'dead-code' as AspectId,
     name: 'Dead Code Detection',
+    description: 'Finds unused exports, functions, and variables',
     value: 'dead-code',
     category: 'quality',
     create: () => new DeadCodeAspect(),
@@ -318,6 +357,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'test-adequacy' as AspectId,
     name: 'Test Adequacy (PR)',
+    description: 'Checks if PR changes have adequate test coverage',
     value: 'test-adequacy',
     category: 'quality',
     isPullRequestRelevant: true,
@@ -326,6 +366,7 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'performance-anti-patterns' as AspectId,
     name: 'Performance Anti-Patterns',
+    description: 'Detects N+1 queries, memory leaks, slow patterns',
     value: 'performance-anti-patterns',
     category: 'quality',
     isPullRequestRelevant: true,
@@ -334,22 +375,14 @@ const availableAspects: ReadonlyArray<{
   {
     id: 'readonly-array-spread' as AspectId,
     name: 'ReadonlyArray Spread Detection',
+    description: 'Finds ReadonlyArray-to-mutable-Array conversions',
     value: 'readonly-array-spread',
     category: 'typescript',
     create: () => new ReadonlyArraySpreadAspect(),
   },
 ];
 
-export const getAvailableAspects = (
-  aiService?: unknown,
-): Array<{
-  id: AspectId;
-  name: string;
-  value: string;
-  category: AuditCategory;
-  isPullRequestRelevant?: boolean;
-  create: () => AuditAspect;
-}> => {
+export const getAvailableAspects = (aiService?: unknown): Array<AspectMetadata> => {
   const aspects = [...availableAspects];
 
   if (aiService) {
@@ -357,6 +390,7 @@ export const getAvailableAspects = (
       {
         id: 'documentation' as AspectId,
         name: 'Documentation (AI)',
+        description: 'AI-powered README and documentation quality analysis',
         value: 'documentation',
         category: 'quality' as AuditCategory,
         create: () => new DocumentationAspect(),
@@ -364,6 +398,7 @@ export const getAvailableAspects = (
       {
         id: 'naming-analysis' as AspectId,
         name: 'Naming Conventions (AI)',
+        description: 'AI-powered analysis of naming patterns and consistency',
         value: 'naming-analysis',
         category: 'quality' as AuditCategory,
         isPullRequestRelevant: true,
