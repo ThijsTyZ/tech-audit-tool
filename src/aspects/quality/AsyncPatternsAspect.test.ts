@@ -329,6 +329,52 @@ describe('AsyncPatternsAspect', () => {
     ).toBe(true);
   });
 
+  it('should NOT flag patterns inside string literals', async () => {
+    const context = mockContext(['src/strings.ts'], {
+      'src/strings.ts': [
+        'function getDescription() {',
+        '  const msg = "await is a keyword used for async operations";',
+        "  const tip = 'use .then() or .catch() for promise handling';",
+        '  return msg + tip;',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should NOT flag patterns inside template literals', async () => {
+    const context = mockContext(['src/template.ts'], {
+      'src/template.ts': [
+        'function getHelp() {',
+        '  const guide = `You should await the result`;',
+        '  return guide;',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should still flag real patterns on lines that also have strings', async () => {
+    const context = mockContext(['src/mixed-string.ts'], {
+      'src/mixed-string.ts': [
+        'async function process(items: Array<string>) {',
+        '  for (const item of items) {',
+        '    const result = await fetch("https://api.example.com");',
+        '  }',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(
+      result.issues.some((issue) => issue.message.includes('await used inside an iteration')),
+    ).toBe(true);
+  });
+
   it('should have correct id and name', () => {
     expect(aspect.id).toBe('async-patterns');
     expect(aspect.name).toBe('Async/Await Anti-Patterns');
