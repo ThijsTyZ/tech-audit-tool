@@ -230,9 +230,14 @@ function shouldSkipLine(trimmed: string, state: AnalysisState): boolean {
     }
     return true;
   }
-  if (trimmed.startsWith('/*') && !trimmed.includes('*/')) {
+  const hasBlockStart = trimmed.includes('/*');
+  const hasBlockEnd = trimmed.includes('*/');
+  if (trimmed.startsWith('/*') && !hasBlockEnd) {
     state.isInBlockComment = true;
     return true;
+  }
+  if (hasBlockStart && !hasBlockEnd) {
+    state.isInBlockComment = true;
   }
   return isCommentLine(trimmed);
 }
