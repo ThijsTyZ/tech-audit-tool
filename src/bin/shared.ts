@@ -2,13 +2,13 @@ import chalk from 'chalk';
 import fastGlob from 'fast-glob';
 import path from 'node:path';
 
+import { type AspectMetadata } from '../config/aspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
 import { type AiService } from '../services/AiService';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAiService } from '../services/OpenAiService';
 import {
-  type AuditAspect,
   type AspectId,
   type AuditCategory,
   type AuditConfig,
@@ -139,14 +139,7 @@ const categoryLabels: Readonly<Record<AuditCategory, string>> = {
 };
 
 export async function selectAspectIds(
-  availableAspects: ReadonlyArray<{
-    readonly name: string;
-    readonly description: string;
-    readonly value: string;
-    readonly create: () => AuditAspect;
-    readonly id: AspectId;
-    readonly category: AuditCategory;
-  }>,
+  availableAspects: ReadonlyArray<AspectMetadata>,
 ): Promise<ReadonlyArray<AspectId>> {
   const enabledAspectsEnvironment = process.env['ENABLED_ASPECTS'];
   if (enabledAspectsEnvironment) {
@@ -561,14 +554,7 @@ export async function auditProject(
   project: ProjectInfo,
   allProjects: ReadonlyArray<ProjectInfo>,
   selectedAspectIds: ReadonlyArray<AspectId>,
-  availableAspects: ReadonlyArray<{
-    readonly name: string;
-    readonly description: string;
-    readonly value: string;
-    readonly create: () => AuditAspect;
-    readonly id: AspectId;
-    readonly category: AuditCategory;
-  }>,
+  availableAspects: ReadonlyArray<AspectMetadata>,
   aiService: AiService | undefined,
   rootDirectory: string,
   options: CliOptions,

@@ -41,15 +41,17 @@ import { TypeScriptOverridesAspect } from '../aspects/typescript/TypeScriptOverr
 import { TypeScriptTypesAspect } from '../aspects/typescript/TypeScriptTypesAspect';
 import { type AspectId, type AuditAspect, type AuditCategory } from '../types';
 
-const availableAspects: ReadonlyArray<{
-  id: AspectId;
-  name: string;
-  description: string;
-  value: string;
-  category: AuditCategory;
-  isPullRequestRelevant?: boolean;
-  create: () => AuditAspect;
-}> = [
+export interface AspectMetadata {
+  readonly id: AspectId;
+  readonly name: string;
+  readonly description: string;
+  readonly value: string;
+  readonly category: AuditCategory;
+  readonly isPullRequestRelevant?: boolean;
+  readonly create: () => AuditAspect;
+}
+
+const availableAspects: ReadonlyArray<AspectMetadata> = [
   {
     id: 'typescript' as AspectId,
     name: 'TypeScript Configuration',
@@ -380,17 +382,7 @@ const availableAspects: ReadonlyArray<{
   },
 ];
 
-export const getAvailableAspects = (
-  aiService?: unknown,
-): Array<{
-  id: AspectId;
-  name: string;
-  description: string;
-  value: string;
-  category: AuditCategory;
-  isPullRequestRelevant?: boolean;
-  create: () => AuditAspect;
-}> => {
+export const getAvailableAspects = (aiService?: unknown): Array<AspectMetadata> => {
   const aspects = [...availableAspects];
 
   if (aiService) {
