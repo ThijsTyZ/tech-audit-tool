@@ -105,12 +105,17 @@ function updateLoopStack(
   depth += braces.open;
   depth -= braces.close;
 
-  while (loopStack.length > 0) {
-    const top = loopStack.at(-1);
-    if (top && depth <= top.depth) {
-      loopStack.pop();
-    } else {
-      break;
+  const shouldDeferPop: boolean =
+    isCallbackLoop && braces.open === 0 && braces.close === 0;
+
+  if (!shouldDeferPop) {
+    while (loopStack.length > 0) {
+      const top = loopStack.at(-1);
+      if (top && depth <= top.depth) {
+        loopStack.pop();
+      } else {
+        break;
+      }
     }
   }
 
