@@ -57,6 +57,34 @@ function skipStringLiteral(line: string, startIndex: number, quoteChar: string):
   return index;
 }
 
+/**
+ * Replace the contents of string literals with spaces so that regex pattern
+ * checks operate only on actual code.  Quotes themselves are preserved so that
+ * brace-depth and general structure remain valid.
+ */
+function stripStringLiterals(line: string): string {
+  const result: Array<string> = [];
+  let index = 0;
+  while (index < line.length) {
+    const char = line[index] ?? '';
+    if (isStringStart(char)) {
+      const endIndex = skipStringLiteral(line, index, char);
+      result.push(char);
+      for (let cursor = index + 1; cursor < endIndex - 1 && cursor < line.length; cursor++) {
+        result.push(' ');
+      }
+      if (endIndex - 1 > index && endIndex - 1 < line.length) {
+        result.push(line[endIndex - 1] ?? '');
+      }
+      index = endIndex;
+      continue;
+    }
+    result.push(char);
+    index++;
+  }
+  return result.join('');
+}
+
 function countBraces(line: string): { readonly open: number; readonly close: number } {
   let open = 0;
   let close = 0;
@@ -150,12 +178,13 @@ interface FunctionScope {
 /* ------------------------------------------------------------------ */
 
 function checkAwaitInLoop(
+  codeOnly: string,
   trimmed: string,
   lineIndex: number,
   isInsideLoop: boolean,
   filePath: string,
 ): AuditIssue | undefined {
-  if (isInsideLoop && awaitPattern.test(trimmed) && !isCommentLine(trimmed)) {
+  if (isInsideLoop && awaitPattern.test(codeOnly) && !isCommentLine(trimmed)) {
     return {
       severity: 'medium',
       message:
@@ -174,11 +203,12 @@ function checkAwaitInLoop(
 }
 
 function checkPromiseConstructorAntiPattern(
+  codeOnly: string,
   trimmed: string,
   lineIndex: number,
   filePath: string,
 ): AuditIssue | undefined {
-  if (promiseConstructorAsyncPattern.test(trimmed) && !isCommentLine(trimmed)) {
+  if (promiseConstructorAsyncPattern.test(codeOnly) && !isCommentLine(trimmed)) {
     return {
       severity: 'high',
       message: 'Promise constructor with async executor — errors may be silently swallowed.',
@@ -340,12 +370,15 @@ function analyzeFile(content: string, filePath: string): Array<AuditIssue> {
 
     if (shouldSkipLine(trimmed, state)) continue;
 
-    trackFunctionScopes(trimmed, index, state);
+    /* Strip string literal contents so patterns inside strings are ignored */
+    const codeOnly = stripStringLiterals(trimmed);
 
-    const hasCallbackLoop = callbackLoopPattern.test(trimmed);
+    trackFunctionScopes(codeOnly, index, state);
+
+    const hasCallbackLoop = callbackLoopPattern.test(codeOnly);
     const isCallbackLoopExempt = hasCallbackLoop && isInPromiseCombinatorContext(lines, index);
     const loopResult = updateLoopStack(
-      trimmed,
+      codeOnly,
       state.loopStack,
       state.braceDepth,
       hasCallbackLoop,
@@ -353,10 +386,16 @@ function analyzeFile(content: string, filePath: string): Array<AuditIssue> {
     );
     state.braceDepth = loopResult.depth;
 
-    const awaitInLoopIssue = checkAwaitInLoop(trimmed, index, state.loopStack.length > 0, filePath);
+    const awaitInLoopIssue = checkAwaitInLoop(
+      codeOnly,
+      trimmed,
+      index,
+      state.loopStack.length > 0,
+      filePath,
+    );
     if (awaitInLoopIssue) issues.push(awaitInLoopIssue);
 
-    const promiseAntiIssue = checkPromiseConstructorAntiPattern(trimmed, index, filePath);
+    const promiseAntiIssue = checkPromiseConstructorAntiPattern(codeOnly, trimmed, index, filePath);
     if (promiseAntiIssue) issues.push(promiseAntiIssue);
 
     popClosedFunctions(index, state, lines, filePath, issues);
