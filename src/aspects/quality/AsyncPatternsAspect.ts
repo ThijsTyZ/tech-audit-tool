@@ -21,6 +21,7 @@ const loopStartPattern = /\b(?:for|while|do)\s*[({]/;
 const callbackLoopPattern = /\.(?:forEach|map|filter|reduce|flatMap|some|every|find)\s*\(/;
 const thenCatchPattern = /\.(?:then|catch)\s*\(/;
 const promiseConstructorAsyncPattern = /new\s+Promise\s*\(\s*async\b/;
+const promiseCombinatorPattern = /\bPromise\.(?:all|allSettled|race|any)\s*\(/;
 
 /** Number of source files per unit used to normalise the raw deduction score. */
 const scoreNormalisationFilesPerUnit = 10;
@@ -89,24 +90,34 @@ interface LoopContext {
   readonly isCallbackStyle: boolean;
 }
 
+function isInPromiseCombinatorContext(lines: ReadonlyArray<string>, currentIndex: number): boolean {
+  const lookbackWindow = 3;
+  const start = Math.max(0, currentIndex - lookbackWindow);
+  for (let lineIndex = start; lineIndex <= currentIndex; lineIndex++) {
+    const line = (lines[lineIndex] ?? '').trim();
+    if (promiseCombinatorPattern.test(line)) return true;
+  }
+  return false;
+}
+
 function updateLoopStack(
   trimmed: string,
   loopStack: Array<LoopContext>,
   currentDepth: number,
+  isCallbackLoopExempt: boolean,
 ): { readonly loopStack: Array<LoopContext>; readonly depth: number } {
   let depth = currentDepth;
   const braces = countBraces(trimmed);
 
   const isCallbackLoop = callbackLoopPattern.test(trimmed);
-  if (loopStartPattern.test(trimmed) || isCallbackLoop) {
+  if (loopStartPattern.test(trimmed) || (isCallbackLoop && !isCallbackLoopExempt)) {
     loopStack.push({ depth, isCallbackStyle: isCallbackLoop });
   }
 
   depth += braces.open;
   depth -= braces.close;
 
-  const shouldDeferPop: boolean =
-    isCallbackLoop && braces.open === 0 && braces.close === 0;
+  const shouldDeferPop: boolean = isCallbackLoop && braces.open === 0 && braces.close === 0;
 
   if (!shouldDeferPop) {
     while (loopStack.length > 0) {
@@ -153,10 +164,10 @@ function checkAwaitInLoop(
       line: lineIndex + 1,
       snippet: trimmed.slice(0, 120),
       recommendation:
-        'For standard loops, consider collecting promises and using Promise.all() or Promise.allSettled() '
-        + 'to run them concurrently where appropriate. For callback-style iterations (forEach, map, etc.), '
-        + 'ensure that async callbacks correctly return or await promises so that work is not left un-awaited '
-        + 'and errors are properly handled.',
+        'For standard loops, consider collecting promises and using Promise.all() or Promise.allSettled() ' +
+        'to run them concurrently where appropriate. For callback-style iterations (forEach, map, etc.), ' +
+        'ensure that async callbacks correctly return or await promises so that work is not left un-awaited ' +
+        'and errors are properly handled.',
     };
   }
   return undefined;
@@ -331,7 +342,14 @@ function analyzeFile(content: string, filePath: string): Array<AuditIssue> {
 
     trackFunctionScopes(trimmed, index, state);
 
-    const loopResult = updateLoopStack(trimmed, state.loopStack, state.braceDepth);
+    const hasCallbackLoop = callbackLoopPattern.test(trimmed);
+    const isCallbackLoopExempt = hasCallbackLoop && isInPromiseCombinatorContext(lines, index);
+    const loopResult = updateLoopStack(
+      trimmed,
+      state.loopStack,
+      state.braceDepth,
+      isCallbackLoopExempt,
+    );
     state.braceDepth = loopResult.depth;
 
     const awaitInLoopIssue = checkAwaitInLoop(trimmed, index, state.loopStack.length > 0, filePath);

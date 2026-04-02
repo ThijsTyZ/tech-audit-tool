@@ -35,7 +35,9 @@ describe('AsyncPatternsAspect', () => {
     const result = await aspect.run(context);
     expect(result.score).toBeLessThan(100);
     expect(result.issues.length).toBeGreaterThanOrEqual(1);
-    expect(result.issues.some((issue) => issue.message.includes('await inside a loop'))).toBe(true);
+    expect(
+      result.issues.some((issue) => issue.message.includes('await used inside an iteration')),
+    ).toBe(true);
   });
 
   it('should detect await inside a while-loop', async () => {
@@ -50,7 +52,9 @@ describe('AsyncPatternsAspect', () => {
     });
 
     const result = await aspect.run(context);
-    expect(result.issues.some((issue) => issue.message.includes('await inside a loop'))).toBe(true);
+    expect(
+      result.issues.some((issue) => issue.message.includes('await used inside an iteration')),
+    ).toBe(true);
   });
 
   it('should detect await inside a forEach callback', async () => {
@@ -65,7 +69,9 @@ describe('AsyncPatternsAspect', () => {
     });
 
     const result = await aspect.run(context);
-    expect(result.issues.some((issue) => issue.message.includes('await inside a loop'))).toBe(true);
+    expect(
+      result.issues.some((issue) => issue.message.includes('await used inside an iteration')),
+    ).toBe(true);
   });
 
   it('should NOT flag await outside a loop', async () => {
@@ -80,7 +86,7 @@ describe('AsyncPatternsAspect', () => {
 
     const result = await aspect.run(context);
     expect(
-      result.issues.filter((issue) => issue.message.includes('await inside a loop')),
+      result.issues.filter((issue) => issue.message.includes('await used inside an iteration')),
     ).toHaveLength(0);
   });
 
@@ -252,6 +258,75 @@ describe('AsyncPatternsAspect', () => {
 
     const result = await aspect.run(context);
     expect(result.issues.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('should NOT flag .map() inside Promise.all() on same line', async () => {
+    const context = mockContext(['src/parallel.ts'], {
+      'src/parallel.ts': [
+        'async function processAll(items: Array<string>) {',
+        '  const results = await Promise.all(items.map(async (item) => fetchData(item)));',
+        '  return results;',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(
+      result.issues.filter((issue) => issue.message.includes('await used inside an iteration')),
+    ).toHaveLength(0);
+  });
+
+  it('should NOT flag .map() inside multiline Promise.all()', async () => {
+    const context = mockContext(['src/multi.ts'], {
+      'src/multi.ts': [
+        'async function processAll(items: Array<string>) {',
+        '  const results = await Promise.all(',
+        '    items.map(async (item) => {',
+        '      return await fetchData(item);',
+        '    }),',
+        '  );',
+        '  return results;',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(
+      result.issues.filter((issue) => issue.message.includes('await used inside an iteration')),
+    ).toHaveLength(0);
+  });
+
+  it('should NOT flag .map() inside Promise.allSettled()', async () => {
+    const context = mockContext(['src/settled.ts'], {
+      'src/settled.ts': [
+        'async function tryAll(items: Array<string>) {',
+        '  const results = await Promise.allSettled(items.map(async (item) => fetch(item)));',
+        '  return results;',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(
+      result.issues.filter((issue) => issue.message.includes('await used inside an iteration')),
+    ).toHaveLength(0);
+  });
+
+  it('should still flag .forEach() without Promise.all', async () => {
+    const context = mockContext(['src/bad-foreach.ts'], {
+      'src/bad-foreach.ts': [
+        'async function process(items: Array<string>) {',
+        '  items.forEach(async (item) => {',
+        '    await save(item);',
+        '  });',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(
+      result.issues.some((issue) => issue.message.includes('await used inside an iteration')),
+    ).toBe(true);
   });
 
   it('should have correct id and name', () => {
