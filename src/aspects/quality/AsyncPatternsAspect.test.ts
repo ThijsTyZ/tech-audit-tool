@@ -375,6 +375,35 @@ describe('AsyncPatternsAspect', () => {
     ).toBe(true);
   });
 
+  it('should detect one-line forEach callback with await', async () => {
+    const context = mockContext(['src/oneliner.ts'], {
+      'src/oneliner.ts': [
+        'async function process(items: Array<string>) {',
+        '  items.forEach(async (x) => await save(x));',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(
+      result.issues.some((issue) => issue.message.includes('await used inside an iteration')),
+    ).toBe(true);
+  });
+
+  it('should NOT flag patterns inside inline block comments', async () => {
+    const context = mockContext(['src/inline-comment.ts'], {
+      'src/inline-comment.ts': [
+        'async function doWork() {',
+        '  const result = fetchData(); /* await is not used here */',
+        '  return result;',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(0);
+  });
+
   it('should have correct id and name', () => {
     expect(aspect.id).toBe('async-patterns');
     expect(aspect.name).toBe('Async/Await Anti-Patterns');
