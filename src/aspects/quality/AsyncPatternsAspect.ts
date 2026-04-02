@@ -420,8 +420,14 @@ export class AsyncPatternsAspect implements AuditAspect {
     const sourceFiles = await filterSourceFiles(context, gitignoreFilter, sourceExtensions);
 
     for (const file of sourceFiles) {
-      const content = await context.readFile(file);
       const relativePath = toRelativePosixPath(file, context.projectRoot);
+      const content = context.isPullRequestMode
+        ? await context.getDiff(file)
+        : await context.readFile(file);
+
+      if (!content) {
+        continue;
+      }
       const fileIssues = analyzeFile(content, relativePath);
       issues.push(...fileIssues);
     }
