@@ -2,13 +2,13 @@ import chalk from 'chalk';
 import fastGlob from 'fast-glob';
 import path from 'node:path';
 
+import { type AspectMetadata } from '../config/aspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
 import { type AiService } from '../services/AiService';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAiService } from '../services/OpenAiService';
 import {
-  type AuditAspect,
   type AspectId,
   type AuditCategory,
   type AuditConfig,
@@ -120,14 +120,26 @@ export function getAiService(options: CliOptions): AiService | undefined {
   return undefined;
 }
 
+const categoryOrder: ReadonlyArray<AuditCategory> = [
+  'typescript',
+  'eslint',
+  'quality',
+  'security',
+  'architecture',
+  'process',
+];
+
+const categoryLabels: Readonly<Record<AuditCategory, string>> = {
+  typescript: 'TypeScript',
+  eslint: 'ESLint',
+  quality: 'Quality',
+  security: 'Security',
+  architecture: 'Architecture',
+  process: 'Process',
+};
+
 export async function selectAspectIds(
-  availableAspects: ReadonlyArray<{
-    readonly name: string;
-    readonly value: string;
-    readonly create: () => AuditAspect;
-    readonly id: AspectId;
-    readonly category: AuditCategory;
-  }>,
+  availableAspects: ReadonlyArray<AspectMetadata>,
 ): Promise<ReadonlyArray<AspectId>> {
   const enabledAspectsEnvironment = process.env['ENABLED_ASPECTS'];
   if (enabledAspectsEnvironment) {
@@ -146,12 +158,39 @@ export async function selectAspectIds(
 
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
+  const { Separator } = inquirer;
+
+  const aspectsByCategory = new Map<AuditCategory, typeof availableAspects>();
+  for (const aspect of availableAspects) {
+    const group = aspectsByCategory.get(aspect.category) ?? [];
+    aspectsByCategory.set(aspect.category, [...group, aspect]);
+  }
+
+  const choices: Array<
+    { name: string; value: string; checked: boolean } | InstanceType<typeof Separator>
+  > = [];
+
+  for (const category of categoryOrder) {
+    const group = aspectsByCategory.get(category);
+    if (!group || group.length === 0) continue;
+
+    choices.push(new Separator(`── ${categoryLabels[category]} ${'─'.repeat(50)}`));
+    for (const aspect of group) {
+      choices.push({
+        name: `${aspect.name.padEnd(35)}${chalk.dim(aspect.description)}`,
+        value: aspect.value,
+        checked: true,
+      });
+    }
+  }
+
   const answers = (await inquirer.prompt([
     {
       type: 'checkbox',
       name: 'aspects',
       message: 'Select aspects to audit:',
-      choices: availableAspects.map((a) => ({ name: a.name, value: a.value, checked: true })),
+      choices,
+      pageSize: choices.length,
       validate: (answer: ReadonlyArray<string>): string | true => {
         if (answer.length === 0) return 'You must choose at least one aspect.';
         return true;
@@ -515,13 +554,7 @@ export async function auditProject(
   project: ProjectInfo,
   allProjects: ReadonlyArray<ProjectInfo>,
   selectedAspectIds: ReadonlyArray<AspectId>,
-  availableAspects: ReadonlyArray<{
-    readonly name: string;
-    readonly value: string;
-    readonly create: () => AuditAspect;
-    readonly id: AspectId;
-    readonly category: AuditCategory;
-  }>,
+  availableAspects: ReadonlyArray<AspectMetadata>,
   aiService: AiService | undefined,
   rootDirectory: string,
   options: CliOptions,
