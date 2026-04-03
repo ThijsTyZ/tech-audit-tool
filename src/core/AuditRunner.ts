@@ -176,7 +176,7 @@ export class AuditRunner {
       return perAspectTimeout;
     }
 
-    if (aspect.isAiPowered === true) {
+    if (aspect.aiMode === 'required' || aspect.aiMode === 'optional') {
       return config.aiAspectTimeoutMs ?? defaultAiAspectTimeoutMs;
     }
 
