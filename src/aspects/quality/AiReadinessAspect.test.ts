@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 import { AiReadinessAspect } from './AiReadinessAspect';
+import { type AiService } from '../../services/AiService';
 import { type AuditContext } from '../../types';
 
 const goodClaudeMd = `# Project Instructions
@@ -106,6 +107,26 @@ function mockContext(
     fileExists: async (path: string): Promise<boolean> => path in fileContentMap,
     config: {},
     isPullRequestMode: false,
+    getChangedFiles: async (): Promise<ReadonlyArray<string>> => [],
+    getDiff: async (): Promise<string> => '',
+    execCommand: async (): Promise<string> => '',
+    execCommandWithArgs: async (): Promise<string> => '',
+  } as unknown as AuditContext;
+}
+
+function mockContextWithAi(
+  files: ReadonlyArray<string>,
+  fileContentMap: Readonly<Record<string, string>>,
+  aiService: AiService,
+): AuditContext {
+  return {
+    projectRoot: '/test',
+    files,
+    readFile: async (path: string): Promise<string> => fileContentMap[path] ?? '',
+    fileExists: async (path: string): Promise<boolean> => path in fileContentMap,
+    config: {},
+    isPullRequestMode: false,
+    aiService,
     getChangedFiles: async (): Promise<ReadonlyArray<string>> => [],
     getDiff: async (): Promise<string> => '',
     execCommand: async (): Promise<string> => '',
@@ -451,6 +472,154 @@ describe('AiReadinessAspect', () => {
       );
       expect(documentIssue).toBeDefined();
       expect(documentIssue?.severity).toBe('low');
+    });
+  });
+
+  describe('AI-powered quality check', () => {
+    const goodAiResponse = JSON.stringify({
+      relevanceScore: 0.9,
+      completenessScore: 0.8,
+      specificityScore: 0.85,
+      feedback: 'Well-structured with clear conventions and specific examples.',
+    });
+
+    function createMockAiService(generateResponse: string | Error = goodAiResponse): AiService {
+      return {
+        generate: vi.fn().mockImplementation(async () => {
+          if (generateResponse instanceof Error) {
+            throw generateResponse;
+          }
+          return generateResponse;
+        }),
+        setModel: vi.fn(),
+        getAvailableModels: vi.fn().mockResolvedValue([]),
+      };
+    }
+
+    it('should include AI feedback in details when aiService is available', async () => {
+      const aiService = createMockAiService();
+      const context = mockContextWithAi(
+        ['CLAUDE.md', 'src/index.ts', 'tsconfig.json', 'README.md', 'package.json'],
+        {
+          'CLAUDE.md': goodClaudeMd,
+          'README.md': goodReadme,
+          'package.json': JSON.stringify({ name: 'test', description: 'Test project' }),
+        },
+        aiService,
+      );
+
+      const result = await aspect.run(context);
+      expect(result.details).toContain('AI feedback:');
+      expect(result.details).toContain('Well-structured');
+      expect(aiService.generate).toHaveBeenCalled();
+    });
+
+    it('should blend AI scores with deterministic scores', async () => {
+      const aiService = createMockAiService();
+      const withoutAi = mockContext(
+        ['CLAUDE.md', 'src/index.ts', 'tsconfig.json', 'README.md', 'package.json'],
+        {
+          'CLAUDE.md': goodClaudeMd,
+          'README.md': goodReadme,
+          'package.json': JSON.stringify({ name: 'test', description: 'Test project' }),
+        },
+      );
+
+      const withAi = mockContextWithAi(
+        ['CLAUDE.md', 'src/index.ts', 'tsconfig.json', 'README.md', 'package.json'],
+        {
+          'CLAUDE.md': goodClaudeMd,
+          'README.md': goodReadme,
+          'package.json': JSON.stringify({ name: 'test', description: 'Test project' }),
+        },
+        aiService,
+      );
+
+      const withoutResult = await aspect.run(withoutAi);
+      const withResult = await aspect.run(withAi);
+
+      // Both should produce valid scores, AI blending may adjust slightly
+      expect(withResult.score).toBeGreaterThanOrEqual(0);
+      expect(withResult.score).toBeLessThanOrEqual(100);
+      // With high AI scores (0.85 avg), the blended score should not be dramatically different
+      expect(Math.abs(withResult.score - withoutResult.score)).toBeLessThanOrEqual(10);
+    });
+
+    it('should gracefully degrade when AI service throws an error', async () => {
+      const aiService = createMockAiService(new Error('API rate limit exceeded'));
+      const context = mockContextWithAi(
+        ['CLAUDE.md', 'src/index.ts', 'tsconfig.json', 'README.md', 'package.json'],
+        {
+          'CLAUDE.md': goodClaudeMd,
+          'README.md': goodReadme,
+          'package.json': JSON.stringify({ name: 'test', description: 'Test project' }),
+        },
+        aiService,
+      );
+
+      const contextWithoutAi = mockContext(
+        ['CLAUDE.md', 'src/index.ts', 'tsconfig.json', 'README.md', 'package.json'],
+        {
+          'CLAUDE.md': goodClaudeMd,
+          'README.md': goodReadme,
+          'package.json': JSON.stringify({ name: 'test', description: 'Test project' }),
+        },
+      );
+
+      const result = await aspect.run(context);
+      const resultWithoutAi = await aspect.run(contextWithoutAi);
+
+      // Should not crash, should produce same score as without AI
+      expect(result.score).toBe(resultWithoutAi.score);
+      expect(result.details).not.toContain('AI feedback:');
+    });
+
+    it('should not call AI for stub files', async () => {
+      const aiService = createMockAiService();
+      const context = mockContextWithAi(
+        ['CLAUDE.md', 'src/index.ts', 'tsconfig.json', 'README.md', 'package.json'],
+        {
+          'CLAUDE.md': stubContent,
+          'README.md': goodReadme,
+          'package.json': JSON.stringify({ name: 'test', description: 'Test project' }),
+        },
+        aiService,
+      );
+
+      await aspect.run(context);
+      // AI should not be called for stub content (qualityLabel === 'stub' is excluded)
+      expect(aiService.generate).not.toHaveBeenCalled();
+    });
+
+    it('should limit AI checks to maximum 3 tools', async () => {
+      const aiService = createMockAiService();
+      const context = mockContextWithAi(
+        [
+          'CLAUDE.md',
+          '.cursorrules',
+          '.github/copilot-instructions.md',
+          '.windsurfrules',
+          '.clinerules',
+          'src/index.ts',
+          'tsconfig.json',
+          'README.md',
+          'package.json',
+        ],
+        {
+          'CLAUDE.md': goodClaudeMd,
+          '.cursorrules': goodClaudeMd,
+          '.github/copilot-instructions.md': goodClaudeMd,
+          '.windsurfrules': goodClaudeMd,
+          '.clinerules': goodClaudeMd,
+          'README.md': goodReadme,
+          'package.json': JSON.stringify({ name: 'test', description: 'Test project' }),
+        },
+        aiService,
+      );
+
+      await aspect.run(context);
+      // Should only call AI for max 3 tools despite 5 being detected
+      expect(aiService.generate).toHaveBeenCalledTimes(3);
     });
   });
 });

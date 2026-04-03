@@ -12,9 +12,9 @@ import {
   selectAspectIds,
   selectLevelFilter,
 } from './shared';
-import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
+import { getAvailableAspects } from '../config/aspects';
 import { type AiService } from '../services/AiService';
-import { type AspectId, type Severity } from '../types';
+import { type Severity } from '../types';
 import { allSeverityLevels } from '../utils/levelFilter';
 import { getProjectChoices } from '../utils/projectHistory';
 
@@ -138,22 +138,12 @@ async function selectModel(aiService: AiService): Promise<void> {
   console.log(chalk.blue(`AI Model set to: ${selectedModel}`));
 }
 
-async function initializeAiService(
-  options: CliOptions,
-  selectedAspectIds: ReadonlyArray<AspectId>,
-  availableAspects: ReadonlyArray<AspectMetadata>,
-): Promise<AiService | undefined> {
+async function initializeAiService(options: CliOptions): Promise<AiService | undefined> {
   const anthropicKey = options.anthropicKey ?? process.env['ANTHROPIC_API_KEY'];
   const openaiKey = options.openaiKey ?? process.env['OPENAI_API_KEY'];
   const hasAi = Boolean(anthropicKey || openaiKey);
 
-  const selectedAspects = availableAspects.filter((a) => selectedAspectIds.includes(a.id));
-  const aiAspectsSelected = selectedAspects.some((a) => {
-    const instance = a.create();
-    return instance.isAiPowered;
-  });
-
-  if (!aiAspectsSelected || !hasAi) return getAiService(options);
+  if (!hasAi) return getAiService(options);
 
   const { AnthropicService } = await import('../services/AnthropicService');
   const { OpenAiService } = await import('../services/OpenAiService');
@@ -226,7 +216,7 @@ program
     }
 
     const selectedAspectIds = await selectAspectIds(availableAspects);
-    const aiService = await initializeAiService(options, selectedAspectIds, availableAspects);
+    const aiService = await initializeAiService(options);
 
     const projectsToAudit = await discoverProjects(rootDirectory);
 
