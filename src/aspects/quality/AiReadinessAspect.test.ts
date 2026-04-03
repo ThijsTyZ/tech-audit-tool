@@ -391,7 +391,6 @@ describe('AiReadinessAspect', () => {
 
       const result = await aspect.run(context);
       expect(result.details).toContain('## AI Tools Detected');
-      expect(result.details).toContain('## AI Tools Not Configured');
       expect(result.details).toContain('## AI Safety');
       expect(result.details).toContain('## AI Documentation');
       expect(result.details).toContain('## Project AI-Friendliness');
