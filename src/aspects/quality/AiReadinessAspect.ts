@@ -355,6 +355,7 @@ function getSummary(total: number): string {
 export class AiReadinessAspect implements AuditAspect {
   public readonly id = 'ai-readiness' as AspectId;
   public readonly name = 'AI Readiness';
+  public readonly aiMode = 'optional' as const;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     // 1. Detect all tools from registry

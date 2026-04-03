@@ -36,7 +36,7 @@ function isSourceCodeFile(file: string): boolean {
 export class NamingAnalysisAspect implements AuditAspect {
   public readonly id = 'naming-analysis' as AspectId;
   public readonly name = 'Naming Conventions (AI)';
-  public readonly isAiPowered = true;
+  public readonly aiMode = 'required' as const;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     if (!context.aiService) {
