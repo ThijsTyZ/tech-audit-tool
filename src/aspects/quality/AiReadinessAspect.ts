@@ -23,14 +23,14 @@ interface DetectedTool {
 
 // --- Scoring weights ---
 const scoringWeights = {
-  toolCoverage: 40,
+  toolCoverage: 45,
   contentQuality: 25,
-  safety: 10,
+  safety: 5,
   documentation: 10,
   projectStructure: 15,
 } as const;
 
-const baseToolPoints = 30;
+const baseToolPoints = 35;
 const bonusToolPoints = 10;
 
 async function tryReadFile(context: AuditContext, path: string): Promise<string> {
@@ -173,9 +173,46 @@ function formatScoringBreakdown(scores: {
   ];
 }
 
+function formatSafetySection(
+  detectedSafety: ReadonlyArray<DetectedTool>,
+  missingSafety: ReadonlyArray<AiToolDefinition>,
+): Array<string> {
+  const lines: Array<string> = ['## AI Safety'];
+  const detected = detectedSafety.map(
+    (tool) => `- ✅ ${tool.definition.name}: ${tool.foundFiles.join(', ')}`,
+  );
+  const missing = missingSafety.map((tool) => `- ❌ ${tool.name}: not found`);
+  return [...lines, ...detected, ...missing];
+}
+
+function formatDocumentationSection(
+  detectedDocumentation: ReadonlyArray<DetectedTool>,
+): Array<string> {
+  if (detectedDocumentation.length === 0) {
+    return ['## AI Documentation', '- ❌ No AI documentation found'];
+  }
+
+  return [
+    '## AI Documentation',
+    ...detectedDocumentation.map((tool) => {
+      const qualitySummary = formatQualitySummary(tool.content, tool.quality);
+      return `- ✅ ${tool.definition.name}: ${tool.foundFiles.join(', ')} (${qualitySummary})`;
+    }),
+  ];
+}
+
+function formatStructureSection(structureDetails: ReadonlyArray<StructureCheck>): Array<string> {
+  return [
+    '## Project AI-Friendliness',
+    ...structureDetails.map((check) => {
+      const icon = check.isPassed ? '✅' : '❌';
+      return `- ${icon} ${check.name}: ${check.detail}`;
+    }),
+  ];
+}
+
 function formatDetails(
-  detectedTools: ReadonlyArray<DetectedTool>,
-  missingInstructions: ReadonlyArray<AiToolDefinition>,
+  detectedInstructions: ReadonlyArray<DetectedTool>,
   detectedSafety: ReadonlyArray<DetectedTool>,
   missingSafety: ReadonlyArray<AiToolDefinition>,
   detectedDocumentation: ReadonlyArray<DetectedTool>,
@@ -189,43 +226,15 @@ function formatDetails(
     readonly total: number;
   },
 ): string {
-  const lines: Array<string> = ['## AI Tools Detected', ...formatDetectedTools(detectedTools), ''];
+  const sections: ReadonlyArray<ReadonlyArray<string>> = [
+    ['## AI Tools Detected', ...formatDetectedTools(detectedInstructions)],
+    formatSafetySection(detectedSafety, missingSafety),
+    formatDocumentationSection(detectedDocumentation),
+    formatStructureSection(structureDetails),
+    formatScoringBreakdown(scores),
+  ];
 
-  if (missingInstructions.length > 0) {
-    lines.push(
-      '## AI Tools Not Configured',
-      `- ${missingInstructions.map((tool) => tool.name).join(', ')}`,
-      '',
-    );
-  }
-
-  lines.push('## AI Safety');
-  for (const tool of detectedSafety) {
-    lines.push(`- ✅ ${tool.definition.name}: ${tool.foundFiles.join(', ')}`);
-  }
-  for (const tool of missingSafety) {
-    lines.push(`- ❌ ${tool.name}: not found`);
-  }
-
-  lines.push('', '## AI Documentation');
-  if (detectedDocumentation.length > 0) {
-    for (const tool of detectedDocumentation) {
-      const qualitySummary = formatQualitySummary(tool.content, tool.quality);
-      lines.push(`- ✅ ${tool.definition.name}: ${tool.foundFiles.join(', ')} (${qualitySummary})`);
-    }
-  } else {
-    lines.push('- ❌ No AI documentation found');
-  }
-
-  lines.push('', '## Project AI-Friendliness');
-  for (const check of structureDetails) {
-    const icon = check.isPassed ? '✅' : '❌';
-    lines.push(`- ${icon} ${check.name}: ${check.detail}`);
-  }
-
-  lines.push('', ...formatScoringBreakdown(scores));
-
-  return lines.join('\n');
+  return sections.map((section) => section.join('\n')).join('\n\n');
 }
 
 function buildIssues(
@@ -316,11 +325,6 @@ export class AiReadinessAspect implements AuditAspect {
       (tool) => tool.definition.category === 'documentation',
     );
 
-    const missingInstructions = aiToolRegistry.filter(
-      (definition) =>
-        definition.category === 'instructions' &&
-        !detectedInstructions.some((detected) => detected.definition.id === definition.id),
-    );
     const missingSafety = aiToolRegistry.filter(
       (definition) =>
         definition.category === 'safety' &&
@@ -363,8 +367,7 @@ export class AiReadinessAspect implements AuditAspect {
     };
 
     const details = formatDetails(
-      allDetected,
-      missingInstructions,
+      detectedInstructions,
       detectedSafety,
       missingSafety,
       detectedDocumentation,
