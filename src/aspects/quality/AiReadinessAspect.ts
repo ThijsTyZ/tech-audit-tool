@@ -1,6 +1,8 @@
 import {
   assessContentQuality,
+  assessContentQualityWithAi,
   formatQualitySummary,
+  type AiContentQualityResult,
   type ContentQualityResult,
 } from './aiContentAnalysis';
 import { assessProjectStructure } from './aiProjectStructure';
@@ -19,6 +21,7 @@ interface DetectedTool {
   readonly foundFiles: ReadonlyArray<string>;
   readonly content: string;
   readonly quality: ContentQualityResult;
+  readonly aiQuality?: AiContentQualityResult | undefined;
 }
 
 // --- Scoring weights ---
@@ -103,6 +106,17 @@ function calculateToolCoverageScore(detectedInstructions: ReadonlyArray<Detected
   return Math.min(score, scoringWeights.toolCoverage);
 }
 
+const deterministicWeight = 0.7;
+const aiWeight = 0.3;
+
+function getBlendedToolScore(tool: DetectedTool): number {
+  if (tool.aiQuality === undefined) {
+    return tool.quality.score;
+  }
+
+  return deterministicWeight * tool.quality.score + aiWeight * tool.aiQuality.overallScore;
+}
+
 function calculateContentQualityScore(detectedTools: ReadonlyArray<DetectedTool>): number {
   if (detectedTools.length === 0) return 0;
 
@@ -110,7 +124,7 @@ function calculateContentQualityScore(detectedTools: ReadonlyArray<DetectedTool>
   if (totalWeight === 0) return 0;
 
   const weightedScore = detectedTools.reduce(
-    (sum, tool) => sum + tool.quality.score * tool.definition.weight,
+    (sum, tool) => sum + getBlendedToolScore(tool) * tool.definition.weight,
     0,
   );
 
@@ -150,7 +164,9 @@ function formatDetectedTools(detectedTools: ReadonlyArray<DetectedTool>): Array<
   return detectedTools.map((tool) => {
     const filesDisplay = tool.foundFiles.join(', ');
     const qualitySummary = formatQualitySummary(tool.content, tool.quality);
-    return `- ✅ ${tool.definition.name}: ${filesDisplay} (${qualitySummary})`;
+    const aiSuffix =
+      tool.aiQuality === undefined ? '' : ` | AI feedback: ${tool.aiQuality.feedback}`;
+    return `- ✅ ${tool.definition.name}: ${filesDisplay} (${qualitySummary}${aiSuffix})`;
   });
 }
 
@@ -295,6 +311,40 @@ function buildIssues(
   return issues;
 }
 
+const maxAiChecks = 3;
+
+async function enrichWithAiQuality(
+  tools: ReadonlyArray<DetectedTool>,
+  context: AuditContext,
+): Promise<Array<DetectedTool>> {
+  if (context.aiService === undefined) {
+    return [...tools];
+  }
+
+  const aiService = context.aiService;
+  const eligibleTools = tools.filter((tool) => tool.quality.qualityLabel !== 'stub');
+  const toolsToCheck = eligibleTools.slice(0, maxAiChecks);
+
+  const aiResults = await Promise.all(
+    toolsToCheck.map((tool) =>
+      assessContentQualityWithAi(aiService, tool.definition.name, tool.content),
+    ),
+  );
+
+  const aiMap = new Map<string, AiContentQualityResult>();
+  for (const [index, aiResult] of aiResults.entries()) {
+    const tool = toolsToCheck[index];
+    if (aiResult !== undefined && tool !== undefined) {
+      aiMap.set(tool.definition.id, aiResult);
+    }
+  }
+
+  return tools.map((tool) => {
+    const aiResult = aiMap.get(tool.definition.id);
+    return aiResult === undefined ? tool : { ...tool, aiQuality: aiResult };
+  });
+}
+
 function getSummary(total: number): string {
   if (total >= 80) return 'Project is well-configured for AI-assisted development.';
   if (total >= 50) return 'Project has some AI configuration but could be improved.';
@@ -312,11 +362,14 @@ export class AiReadinessAspect implements AuditAspect {
       aiToolRegistry.map((definition) => detectTool(definition, context)),
     );
 
-    const allDetected = detectionResults.filter(
+    let allDetected = detectionResults.filter(
       (result): result is DetectedTool => result !== undefined,
     );
 
-    // 2. Split by category
+    // 2. Optional AI-powered content quality assessment
+    allDetected = await enrichWithAiQuality(allDetected, context);
+
+    // 3. Split by category
     const detectedInstructions = allDetected.filter(
       (tool) => tool.definition.category === 'instructions',
     );
@@ -331,20 +384,20 @@ export class AiReadinessAspect implements AuditAspect {
         !detectedSafety.some((detected) => detected.definition.id === definition.id),
     );
 
-    // 3. Identify stubs
+    // 4. Identify stubs
     const stubTools = allDetected.filter((tool) => tool.quality.qualityLabel === 'stub');
 
-    // 4. Calculate per-category scores
+    // 5. Calculate per-category scores
     const toolCoverageScore = calculateToolCoverageScore(detectedInstructions);
     const contentQualityScore = calculateContentQualityScore(allDetected);
     const safetyScore = calculateSafetyScore(detectedSafety);
     const documentationScore = calculateDocumentationScore(detectedDocumentation);
 
-    // 5. Assess project structure
+    // 6. Assess project structure
     const structureResult = await assessProjectStructure(context);
     const projectStructureScore = structureResult.score * scoringWeights.projectStructure;
 
-    // 6. Calculate total
+    // 7. Calculate total
     const total = Math.round(
       Math.min(
         100,
@@ -356,7 +409,7 @@ export class AiReadinessAspect implements AuditAspect {
       ),
     );
 
-    // 7. Build output
+    // 8. Build output
     const scores = {
       toolCoverage: toolCoverageScore,
       contentQuality: contentQualityScore,
