@@ -179,6 +179,14 @@ export async function assessContentQualityWithAi(
 
     const parsed = parseAiResponse<AiContentQualityResponse>(response);
 
+    if (
+      !Number.isFinite(parsed.relevanceScore) ||
+      !Number.isFinite(parsed.completenessScore) ||
+      !Number.isFinite(parsed.specificityScore)
+    ) {
+      return undefined;
+    }
+
     const relevanceScore = Math.max(0, Math.min(1, parsed.relevanceScore));
     const completenessScore = Math.max(0, Math.min(1, parsed.completenessScore));
     const specificityScore = Math.max(0, Math.min(1, parsed.specificityScore));
