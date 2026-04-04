@@ -210,9 +210,7 @@ function formatDetails(
   if (detectedDocumentation.length > 0) {
     for (const tool of detectedDocumentation) {
       const qualitySummary = formatQualitySummary(tool.content, tool.quality);
-      lines.push(
-        `- ✅ ${tool.definition.name}: ${tool.foundFiles.join(', ')} (${qualitySummary})`,
-      );
+      lines.push(`- ✅ ${tool.definition.name}: ${tool.foundFiles.join(', ')} (${qualitySummary})`);
     }
   } else {
     lines.push('- ❌ No AI documentation found');
