@@ -31,7 +31,9 @@ async function checkReadmeQuality(context: AuditContext): Promise<StructureCheck
   return {
     name: 'README.md',
     isPassed,
-    detail: isPassed ? `good (${details.join(', ')})` : `needs improvement (${details.join(', ')})`,
+    detail: isPassed
+      ? `good (${details.join(', ')})`
+      : `needs improvement (${details.join(', ')})`,
   };
 }
 
