@@ -104,7 +104,8 @@ function mockContext(
     projectRoot: '/test',
     files,
     readFile: async (path: string): Promise<string> => fileContentMap[path] ?? '',
-    fileExists: async (path: string): Promise<boolean> => path in fileContentMap,
+    fileExists: async (path: string): Promise<boolean> =>
+      path in fileContentMap || files.includes(path),
     config: {},
     isPullRequestMode: false,
     getChangedFiles: async (): Promise<ReadonlyArray<string>> => [],
