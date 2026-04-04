@@ -13,7 +13,6 @@ import {
   type AspectResult,
   type AuditIssue,
   type AspectId,
-  type Severity,
 } from '../../types';
 
 interface DetectedTool {
@@ -264,7 +263,7 @@ function buildIssues(
 
   if (detectedInstructions.length === 0) {
     issues.push({
-      severity: 'high' as Severity,
+      severity: 'high',
       message: 'No AI coding assistant configurations found',
       recommendation:
         'Add at least one AI tool configuration (e.g., CLAUDE.md, .cursorrules, .github/copilot-instructions.md) to guide AI assistants working on this project.',
@@ -274,7 +273,7 @@ function buildIssues(
   for (const tool of stubTools) {
     const firstFile = tool.foundFiles[0];
     issues.push({
-      severity: 'medium' as Severity,
+      severity: 'medium',
       message: `${tool.definition.name} configuration appears to be a stub`,
       ...(firstFile === undefined ? {} : { filePath: firstFile }),
       recommendation: `Expand the ${tool.definition.name} configuration with meaningful instructions, conventions, and project-specific guidance.`,
@@ -283,7 +282,7 @@ function buildIssues(
 
   if (detectedSafety.length === 0) {
     issues.push({
-      severity: 'low' as Severity,
+      severity: 'low',
       message: 'No AI safety configuration found',
       recommendation:
         'Add a .aiexclude file to prevent AI tools from accessing sensitive files (credentials, env files, etc.).',
@@ -292,7 +291,7 @@ function buildIssues(
 
   if (detectedDocumentation.length === 0) {
     issues.push({
-      severity: 'low' as Severity,
+      severity: 'low',
       message: 'No AI-specific documentation found',
       recommendation:
         'Add an AI.md or docs/ai.md documenting how AI tools should be used in this project.',
@@ -301,7 +300,7 @@ function buildIssues(
 
   if (structureScore < 0.5) {
     issues.push({
-      severity: 'info' as Severity,
+      severity: 'info',
       message: 'Project structure could be more AI-friendly',
       recommendation:
         'Ensure README.md is comprehensive, add CONTRIBUTING.md, use a src/ directory, and include a package.json description to help AI tools understand the project.',
