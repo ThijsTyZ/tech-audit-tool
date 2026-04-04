@@ -21,7 +21,7 @@ interface DetectedTool {
   readonly foundFiles: ReadonlyArray<string>;
   readonly content: string;
   readonly quality: ContentQualityResult;
-  readonly aiQuality?: AiContentQualityResult | undefined;
+  readonly aiQuality?: AiContentQualityResult;
 }
 
 // --- Scoring weights ---
