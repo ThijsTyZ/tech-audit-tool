@@ -1,4 +1,11 @@
 import {
+  assessContentQuality,
+  formatQualitySummary,
+  type ContentQualityResult,
+} from './aiContentAnalysis';
+import { assessProjectStructure } from './aiProjectStructure';
+import { aiToolRegistry, type AiToolDefinition } from './aiToolRegistry';
+import {
   type AuditAspect,
   type AuditContext,
   type AspectResult,
@@ -6,11 +13,281 @@ import {
   type AspectId,
 } from '../../types';
 
-interface ReadinessCheck {
-  name: string;
-  weight: number;
-  check: (context: AuditContext) => Promise<boolean> | boolean;
-  recommendation: string;
+interface DetectedTool {
+  readonly definition: AiToolDefinition;
+  readonly foundFiles: ReadonlyArray<string>;
+  readonly content: string;
+  readonly quality: ContentQualityResult;
+}
+
+// --- Scoring weights ---
+const scoringWeights = {
+  toolCoverage: 40,
+  contentQuality: 25,
+  safety: 10,
+  documentation: 10,
+  projectStructure: 15,
+} as const;
+
+const baseToolPoints = 30;
+const bonusToolPoints = 10;
+
+async function tryReadFile(context: AuditContext, path: string): Promise<string> {
+  try {
+    return await context.readFile(path);
+  } catch {
+    return '';
+  }
+}
+
+function findDirectoryMatch(
+  context: AuditContext,
+  directoryPath: string,
+): { readonly isFound: boolean; readonly firstFile: string | undefined } {
+  const firstFile = context.files.find((file) => file.startsWith(directoryPath));
+  return { isFound: firstFile !== undefined, firstFile };
+}
+
+async function detectToolFiles(
+  definition: AiToolDefinition,
+  context: AuditContext,
+): Promise<{ readonly foundFiles: ReadonlyArray<string>; readonly content: string }> {
+  const foundFiles: Array<string> = [];
+  let content = '';
+
+  for (const filePattern of definition.files) {
+    if (filePattern.isDirectory) {
+      const match = findDirectoryMatch(context, filePattern.path);
+      if (!match.isFound) continue;
+      foundFiles.push(filePattern.path);
+      if (match.firstFile && content.length === 0) {
+        content = await tryReadFile(context, match.firstFile);
+      }
+    } else {
+      const exists = await context.fileExists(filePattern.path);
+      if (!exists) continue;
+      foundFiles.push(filePattern.path);
+      if (content.length === 0) {
+        content = await tryReadFile(context, filePattern.path);
+      }
+    }
+  }
+
+  return { foundFiles, content };
+}
+
+async function detectTool(
+  definition: AiToolDefinition,
+  context: AuditContext,
+): Promise<DetectedTool | undefined> {
+  const { foundFiles, content } = await detectToolFiles(definition, context);
+
+  if (foundFiles.length === 0) {
+    return undefined;
+  }
+
+  const quality = assessContentQuality(content, definition.contentQualityRules);
+  return { definition, foundFiles, content, quality };
+}
+
+function calculateToolCoverageScore(detectedInstructions: ReadonlyArray<DetectedTool>): number {
+  if (detectedInstructions.length === 0) return 0;
+
+  let score = baseToolPoints;
+
+  const bonusTools = detectedInstructions.length - 1;
+  const maxBonusTools = 4;
+  score += Math.min(bonusTools / maxBonusTools, 1) * bonusToolPoints;
+
+  return Math.min(score, scoringWeights.toolCoverage);
+}
+
+function calculateContentQualityScore(detectedTools: ReadonlyArray<DetectedTool>): number {
+  if (detectedTools.length === 0) return 0;
+
+  const totalWeight = detectedTools.reduce((sum, tool) => sum + tool.definition.weight, 0);
+  if (totalWeight === 0) return 0;
+
+  const weightedScore = detectedTools.reduce(
+    (sum, tool) => sum + tool.quality.score * tool.definition.weight,
+    0,
+  );
+
+  return (weightedScore / totalWeight) * scoringWeights.contentQuality;
+}
+
+function calculateSafetyScore(detectedSafety: ReadonlyArray<DetectedTool>): number {
+  if (detectedSafety.length === 0) return 0;
+
+  const avgQuality =
+    detectedSafety.reduce((sum, tool) => sum + tool.quality.score, 0) / detectedSafety.length;
+
+  return avgQuality * scoringWeights.safety;
+}
+
+function calculateDocumentationScore(detectedDocumentation: ReadonlyArray<DetectedTool>): number {
+  if (detectedDocumentation.length === 0) return 0;
+
+  const avgQuality =
+    detectedDocumentation.reduce((sum, tool) => sum + tool.quality.score, 0) /
+    detectedDocumentation.length;
+
+  return avgQuality * scoringWeights.documentation;
+}
+
+interface StructureCheck {
+  readonly name: string;
+  readonly isPassed: boolean;
+  readonly detail: string;
+}
+
+function formatDetectedTools(detectedTools: ReadonlyArray<DetectedTool>): Array<string> {
+  if (detectedTools.length === 0) {
+    return ['No AI coding assistant configurations found.'];
+  }
+
+  return detectedTools.map((tool) => {
+    const filesDisplay = tool.foundFiles.join(', ');
+    const qualitySummary = formatQualitySummary(tool.content, tool.quality);
+    return `- ✅ ${tool.definition.name}: ${filesDisplay} (${qualitySummary})`;
+  });
+}
+
+function formatScoringBreakdown(scores: {
+  readonly toolCoverage: number;
+  readonly contentQuality: number;
+  readonly safety: number;
+  readonly documentation: number;
+  readonly projectStructure: number;
+  readonly total: number;
+}): Array<string> {
+  return [
+    '## Scoring Breakdown',
+    `- Tool Coverage: ${Math.round(scores.toolCoverage)}/${scoringWeights.toolCoverage}`,
+    `- Content Quality: ${Math.round(scores.contentQuality)}/${scoringWeights.contentQuality}`,
+    `- Safety: ${Math.round(scores.safety)}/${scoringWeights.safety}`,
+    `- Documentation: ${Math.round(scores.documentation)}/${scoringWeights.documentation}`,
+    `- Project Structure: ${Math.round(scores.projectStructure)}/${scoringWeights.projectStructure}`,
+    `- Total: ${Math.round(scores.total)}/100`,
+  ];
+}
+
+function formatDetails(
+  detectedTools: ReadonlyArray<DetectedTool>,
+  missingInstructions: ReadonlyArray<AiToolDefinition>,
+  detectedSafety: ReadonlyArray<DetectedTool>,
+  missingSafety: ReadonlyArray<AiToolDefinition>,
+  detectedDocumentation: ReadonlyArray<DetectedTool>,
+  structureDetails: ReadonlyArray<StructureCheck>,
+  scores: {
+    readonly toolCoverage: number;
+    readonly contentQuality: number;
+    readonly safety: number;
+    readonly documentation: number;
+    readonly projectStructure: number;
+    readonly total: number;
+  },
+): string {
+  const lines: Array<string> = ['## AI Tools Detected', ...formatDetectedTools(detectedTools), ''];
+
+  if (missingInstructions.length > 0) {
+    lines.push(
+      '## AI Tools Not Configured',
+      `- ${missingInstructions.map((tool) => tool.name).join(', ')}`,
+      '',
+    );
+  }
+
+  lines.push('## AI Safety');
+  for (const tool of detectedSafety) {
+    lines.push(`- ✅ ${tool.definition.name}: ${tool.foundFiles.join(', ')}`);
+  }
+  for (const tool of missingSafety) {
+    lines.push(`- ❌ ${tool.name}: not found`);
+  }
+
+  lines.push('', '## AI Documentation');
+  if (detectedDocumentation.length > 0) {
+    for (const tool of detectedDocumentation) {
+      const qualitySummary = formatQualitySummary(tool.content, tool.quality);
+      lines.push(`- ✅ ${tool.definition.name}: ${tool.foundFiles.join(', ')} (${qualitySummary})`);
+    }
+  } else {
+    lines.push('- ❌ No AI documentation found');
+  }
+
+  lines.push('', '## Project AI-Friendliness');
+  for (const check of structureDetails) {
+    const icon = check.isPassed ? '✅' : '❌';
+    lines.push(`- ${icon} ${check.name}: ${check.detail}`);
+  }
+
+  lines.push('', ...formatScoringBreakdown(scores));
+
+  return lines.join('\n');
+}
+
+function buildIssues(
+  detectedInstructions: ReadonlyArray<DetectedTool>,
+  detectedSafety: ReadonlyArray<DetectedTool>,
+  detectedDocumentation: ReadonlyArray<DetectedTool>,
+  stubTools: ReadonlyArray<DetectedTool>,
+  structureScore: number,
+): Array<AuditIssue> {
+  const issues: Array<AuditIssue> = [];
+
+  if (detectedInstructions.length === 0) {
+    issues.push({
+      severity: 'high',
+      message: 'No AI coding assistant configurations found',
+      recommendation:
+        'Add at least one AI tool configuration (e.g., CLAUDE.md, .cursorrules, .github/copilot-instructions.md) to guide AI assistants working on this project.',
+    });
+  }
+
+  for (const tool of stubTools) {
+    const firstFile = tool.foundFiles[0];
+    issues.push({
+      severity: 'medium',
+      message: `${tool.definition.name} configuration appears to be a stub`,
+      ...(firstFile === undefined ? {} : { filePath: firstFile }),
+      recommendation: `Expand the ${tool.definition.name} configuration with meaningful instructions, conventions, and project-specific guidance.`,
+    });
+  }
+
+  if (detectedSafety.length === 0) {
+    issues.push({
+      severity: 'low',
+      recommendation:
+        'Add a .aiexclude file to prevent AI tools from accessing sensitive files (credentials, env files, etc.).',
+    });
+  }
+
+  if (detectedDocumentation.length === 0) {
+    issues.push({
+      severity: 'low',
+      recommendation:
+        'Add an AI.md or docs/ai.md documenting how AI tools should be used in this project.',
+    });
+  }
+
+  if (structureScore < 0.5) {
+    issues.push({
+      severity: 'info',
+      message: 'Project structure could be more AI-friendly',
+      recommendation:
+        'Ensure README.md is comprehensive, add CONTRIBUTING.md, use a src/ directory, and include a package.json description to help AI tools understand the project.',
+    });
+  }
+
+  return issues;
+}
+
+function getSummary(total: number): string {
+  if (total >= 80) return 'Project is well-configured for AI-assisted development.';
+  if (total >= 50) return 'Project has some AI configuration but could be improved.';
+  if (total >= 20) return 'Project is missing most AI configuration.';
+  return 'Project has no AI coding assistant configuration.';
 }
 
 export class AiReadinessAspect implements AuditAspect {
@@ -18,88 +295,94 @@ export class AiReadinessAspect implements AuditAspect {
   public readonly name = 'AI Readiness';
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    const issues: Array<AuditIssue> = [];
-    let score = 100;
-    const details: Array<string> = [];
+    // 1. Detect all tools from registry
+    const detectionResults = await Promise.all(
+      aiToolRegistry.map((definition) => detectTool(definition, context)),
+    );
 
-    const checks: Array<ReadinessCheck> = [
-      {
-        name: 'Cursor Configuration',
-        weight: 30,
-        check: async (subContext): Promise<boolean> => {
-          // Check for .cursorrules file
-          const hasCursorRulesFile = await subContext.fileExists('.cursorrules');
-          // Check for .cursor/rules folder with content
-          const hasCursorRulesFolder = subContext.files.some((file) =>
-            file.startsWith('.cursor/rules/'),
-          );
-          return hasCursorRulesFile || hasCursorRulesFolder;
-        },
-        recommendation:
-          'Add a .cursorrules file or a .cursor/rules/ folder with rules to guide Cursor.',
-      },
-      {
-        name: 'AI Configuration',
-        weight: 20,
-        check: (subContext): boolean =>
-          subContext.files.some((file) => file.startsWith('.claude/') || file.startsWith('.ai/')),
-        recommendation: 'Add a .ai/ or .claude/ folder with configuration to guide AI tools.',
-      },
-      {
-        name: 'GitHub Copilot Instructions',
-        weight: 25,
-        check: async (subContext): Promise<boolean> => {
-          return (
-            (await subContext.fileExists('.github/copilot-instructions.md')) ||
-            (await subContext.fileExists('copilot-instructions.md'))
-          );
-        },
-        recommendation: 'Add .github/copilot-instructions.md to guide GitHub Copilot.',
-      },
-      {
-        name: 'AI Documentation',
-        weight: 25,
-        check: async (subContext): Promise<boolean> => {
-          return (
-            (await subContext.fileExists('docs/ai.md')) ||
-            (await subContext.fileExists('AI.md')) ||
-            (await subContext.fileExists('docs/AI.md')) ||
-            (await subContext.fileExists('.ai/README.md')) ||
-            (await subContext.fileExists('.ai/instructions.md'))
-          );
-        },
-        recommendation:
-          'Add an AI.md, docs/ai.md, or .ai/README.md file to document AI usage and context.',
-      },
-    ];
+    const allDetected = detectionResults.filter(
+      (result): result is DetectedTool => result !== undefined,
+    );
 
-    for (const check of checks) {
-      const passed = await check.check(context);
+    // 2. Split by category
+    const detectedInstructions = allDetected.filter(
+      (tool) => tool.definition.category === 'instructions',
+    );
+    const detectedSafety = allDetected.filter((tool) => tool.definition.category === 'safety');
+    const detectedDocumentation = allDetected.filter(
+      (tool) => tool.definition.category === 'documentation',
+    );
 
-      if (passed) {
-        details.push(`✅ ${check.name} found.`);
-      } else {
-        score -= check.weight;
-        details.push(`❌ ${check.name} not found.`);
+    const missingInstructions = aiToolRegistry.filter(
+      (definition) =>
+        definition.category === 'instructions' &&
+        !detectedInstructions.some((detected) => detected.definition.id === definition.id),
+    );
+    const missingSafety = aiToolRegistry.filter(
+      (definition) =>
+        definition.category === 'safety' &&
+        !detectedSafety.some((detected) => detected.definition.id === definition.id),
+    );
 
-        issues.push({
-          severity: 'medium',
-          message: `Missing ${check.name}`,
-          recommendation: check.recommendation,
-        });
-      }
-    }
+    // 3. Identify stubs
+    const stubTools = allDetected.filter((tool) => tool.quality.qualityLabel === 'stub');
 
-    // Ensure score doesn't go below 0
-    score = Math.max(0, score);
+    // 4. Calculate per-category scores
+    const toolCoverageScore = calculateToolCoverageScore(detectedInstructions);
+    const contentQualityScore = calculateContentQualityScore(allDetected);
+    const safetyScore = calculateSafetyScore(detectedSafety);
+    const documentationScore = calculateDocumentationScore(detectedDocumentation);
+
+    // 5. Assess project structure
+    const structureResult = await assessProjectStructure(context);
+    const projectStructureScore = structureResult.score * scoringWeights.projectStructure;
+
+    // 6. Calculate total
+    const total = Math.round(
+      Math.min(
+        100,
+        toolCoverageScore +
+          contentQualityScore +
+          safetyScore +
+          documentationScore +
+          projectStructureScore,
+      ),
+    );
+
+    // 7. Build output
+    const scores = {
+      toolCoverage: toolCoverageScore,
+      contentQuality: contentQualityScore,
+      safety: safetyScore,
+      documentation: documentationScore,
+      projectStructure: projectStructureScore,
+      total,
+    };
+
+    const details = formatDetails(
+      allDetected,
+      missingInstructions,
+      detectedSafety,
+      missingSafety,
+      detectedDocumentation,
+      structureResult.checks,
+      scores,
+    );
+
+    const issues = buildIssues(
+      detectedInstructions,
+      detectedSafety,
+      detectedDocumentation,
+      stubTools,
+      structureResult.score,
+    );
 
     return {
       aspectId: this.id,
       aspectName: this.name,
-      score,
-      summary:
-        score === 100 ? 'Project is fully AI-ready.' : 'Project is missing some AI configuration.',
-      details: details.join('\n'),
+      score: total,
+      summary: getSummary(total),
+      details,
       issues,
     };
   }

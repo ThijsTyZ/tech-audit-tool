@@ -257,7 +257,8 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
   {
     id: 'ai-readiness' as AspectId,
     name: 'AI Readiness',
-    description: 'Checks AI coding assistant configuration files',
+    description:
+      'Comprehensive check of AI coding assistant configuration, content quality, safety, and project AI-friendliness',
     value: 'ai-readiness',
     category: 'quality',
     create: () => new AiReadinessAspect(),
