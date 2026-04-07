@@ -121,7 +121,23 @@ export async function loadHistory(projectRoot: string): Promise<ScoreHistoryFile
 
 export async function saveHistory(projectRoot: string, history: ScoreHistoryFile): Promise<void> {
   const filePath = getHistoryFilePath(projectRoot);
-  await fs.writeFile(filePath, JSON.stringify(history, undefined, 2), 'utf8');
+  const directoryPath = path.dirname(filePath);
+  const temporaryFilePath = path.join(
+    directoryPath,
+    `${path.basename(filePath)}.${process.pid}.${Date.now()}.tmp`,
+  );
+  const serializedHistory = JSON.stringify(history, undefined, 2);
+  let hasRenamedTemporaryFile = false;
+
+  try {
+    await fs.writeFile(temporaryFilePath, serializedHistory, 'utf8');
+    await fs.rename(temporaryFilePath, filePath);
+    hasRenamedTemporaryFile = true;
+  } finally {
+    if (!hasRenamedTemporaryFile) {
+      await fs.rm(temporaryFilePath, { force: true });
+    }
+  }
 }
 
 export function createHistoryEntry(result: AuditResult): ScoreHistoryEntry {
