@@ -7,12 +7,14 @@ import {
   type AuditIssue,
   type AuditCategory,
 } from '../types';
+import { type ScoreComparison } from './ScoreHistory';
 
 export const reportGenerator = {
   generateMarkdown(
     result: AuditResult,
     config?: AuditConfig,
     aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
+    scoreComparison?: ScoreComparison,
   ): string {
     const prBadge = result.isPullRequestMode ? ' **[PR Review Mode]**' : '';
     const lines: Array<string> = [`# Tech Audit Report: ${result.projectName}${prBadge}`];
@@ -29,6 +31,11 @@ export const reportGenerator = {
       `**Overall Score:** ${result.overallScore.toString()}/100`,
       '',
     );
+
+    // Trend comparison
+    if (scoreComparison !== undefined) {
+      this.addTrendSection(lines, scoreComparison);
+    }
 
     // Threshold warnings
     if (config?.thresholds !== undefined) {
@@ -82,6 +89,76 @@ export const reportGenerator = {
         lines.push(`- ${warning}`);
       }
       lines.push('');
+    }
+  },
+
+  addTrendSection(lines: Array<string>, comparison: ScoreComparison): void {
+    lines.push('## 📈 Score Trend', '');
+
+    if (comparison.overallDelta !== undefined && comparison.previousOverallScore !== undefined) {
+      const sign = comparison.overallDelta > 0 ? '+' : '';
+      lines.push(
+        `**Previous Overall Score:** ${comparison.previousOverallScore.toString()}/100`,
+        `**Score Change:** ${sign}${comparison.overallDelta.toString()} points`,
+        '',
+      );
+    }
+
+    if (comparison.isRegression) {
+      lines.push(
+        `> ⚠️ **Regression Warning:** Overall score dropped by ${Math.abs(comparison.overallDelta ?? 0).toString()} points (threshold: ${comparison.regressionThreshold.toString()})`,
+        '',
+      );
+    }
+
+    const hasDeltas = comparison.aspectDeltas.length > 0;
+    if (hasDeltas) {
+      lines.push('| Aspect | Score | Delta | Status |', '|---|---|---|---|');
+      for (const delta of comparison.aspectDeltas) {
+        const deltaText = this.formatDeltaText(delta.delta, delta.status);
+        const statusIcon = this.getDeltaStatusIcon(delta.status);
+        lines.push(
+          `| ${delta.aspectName} | ${delta.currentScore.toString()}/100 | ${deltaText} | ${statusIcon} |`,
+        );
+      }
+      lines.push('');
+    }
+  },
+
+  formatDeltaText(delta: number | undefined, status: string): string {
+    if (status === 'new') {
+      return '🆕 new';
+    }
+    if (status === 'removed') {
+      return '🗑️ removed';
+    }
+    if (delta === undefined || delta === 0) {
+      return '0';
+    }
+    const sign = delta > 0 ? '+' : '';
+    return `${sign}${delta.toString()}`;
+  },
+
+  getDeltaStatusIcon(status: string): string {
+    switch (status) {
+      case 'improved': {
+        return '📈';
+      }
+      case 'declined': {
+        return '📉';
+      }
+      case 'unchanged': {
+        return '➡️';
+      }
+      case 'new': {
+        return '🆕';
+      }
+      case 'removed': {
+        return '🗑️';
+      }
+      default: {
+        return '';
+      }
     }
   },
 

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { type AspectMetadata } from '../config/aspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
+import { type ScoreComparison } from '../core/ScoreHistory';
 import { type AiService } from '../services/AiService';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAiService } from '../services/OpenAiService';
@@ -43,6 +44,8 @@ export interface CliOptions {
   levelFilter?: ReadonlyArray<Severity>;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --review flag
   review?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-history flag
+  history?: boolean;
 }
 
 export function getOutputFilename(
@@ -359,12 +362,14 @@ function generateReport(
         result: AuditResult,
         config?: AuditConfig,
         aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
+        scoreComparison?: ScoreComparison,
       ) => string;
     };
     sarifReporter: { generateSarif: (result: AuditResult) => string };
   },
   config?: AuditConfig,
   aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
+  scoreComparison?: ScoreComparison,
 ): { content: string; extension: string } {
   if (format === 'html') {
     return { content: reporters.htmlReporter.generateHtml(result), extension: 'html' };
@@ -379,7 +384,12 @@ function generateReport(
     return { content: reporters.sarifReporter.generateSarif(result), extension: 'sarif' };
   }
   return {
-    content: reporters.reportGenerator.generateMarkdown(result, config, aspectCategories),
+    content: reporters.reportGenerator.generateMarkdown(
+      result,
+      config,
+      aspectCategories,
+      scoreComparison,
+    ),
     extension: 'md',
   };
 }
@@ -608,6 +618,32 @@ export async function auditProject(
   console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
 
+  // Score history: record and compare with previous run (skip in PR mode)
+  let scoreComparison: ScoreComparison | undefined;
+  if (options.history !== false && !result.isPullRequestMode) {
+    try {
+      const { recordAndCompare } = await import('../core/ScoreHistory');
+      scoreComparison = await recordAndCompare(project.path, result);
+      if (scoreComparison !== undefined) {
+        const sign = (scoreComparison.overallDelta ?? 0) > 0 ? '+' : '';
+        console.log(
+          chalk.cyan(
+            `Score trend: ${sign}${(scoreComparison.overallDelta ?? 0).toString()} points since last audit`,
+          ),
+        );
+        if (scoreComparison.isRegression) {
+          console.log(
+            chalk.red(
+              `⚠️ Regression warning: Overall score dropped by ${Math.abs(scoreComparison.overallDelta ?? 0).toString()} points`,
+            ),
+          );
+        }
+      }
+    } catch (error) {
+      console.warn(chalk.yellow('Warning: Failed to record score history:'), error);
+    }
+  }
+
   const aspectCategoryMap = new Map<AspectId, AuditCategory>();
   for (const aspect of availableAspects) {
     aspectCategoryMap.set(aspect.id, aspect.category);
@@ -625,6 +661,7 @@ export async function auditProject(
     },
     config,
     aspectCategoryMap,
+    scoreComparison,
   );
 
   const outputFilename = getOutputFilename(options.output, project, allProjects.length, extension);
