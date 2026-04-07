@@ -7,7 +7,7 @@ import {
   type AuditIssue,
   type AuditCategory,
 } from '../types';
-import { type ScoreComparison } from './ScoreHistory';
+import { type AspectDelta, type ScoreComparison } from './ScoreHistory';
 
 export const reportGenerator = {
   generateMarkdown(
@@ -125,7 +125,7 @@ export const reportGenerator = {
     }
   },
 
-  formatDeltaText(delta: number | undefined, status: string): string {
+  formatDeltaText(delta: number | undefined, status: AspectDelta['status']): string {
     if (status === 'new') {
       return '🆕 new';
     }
@@ -139,7 +139,7 @@ export const reportGenerator = {
     return `${sign}${delta.toString()}`;
   },
 
-  getDeltaStatusIcon(status: string): string {
+  getDeltaStatusIcon(status: AspectDelta['status']): string {
     switch (status) {
       case 'improved': {
         return '📈';
