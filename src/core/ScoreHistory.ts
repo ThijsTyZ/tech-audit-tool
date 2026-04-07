@@ -54,23 +54,23 @@ function isScoreHistoryEntry(value: unknown): value is ScoreHistoryEntry {
 
   const scoreHistoryEntry = value as Record<string, unknown>;
   if (
-    typeof scoreHistoryEntry.timestamp !== 'string' ||
-    typeof scoreHistoryEntry.overallScore !== 'number' ||
-    !Array.isArray(scoreHistoryEntry.aspects)
+    typeof scoreHistoryEntry['timestamp'] !== 'string' ||
+    typeof scoreHistoryEntry['overallScore'] !== 'number' ||
+    !Array.isArray(scoreHistoryEntry['aspects'])
   ) {
     return false;
   }
 
-  return scoreHistoryEntry.aspects.every((aspect) => {
+  return scoreHistoryEntry['aspects'].every((aspect) => {
     if (typeof aspect !== 'object' || aspect === null) {
       return false;
     }
 
     const aspectRecord = aspect as Record<string, unknown>;
     return (
-      typeof aspectRecord.aspectId === 'string' &&
-      typeof aspectRecord.aspectName === 'string' &&
-      typeof aspectRecord.score === 'number'
+      typeof aspectRecord['aspectId'] === 'string' &&
+      typeof aspectRecord['aspectName'] === 'string' &&
+      typeof aspectRecord['score'] === 'number'
     );
   });
 }
@@ -82,8 +82,8 @@ function isScoreHistoryFile(value: unknown): value is ScoreHistoryFile {
 
   const scoreHistoryFile = value as Record<string, unknown>;
   return (
-    Array.isArray(scoreHistoryFile.entries) &&
-    scoreHistoryFile.entries.every((entry) => isScoreHistoryEntry(entry))
+    Array.isArray(scoreHistoryFile['entries']) &&
+    scoreHistoryFile['entries'].every((entry) => isScoreHistoryEntry(entry))
   );
 }
 
