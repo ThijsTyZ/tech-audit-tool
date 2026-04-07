@@ -41,12 +41,7 @@ const instructionRules: ReadonlyArray<ContentQualityRule> = [
 const documentationRules: ReadonlyArray<ContentQualityRule> = [
   { name: 'Minimum length', check: 'minLength', parameter: 200 },
   { name: 'Has headings', check: 'hasHeadings' },
-  { name: 'Has code blocks', check: 'hasCodeBlocks' },
-  {
-    name: 'Has key phrases',
-    check: 'hasKeyPhrases',
-    parameter: ['architecture', 'setup', 'convention', 'pattern', 'instruction'],
-  },
+  { name: 'Not a stub', check: 'isNotStub' },
 ];
 
 const safetyRules: ReadonlyArray<ContentQualityRule> = [{ name: 'Not a stub', check: 'isNotStub' }];

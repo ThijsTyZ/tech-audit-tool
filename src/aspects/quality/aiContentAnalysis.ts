@@ -1,4 +1,6 @@
 import { type ContentCheck, type ContentQualityRule } from './aiToolRegistry';
+import { type AiService } from '../../types';
+import { parseAiResponse } from '../../utils/aiResponseParser';
 
 export interface ContentCheckResult {
   readonly ruleName: string;
@@ -116,4 +118,88 @@ export function formatQualitySummary(content: string, quality: ContentQualityRes
   }
 
   return `quality: ${quality.qualityLabel} — ${parts.join(', ')}`;
+}
+
+// --- AI-powered content quality assessment ---
+
+export interface AiContentQualityResult {
+  readonly relevanceScore: number;
+  readonly completenessScore: number;
+  readonly specificityScore: number;
+  readonly overallScore: number;
+  readonly feedback: string;
+}
+
+interface AiContentQualityResponse {
+  readonly relevanceScore: number;
+  readonly completenessScore: number;
+  readonly specificityScore: number;
+  readonly feedback?: string | undefined;
+}
+
+const minContentLengthForAi = 200;
+
+function buildAiQualityPrompt(toolName: string, content: string): string {
+  return `Evaluate the quality of this ${toolName} AI coding assistant configuration file.
+
+Rate each dimension from 0.0 to 1.0:
+- **relevanceScore**: How relevant are the instructions to guiding an AI coding assistant? (project-specific rules, coding conventions, architecture decisions)
+- **completenessScore**: How complete is the configuration? (covers coding style, architecture, testing, common pitfalls, project structure)
+- **specificityScore**: How specific and actionable are the instructions? (concrete examples, named patterns, exact rules vs vague guidance)
+
+Content to evaluate:
+\`\`\`
+${content.slice(0, 8000)}
+\`\`\`
+
+Output a JSON object:
+{
+  "relevanceScore": <0.0-1.0>,
+  "completenessScore": <0.0-1.0>,
+  "specificityScore": <0.0-1.0>,
+  "feedback": "<1-2 sentence summary of what could be improved>"
+}`;
+}
+
+export async function assessContentQualityWithAi(
+  aiService: AiService,
+  toolName: string,
+  content: string,
+): Promise<AiContentQualityResult | undefined> {
+  if (content.length < minContentLengthForAi) {
+    return undefined;
+  }
+
+  try {
+    const prompt = buildAiQualityPrompt(toolName, content);
+    const response = await aiService.generate(
+      prompt,
+      'You are an automated code analysis tool. Output only valid JSON. No markdown code blocks.',
+    );
+
+    const parsed = parseAiResponse<AiContentQualityResponse>(response);
+
+    if (
+      !Number.isFinite(parsed.relevanceScore) ||
+      !Number.isFinite(parsed.completenessScore) ||
+      !Number.isFinite(parsed.specificityScore)
+    ) {
+      return undefined;
+    }
+
+    const relevanceScore = Math.max(0, Math.min(1, parsed.relevanceScore));
+    const completenessScore = Math.max(0, Math.min(1, parsed.completenessScore));
+    const specificityScore = Math.max(0, Math.min(1, parsed.specificityScore));
+    const overallScore = (relevanceScore + completenessScore + specificityScore) / 3;
+
+    return {
+      relevanceScore,
+      completenessScore,
+      specificityScore,
+      overallScore,
+      feedback: parsed.feedback ?? '',
+    };
+  } catch {
+    return undefined;
+  }
 }
