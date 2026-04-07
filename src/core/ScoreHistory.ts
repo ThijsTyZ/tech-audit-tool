@@ -41,18 +41,82 @@ export function getHistoryFilePath(projectRoot: string): string {
   return path.join(projectRoot, historyFileName);
 }
 
+function isErrorWithCode(
+  error: unknown,
+): error is NodeJS.ErrnoException & { readonly code: string } {
+  return error instanceof Error && 'code' in error && typeof error.code === 'string';
+}
+
+function isScoreHistoryEntry(value: unknown): value is ScoreHistoryEntry {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  const scoreHistoryEntry = value as Record<string, unknown>;
+  if (
+    typeof scoreHistoryEntry.timestamp !== 'string' ||
+    typeof scoreHistoryEntry.overallScore !== 'number' ||
+    !Array.isArray(scoreHistoryEntry.aspects)
+  ) {
+    return false;
+  }
+
+  return scoreHistoryEntry.aspects.every((aspect) => {
+    if (typeof aspect !== 'object' || aspect === null) {
+      return false;
+    }
+
+    const aspectRecord = aspect as Record<string, unknown>;
+    return (
+      typeof aspectRecord.aspectId === 'string' &&
+      typeof aspectRecord.aspectName === 'string' &&
+      typeof aspectRecord.score === 'number'
+    );
+  });
+}
+
+function isScoreHistoryFile(value: unknown): value is ScoreHistoryFile {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  const scoreHistoryFile = value as Record<string, unknown>;
+  return (
+    Array.isArray(scoreHistoryFile.entries) &&
+    scoreHistoryFile.entries.every((entry) => isScoreHistoryEntry(entry))
+  );
+}
+
 export async function loadHistory(projectRoot: string): Promise<ScoreHistoryFile> {
   const filePath = getHistoryFilePath(projectRoot);
+
+  let content: Buffer;
   try {
-    const content = await fs.readFile(filePath);
-    const parsed = JSON.parse(content.toString()) as ScoreHistoryFile;
-    if (!Array.isArray(parsed.entries)) {
+    content = await fs.readFile(filePath);
+  } catch (error: unknown) {
+    if (isErrorWithCode(error) && error.code === 'ENOENT') {
       return { entries: [] };
     }
-    return parsed;
-  } catch {
+
+    throw error;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content.toString());
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return { entries: [] };
+    }
+
+    throw error;
+  }
+
+  if (!isScoreHistoryFile(parsed)) {
     return { entries: [] };
   }
+
+  return parsed;
 }
 
 export async function saveHistory(projectRoot: string, history: ScoreHistoryFile): Promise<void> {
