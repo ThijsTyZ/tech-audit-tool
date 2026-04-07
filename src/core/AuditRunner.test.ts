@@ -30,12 +30,15 @@ function makeAiAspect(id: string, score: number): AuditAspect {
   return {
     id: makeAspectId(id),
     name: id,
-    isAiPowered: true,
+    aiMode: 'required' as const,
     run: vi.fn().mockResolvedValue(makeAspectResult(id, score)),
   };
 }
 
-function makeHangingAspect(id: string, options?: { readonly isAiPowered?: boolean }): AuditAspect {
+function makeHangingAspect(
+  id: string,
+  options?: { readonly aiMode?: 'required' | 'optional' },
+): AuditAspect {
   const base = {
     id: makeAspectId(id),
     name: id,
@@ -46,8 +49,8 @@ function makeHangingAspect(id: string, options?: { readonly isAiPowered?: boolea
         }),
     ),
   };
-  if (options?.isAiPowered !== undefined) {
-    return { ...base, isAiPowered: options.isAiPowered };
+  if (options?.aiMode !== undefined) {
+    return { ...base, aiMode: options.aiMode };
   }
   return base;
 }
@@ -454,7 +457,7 @@ describe('AuditRunner', () => {
       vi.useFakeTimers();
 
       const runner = new AuditRunner();
-      runner.registerAspect(makeHangingAspect('ai-aspect', { isAiPowered: true }), 'architecture');
+      runner.registerAspect(makeHangingAspect('ai-aspect', { aiMode: 'required' }), 'architecture');
 
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
@@ -494,7 +497,7 @@ describe('AuditRunner', () => {
       vi.useFakeTimers();
 
       const runner = new AuditRunner();
-      runner.registerAspect(makeHangingAspect('ai-aspect', { isAiPowered: true }), 'architecture');
+      runner.registerAspect(makeHangingAspect('ai-aspect', { aiMode: 'required' }), 'architecture');
 
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
@@ -512,7 +515,7 @@ describe('AuditRunner', () => {
       vi.useFakeTimers();
 
       const runner = new AuditRunner();
-      runner.registerAspect(makeHangingAspect('ai-aspect', { isAiPowered: true }), 'architecture');
+      runner.registerAspect(makeHangingAspect('ai-aspect', { aiMode: 'required' }), 'architecture');
 
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
@@ -559,7 +562,7 @@ describe('AuditRunner', () => {
 
       const runner = new AuditRunner();
       runner.registerAspect(makeHangingAspect('regular-aspect'), 'quality');
-      runner.registerAspect(makeHangingAspect('ai-aspect', { isAiPowered: true }), 'architecture');
+      runner.registerAspect(makeHangingAspect('ai-aspect', { aiMode: 'required' }), 'architecture');
 
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
 

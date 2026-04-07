@@ -148,12 +148,12 @@ async function initializeAiService(
   const hasAi = Boolean(anthropicKey || openaiKey);
 
   const selectedAspects = availableAspects.filter((a) => selectedAspectIds.includes(a.id));
-  const aiAspectsSelected = selectedAspects.some((a) => {
+  const hasAiAspects = selectedAspects.some((a) => {
     const instance = a.create();
-    return instance.isAiPowered;
+    return instance.aiMode !== undefined;
   });
 
-  if (!aiAspectsSelected || !hasAi) return getAiService(options);
+  if (!hasAiAspects || !hasAi) return getAiService(options);
 
   const { AnthropicService } = await import('../services/AnthropicService');
   const { OpenAiService } = await import('../services/OpenAiService');
