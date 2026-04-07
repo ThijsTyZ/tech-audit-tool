@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -336,10 +337,10 @@ describe('ScoreHistory', () => {
   });
 
   describe('loadHistory and saveHistory', () => {
-    const testDirectory = path.join('/tmp', 'score-history-test');
+    let testDirectory: string;
 
     beforeEach(async () => {
-      await fs.mkdir(testDirectory, { recursive: true });
+      testDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'score-history-test-'));
     });
 
     afterEach(async () => {
@@ -380,10 +381,10 @@ describe('ScoreHistory', () => {
   });
 
   describe('recordAndCompare', () => {
-    const testDirectory = path.join('/tmp', 'score-history-record-test');
+    let testDirectory: string;
 
     beforeEach(async () => {
-      await fs.mkdir(testDirectory, { recursive: true });
+      testDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'score-history-record-test-'));
     });
 
     afterEach(async () => {
