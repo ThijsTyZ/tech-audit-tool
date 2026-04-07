@@ -97,7 +97,7 @@ export function compareWithPrevious(
     { readonly aspectName: string; readonly score: number }
   >(previous.aspects.map((aspect) => [aspect.aspectId, aspect]));
 
-  const currentAspectIds = new Set(result.aspects.map((aspect) => aspect.aspectId as string));
+  const currentAspectIds = new Set<string>(result.aspects.map((aspect) => aspect.aspectId));
 
   const aspectDeltas: Array<AspectDelta> = [];
 
