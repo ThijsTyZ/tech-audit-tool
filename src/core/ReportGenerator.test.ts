@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { type AspectId, type AuditCategory, type AuditConfig, type AuditResult } from '../types';
 import { reportGenerator } from './ReportGenerator';
+import { type ScoreComparison } from './ScoreHistory';
 
 function makeAspectId(value: string): AspectId {
   return value as AspectId;
@@ -120,6 +121,121 @@ describe('reportGenerator', () => {
       expect(markdown).toContain(
         'Secrets & Security score (60) is below the critical threshold for security (80)',
       );
+    });
+  });
+
+  describe('generateMarkdown with score comparison (trend section)', () => {
+    it('does not include trend section when no comparison is provided', () => {
+      const result = makeResult();
+      const markdown = reportGenerator.generateMarkdown(result);
+      expect(markdown).not.toContain('Score Trend');
+    });
+
+    it('shows trend section with overall delta', () => {
+      const result = makeResult({ overallScore: 80 });
+      const comparison: ScoreComparison = {
+        overallDelta: 5,
+        previousOverallScore: 75,
+        aspectDeltas: [],
+        isRegression: false,
+        regressionThreshold: 10,
+      };
+
+      const markdown = reportGenerator.generateMarkdown(result, undefined, undefined, comparison);
+      expect(markdown).toContain('Score Trend');
+      expect(markdown).toContain('Previous Overall Score:** 75/100');
+      expect(markdown).toContain('Score Change:** +5 points');
+    });
+
+    it('shows negative delta without plus sign', () => {
+      const result = makeResult({ overallScore: 70 });
+      const comparison: ScoreComparison = {
+        overallDelta: -5,
+        previousOverallScore: 75,
+        aspectDeltas: [],
+        isRegression: false,
+        regressionThreshold: 10,
+      };
+
+      const markdown = reportGenerator.generateMarkdown(result, undefined, undefined, comparison);
+      expect(markdown).toContain('Score Change:** -5 points');
+    });
+
+    it('shows regression warning when isRegression is true', () => {
+      const result = makeResult({ overallScore: 60 });
+      const comparison: ScoreComparison = {
+        overallDelta: -15,
+        previousOverallScore: 75,
+        aspectDeltas: [],
+        isRegression: true,
+        regressionThreshold: 10,
+      };
+
+      const markdown = reportGenerator.generateMarkdown(result, undefined, undefined, comparison);
+      expect(markdown).toContain('Regression Warning');
+      expect(markdown).toContain('dropped by 15 points');
+    });
+
+    it('shows aspect deltas with status icons', () => {
+      const result = makeResult();
+      const comparison: ScoreComparison = {
+        overallDelta: 5,
+        previousOverallScore: 70,
+        aspectDeltas: [
+          {
+            aspectId: makeAspectId('secrets'),
+            aspectName: 'Secrets & Security',
+            currentScore: 60,
+            previousScore: 55,
+            delta: 5,
+            status: 'improved',
+          },
+          {
+            aspectId: makeAspectId('prettier'),
+            aspectName: 'Prettier Configuration',
+            currentScore: 90,
+            previousScore: 90,
+            delta: 0,
+            status: 'unchanged',
+          },
+        ],
+        isRegression: false,
+        regressionThreshold: 10,
+      };
+
+      const markdown = reportGenerator.generateMarkdown(result, undefined, undefined, comparison);
+      expect(markdown).toContain('+5');
+      expect(markdown).toContain('📈');
+      expect(markdown).toContain('➡️');
+    });
+
+    it('shows new and removed aspect statuses', () => {
+      const result = makeResult();
+      const comparison: ScoreComparison = {
+        overallDelta: 0,
+        previousOverallScore: 75,
+        aspectDeltas: [
+          {
+            aspectId: makeAspectId('new-aspect'),
+            aspectName: 'New Aspect',
+            currentScore: 80,
+            status: 'new',
+          },
+          {
+            aspectId: makeAspectId('old-aspect'),
+            aspectName: 'Old Aspect',
+            currentScore: 0,
+            previousScore: 70,
+            status: 'removed',
+          },
+        ],
+        isRegression: false,
+        regressionThreshold: 10,
+      };
+
+      const markdown = reportGenerator.generateMarkdown(result, undefined, undefined, comparison);
+      expect(markdown).toContain('🆕 new');
+      expect(markdown).toContain('🗑️ removed');
     });
   });
 });
