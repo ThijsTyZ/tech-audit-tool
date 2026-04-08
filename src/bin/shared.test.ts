@@ -1,7 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { type AspectId, type AuditConfig } from '../types';
-import { filterAspectsByConfig } from './shared';
+import {
+  detectLernaPackages,
+  detectNpmYarnWorkspaces,
+  detectNxProjects,
+  detectPnpmWorkspaces,
+  discoverProjects,
+  filterAspectsByConfig,
+} from './shared';
 
 function makeAspectId(value: string): AspectId {
   return value as AspectId;
@@ -76,5 +86,253 @@ describe('filterAspectsByConfig', () => {
     };
     const result = filterAspectsByConfig(allAspectIds, config);
     expect(result).toEqual(allAspectIds);
+  });
+});
+
+describe('monorepo detection', () => {
+  let temporaryDirectory: string;
+
+  beforeEach(async () => {
+    temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'tech-audit-monorepo-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(temporaryDirectory, { recursive: true, force: true });
+  });
+
+  async function writeJson(filePath: string, data: unknown): Promise<void> {
+    const absolutePath = path.join(temporaryDirectory, filePath);
+    await fs.mkdir(path.dirname(absolutePath), { recursive: true });
+    await fs.writeFile(absolutePath, JSON.stringify(data, null, 2));
+  }
+
+  async function writeFile(filePath: string, content: string): Promise<void> {
+    const absolutePath = path.join(temporaryDirectory, filePath);
+    await fs.mkdir(path.dirname(absolutePath), { recursive: true });
+    await fs.writeFile(absolutePath, content);
+  }
+
+  describe('detectNpmYarnWorkspaces', () => {
+    it('returns undefined when no workspaces field is present', () => {
+      const result = detectNpmYarnWorkspaces({ name: 'my-project' });
+      expect(result).toBeUndefined();
+    });
+
+    it('detects workspaces as array (npm/Yarn)', () => {
+      const result = detectNpmYarnWorkspaces({
+        name: 'my-monorepo',
+        workspaces: ['packages/*', 'apps/*'],
+      });
+      expect(result).toEqual(['packages/*', 'apps/*']);
+    });
+
+    it('detects workspaces as object with packages (Yarn)', () => {
+      const result = detectNpmYarnWorkspaces({
+        name: 'my-monorepo',
+        workspaces: { packages: ['packages/*'] },
+      });
+      expect(result).toEqual(['packages/*']);
+    });
+
+    it('returns undefined when workspaces array is empty', () => {
+      const result = detectNpmYarnWorkspaces({
+        name: 'my-monorepo',
+        workspaces: [],
+      });
+      expect(result).toBeUndefined();
+    });
+  });
+
+  describe('detectPnpmWorkspaces', () => {
+    it('returns undefined when pnpm-workspace.yaml does not exist', async () => {
+      const result = await detectPnpmWorkspaces(temporaryDirectory);
+      expect(result).toBeUndefined();
+    });
+
+    it('detects pnpm workspace patterns from pnpm-workspace.yaml', async () => {
+      await writeFile('pnpm-workspace.yaml', 'packages:\n  - "packages/*"\n  - "apps/*"\n');
+      const result = await detectPnpmWorkspaces(temporaryDirectory);
+      expect(result).toEqual(['packages/*', 'apps/*']);
+    });
+
+    it('returns undefined when pnpm-workspace.yaml has no packages', async () => {
+      await writeFile('pnpm-workspace.yaml', 'shamefully-hoist: true\n');
+      const result = await detectPnpmWorkspaces(temporaryDirectory);
+      expect(result).toBeUndefined();
+    });
+  });
+
+  describe('detectNxProjects', () => {
+    it('returns undefined when nx.json does not exist', async () => {
+      const result = await detectNxProjects(temporaryDirectory);
+      expect(result).toBeUndefined();
+    });
+
+    it('detects Nx projects from workspace.json', async () => {
+      await writeJson('nx.json', {});
+      await writeJson('workspace.json', {
+        projects: {
+          'my-app': 'apps/my-app',
+          'my-lib': 'libs/my-lib',
+        },
+      });
+      const result = await detectNxProjects(temporaryDirectory);
+      expect(result).toEqual(expect.arrayContaining(['apps/my-app', 'libs/my-lib']));
+      expect(result).toHaveLength(2);
+    });
+
+    it('detects Nx projects by scanning for project.json files', async () => {
+      await writeJson('nx.json', {});
+      await writeJson('apps/my-app/project.json', { name: 'my-app' });
+      await writeJson('libs/my-lib/project.json', { name: 'my-lib' });
+      const result = await detectNxProjects(temporaryDirectory);
+      expect(result).toEqual(expect.arrayContaining(['apps/my-app', 'libs/my-lib']));
+      expect(result).toHaveLength(2);
+    });
+
+    it('returns undefined when nx.json exists but no projects are found', async () => {
+      await writeJson('nx.json', {});
+      const result = await detectNxProjects(temporaryDirectory);
+      expect(result).toBeUndefined();
+    });
+  });
+
+  describe('detectLernaPackages', () => {
+    it('returns undefined when lerna.json does not exist', async () => {
+      const result = await detectLernaPackages(temporaryDirectory);
+      expect(result).toBeUndefined();
+    });
+
+    it('detects Lerna packages from lerna.json', async () => {
+      await writeJson('lerna.json', {
+        packages: ['packages/*'],
+      });
+      const result = await detectLernaPackages(temporaryDirectory);
+      expect(result).toEqual(['packages/*']);
+    });
+
+    it('returns undefined when lerna.json has empty packages', async () => {
+      await writeJson('lerna.json', { packages: [] });
+      const result = await detectLernaPackages(temporaryDirectory);
+      expect(result).toBeUndefined();
+    });
+  });
+
+  describe('discoverProjects', () => {
+    it('returns only root project when no monorepo config is found', async () => {
+      await writeJson('package.json', { name: 'standalone-project' });
+      const result = await discoverProjects(temporaryDirectory);
+      expect(result).toHaveLength(1);
+      expect(result[0]?.name).toBe('standalone-project');
+      expect(result[0]?.isRoot).toBe(true);
+    });
+
+    it('discovers npm workspace sub-projects', async () => {
+      await writeJson('package.json', {
+        name: 'npm-monorepo',
+        workspaces: ['packages/*'],
+      });
+      await writeJson('packages/app-a/package.json', { name: '@mono/app-a' });
+      await writeJson('packages/app-b/package.json', { name: '@mono/app-b' });
+      const result = await discoverProjects(temporaryDirectory);
+      expect(result).toHaveLength(3);
+      expect(result[0]?.name).toBe('npm-monorepo');
+      expect(result[0]?.isRoot).toBe(true);
+      const subNames = result.filter((p) => !p.isRoot).map((p) => p.name);
+      expect(subNames).toEqual(expect.arrayContaining(['@mono/app-a', '@mono/app-b']));
+    });
+
+    it('discovers pnpm workspace sub-projects', async () => {
+      await writeJson('package.json', { name: 'pnpm-monorepo' });
+      await writeFile('pnpm-workspace.yaml', 'packages:\n  - "packages/*"\n');
+      await writeJson('packages/lib-a/package.json', { name: '@pnpm/lib-a' });
+      await writeJson('packages/lib-b/package.json', { name: '@pnpm/lib-b' });
+      const result = await discoverProjects(temporaryDirectory);
+      expect(result).toHaveLength(3);
+      expect(result[0]?.name).toBe('pnpm-monorepo');
+      const subNames = result.filter((p) => !p.isRoot).map((p) => p.name);
+      expect(subNames).toEqual(expect.arrayContaining(['@pnpm/lib-a', '@pnpm/lib-b']));
+    });
+
+    it('discovers Nx sub-projects with workspace.json', async () => {
+      await writeJson('package.json', { name: 'nx-monorepo' });
+      await writeJson('nx.json', {});
+      await writeJson('workspace.json', {
+        projects: {
+          'my-app': 'apps/my-app',
+          'my-lib': 'libs/my-lib',
+        },
+      });
+      await fs.mkdir(path.join(temporaryDirectory, 'apps/my-app'), { recursive: true });
+      await writeJson('apps/my-app/package.json', { name: '@nx/my-app' });
+      await fs.mkdir(path.join(temporaryDirectory, 'libs/my-lib'), { recursive: true });
+      await writeJson('libs/my-lib/package.json', { name: '@nx/my-lib' });
+      const result = await discoverProjects(temporaryDirectory);
+      expect(result).toHaveLength(3);
+      expect(result[0]?.name).toBe('nx-monorepo');
+      const subNames = result.filter((p) => !p.isRoot).map((p) => p.name);
+      expect(subNames).toEqual(expect.arrayContaining(['@nx/my-app', '@nx/my-lib']));
+    });
+
+    it('discovers Nx sub-projects with project.json files', async () => {
+      await writeJson('package.json', { name: 'nx-monorepo' });
+      await writeJson('nx.json', {});
+      await writeJson('apps/my-app/project.json', { name: 'my-app' });
+      await writeJson('libs/my-lib/project.json', { name: 'my-lib' });
+      const result = await discoverProjects(temporaryDirectory);
+      expect(result).toHaveLength(3);
+      expect(result[0]?.name).toBe('nx-monorepo');
+      const subNames = result.filter((p) => !p.isRoot).map((p) => p.name);
+      expect(subNames).toEqual(expect.arrayContaining(['my-app', 'my-lib']));
+    });
+
+    it('discovers Lerna sub-projects', async () => {
+      await writeJson('package.json', { name: 'lerna-monorepo' });
+      await writeJson('lerna.json', { packages: ['packages/*'] });
+      await writeJson('packages/core/package.json', { name: '@lerna/core' });
+      await writeJson('packages/utils/package.json', { name: '@lerna/utils' });
+      const result = await discoverProjects(temporaryDirectory);
+      expect(result).toHaveLength(3);
+      expect(result[0]?.name).toBe('lerna-monorepo');
+      const subNames = result.filter((p) => !p.isRoot).map((p) => p.name);
+      expect(subNames).toEqual(expect.arrayContaining(['@lerna/core', '@lerna/utils']));
+    });
+
+    it('uses Nx over pnpm when both are present (priority order)', async () => {
+      await writeJson('package.json', { name: 'multi-tool-monorepo' });
+      await writeJson('nx.json', {});
+      await writeJson('workspace.json', {
+        projects: { 'nx-app': 'apps/nx-app' },
+      });
+      await fs.mkdir(path.join(temporaryDirectory, 'apps/nx-app'), { recursive: true });
+      await writeJson('apps/nx-app/package.json', { name: '@nx/nx-app' });
+      await writeFile('pnpm-workspace.yaml', 'packages:\n  - "packages/*"\n');
+      await writeJson('packages/pnpm-lib/package.json', { name: '@pnpm/lib' });
+      const result = await discoverProjects(temporaryDirectory);
+      const subNames = result.filter((p) => !p.isRoot).map((p) => p.name);
+      expect(subNames).toContain('@nx/nx-app');
+      expect(subNames).not.toContain('@pnpm/lib');
+    });
+
+    it('uses pnpm over npm workspaces when both are present', async () => {
+      await writeJson('package.json', {
+        name: 'multi-monorepo',
+        workspaces: ['npm-packages/*'],
+      });
+      await writeFile('pnpm-workspace.yaml', 'packages:\n  - "pnpm-packages/*"\n');
+      await writeJson('pnpm-packages/lib-a/package.json', { name: '@pnpm/lib-a' });
+      await writeJson('npm-packages/lib-b/package.json', { name: '@npm/lib-b' });
+      const result = await discoverProjects(temporaryDirectory);
+      const subNames = result.filter((p) => !p.isRoot).map((p) => p.name);
+      expect(subNames).toContain('@pnpm/lib-a');
+      expect(subNames).not.toContain('@npm/lib-b');
+    });
+
+    it('handles missing root package.json gracefully', async () => {
+      const result = await discoverProjects(temporaryDirectory);
+      expect(result).toHaveLength(1);
+      expect(result[0]?.name).toBe('unknown-project');
+      expect(result[0]?.isRoot).toBe(true);
+    });
   });
 });
