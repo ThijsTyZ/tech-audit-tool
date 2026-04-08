@@ -32,3 +32,6 @@ coverage/
 # Reports
 audit-reports/
 lint-results.json
+
+# Score history
+.techaudit-history.json
