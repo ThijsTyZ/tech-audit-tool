@@ -208,6 +208,7 @@ program
     'Comma-separated list of issue levels to include (critical,high,medium,low,info)',
   )
   .option('--review', 'Run AI review of the audit report after completion')
+  .option('--no-history', 'Disable saving score history after audit')
   .action(async (directory: string | undefined, options: CliOptions): Promise<void> => {
     const rootDirectory = await resolveProjectDirectory(directory);
     console.log(chalk.blue(`Initializing audit at: ${rootDirectory}`));
