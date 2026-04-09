@@ -153,7 +153,9 @@ function detectAnchorWithoutHref(
       continue;
     }
 
-    const hasValidHref = /\bhref\s*=\s*(?!["']\s*#?\s*["'])/.test(attributes);
+    const hasValidHref =
+      /\bhref\s*=\s*["'][^"']+["']/.test(attributes) &&
+      !/\bhref\s*=\s*["']\s*#\s*["']/.test(attributes);
 
     if (!hasValidHref) {
       const line = content.slice(0, match.index).split('\n').length;
@@ -195,6 +197,7 @@ function computeScore(totalIssues: number, totalFiles: number): number {
   if (totalFiles === 0) {
     return 100;
   }
+  // ~7 issues per file → score 0. Penalty capped at 100 to avoid negative scores.
   const issuesPerFile = totalIssues / totalFiles;
   const penalty = Math.min(issuesPerFile * 15, 100);
   return Math.round(Math.max(0, 100 - penalty));
