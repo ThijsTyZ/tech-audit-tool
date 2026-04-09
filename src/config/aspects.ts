@@ -10,6 +10,7 @@ import { VueEslintAspect } from '../aspects/eslint/VueEslintAspect';
 import { GitHooksAspect } from '../aspects/process/GitHooksAspect';
 import { PipelineAspect } from '../aspects/process/PipelineAspect';
 import { TestCoverageAspect } from '../aspects/process/TestCoverageAspect';
+import { AccessibilityAspect } from '../aspects/quality/AccessibilityAspect';
 import { AiReadinessAspect } from '../aspects/quality/AiReadinessAspect';
 import { AsyncPatternsAspect } from '../aspects/quality/AsyncPatternsAspect';
 import { CircularDependencyAspect } from '../aspects/quality/CircularDependencyAspect';
@@ -383,6 +384,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'quality',
     isPullRequestRelevant: true,
     create: () => new AsyncPatternsAspect(),
+  },
+  {
+    id: 'accessibility' as AspectId,
+    name: 'Accessibility (a11y)',
+    description:
+      'Detects missing alt attributes, clickable non-interactive elements, and other a11y issues',
+    value: 'accessibility',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    create: () => new AccessibilityAspect(),
   },
   {
     id: 'readonly-array-spread' as AspectId,

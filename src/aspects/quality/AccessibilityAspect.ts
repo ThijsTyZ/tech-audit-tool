@@ -1,0 +1,247 @@
+import {
+  type AspectId,
+  type AspectResult,
+  type AuditAspect,
+  type AuditContext,
+  type AuditIssue,
+  type Severity,
+} from '../../types';
+import {
+  createGitignoreFilter,
+  filterSourceFiles,
+  toRelativePosixPath,
+} from '../../utils/fileFilters';
+
+interface AccessibilityFinding {
+  readonly issue: AuditIssue;
+  readonly deduction: number;
+}
+
+/**
+ * Detects `<img>` elements without an `alt` attribute.
+ * Handles both single-line and multi-line JSX/HTML `<img>` tags.
+ */
+function detectImgWithoutAlt(
+  content: string,
+  filePath: string,
+): ReadonlyArray<AccessibilityFinding> {
+  const findings: Array<AccessibilityFinding> = [];
+  const imgRegex = /<img\b([^>]*?)\/?>/gs;
+  let match: RegExpExecArray | null;
+
+  while ((match = imgRegex.exec(content)) !== null) {
+    const attributes = match[1] ?? '';
+    const hasAlt = /\balt\s*=/.test(attributes);
+    if (!hasAlt) {
+      const line = content.slice(0, match.index).split('\n').length;
+      findings.push({
+        issue: {
+          severity: 'high' as Severity,
+          message: '<img> element without alt attribute',
+          filePath,
+          line,
+          snippet: match[0].trim().slice(0, 120),
+          recommendation:
+            'Add an alt attribute to all <img> elements for screen reader support. ' +
+            'Use alt="" for purely decorative images.',
+        },
+        deduction: 5,
+      });
+    }
+  }
+
+  return findings;
+}
+
+/**
+ * Detects clickable `<div>` or `<span>` elements that have an `onClick`
+ * handler but lack a `role` attribute and keyboard handler (`onKeyDown`,
+ * `onKeyUp`, or `onKeyPress`).
+ */
+function detectClickableNonInteractive(
+  content: string,
+  filePath: string,
+): ReadonlyArray<AccessibilityFinding> {
+  const findings: Array<AccessibilityFinding> = [];
+  const tagRegex = /<(div|span)\b([^>]*?)>/gs;
+  let match: RegExpExecArray | null;
+
+  while ((match = tagRegex.exec(content)) !== null) {
+    const tagName = match[1] ?? '';
+    const attributes = match[2] ?? '';
+
+    if (!/\bonClick\b/.test(attributes)) {
+      continue;
+    }
+
+    const hasRole = /\brole\s*=/.test(attributes);
+    const hasKeyboardHandler = /\b(?:onKeyDown|onKeyUp|onKeyPress)\b/.test(attributes);
+
+    if (!hasRole && !hasKeyboardHandler) {
+      const line = content.slice(0, match.index).split('\n').length;
+      findings.push({
+        issue: {
+          severity: 'medium' as Severity,
+          message: `Clickable <${tagName}> without role or keyboard handler`,
+          filePath,
+          line,
+          snippet: match[0].trim().slice(0, 120),
+          recommendation:
+            `Add role="button" and an onKeyDown/onKeyUp handler to the <${tagName}>, ` +
+            'or replace it with an interactive element like <button>.',
+        },
+        deduction: 3,
+      });
+    }
+  }
+
+  return findings;
+}
+
+/**
+ * Detects positive `tabIndex` values (> 0), which disrupt the natural
+ * tab order and are considered an accessibility anti-pattern.
+ */
+function detectPositiveTabIndex(
+  content: string,
+  filePath: string,
+): ReadonlyArray<AccessibilityFinding> {
+  const findings: Array<AccessibilityFinding> = [];
+  const lines = content.split('\n');
+
+  for (const [index, line] of lines.entries()) {
+    const tabIndexMatch = /\btabIndex\s*=\s*\{?\s*(\d+)\s*\}?/.exec(line);
+    if (tabIndexMatch) {
+      const value = Number(tabIndexMatch[1]);
+      if (value > 0) {
+        findings.push({
+          issue: {
+            severity: 'medium' as Severity,
+            message: `Positive tabIndex value (${String(value)})`,
+            filePath,
+            line: index + 1,
+            snippet: line.trim().slice(0, 120),
+            recommendation:
+              'Avoid positive tabIndex values as they disrupt the natural tab order. ' +
+              'Use tabIndex={0} to make an element focusable, or tabIndex={-1} for programmatic focus.',
+          },
+          deduction: 3,
+        });
+      }
+    }
+  }
+
+  return findings;
+}
+
+/**
+ * Detects anchor elements with onClick but an empty or missing href,
+ * which are inaccessible to keyboard users and misuse the anchor element semantics.
+ */
+function detectAnchorWithoutHref(
+  content: string,
+  filePath: string,
+): ReadonlyArray<AccessibilityFinding> {
+  const findings: Array<AccessibilityFinding> = [];
+  const anchorRegex = /<a\b([^>]*?)>/gs;
+  let match: RegExpExecArray | null;
+
+  while ((match = anchorRegex.exec(content)) !== null) {
+    const attributes = match[1] ?? '';
+
+    if (!/\bonClick\b/.test(attributes)) {
+      continue;
+    }
+
+    const hasValidHref = /\bhref\s*=\s*(?!["']\s*#?\s*["'])/.test(attributes);
+
+    if (!hasValidHref) {
+      const line = content.slice(0, match.index).split('\n').length;
+      findings.push({
+        issue: {
+          severity: 'medium' as Severity,
+          message: '<a> with onClick but missing or empty href',
+          filePath,
+          line,
+          snippet: match[0].trim().slice(0, 120),
+          recommendation:
+            'If the element is a navigation link, provide a meaningful href. ' +
+            'If it acts as a button, use a <button> element instead.',
+        },
+        deduction: 3,
+      });
+    }
+  }
+
+  return findings;
+}
+
+function analyzeFileForAccessibility(
+  content: string,
+  file: string,
+  projectRoot: string,
+): ReadonlyArray<AccessibilityFinding> {
+  const relativePath = toRelativePosixPath(file, projectRoot);
+
+  return [
+    ...detectImgWithoutAlt(content, relativePath),
+    ...detectClickableNonInteractive(content, relativePath),
+    ...detectPositiveTabIndex(content, relativePath),
+    ...detectAnchorWithoutHref(content, relativePath),
+  ];
+}
+
+function computeScore(totalIssues: number, totalFiles: number): number {
+  if (totalFiles === 0) {
+    return 100;
+  }
+  const issuesPerFile = totalIssues / totalFiles;
+  const penalty = Math.min(issuesPerFile * 15, 100);
+  return Math.round(Math.max(0, 100 - penalty));
+}
+
+export class AccessibilityAspect implements AuditAspect {
+  public readonly id = 'accessibility' as AspectId;
+  public readonly name = 'Accessibility (a11y)';
+
+  public async run(context: AuditContext): Promise<AspectResult> {
+    const issues: Array<AuditIssue> = [];
+
+    const gitignoreFilter = await createGitignoreFilter(context);
+    const sourceExtensions = ['.tsx', '.jsx', '.vue', '.svelte'];
+    const sourceFiles = await filterSourceFiles(context, gitignoreFilter, sourceExtensions);
+
+    for (const file of sourceFiles) {
+      try {
+        const content = context.isPullRequestMode
+          ? await context.getDiff(file)
+          : await context.readFile(file);
+
+        if (!content) {
+          continue;
+        }
+
+        const findings = analyzeFileForAccessibility(content, file, context.projectRoot);
+        for (const { issue } of findings) {
+          issues.push(issue);
+        }
+      } catch {
+        // Ignore read errors
+      }
+    }
+
+    const score = computeScore(issues.length, sourceFiles.length);
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score,
+      summary:
+        issues.length > 0
+          ? `Found ${String(issues.length)} accessibility issue(s).`
+          : 'No accessibility issues detected.',
+      details: `Scanned ${String(sourceFiles.length)} component file(s) for accessibility issues (missing alt, clickable non-interactive elements, positive tabIndex, anchor misuse).`,
+      issues,
+    };
+  }
+}
