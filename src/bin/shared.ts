@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import fastGlob from 'fast-glob';
 import path from 'node:path';
+import { parse as parseYaml } from 'yaml';
 
 import { type AspectMetadata } from '../config/aspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
@@ -236,6 +237,194 @@ export async function selectLevelFilter(): Promise<ReadonlyArray<Severity>> {
   return answers.levels as ReadonlyArray<Severity>;
 }
 
+interface NxProjectJson {
+  readonly name?: string;
+}
+
+interface NxWorkspaceJson {
+  readonly projects?: Readonly<Record<string, string | NxProjectJson>>;
+}
+
+interface PnpmWorkspaceYaml {
+  readonly packages?: ReadonlyArray<string>;
+}
+
+interface LernaJson {
+  readonly packages?: ReadonlyArray<string>;
+}
+
+async function readJsonFile<T>(filePath: string): Promise<T | undefined> {
+  const fs = await import('node:fs/promises');
+  try {
+    const content = await fs.readFile(filePath);
+    return JSON.parse(content.toString('utf8')) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readYamlFile<T>(filePath: string): Promise<T | undefined> {
+  const fs = await import('node:fs/promises');
+  try {
+    const content = await fs.readFile(filePath, 'utf8');
+    return parseYaml(content) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+async function fileExists(filePath: string): Promise<boolean> {
+  const fs = await import('node:fs/promises');
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function detectNxProjects(
+  rootDirectory: string,
+): Promise<ReadonlyArray<string> | undefined> {
+  const nxJsonPath = path.join(rootDirectory, 'nx.json');
+  const hasNxJson = await fileExists(nxJsonPath);
+  if (!hasNxJson) {
+    return undefined;
+  }
+
+  // Try workspace.json first for explicit project mappings
+  const workspaceJson = await readJsonFile<NxWorkspaceJson>(
+    path.join(rootDirectory, 'workspace.json'),
+  );
+  if (workspaceJson?.projects) {
+    const projectPaths: Array<string> = [];
+    for (const value of Object.values(workspaceJson.projects)) {
+      const projectPath = typeof value === 'string' ? value : undefined;
+      if (projectPath) {
+        projectPaths.push(projectPath);
+      }
+    }
+    if (projectPaths.length > 0) {
+      return projectPaths;
+    }
+  }
+
+  // Fallback: scan for project.json files
+  const projectJsonFiles = await fastGlob(['**/project.json'], {
+    cwd: rootDirectory,
+    ignore: ['**/node_modules/**', 'node_modules/**'],
+    absolute: true,
+  });
+
+  if (projectJsonFiles.length > 0) {
+    return projectJsonFiles.map((file) => path.relative(rootDirectory, path.dirname(file)));
+  }
+
+  return undefined;
+}
+
+export async function detectPnpmWorkspaces(
+  rootDirectory: string,
+): Promise<ReadonlyArray<string> | undefined> {
+  const pnpmWorkspacePath = path.join(rootDirectory, 'pnpm-workspace.yaml');
+  const pnpmWorkspace = await readYamlFile<PnpmWorkspaceYaml>(pnpmWorkspacePath);
+  if (!pnpmWorkspace?.packages || pnpmWorkspace.packages.length === 0) {
+    return undefined;
+  }
+  return pnpmWorkspace.packages;
+}
+
+export function detectNpmYarnWorkspaces(
+  rootPackageJson: PackageJson,
+): ReadonlyArray<string> | undefined {
+  if (!rootPackageJson.workspaces) {
+    return undefined;
+  }
+  const workspaces = rootPackageJson.workspaces;
+  const patterns: ReadonlyArray<string> = Array.isArray(workspaces)
+    ? workspaces
+    : ((workspaces as { readonly packages?: ReadonlyArray<string> }).packages ?? []);
+  return patterns.length > 0 ? patterns : undefined;
+}
+
+export async function detectLernaPackages(
+  rootDirectory: string,
+): Promise<ReadonlyArray<string> | undefined> {
+  const lernaJson = await readJsonFile<LernaJson>(path.join(rootDirectory, 'lerna.json'));
+  if (!lernaJson?.packages || lernaJson.packages.length === 0) {
+    return undefined;
+  }
+  return lernaJson.packages;
+}
+
+async function resolveWorkspacePatterns(
+  rootDirectory: string,
+  patterns: ReadonlyArray<string>,
+  rootProjectName: string,
+): Promise<ReadonlyArray<ProjectInfo>> {
+  const fs = await import('node:fs/promises');
+  const projects: Array<ProjectInfo> = [];
+
+  const packageJsonPatterns = patterns.map((p: string) =>
+    p.endsWith('/') ? `${p}package.json` : `${p}/package.json`,
+  );
+
+  const subProjectFiles = await fastGlob(packageJsonPatterns, {
+    cwd: rootDirectory,
+    absolute: true,
+  });
+
+  for (const file of subProjectFiles) {
+    const subDirectory = path.dirname(file);
+    try {
+      const packageContent = await fs.readFile(file);
+      const parsedPackage = JSON.parse(packageContent.toString('utf8')) as PackageJson;
+      projects.push({
+        name: parsedPackage.name || path.basename(subDirectory),
+        path: subDirectory,
+        isRoot: false,
+        parentName: rootProjectName,
+      });
+    } catch (error) {
+      console.debug(`Ignoring invalid package.json at ${file}:`, error);
+    }
+  }
+
+  return projects;
+}
+
+async function resolveNxProjects(
+  rootDirectory: string,
+  projectPaths: ReadonlyArray<string>,
+  rootProjectName: string,
+): Promise<ReadonlyArray<ProjectInfo>> {
+  const fs = await import('node:fs/promises');
+  const projects: Array<ProjectInfo> = [];
+
+  for (const projectPath of projectPaths) {
+    const absolutePath = path.resolve(rootDirectory, projectPath);
+    // Try project.json for project name
+    const projectJson = await readJsonFile<NxProjectJson>(path.join(absolutePath, 'project.json'));
+    const packageJson = await readJsonFile<PackageJson>(path.join(absolutePath, 'package.json'));
+
+    const projectName = packageJson?.name ?? projectJson?.name ?? path.basename(absolutePath);
+
+    try {
+      await fs.access(absolutePath);
+      projects.push({
+        name: projectName,
+        path: absolutePath,
+        isRoot: false,
+        parentName: rootProjectName,
+      });
+    } catch {
+      console.debug(`Ignoring non-existent Nx project at ${absolutePath}`);
+    }
+  }
+
+  return projects;
+}
+
 export async function discoverProjects(rootDirectory: string): Promise<ReadonlyArray<ProjectInfo>> {
   const fs = await import('node:fs/promises');
   const projectsToAudit: Array<ProjectInfo> = [];
@@ -262,36 +451,46 @@ export async function discoverProjects(rootDirectory: string): Promise<ReadonlyA
     isRoot: true,
   });
 
-  // Check for workspaces
-  if (rootPackageJson.workspaces) {
-    console.log(chalk.blue('Monorepo detected. Scanning for workspaces...'));
-    const workspaces = rootPackageJson.workspaces;
-    const workspacePatterns: ReadonlyArray<string> = Array.isArray(workspaces)
-      ? workspaces
-      : ((workspaces as { readonly packages?: ReadonlyArray<string> }).packages ?? []);
+  // Detect monorepo sub-projects with fallback order: Nx → pnpm → Yarn/npm → Lerna
+  let subProjects: ReadonlyArray<ProjectInfo> = [];
 
-    const patterns = workspacePatterns.map((p: string) =>
-      p.endsWith('/') ? `${p}package.json` : `${p}/package.json`,
-    );
+  // 1. Nx detection (nx.json + workspace.json/project.json)
+  const nxProjects = await detectNxProjects(rootDirectory);
+  if (nxProjects && nxProjects.length > 0) {
+    console.log(chalk.blue('Nx monorepo detected. Scanning for projects...'));
+    subProjects = await resolveNxProjects(rootDirectory, nxProjects, rootProjectName);
+  }
 
-    const subProjectFiles = await fastGlob(patterns, { cwd: rootDirectory, absolute: true });
-
-    for (const file of subProjectFiles) {
-      const subDirectory = path.dirname(file);
-      try {
-        const packageContent = await fs.readFile(file);
-        const parsedPackage = JSON.parse(packageContent.toString('utf8')) as PackageJson;
-        projectsToAudit.push({
-          name: parsedPackage.name || path.basename(subDirectory),
-          path: subDirectory,
-          isRoot: false,
-          parentName: rootProjectName,
-        });
-      } catch (error) {
-        console.debug(`Ignoring invalid package.json at ${file}:`, error);
-      }
+  // 2. pnpm detection (pnpm-workspace.yaml)
+  if (subProjects.length === 0) {
+    const pnpmPatterns = await detectPnpmWorkspaces(rootDirectory);
+    if (pnpmPatterns) {
+      console.log(chalk.blue('pnpm monorepo detected. Scanning for workspaces...'));
+      subProjects = await resolveWorkspacePatterns(rootDirectory, pnpmPatterns, rootProjectName);
     }
-    console.log(chalk.blue(`Found ${(projectsToAudit.length - 1).toString()} sub-projects.`));
+  }
+
+  // 3. Yarn/npm detection (package.json workspaces)
+  if (subProjects.length === 0) {
+    const npmYarnPatterns = detectNpmYarnWorkspaces(rootPackageJson);
+    if (npmYarnPatterns) {
+      console.log(chalk.blue('Monorepo detected. Scanning for workspaces...'));
+      subProjects = await resolveWorkspacePatterns(rootDirectory, npmYarnPatterns, rootProjectName);
+    }
+  }
+
+  // 4. Lerna detection (lerna.json)
+  if (subProjects.length === 0) {
+    const lernaPatterns = await detectLernaPackages(rootDirectory);
+    if (lernaPatterns) {
+      console.log(chalk.blue('Lerna monorepo detected. Scanning for packages...'));
+      subProjects = await resolveWorkspacePatterns(rootDirectory, lernaPatterns, rootProjectName);
+    }
+  }
+
+  if (subProjects.length > 0) {
+    projectsToAudit.push(...subProjects);
+    console.log(chalk.blue(`Found ${subProjects.length.toString()} sub-projects.`));
   }
 
   return projectsToAudit;
