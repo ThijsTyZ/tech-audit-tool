@@ -200,6 +200,16 @@ describe('AccessibilityAspect', () => {
       const result = await aspect.run(context);
       expect(result.issues).toHaveLength(0);
     });
+
+    it('should not flag <a> with onClick and hash anchor href', async () => {
+      const context = mockContext(['src/Nav.tsx'], {
+        'src/Nav.tsx': '<a href="#section" onClick={handleClick}>Go to section</a>',
+      });
+
+      const result = await aspect.run(context);
+      const anchorIssues = result.issues.filter((issue) => issue.message.includes('<a>'));
+      expect(anchorIssues).toHaveLength(0);
+    });
   });
 
   describe('general behavior', () => {
