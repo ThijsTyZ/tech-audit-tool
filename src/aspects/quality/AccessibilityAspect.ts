@@ -193,22 +193,13 @@ function analyzeFileForAccessibility(
   ];
 }
 
-function computeScore(totalIssues: number, totalFiles: number): number {
-  if (totalFiles === 0) {
-    return 100;
-  }
-  // ~7 issues per file → score 0. Penalty capped at 100 to avoid negative scores.
-  const issuesPerFile = totalIssues / totalFiles;
-  const penalty = Math.min(issuesPerFile * 15, 100);
-  return Math.round(Math.max(0, 100 - penalty));
-}
-
 export class AccessibilityAspect implements AuditAspect {
   public readonly id = 'accessibility' as AspectId;
   public readonly name = 'Accessibility (a11y)';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
+    let score = 100;
 
     const gitignoreFilter = await createGitignoreFilter(context);
     const sourceExtensions = ['.tsx', '.jsx', '.vue', '.svelte'];
@@ -225,7 +216,8 @@ export class AccessibilityAspect implements AuditAspect {
         }
 
         const findings = analyzeFileForAccessibility(content, file, context.projectRoot);
-        for (const { issue } of findings) {
+        for (const { issue, deduction } of findings) {
+          score -= deduction;
           issues.push(issue);
         }
       } catch {
@@ -233,7 +225,7 @@ export class AccessibilityAspect implements AuditAspect {
       }
     }
 
-    const score = computeScore(issues.length, sourceFiles.length);
+    score = Math.max(0, score);
 
     return {
       aspectId: this.id,
