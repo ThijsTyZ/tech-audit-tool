@@ -1,0 +1,280 @@
+import {
+  type AspectId,
+  type AspectResult,
+  type AuditAspect,
+  type AuditContext,
+  type AuditIssue,
+  type Severity,
+} from '../../types';
+import {
+  createGitignoreFilter,
+  filterSourceFiles,
+  toRelativePosixPath,
+} from '../../utils/fileFilters';
+
+interface AccessibilityFinding {
+  readonly issue: AuditIssue;
+  readonly deduction: number;
+}
+
+/**
+ * Precomputes newline character offsets for O(log n) index-to-line lookups.
+ * Returns a sorted array of character positions where each newline occurs.
+ */
+function buildLineIndex(content: string): ReadonlyArray<number> {
+  const offsets: Array<number> = [];
+  let position = content.indexOf('\n');
+  while (position !== -1) {
+    offsets.push(position);
+    position = content.indexOf('\n', position + 1);
+  }
+  return offsets;
+}
+
+/**
+ * Returns the 1-based line number for a given character offset using
+ * binary search over precomputed newline positions.
+ */
+function getLineNumber(lineIndex: ReadonlyArray<number>, offset: number): number {
+  let low = 0;
+  let high = lineIndex.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if ((lineIndex[mid] ?? 0) < offset) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+  return low + 1;
+}
+
+/**
+ * Detects `<img>` elements without an `alt` attribute.
+ * Handles both single-line and multi-line JSX/HTML `<img>` tags.
+ */
+function detectImgWithoutAlt(
+  content: string,
+  filePath: string,
+  lineIndex: ReadonlyArray<number>,
+): ReadonlyArray<AccessibilityFinding> {
+  const findings: Array<AccessibilityFinding> = [];
+  const imgRegex = /<img\b([^>]*?)\/?>/gs;
+  let match: RegExpExecArray | null;
+
+  while ((match = imgRegex.exec(content)) !== null) {
+    const attributes = match[1] ?? '';
+    const hasAlt = /(?:^|\s)alt\s*=/.test(attributes);
+    if (!hasAlt) {
+      const line = getLineNumber(lineIndex, match.index);
+      findings.push({
+        issue: {
+          severity: 'high' as Severity,
+          message: '<img> element without alt attribute',
+          filePath,
+          line,
+          snippet: match[0].trim().slice(0, 120),
+          recommendation:
+            'Add an alt attribute to all <img> elements for screen reader support. ' +
+            'Use alt="" for purely decorative images.',
+        },
+        deduction: 5,
+      });
+    }
+  }
+
+  return findings;
+}
+
+/**
+ * Detects clickable `<div>` or `<span>` elements that have an `onClick`
+ * handler but lack a `role` attribute and keyboard handler (`onKeyDown`,
+ * `onKeyUp`, or `onKeyPress`).
+ */
+function detectClickableNonInteractive(
+  content: string,
+  filePath: string,
+  lineIndex: ReadonlyArray<number>,
+): ReadonlyArray<AccessibilityFinding> {
+  const findings: Array<AccessibilityFinding> = [];
+  const tagRegex = /<(div|span)\b([^>]*?)>/gs;
+  let match: RegExpExecArray | null;
+
+  while ((match = tagRegex.exec(content)) !== null) {
+    const tagName = match[1] ?? '';
+    const attributes = match[2] ?? '';
+
+    if (!/\bonClick\b/.test(attributes)) {
+      continue;
+    }
+
+    const hasRole = /(?:^|\s)role\s*=/.test(attributes);
+    const hasKeyboardHandler = /\b(?:onKeyDown|onKeyUp|onKeyPress)\b/.test(attributes);
+
+    if (!hasRole && !hasKeyboardHandler) {
+      const line = getLineNumber(lineIndex, match.index);
+      findings.push({
+        issue: {
+          severity: 'medium' as Severity,
+          message: `Clickable <${tagName}> without role or keyboard handler`,
+          filePath,
+          line,
+          snippet: match[0].trim().slice(0, 120),
+          recommendation:
+            `Add role="button" and an onKeyDown/onKeyUp handler to the <${tagName}>, ` +
+            'or replace it with an interactive element like <button>.',
+        },
+        deduction: 3,
+      });
+    }
+  }
+
+  return findings;
+}
+
+/**
+ * Detects positive `tabIndex` values (> 0), which disrupt the natural
+ * tab order and are considered an accessibility anti-pattern.
+ */
+function detectPositiveTabIndex(
+  content: string,
+  filePath: string,
+): ReadonlyArray<AccessibilityFinding> {
+  const findings: Array<AccessibilityFinding> = [];
+  const lines = content.split('\n');
+
+  for (const [index, line] of lines.entries()) {
+    const tabIndexMatch = /\btab[Ii]ndex\s*=\s*(?:\{?\s*(\d+)\s*\}?|["'](\d+)["'])/.exec(line);
+    if (tabIndexMatch) {
+      const value = Number(tabIndexMatch[1] ?? tabIndexMatch[2]);
+      if (value > 0) {
+        findings.push({
+          issue: {
+            severity: 'medium' as Severity,
+            message: `Positive tabIndex value (${String(value)})`,
+            filePath,
+            line: index + 1,
+            snippet: line.trim().slice(0, 120),
+            recommendation:
+              'Avoid positive tabIndex values as they disrupt the natural tab order. ' +
+              'Use tabIndex={0} to make an element focusable, or tabIndex={-1} for programmatic focus.',
+          },
+          deduction: 3,
+        });
+      }
+    }
+  }
+
+  return findings;
+}
+
+/**
+ * Detects anchor elements with onClick but an empty or missing href,
+ * which are inaccessible to keyboard users and misuse the anchor element semantics.
+ */
+function detectAnchorWithoutHref(
+  content: string,
+  filePath: string,
+  lineIndex: ReadonlyArray<number>,
+): ReadonlyArray<AccessibilityFinding> {
+  const findings: Array<AccessibilityFinding> = [];
+  const anchorRegex = /<a\b([^>]*?)>/gs;
+  let match: RegExpExecArray | null;
+
+  while ((match = anchorRegex.exec(content)) !== null) {
+    const attributes = match[1] ?? '';
+
+    if (!/\bonClick\b/.test(attributes)) {
+      continue;
+    }
+
+    const hasJsxHrefBinding = /\bhref\s*=\s*\{/.test(attributes);
+    const hasQuotedHref =
+      /\bhref\s*=\s*["'][^\s"'][^"']*["']/.test(attributes) &&
+      !/\bhref\s*=\s*["']\s*#\s*["']/.test(attributes);
+    const hasValidHref = hasJsxHrefBinding || hasQuotedHref;
+
+    if (!hasValidHref) {
+      const line = getLineNumber(lineIndex, match.index);
+      findings.push({
+        issue: {
+          severity: 'medium' as Severity,
+          message: '<a> with onClick but missing or empty href',
+          filePath,
+          line,
+          snippet: match[0].trim().slice(0, 120),
+          recommendation:
+            'If the element is a navigation link, provide a meaningful href. ' +
+            'If it acts as a button, use a <button> element instead.',
+        },
+        deduction: 3,
+      });
+    }
+  }
+
+  return findings;
+}
+
+function analyzeFileForAccessibility(
+  content: string,
+  file: string,
+  projectRoot: string,
+): ReadonlyArray<AccessibilityFinding> {
+  const relativePath = toRelativePosixPath(file, projectRoot);
+  const lineIndex = buildLineIndex(content);
+
+  return [
+    ...detectImgWithoutAlt(content, relativePath, lineIndex),
+    ...detectClickableNonInteractive(content, relativePath, lineIndex),
+    ...detectPositiveTabIndex(content, relativePath),
+    ...detectAnchorWithoutHref(content, relativePath, lineIndex),
+  ];
+}
+
+export class AccessibilityAspect implements AuditAspect {
+  public readonly id = 'accessibility' as AspectId;
+  public readonly name = 'Accessibility (a11y)';
+
+  public async run(context: AuditContext): Promise<AspectResult> {
+    const issues: Array<AuditIssue> = [];
+    let score = 100;
+
+    const gitignoreFilter = await createGitignoreFilter(context);
+    const sourceExtensions = ['.tsx', '.jsx', '.vue', '.svelte'];
+    const sourceFiles = await filterSourceFiles(context, gitignoreFilter, sourceExtensions);
+
+    for (const file of sourceFiles) {
+      try {
+        const content = context.isPullRequestMode
+          ? await context.getDiff(file)
+          : await context.readFile(file);
+
+        if (!content) {
+          continue;
+        }
+
+        const findings = analyzeFileForAccessibility(content, file, context.projectRoot);
+        for (const { issue, deduction } of findings) {
+          score -= deduction;
+          issues.push(issue);
+        }
+      } catch {
+        // Ignore read errors
+      }
+    }
+
+    score = Math.max(0, score);
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score,
+      summary:
+        issues.length > 0
+          ? `Found ${String(issues.length)} accessibility issue(s).`
+          : 'No accessibility issues detected.',
+      details: `Scanned ${String(sourceFiles.length)} component file(s) for accessibility issues (missing alt, clickable non-interactive elements, positive tabIndex, anchor misuse).`,
+      issues,
+    };
+  }
+}
