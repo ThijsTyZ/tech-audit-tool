@@ -74,7 +74,7 @@ function detectClickableNonInteractive(
       continue;
     }
 
-    const hasRole = /\brole\s*=/.test(attributes);
+    const hasRole = /(?:^|\s)role\s*=/.test(attributes);
     const hasKeyboardHandler = /\b(?:onKeyDown|onKeyUp|onKeyPress)\b/.test(attributes);
 
     if (!hasRole && !hasKeyboardHandler) {
