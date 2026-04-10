@@ -18,7 +18,7 @@ interface AccessibilityFinding {
 }
 
 /**
- * Precomputes newline byte-offsets for O(log n) index-to-line lookups.
+ * Precomputes newline character offsets for O(log n) index-to-line lookups.
  * Returns a sorted array of character positions where each newline occurs.
  */
 function buildLineIndex(content: string): ReadonlyArray<number> {
