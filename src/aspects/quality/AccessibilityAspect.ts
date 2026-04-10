@@ -144,9 +144,9 @@ function detectPositiveTabIndex(
   const lines = content.split('\n');
 
   for (const [index, line] of lines.entries()) {
-    const tabIndexMatch = /\btabIndex\s*=\s*\{?\s*(\d+)\s*\}?/.exec(line);
+    const tabIndexMatch = /\btab[Ii]ndex\s*=\s*(?:\{?\s*(\d+)\s*\}?|["'](\d+)["'])/.exec(line);
     if (tabIndexMatch) {
-      const value = Number(tabIndexMatch[1]);
+      const value = Number(tabIndexMatch[1] ?? tabIndexMatch[2]);
       if (value > 0) {
         findings.push({
           issue: {

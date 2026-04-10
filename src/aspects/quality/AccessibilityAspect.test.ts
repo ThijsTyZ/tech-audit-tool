@@ -158,6 +158,26 @@ describe('AccessibilityAspect', () => {
       const tabIndexIssues = result.issues.filter((issue) => issue.message.includes('tabIndex'));
       expect(tabIndexIssues).toHaveLength(0);
     });
+
+    it('should detect lowercase tabindex with quoted value in Vue template', async () => {
+      const context = mockContext(['src/App.vue'], {
+        'src/App.vue': '<template><input tabindex="5" /></template>',
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues).toHaveLength(1);
+      expect(result.issues[0]?.message).toContain('Positive tabIndex');
+    });
+
+    it('should not flag lowercase tabindex="0"', async () => {
+      const context = mockContext(['src/App.vue'], {
+        'src/App.vue': "<template><div tabindex='0'>Focusable</div></template>",
+      });
+
+      const result = await aspect.run(context);
+      const tabIndexIssues = result.issues.filter((issue) => issue.message.includes('tabIndex'));
+      expect(tabIndexIssues).toHaveLength(0);
+    });
   });
 
   describe('anchor without href', () => {
