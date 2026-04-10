@@ -31,7 +31,7 @@ function detectImgWithoutAlt(
 
   while ((match = imgRegex.exec(content)) !== null) {
     const attributes = match[1] ?? '';
-    const hasAlt = /\balt\s*=/.test(attributes);
+    const hasAlt = /(?:^|\s)alt\s*=/.test(attributes);
     if (!hasAlt) {
       const line = content.slice(0, match.index).split('\n').length;
       findings.push({
