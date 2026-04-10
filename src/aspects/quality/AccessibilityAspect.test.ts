@@ -210,6 +210,26 @@ describe('AccessibilityAspect', () => {
       const anchorIssues = result.issues.filter((issue) => issue.message.includes('<a>'));
       expect(anchorIssues).toHaveLength(0);
     });
+
+    it('should not flag <a> with onClick and JSX href expression', async () => {
+      const context = mockContext(['src/Nav.tsx'], {
+        'src/Nav.tsx': '<a href={link} onClick={handleClick}>Dynamic link</a>',
+      });
+
+      const result = await aspect.run(context);
+      const anchorIssues = result.issues.filter((issue) => issue.message.includes('<a>'));
+      expect(anchorIssues).toHaveLength(0);
+    });
+
+    it('should detect <a> with onClick and whitespace-only href', async () => {
+      const context = mockContext(['src/Nav.tsx'], {
+        'src/Nav.tsx': '<a href=" " onClick={handleClick}>Bad link</a>',
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues).toHaveLength(1);
+      expect(result.issues[0]?.message).toContain('<a>');
+    });
   });
 
   describe('general behavior', () => {

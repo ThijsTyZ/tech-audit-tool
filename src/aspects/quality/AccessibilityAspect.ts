@@ -188,9 +188,11 @@ function detectAnchorWithoutHref(
       continue;
     }
 
-    const hasValidHref =
-      /\bhref\s*=\s*["'][^"']+["']/.test(attributes) &&
+    const hasJsxHrefBinding = /\bhref\s*=\s*\{/.test(attributes);
+    const hasQuotedHref =
+      /\bhref\s*=\s*["'][^\s"'][^"']*["']/.test(attributes) &&
       !/\bhref\s*=\s*["']\s*#\s*["']/.test(attributes);
+    const hasValidHref = hasJsxHrefBinding || hasQuotedHref;
 
     if (!hasValidHref) {
       const line = getLineNumber(lineIndex, match.index);
