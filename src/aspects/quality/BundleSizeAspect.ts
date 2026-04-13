@@ -283,20 +283,30 @@ export class BundleSizeAspect implements AuditAspect {
     }
 
     if (packageJson.exports !== undefined) {
-      const exportsValue = packageJson.exports;
-
-      if (typeof exportsValue === 'object' && exportsValue !== null) {
-        return JSON.stringify(exportsValue).includes('"import"');
-      }
+      return this.hasImportCondition(packageJson.exports);
     }
 
     return false;
   }
 
+  private hasImportCondition(value: unknown): boolean {
+    if (typeof value !== 'object' || value === null) {
+      return false;
+    }
+
+    const record = value as Record<string, unknown>;
+
+    if ('import' in record) {
+      return true;
+    }
+
+    return Object.values(record).some((nested) => this.hasImportCondition(nested));
+  }
+
   private async estimateDependencySize(context: AuditContext, name: string): Promise<number> {
     try {
       const depPath = path.join('node_modules', name);
-      const output = await context.execCommand(`du -sk ${depPath}`);
+      const output = await context.execCommandWithArgs('du', ['-sk', depPath]);
       const match = /^(\d+)/.exec(output.trim());
 
       if (match?.[1] !== undefined) {
