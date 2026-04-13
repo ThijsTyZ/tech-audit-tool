@@ -105,7 +105,9 @@ export class BundleSizeAspect implements AuditAspect {
         (file) =>
           file.endsWith('package.json') ||
           file.endsWith('package-lock.json') ||
-          file.endsWith('yarn.lock'),
+          file.endsWith('yarn.lock') ||
+          file.endsWith('pnpm-lock.yaml') ||
+          file.endsWith('npm-shrinkwrap.json'),
       );
       if (!hasDepChanges) {
         return {
@@ -239,11 +241,7 @@ export class BundleSizeAspect implements AuditAspect {
   ): Promise<ReadonlyArray<DependencyAnalysis>> {
     const maxConcurrency = 8;
 
-    return this.analyzeDependenciesWithConcurrencyLimit(
-      context,
-      dependencyNames,
-      maxConcurrency,
-    );
+    return this.analyzeDependenciesWithConcurrencyLimit(context, dependencyNames, maxConcurrency);
   }
 
   private async analyzeDependenciesWithConcurrencyLimit(
@@ -259,10 +257,12 @@ export class BundleSizeAspect implements AuditAspect {
         const currentIndex = nextIndex;
         nextIndex += 1;
 
-        const dependencyAnalysis = await this.analyzeSingleDependency(
-          context,
-          dependencyNames[currentIndex],
-        );
+        const name = dependencyNames[currentIndex];
+        if (name === undefined) {
+          continue;
+        }
+
+        const dependencyAnalysis = await this.analyzeSingleDependency(context, name);
 
         if (dependencyAnalysis !== undefined) {
           results.push(dependencyAnalysis);
