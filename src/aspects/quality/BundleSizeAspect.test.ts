@@ -284,6 +284,30 @@ describe('BundleSizeAspect', () => {
     expect(result.issues.length).toBeGreaterThan(0);
   });
 
+  it('should run analysis in PR mode when pnpm-lock.yaml changed', async () => {
+    const context = mockPrContext(['pnpm-lock.yaml'], ['package.json'], {
+      'package.json': JSON.stringify({
+        dependencies: { moment: '^2.29.0' },
+      }),
+    });
+    const result = await aspect.run(context);
+
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues.length).toBeGreaterThan(0);
+  });
+
+  it('should run analysis in PR mode when npm-shrinkwrap.json changed', async () => {
+    const context = mockPrContext(['npm-shrinkwrap.json'], ['package.json'], {
+      'package.json': JSON.stringify({
+        dependencies: { moment: '^2.29.0' },
+      }),
+    });
+    const result = await aspect.run(context);
+
+    expect(result.score).toBeLessThan(100);
+    expect(result.issues.length).toBeGreaterThan(0);
+  });
+
   it('should show info issue when node_modules is not installed', async () => {
     const context = mockContext(['package.json'], {
       'package.json': JSON.stringify({
