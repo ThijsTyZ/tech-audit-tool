@@ -107,15 +107,21 @@ describe('BundleSizeAspect', () => {
   });
 
   it('should not flag lodash-es as problematic', async () => {
-    const context = mockContext(['package.json', 'node_modules'], {
-      'package.json': JSON.stringify({
-        dependencies: { 'lodash-es': '^4.17.0' },
-      }),
-      'node_modules/lodash-es/package.json': JSON.stringify({
-        name: 'lodash-es',
-        module: 'lodash.js',
-      }),
-    });
+    const context = mockContext(
+      ['package.json', 'node_modules'],
+      {
+        'package.json': JSON.stringify({
+          dependencies: { 'lodash-es': '^4.17.0' },
+        }),
+        'node_modules/lodash-es/package.json': JSON.stringify({
+          name: 'lodash-es',
+          module: 'lodash.js',
+        }),
+      },
+      {
+        'du -sk node_modules/lodash-es': '80\tnode_modules/lodash-es',
+      },
+    );
     const result = await aspect.run(context);
 
     const lodashIssue = result.issues.find(
@@ -319,6 +325,56 @@ describe('BundleSizeAspect', () => {
     const infoIssue = result.issues.find((issue) => issue.message.includes('node_modules'));
     expect(infoIssue).toBeDefined();
     expect(infoIssue?.severity).toBe('info');
+  });
+
+  it('should emit info issue and skip size scoring when du command fails', async () => {
+    const context = mockContext(
+      ['package.json', 'node_modules'],
+      {
+        'package.json': JSON.stringify({
+          dependencies: { 'some-lib': '^1.0.0' },
+        }),
+        'node_modules/some-lib/package.json': JSON.stringify({
+          name: 'some-lib',
+          module: 'index.mjs',
+        }),
+      },
+      {
+        'du -sk node_modules/some-lib': 'du: cannot access node_modules/some-lib: No such file',
+      },
+    );
+    const result = await aspect.run(context);
+
+    const sizeFailureIssue = result.issues.find((issue) =>
+      issue.message.includes('Size estimation failed'),
+    );
+    expect(sizeFailureIssue).toBeDefined();
+    expect(sizeFailureIssue?.severity).toBe('info');
+
+    const largeDepIssue = result.issues.find((issue) => issue.message.includes('Large dependency'));
+    expect(largeDepIssue).toBeUndefined();
+
+    expect(result.details).toContain('Size estimation unavailable');
+  });
+
+  it('should skip size scoring when du returns empty output', async () => {
+    const context = mockContext(['package.json', 'node_modules'], {
+      'package.json': JSON.stringify({
+        dependencies: { 'some-lib': '^1.0.0' },
+      }),
+      'node_modules/some-lib/package.json': JSON.stringify({
+        name: 'some-lib',
+        module: 'index.mjs',
+      }),
+    });
+    const result = await aspect.run(context);
+
+    const sizeFailureIssue = result.issues.find((issue) =>
+      issue.message.includes('Size estimation failed'),
+    );
+    expect(sizeFailureIssue).toBeDefined();
+    expect(sizeFailureIssue?.severity).toBe('info');
+    expect(result.details).toContain('Size estimation unavailable');
   });
 
   it('should calculate total dependency size', async () => {
