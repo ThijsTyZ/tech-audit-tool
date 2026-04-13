@@ -24,7 +24,7 @@ interface ProjectPackageJson {
 
 interface DependencyAnalysis {
   readonly name: string;
-  readonly sizeKb: number;
+  readonly sizeKb: number | undefined;
   readonly hasEsmSupport: boolean;
 }
 
@@ -172,13 +172,33 @@ export class BundleSizeAspect implements AuditAspect {
     const hasNodeModules = await context.fileExists('node_modules');
     if (hasNodeModules) {
       const analysisResults = await this.analyzeDependencies(context, dependencyNames);
-      const sizePenalty = this.checkLargeDependencies(analysisResults, issues);
+      const hasSizeEstimationFailure = analysisResults.some((dep) => dep.sizeKb === undefined);
+
+      if (hasSizeEstimationFailure) {
+        issues.push({
+          severity: 'info',
+          message:
+            'Size estimation failed for some dependencies (du command unavailable or returned an error)',
+          recommendation:
+            'Ensure the `du` command is available on this system for accurate size analysis.',
+        });
+      }
+
+      const sizePenalty = hasSizeEstimationFailure
+        ? 0
+        : this.checkLargeDependencies(analysisResults, issues);
       const esmPenalty = this.checkEsmSupport(analysisResults, issues);
-      const totalSizeKb = this.calculateTotalSize(analysisResults);
+      const totalSizeKb = hasSizeEstimationFailure
+        ? undefined
+        : this.calculateTotalSize(analysisResults);
 
       score -= sizePenalty + esmPenalty;
 
-      const largeDeps = analysisResults.filter((dep) => dep.sizeKb > largeDependencyThresholdKb);
+      const largeDeps = hasSizeEstimationFailure
+        ? []
+        : analysisResults.filter(
+            (dep) => dep.sizeKb !== undefined && dep.sizeKb > largeDependencyThresholdKb,
+          );
       const noEsmDeps = analysisResults.filter((dep) => !dep.hasEsmSupport);
 
       return {
@@ -341,20 +361,19 @@ export class BundleSizeAspect implements AuditAspect {
     return Object.values(record).some((nested) => this.hasImportCondition(nested));
   }
 
-  private async estimateDependencySize(context: AuditContext, name: string): Promise<number> {
-    try {
-      const depPath = path.join('node_modules', name);
-      const output = await context.execCommandWithArgs('du', ['-sk', depPath]);
-      const match = /^(\d+)/.exec(output.trim());
+  private async estimateDependencySize(
+    context: AuditContext,
+    name: string,
+  ): Promise<number | undefined> {
+    const depPath = path.join('node_modules', name);
+    const output = await context.execCommandWithArgs('du', ['-sk', depPath]);
+    const match = /^(\d+)/.exec(output.trim());
 
-      if (match?.[1] !== undefined) {
-        return Number.parseInt(match[1], 10);
-      }
-    } catch {
-      // Size estimation failed; return 0
+    if (match?.[1] !== undefined) {
+      return Number.parseInt(match[1], 10);
     }
 
-    return 0;
+    return undefined;
   }
 
   private checkLargeDependencies(
@@ -364,7 +383,7 @@ export class BundleSizeAspect implements AuditAspect {
     let penalty = 0;
 
     for (const dep of analysisResults) {
-      if (dep.sizeKb > largeDependencyThresholdKb) {
+      if (dep.sizeKb !== undefined && dep.sizeKb > largeDependencyThresholdKb) {
         issues.push({
           severity: 'medium',
           message: `Large dependency: ${dep.name} (${dep.sizeKb.toString()}KB)`,
@@ -400,7 +419,7 @@ export class BundleSizeAspect implements AuditAspect {
   }
 
   private calculateTotalSize(analysisResults: ReadonlyArray<DependencyAnalysis>): number {
-    return analysisResults.reduce((total, dep) => total + dep.sizeKb, 0);
+    return analysisResults.reduce((total, dep) => total + (dep.sizeKb ?? 0), 0);
   }
 
   private buildSummary(issueCount: number, depCount: number): string {
@@ -414,12 +433,15 @@ export class BundleSizeAspect implements AuditAspect {
     depCount: number,
     largeDeps: number,
     noEsmDeps: number,
-    totalSizeKb: number,
+    totalSizeKb: number | undefined,
   ): string {
-    const parts: Array<string> = [
-      `Analyzed ${depCount.toString()} production dependencies.`,
-      `Total estimated dependency size: ${totalSizeKb.toString()}KB.`,
-    ];
+    const parts: Array<string> = [`Analyzed ${depCount.toString()} production dependencies.`];
+
+    if (totalSizeKb === undefined) {
+      parts.push('Size estimation unavailable (du command failed).');
+    } else {
+      parts.push(`Total estimated dependency size: ${totalSizeKb.toString()}KB.`);
+    }
 
     if (largeDeps > 0) {
       parts.push(
