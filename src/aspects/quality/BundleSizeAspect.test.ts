@@ -19,6 +19,13 @@ describe('BundleSizeAspect', () => {
       fileExists: async (filePath: string): Promise<boolean> =>
         filePath in fileContentMap || files.includes(filePath),
       execCommand: async (command: string): Promise<string> => commandOutputMap[command] ?? '',
+      execCommandWithArgs: async (
+        command: string,
+        commandArguments: ReadonlyArray<string>,
+      ): Promise<string> => {
+        const fullCommand = `${command} ${commandArguments.join(' ')}`;
+        return commandOutputMap[fullCommand] ?? '';
+      },
       getChangedFiles: async (): Promise<ReadonlyArray<string>> => [],
       getDiff: async (): Promise<string> => '',
       config: {},
@@ -38,6 +45,13 @@ describe('BundleSizeAspect', () => {
       fileExists: async (filePath: string): Promise<boolean> =>
         filePath in fileContentMap || files.includes(filePath),
       execCommand: async (command: string): Promise<string> => commandOutputMap[command] ?? '',
+      execCommandWithArgs: async (
+        command: string,
+        commandArguments: ReadonlyArray<string>,
+      ): Promise<string> => {
+        const fullCommand = `${command} ${commandArguments.join(' ')}`;
+        return commandOutputMap[fullCommand] ?? '';
+      },
       getChangedFiles: async (): Promise<ReadonlyArray<string>> => changedFiles,
       getDiff: async (): Promise<string> => '',
       config: {},
