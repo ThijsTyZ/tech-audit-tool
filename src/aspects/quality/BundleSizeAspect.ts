@@ -365,12 +365,16 @@ export class BundleSizeAspect implements AuditAspect {
     context: AuditContext,
     name: string,
   ): Promise<number | undefined> {
-    const depPath = path.join('node_modules', name);
-    const output = await context.execCommandWithArgs('du', ['-sk', depPath]);
-    const match = /^(\d+)/.exec(output.trim());
+    try {
+      const depPath = path.join('node_modules', name);
+      const output = await context.execCommandWithArgs('du', ['-sk', depPath]);
+      const match = /^(\d+)/.exec(output.trim());
 
-    if (match?.[1] !== undefined) {
-      return Number.parseInt(match[1], 10);
+      if (match?.[1] !== undefined) {
+        return Number.parseInt(match[1], 10);
+      }
+    } catch {
+      // Command execution failed (e.g., not found, permission denied)
     }
 
     return undefined;

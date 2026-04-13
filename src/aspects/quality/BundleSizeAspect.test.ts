@@ -358,15 +358,21 @@ describe('BundleSizeAspect', () => {
   });
 
   it('should skip size scoring when du returns empty output', async () => {
-    const context = mockContext(['package.json', 'node_modules'], {
-      'package.json': JSON.stringify({
-        dependencies: { 'some-lib': '^1.0.0' },
-      }),
-      'node_modules/some-lib/package.json': JSON.stringify({
-        name: 'some-lib',
-        module: 'index.mjs',
-      }),
-    });
+    const context = mockContext(
+      ['package.json', 'node_modules'],
+      {
+        'package.json': JSON.stringify({
+          dependencies: { 'some-lib': '^1.0.0' },
+        }),
+        'node_modules/some-lib/package.json': JSON.stringify({
+          name: 'some-lib',
+          module: 'index.mjs',
+        }),
+      },
+      {
+        'du -sk node_modules/some-lib': '',
+      },
+    );
     const result = await aspect.run(context);
 
     const sizeFailureIssue = result.issues.find((issue) =>
