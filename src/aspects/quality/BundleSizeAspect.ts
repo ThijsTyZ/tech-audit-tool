@@ -237,28 +237,66 @@ export class BundleSizeAspect implements AuditAspect {
     context: AuditContext,
     dependencyNames: ReadonlyArray<string>,
   ): Promise<ReadonlyArray<DependencyAnalysis>> {
+    const maxConcurrency = 8;
+
+    return this.analyzeDependenciesWithConcurrencyLimit(
+      context,
+      dependencyNames,
+      maxConcurrency,
+    );
+  }
+
+  private async analyzeDependenciesWithConcurrencyLimit(
+    context: AuditContext,
+    dependencyNames: ReadonlyArray<string>,
+    maxConcurrency: number,
+  ): Promise<ReadonlyArray<DependencyAnalysis>> {
     const results: Array<DependencyAnalysis> = [];
+    let nextIndex = 0;
 
-    for (const name of dependencyNames) {
-      const depPackageJsonPath = path.join('node_modules', name, 'package.json');
-      const depExists = await context.fileExists(depPackageJsonPath);
+    const runWorker = async (): Promise<void> => {
+      while (nextIndex < dependencyNames.length) {
+        const currentIndex = nextIndex;
+        nextIndex += 1;
 
-      if (!depExists) {
-        continue;
+        const dependencyAnalysis = await this.analyzeSingleDependency(
+          context,
+          dependencyNames[currentIndex],
+        );
+
+        if (dependencyAnalysis !== undefined) {
+          results.push(dependencyAnalysis);
+        }
       }
+    };
 
-      const depPackageJson = await this.readDependencyPackageJson(context, depPackageJsonPath);
-      if (depPackageJson === undefined) {
-        continue;
-      }
-
-      const hasEsmSupport = this.detectEsmSupport(depPackageJson);
-      const sizeKb = await this.estimateDependencySize(context, name);
-
-      results.push({ name, sizeKb, hasEsmSupport });
-    }
+    const workerCount = Math.min(maxConcurrency, dependencyNames.length);
+    const workers = Array.from({ length: workerCount }, () => runWorker());
+    await Promise.all(workers);
 
     return results;
+  }
+
+  private async analyzeSingleDependency(
+    context: AuditContext,
+    name: string,
+  ): Promise<DependencyAnalysis | undefined> {
+    const depPackageJsonPath = path.join('node_modules', name, 'package.json');
+    const depExists = await context.fileExists(depPackageJsonPath);
+
+    if (!depExists) {
+      return undefined;
+    }
+
+    const depPackageJson = await this.readDependencyPackageJson(context, depPackageJsonPath);
+    if (depPackageJson === undefined) {
+      return undefined;
+    }
+
+    const hasEsmSupport = this.detectEsmSupport(depPackageJson);
+    const sizeKb = await this.estimateDependencySize(context, name);
+
+    return { name, sizeKb, hasEsmSupport };
   }
 
   private async readDependencyPackageJson(
