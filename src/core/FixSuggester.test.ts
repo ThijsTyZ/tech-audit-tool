@@ -262,6 +262,7 @@ describe('fixSuggester', () => {
       expect(markdown).toContain('SQL injection vulnerability');
       expect(markdown).toContain('**Before:**');
       expect(markdown).toContain('**After:**');
+      expect(markdown).toContain('```typescript');
       expect(markdown).toContain('Use parameterized queries.');
     });
 

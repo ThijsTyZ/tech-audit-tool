@@ -237,6 +237,31 @@ export async function generateFixSuggestions(
   };
 }
 
+function getLanguageFromFilePath(filePath: string): string {
+  const extension = filePath.split('.').pop()?.toLowerCase() ?? '';
+  const extensionMap: Readonly<Record<string, string>> = {
+    ts: 'typescript',
+    tsx: 'typescript',
+    js: 'javascript',
+    jsx: 'javascript',
+    mjs: 'javascript',
+    cjs: 'javascript',
+    json: 'json',
+    css: 'css',
+    scss: 'scss',
+    html: 'html',
+    vue: 'vue',
+    py: 'python',
+    rb: 'ruby',
+    go: 'go',
+    rs: 'rust',
+    java: 'java',
+    yml: 'yaml',
+    yaml: 'yaml',
+  };
+  return extensionMap[extension] ?? '';
+}
+
 export function formatFixSuggestionsAsMarkdown(result: FixSuggestionsResult): string {
   const lines: Array<string> = [
     `# Fix Suggestions for ${result.projectName}`,
@@ -259,18 +284,20 @@ export function formatFixSuggestionsAsMarkdown(result: FixSuggestionsResult): st
       lines.push(`## ${currentFile}`, '');
     }
 
+    const language = getLanguageFromFilePath(suggestion.filePath);
+
     lines.push(
       `### ${suggestion.issue.severity.toUpperCase()}: ${suggestion.issue.message}`,
       '',
       suggestion.explanation,
       '',
       '**Before:**',
-      '```',
+      `\`\`\`${language}`,
       suggestion.originalCode,
       '```',
       '',
       '**After:**',
-      '```',
+      `\`\`\`${language}`,
       suggestion.suggestedCode,
       '```',
       '',
