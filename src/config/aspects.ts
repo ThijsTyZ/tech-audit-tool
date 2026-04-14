@@ -13,6 +13,7 @@ import { TestCoverageAspect } from '../aspects/process/TestCoverageAspect';
 import { AccessibilityAspect } from '../aspects/quality/AccessibilityAspect';
 import { AiReadinessAspect } from '../aspects/quality/AiReadinessAspect';
 import { AsyncPatternsAspect } from '../aspects/quality/AsyncPatternsAspect';
+import { BundleSizeAspect } from '../aspects/quality/BundleSizeAspect';
 import { CircularDependencyAspect } from '../aspects/quality/CircularDependencyAspect';
 import { CodeCompleteAspect } from '../aspects/quality/CodeCompleteAspect';
 import { CommentedCodeAspect } from '../aspects/quality/CommentedCodeAspect';
@@ -384,6 +385,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'quality',
     isPullRequestRelevant: true,
     create: () => new AsyncPatternsAspect(),
+  },
+  {
+    id: 'bundle-size' as AspectId,
+    name: 'Bundle Size Analysis',
+    description:
+      'Identifies large dependencies, missing tree-shaking support, and known heavy packages',
+    value: 'bundle-size',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    create: () => new BundleSizeAspect(),
   },
   {
     id: 'accessibility' as AspectId,
