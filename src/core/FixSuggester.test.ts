@@ -228,6 +228,69 @@ describe('fixSuggester', () => {
       expect(result.suggestions).toHaveLength(0);
     });
 
+    it('should retry with backoff on rate-limit errors', async () => {
+      vi.useFakeTimers();
+
+      const singleFileResult: AuditResult = {
+        projectName: 'test-project',
+        timestamp: '2024-01-15T10:30:00.000Z',
+        overallScore: 70,
+        aspects: [
+          {
+            aspectId: 'quality' as AspectId,
+            aspectName: 'Quality',
+            score: 70,
+            summary: 'Issues found.',
+            details: '',
+            issues: [
+              {
+                severity: 'high',
+                message: 'Some issue',
+                filePath: 'src/utils/parser.ts',
+                line: 5,
+              },
+            ],
+          },
+        ],
+      };
+
+      let callCount = 0;
+      const aiService: AiService = {
+        generate: vi.fn(async (): Promise<string> => {
+          callCount += 1;
+          if (callCount <= 2) {
+            throw new Error('Rate limit exceeded (429)');
+          }
+          return JSON.stringify({
+            suggestions: [
+              {
+                issueIndex: 0,
+                filePath: 'src/utils/parser.ts',
+                originalCode: 'old',
+                suggestedCode: 'new',
+                explanation: 'Fixed.',
+              },
+            ],
+          });
+        }),
+        setModel: vi.fn(),
+        getAvailableModels: vi.fn(async () => []),
+      };
+
+      const resultPromise = generateFixSuggestions(singleFileResult, aiService, mockReadFile);
+
+      // Advance through rate-limit retry delays
+      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(4000);
+
+      const result = await resultPromise;
+
+      expect(aiService.generate).toHaveBeenCalledTimes(3);
+      expect(result.totalSuggestionsGenerated).toBe(1);
+
+      vi.useRealTimers();
+    });
+
     it('should skip issues without file paths', async () => {
       const resultWithOnlyGenericIssues: AuditResult = {
         projectName: 'test-project',
