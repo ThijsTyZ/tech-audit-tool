@@ -276,9 +276,21 @@ export function formatFixSuggestionsAsMarkdown(result: FixSuggestionsResult): st
     return lines.join('\n');
   }
 
+  const sortedSuggestions = result.suggestions.toSorted((a, b) => {
+    const fileCompare = a.filePath.localeCompare(b.filePath);
+    if (fileCompare !== 0) {
+      return fileCompare;
+    }
+    const severityCompare = severityRank(a.issue.severity) - severityRank(b.issue.severity);
+    if (severityCompare !== 0) {
+      return severityCompare;
+    }
+    return (a.issue.line ?? 0) - (b.issue.line ?? 0);
+  });
+
   let currentFile = '';
 
-  for (const suggestion of result.suggestions) {
+  for (const suggestion of sortedSuggestions) {
     if (suggestion.filePath !== currentFile) {
       currentFile = suggestion.filePath;
       lines.push(`## ${currentFile}`, '');
