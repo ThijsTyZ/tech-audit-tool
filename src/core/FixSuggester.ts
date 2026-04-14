@@ -14,7 +14,8 @@ Output ONLY valid JSON with no trailing commas.`;
 
 const maxCodeContextLines = 50;
 const severityOrder: ReadonlyArray<Severity> = ['critical', 'high', 'medium', 'low', 'info'];
-const delayBetweenBatchesMs = 2000;
+const rateLimitRetryBaseMs = 2000;
+const maxRateLimitRetries = 3;
 
 interface IssueWithFile {
   readonly issue: AuditIssue;
@@ -37,6 +38,16 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+function isRateLimitError(error: unknown): boolean {
+  if (error instanceof Error) {
+    const message = error.message.toLowerCase();
+    return (
+      message.includes('rate limit') || message.includes('429') || message.includes('too many')
+    );
+  }
+  return false;
 }
 
 function severityRank(severity: Severity): number {
@@ -187,24 +198,35 @@ async function processFileBatch(
   codeContext: string,
   aiService: AiService,
 ): Promise<ReadonlyArray<FixSuggestion>> {
-  try {
-    const prompt = buildBatchPrompt(filePath, issues, codeContext);
-    const response = await aiService.generate(prompt, systemPrompt);
-    const parsed = parseAiResponse<AiBatchFixResponse>(response);
+  const prompt = buildBatchPrompt(filePath, issues, codeContext);
 
-    const suggestions: Array<FixSuggestion> = [];
-    for (const aiSuggestion of parsed.suggestions ?? []) {
-      const mapped = mapAiSuggestionToFixSuggestion(aiSuggestion, filePath, issues);
-      if (mapped) {
-        suggestions.push(mapped);
+  for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
+    try {
+      const response = await aiService.generate(prompt, systemPrompt);
+      const parsed = parseAiResponse<AiBatchFixResponse>(response);
+
+      const suggestions: Array<FixSuggestion> = [];
+      for (const aiSuggestion of parsed.suggestions ?? []) {
+        const mapped = mapAiSuggestionToFixSuggestion(aiSuggestion, filePath, issues);
+        if (mapped) {
+          suggestions.push(mapped);
+        }
       }
-    }
 
-    return suggestions;
-  } catch (error) {
-    console.error(`Fix suggestion generation failed for ${filePath}:`, error);
-    return [];
+      return suggestions;
+    } catch (error) {
+      if (isRateLimitError(error) && attempt < maxRateLimitRetries) {
+        const backoffMs = rateLimitRetryBaseMs * 2 ** attempt;
+        console.warn(`Rate limit hit for ${filePath}, retrying in ${backoffMs.toString()}ms...`);
+        await delay(backoffMs);
+        continue;
+      }
+      console.error(`Fix suggestion generation failed for ${filePath}:`, error);
+      return [];
+    }
   }
+
+  return [];
 }
 
 export async function generateFixSuggestions(
@@ -215,14 +237,8 @@ export async function generateFixSuggestions(
   const allIssues = collectIssuesWithFiles(auditResult);
   const groupedIssues = groupByFile(allIssues);
   const allSuggestions: Array<FixSuggestion> = [];
-  let isFirstBatch = true;
 
   for (const [filePath, issues] of groupedIssues) {
-    if (!isFirstBatch) {
-      await delay(delayBetweenBatchesMs);
-    }
-    isFirstBatch = false;
-
     const firstLine = issues[0]?.issue.line;
     const codeContext = await readFileContext(filePath, readFile, firstLine);
 
