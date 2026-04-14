@@ -352,5 +352,64 @@ describe('fixSuggester', () => {
       const fileHeaderCount = (markdown.match(/## src\/a\.ts/g) ?? []).length;
       expect(fileHeaderCount).toBe(1);
     });
+
+    it('should sort interleaved suggestions by file then severity', () => {
+      const markdown = formatFixSuggestionsAsMarkdown({
+        projectName: 'test-project',
+        timestamp: '2024-01-15T10:30:00.000Z',
+        suggestions: [
+          {
+            filePath: 'src/b.ts',
+            issue: { severity: 'low', message: 'Low issue in B' },
+            originalCode: 'old-b-low',
+            suggestedCode: 'new-b-low',
+            explanation: 'Fix B low.',
+          },
+          {
+            filePath: 'src/a.ts',
+            issue: { severity: 'medium', message: 'Medium issue in A' },
+            originalCode: 'old-a-med',
+            suggestedCode: 'new-a-med',
+            explanation: 'Fix A medium.',
+          },
+          {
+            filePath: 'src/b.ts',
+            issue: { severity: 'critical', message: 'Critical issue in B' },
+            originalCode: 'old-b-crit',
+            suggestedCode: 'new-b-crit',
+            explanation: 'Fix B critical.',
+          },
+          {
+            filePath: 'src/a.ts',
+            issue: { severity: 'high', message: 'High issue in A' },
+            originalCode: 'old-a-high',
+            suggestedCode: 'new-a-high',
+            explanation: 'Fix A high.',
+          },
+        ],
+        totalIssuesProcessed: 4,
+        totalSuggestionsGenerated: 4,
+      });
+
+      // Each file header should appear exactly once despite interleaved input
+      const aHeaderCount = (markdown.match(/## src\/a\.ts/g) ?? []).length;
+      const bHeaderCount = (markdown.match(/## src\/b\.ts/g) ?? []).length;
+      expect(aHeaderCount).toBe(1);
+      expect(bHeaderCount).toBe(1);
+
+      // Within each file group, issues should be sorted by severity
+      const aSection = markdown.slice(
+        markdown.indexOf('## src/a.ts'),
+        markdown.indexOf('## src/b.ts'),
+      );
+      const highIndex = aSection.indexOf('HIGH');
+      const mediumIndex = aSection.indexOf('MEDIUM');
+      expect(highIndex).toBeLessThan(mediumIndex);
+
+      const bSection = markdown.slice(markdown.indexOf('## src/b.ts'));
+      const criticalIndex = bSection.indexOf('CRITICAL');
+      const lowIndex = bSection.indexOf('LOW');
+      expect(criticalIndex).toBeLessThan(lowIndex);
+    });
   });
 });
