@@ -1,0 +1,292 @@
+import { type AiService } from '../services/AiService';
+import {
+  type AuditIssue,
+  type AuditResult,
+  type FixSuggestion,
+  type FixSuggestionsResult,
+  type Severity,
+} from '../types';
+import { parseAiResponse } from '../utils/aiResponseParser';
+
+const systemPrompt = `You are a senior developer providing concrete code fixes for issues found in a code audit.
+For each issue, provide the original problematic code and a corrected version with a clear explanation.
+Output ONLY valid JSON with no trailing commas.`;
+
+const maxCodeContextLines = 50;
+const severityOrder: ReadonlyArray<Severity> = ['critical', 'high', 'medium', 'low', 'info'];
+const delayBetweenBatchesMs = 2000;
+
+interface IssueWithFile {
+  readonly issue: AuditIssue;
+  readonly filePath: string;
+}
+
+interface AiFixSuggestion {
+  readonly filePath?: string;
+  readonly originalCode?: string;
+  readonly suggestedCode?: string;
+  readonly explanation?: string;
+}
+
+interface AiBatchFixResponse {
+  readonly suggestions?: ReadonlyArray<AiFixSuggestion>;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function severityRank(severity: Severity): number {
+  const index = severityOrder.indexOf(severity);
+  return index === -1 ? severityOrder.length : index;
+}
+
+function collectIssuesWithFiles(auditResult: AuditResult): ReadonlyArray<IssueWithFile> {
+  const issues: Array<IssueWithFile> = [];
+
+  for (const aspect of auditResult.aspects) {
+    for (const issue of aspect.issues) {
+      if (issue.filePath) {
+        issues.push({ issue, filePath: issue.filePath });
+      }
+    }
+  }
+
+  return issues.toSorted((a, b) => severityRank(a.issue.severity) - severityRank(b.issue.severity));
+}
+
+function groupByFile(
+  issues: ReadonlyArray<IssueWithFile>,
+): ReadonlyMap<string, ReadonlyArray<IssueWithFile>> {
+  const grouped = new Map<string, Array<IssueWithFile>>();
+
+  for (const item of issues) {
+    const existing = grouped.get(item.filePath);
+    if (existing) {
+      existing.push(item);
+    } else {
+      grouped.set(item.filePath, [item]);
+    }
+  }
+
+  return grouped;
+}
+
+async function readFileContext(
+  filePath: string,
+  readFile: (path: string) => Promise<string>,
+  line?: number,
+): Promise<string> {
+  try {
+    const content = await readFile(filePath);
+    if (!content.trim()) {
+      return '';
+    }
+
+    const lines = content.split('\n');
+
+    if (line !== undefined && line > 0) {
+      const halfWindow = Math.floor(maxCodeContextLines / 2);
+      const start = Math.max(0, line - 1 - halfWindow);
+      const end = Math.min(lines.length, line - 1 + halfWindow);
+      return lines
+        .slice(start, end)
+        .map((lineContent, index) => `${(start + index + 1).toString()}: ${lineContent}`)
+        .join('\n');
+    }
+
+    return lines
+      .slice(0, maxCodeContextLines)
+      .map((lineContent, index) => `${(index + 1).toString()}: ${lineContent}`)
+      .join('\n');
+  } catch {
+    return '';
+  }
+}
+
+function buildBatchPrompt(
+  filePath: string,
+  issues: ReadonlyArray<IssueWithFile>,
+  codeContext: string,
+): string {
+  const issueDescriptions = issues.map((item, index) => ({
+    index,
+    severity: item.issue.severity,
+    message: item.issue.message,
+    line: item.issue.line,
+    recommendation: item.issue.recommendation,
+    snippet: item.issue.snippet,
+  }));
+
+  return `Analyze the following code and provide concrete fix suggestions for each issue.
+
+File: ${filePath}
+
+Code context:
+\`\`\`
+${codeContext}
+\`\`\`
+
+Issues found:
+${JSON.stringify(issueDescriptions, undefined, 2)}
+
+For each issue, provide a JSON response with this format:
+{
+  "suggestions": [
+    {
+      "filePath": "<file path>",
+      "originalCode": "<the problematic code snippet>",
+      "suggestedCode": "<the corrected code snippet>",
+      "explanation": "<brief explanation of what was changed and why>"
+    }
+  ]
+}
+
+Rules:
+- Provide ONLY the relevant code snippets, not the entire file
+- Keep original and suggested code short and focused on the change
+- If you cannot suggest a fix for an issue, omit it from the suggestions array
+- Order suggestions by issue severity (critical first)`;
+}
+
+function mapAiSuggestionToFixSuggestion(
+  aiSuggestion: AiFixSuggestion,
+  fallbackFilePath: string,
+  issues: ReadonlyArray<IssueWithFile>,
+  suggestionIndex: number,
+): FixSuggestion | undefined {
+  if (!aiSuggestion.originalCode || !aiSuggestion.suggestedCode || !aiSuggestion.explanation) {
+    return undefined;
+  }
+
+  const matchingIssue = issues[suggestionIndex]?.issue;
+  if (!matchingIssue) {
+    return undefined;
+  }
+
+  return {
+    filePath: aiSuggestion.filePath ?? fallbackFilePath,
+    issue: matchingIssue,
+    originalCode: aiSuggestion.originalCode,
+    suggestedCode: aiSuggestion.suggestedCode,
+    explanation: aiSuggestion.explanation,
+  };
+}
+
+async function processFileBatch(
+  filePath: string,
+  issues: ReadonlyArray<IssueWithFile>,
+  codeContext: string,
+  aiService: AiService,
+): Promise<ReadonlyArray<FixSuggestion>> {
+  try {
+    const prompt = buildBatchPrompt(filePath, issues, codeContext);
+    const response = await aiService.generate(prompt, systemPrompt);
+    const parsed = parseAiResponse<AiBatchFixResponse>(response);
+
+    const suggestions: Array<FixSuggestion> = [];
+    for (const [index, aiSuggestion] of (parsed.suggestions ?? []).entries()) {
+      const mapped = mapAiSuggestionToFixSuggestion(aiSuggestion, filePath, issues, index);
+      if (mapped) {
+        suggestions.push(mapped);
+      }
+    }
+
+    return suggestions;
+  } catch (error) {
+    console.error(`Fix suggestion generation failed for ${filePath}:`, error);
+    return [];
+  }
+}
+
+export async function generateFixSuggestions(
+  auditResult: AuditResult,
+  aiService: AiService,
+  readFile: (path: string) => Promise<string>,
+): Promise<FixSuggestionsResult> {
+  const allIssues = collectIssuesWithFiles(auditResult);
+  const groupedIssues = groupByFile(allIssues);
+  const allSuggestions: Array<FixSuggestion> = [];
+  let isFirstBatch = true;
+
+  for (const [filePath, issues] of groupedIssues) {
+    if (!isFirstBatch) {
+      await delay(delayBetweenBatchesMs);
+    }
+    isFirstBatch = false;
+
+    const firstLine = issues[0]?.issue.line;
+    const codeContext = await readFileContext(filePath, readFile, firstLine);
+
+    if (!codeContext) {
+      continue;
+    }
+
+    const suggestions = await processFileBatch(filePath, issues, codeContext, aiService);
+    allSuggestions.push(...suggestions);
+  }
+
+  return {
+    projectName: auditResult.projectName,
+    timestamp: new Date().toISOString(),
+    suggestions: allSuggestions,
+    totalIssuesProcessed: allIssues.length,
+    totalSuggestionsGenerated: allSuggestions.length,
+  };
+}
+
+export function formatFixSuggestionsAsMarkdown(result: FixSuggestionsResult): string {
+  const lines: Array<string> = [
+    `# Fix Suggestions for ${result.projectName}`,
+    '',
+    `> Generated: ${result.timestamp}`,
+    `> Issues processed: ${result.totalIssuesProcessed.toString()} | Suggestions generated: ${result.totalSuggestionsGenerated.toString()}`,
+    '',
+  ];
+
+  if (result.suggestions.length === 0) {
+    lines.push('No fix suggestions could be generated for the found issues.');
+    return lines.join('\n');
+  }
+
+  let currentFile = '';
+
+  for (const suggestion of result.suggestions) {
+    if (suggestion.filePath !== currentFile) {
+      currentFile = suggestion.filePath;
+      lines.push(`## ${currentFile}`, '');
+    }
+
+    lines.push(
+      `### ${suggestion.issue.severity.toUpperCase()}: ${suggestion.issue.message}`,
+      '',
+      suggestion.explanation,
+      '',
+      '**Before:**',
+      '```',
+      suggestion.originalCode,
+      '```',
+      '',
+      '**After:**',
+      '```',
+      suggestion.suggestedCode,
+      '```',
+      '',
+      '---',
+      '',
+    );
+  }
+
+  return lines.join('\n');
+}
+
+export const fixSuggester = {
+  generateFixSuggestions,
+  formatFixSuggestionsAsMarkdown,
+  /** Visible for testing */
+  buildBatchPrompt,
+  collectIssuesWithFiles,
+  groupByFile,
+};

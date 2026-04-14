@@ -1,0 +1,318 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { type AiService } from '../services/AiService';
+import { type AspectId, type AuditResult } from '../types';
+import {
+  fixSuggester,
+  generateFixSuggestions,
+  formatFixSuggestionsAsMarkdown,
+} from './FixSuggester';
+
+function createMockAiService(responses: ReadonlyArray<string>): AiService {
+  let callIndex = 0;
+  return {
+    generate: vi.fn(async (): Promise<string> => {
+      const response = responses[callIndex] ?? '{}';
+      callIndex += 1;
+      return response;
+    }),
+    setModel: vi.fn(),
+    getAvailableModels: vi.fn(async () => []),
+  };
+}
+
+const sampleAuditResult: AuditResult = {
+  projectName: 'test-project',
+  timestamp: '2024-01-15T10:30:00.000Z',
+  overallScore: 65,
+  aspects: [
+    {
+      aspectId: 'code-quality' as AspectId,
+      aspectName: 'Code Quality',
+      score: 70,
+      summary: 'Code quality needs improvement.',
+      details: 'Several issues found.',
+      issues: [
+        {
+          severity: 'high',
+          message: 'Function complexity exceeds threshold',
+          filePath: 'src/utils/parser.ts',
+          line: 42,
+          recommendation: 'Break down into smaller functions',
+        },
+        {
+          severity: 'medium',
+          message: 'Missing error handling in async function',
+          filePath: 'src/utils/parser.ts',
+          line: 55,
+          recommendation: 'Add try-catch block',
+        },
+      ],
+    },
+    {
+      aspectId: 'security' as AspectId,
+      aspectName: 'Security',
+      score: 80,
+      summary: 'Some security concerns.',
+      details: '',
+      issues: [
+        {
+          severity: 'critical',
+          message: 'SQL injection vulnerability',
+          filePath: 'src/api/query.ts',
+          line: 10,
+          recommendation: 'Use parameterized queries',
+        },
+        {
+          severity: 'low',
+          message: 'Generic issue without file',
+        },
+      ],
+    },
+  ],
+};
+
+const mockReadFile = vi.fn(async (filePath: string): Promise<string> => {
+  if (filePath === 'src/utils/parser.ts') {
+    return 'function parse(input) {\n  // complex logic\n  return input;\n}\n';
+  }
+  if (filePath === 'src/api/query.ts') {
+    return 'function query(userInput) {\n  return db.exec("SELECT * FROM users WHERE name = " + userInput);\n}\n';
+  }
+  return '';
+});
+
+describe('fixSuggester', () => {
+  describe('collectIssuesWithFiles', () => {
+    it('should collect only issues with file paths', () => {
+      const issues = fixSuggester.collectIssuesWithFiles(sampleAuditResult);
+
+      expect(issues).toHaveLength(3);
+      // Issue without filePath should be excluded
+      const filePaths = issues.map((item) => item.filePath);
+      expect(filePaths).not.toContain(undefined);
+    });
+
+    it('should sort issues by severity (critical first)', () => {
+      const issues = fixSuggester.collectIssuesWithFiles(sampleAuditResult);
+
+      expect(issues[0]?.issue.severity).toBe('critical');
+      expect(issues[1]?.issue.severity).toBe('high');
+      expect(issues[2]?.issue.severity).toBe('medium');
+    });
+  });
+
+  describe('groupByFile', () => {
+    it('should group issues by file path', () => {
+      const issues = fixSuggester.collectIssuesWithFiles(sampleAuditResult);
+      const grouped = fixSuggester.groupByFile(issues);
+
+      expect(grouped.size).toBe(2);
+      expect(grouped.get('src/utils/parser.ts')).toHaveLength(2);
+      expect(grouped.get('src/api/query.ts')).toHaveLength(1);
+    });
+  });
+
+  describe('buildBatchPrompt', () => {
+    it('should include file path and code context in prompt', () => {
+      const issues = fixSuggester.collectIssuesWithFiles(sampleAuditResult);
+      const prompt = fixSuggester.buildBatchPrompt(
+        'src/utils/parser.ts',
+        issues.filter((item) => item.filePath === 'src/utils/parser.ts'),
+        'function parse() {}',
+      );
+
+      expect(prompt).toContain('src/utils/parser.ts');
+      expect(prompt).toContain('function parse() {}');
+      expect(prompt).toContain('suggestions');
+    });
+  });
+
+  describe('generateFixSuggestions', () => {
+    it('should return fix suggestions for issues with file paths', async () => {
+      const aiResponse = JSON.stringify({
+        suggestions: [
+          {
+            filePath: 'src/api/query.ts',
+            originalCode: 'db.exec("SELECT * FROM users WHERE name = " + userInput)',
+            suggestedCode: 'db.exec("SELECT * FROM users WHERE name = ?", [userInput])',
+            explanation: 'Use parameterized queries to prevent SQL injection.',
+          },
+        ],
+      });
+
+      const parserResponse = JSON.stringify({
+        suggestions: [
+          {
+            filePath: 'src/utils/parser.ts',
+            originalCode: 'function parse(input) { /* complex */ }',
+            suggestedCode:
+              'function parse(input) {\n  const result = parseStep1(input);\n  return parseStep2(result);\n}',
+            explanation: 'Break down complex function into smaller steps.',
+          },
+          {
+            filePath: 'src/utils/parser.ts',
+            originalCode: 'return input;',
+            suggestedCode:
+              'try {\n  return input;\n} catch (error) {\n  throw new Error("Parse failed");\n}',
+            explanation: 'Add error handling to async function.',
+          },
+        ],
+      });
+
+      const aiService = createMockAiService([aiResponse, parserResponse]);
+
+      const result = await generateFixSuggestions(sampleAuditResult, aiService, mockReadFile);
+
+      expect(result.projectName).toBe('test-project');
+      expect(result.totalIssuesProcessed).toBe(3);
+      expect(result.totalSuggestionsGenerated).toBeGreaterThan(0);
+      expect(result.suggestions.length).toBeGreaterThan(0);
+    });
+
+    it('should handle AI failure gracefully', async () => {
+      const aiService: AiService = {
+        generate: vi.fn(async (): Promise<string> => {
+          throw new Error('AI service unavailable');
+        }),
+        setModel: vi.fn(),
+        getAvailableModels: vi.fn(async () => []),
+      };
+
+      const result = await generateFixSuggestions(sampleAuditResult, aiService, mockReadFile);
+
+      expect(result.projectName).toBe('test-project');
+      expect(result.totalIssuesProcessed).toBe(3);
+      expect(result.totalSuggestionsGenerated).toBe(0);
+      expect(result.suggestions).toHaveLength(0);
+    });
+
+    it('should skip issues without file paths', async () => {
+      const resultWithOnlyGenericIssues: AuditResult = {
+        projectName: 'test-project',
+        timestamp: '2024-01-15T10:30:00.000Z',
+        overallScore: 90,
+        aspects: [
+          {
+            aspectId: 'quality' as AspectId,
+            aspectName: 'Quality',
+            score: 90,
+            summary: 'Good.',
+            details: '',
+            issues: [
+              {
+                severity: 'low',
+                message: 'Generic issue without file path',
+              },
+            ],
+          },
+        ],
+      };
+
+      const aiService = createMockAiService([]);
+
+      const result = await generateFixSuggestions(
+        resultWithOnlyGenericIssues,
+        aiService,
+        mockReadFile,
+      );
+
+      expect(result.totalIssuesProcessed).toBe(0);
+      expect(result.totalSuggestionsGenerated).toBe(0);
+      expect(aiService.generate).not.toHaveBeenCalled();
+    });
+
+    it('should handle empty code context gracefully', async () => {
+      const emptyReadFile = vi.fn(async (): Promise<string> => '');
+      const aiService = createMockAiService([]);
+
+      const result = await generateFixSuggestions(sampleAuditResult, aiService, emptyReadFile);
+
+      expect(result.totalSuggestionsGenerated).toBe(0);
+      expect(aiService.generate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('formatFixSuggestionsAsMarkdown', () => {
+    it('should format suggestions as markdown with before/after code blocks', () => {
+      const markdown = formatFixSuggestionsAsMarkdown({
+        projectName: 'test-project',
+        timestamp: '2024-01-15T10:30:00.000Z',
+        suggestions: [
+          {
+            filePath: 'src/api/query.ts',
+            issue: {
+              severity: 'critical',
+              message: 'SQL injection vulnerability',
+              filePath: 'src/api/query.ts',
+              line: 10,
+            },
+            originalCode: 'db.exec("SELECT * WHERE name = " + input)',
+            suggestedCode: 'db.exec("SELECT * WHERE name = ?", [input])',
+            explanation: 'Use parameterized queries.',
+          },
+        ],
+        totalIssuesProcessed: 1,
+        totalSuggestionsGenerated: 1,
+      });
+
+      expect(markdown).toContain('# Fix Suggestions for test-project');
+      expect(markdown).toContain('## src/api/query.ts');
+      expect(markdown).toContain('CRITICAL');
+      expect(markdown).toContain('SQL injection vulnerability');
+      expect(markdown).toContain('**Before:**');
+      expect(markdown).toContain('**After:**');
+      expect(markdown).toContain('Use parameterized queries.');
+    });
+
+    it('should show message when no suggestions are available', () => {
+      const markdown = formatFixSuggestionsAsMarkdown({
+        projectName: 'test-project',
+        timestamp: '2024-01-15T10:30:00.000Z',
+        suggestions: [],
+        totalIssuesProcessed: 0,
+        totalSuggestionsGenerated: 0,
+      });
+
+      expect(markdown).toContain('No fix suggestions could be generated');
+    });
+
+    it('should group suggestions by file', () => {
+      const markdown = formatFixSuggestionsAsMarkdown({
+        projectName: 'test-project',
+        timestamp: '2024-01-15T10:30:00.000Z',
+        suggestions: [
+          {
+            filePath: 'src/a.ts',
+            issue: { severity: 'high', message: 'Issue A' },
+            originalCode: 'old',
+            suggestedCode: 'new',
+            explanation: 'Fix A.',
+          },
+          {
+            filePath: 'src/a.ts',
+            issue: { severity: 'medium', message: 'Issue B' },
+            originalCode: 'old2',
+            suggestedCode: 'new2',
+            explanation: 'Fix B.',
+          },
+          {
+            filePath: 'src/b.ts',
+            issue: { severity: 'low', message: 'Issue C' },
+            originalCode: 'old3',
+            suggestedCode: 'new3',
+            explanation: 'Fix C.',
+          },
+        ],
+        totalIssuesProcessed: 3,
+        totalSuggestionsGenerated: 3,
+      });
+
+      expect(markdown).toContain('## src/a.ts');
+      expect(markdown).toContain('## src/b.ts');
+      // File header should appear only once per file
+      const fileHeaderCount = (markdown.match(/## src\/a\.ts/g) ?? []).length;
+      expect(fileHeaderCount).toBe(1);
+    });
+  });
+});
