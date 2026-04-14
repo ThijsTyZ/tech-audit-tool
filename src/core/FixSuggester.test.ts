@@ -113,6 +113,43 @@ describe('fixSuggester', () => {
     });
   });
 
+  describe('readFileContext', () => {
+    it('should center context window symmetrically around target line', async () => {
+      const fileLines = Array.from({ length: 100 }, (_, index) => `line ${(index + 1).toString()}`);
+      const fileContent = fileLines.join('\n');
+      const readFile = vi.fn(async () => fileContent);
+
+      const result = await fixSuggester.readFileContext('test.ts', readFile, 50);
+      const outputLines = result.split('\n');
+
+      // halfWindow = 25, so window is [50-1-25, 50+25) = [24, 75) = lines 25..75 (1-indexed)
+      // Total: 51 lines (25 before + target + 25 after)
+      expect(outputLines).toHaveLength(51);
+      expect(outputLines[0]).toContain('25:');
+      expect(outputLines[25]).toContain('50:');
+      expect(outputLines[50]).toContain('75:');
+    });
+
+    it('should clamp window to file boundaries', async () => {
+      const fileLines = Array.from({ length: 10 }, (_, index) => `line ${(index + 1).toString()}`);
+      const fileContent = fileLines.join('\n');
+      const readFile = vi.fn(async () => fileContent);
+
+      const result = await fixSuggester.readFileContext('test.ts', readFile, 3);
+      const outputLines = result.split('\n');
+
+      // File is only 10 lines, so window should be clamped
+      expect(outputLines.length).toBeLessThanOrEqual(10);
+      expect(outputLines[0]).toContain('1:');
+    });
+
+    it('should return empty string for empty file', async () => {
+      const readFile = vi.fn(async () => '');
+      const result = await fixSuggester.readFileContext('test.ts', readFile);
+      expect(result).toBe('');
+    });
+  });
+
   describe('buildBatchPrompt', () => {
     it('should include file path and code context in prompt', () => {
       const issues = fixSuggester.collectIssuesWithFiles(sampleAuditResult);
