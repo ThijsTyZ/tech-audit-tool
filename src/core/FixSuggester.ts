@@ -22,6 +22,7 @@ interface IssueWithFile {
 }
 
 interface AiFixSuggestion {
+  readonly issueIndex?: number;
   readonly filePath?: string;
   readonly originalCode?: string;
   readonly suggestedCode?: string;
@@ -136,6 +137,7 @@ For each issue, provide a JSON response with this format:
 {
   "suggestions": [
     {
+      "issueIndex": <the index from the issue>,
       "filePath": "<file path>",
       "originalCode": "<the problematic code snippet>",
       "suggestedCode": "<the corrected code snippet>",
@@ -145,6 +147,7 @@ For each issue, provide a JSON response with this format:
 }
 
 Rules:
+- Each suggestion MUST include the "issueIndex" matching the issue it addresses
 - Provide ONLY the relevant code snippets, not the entire file
 - Keep original and suggested code short and focused on the change
 - If you cannot suggest a fix for an issue, omit it from the suggestions array
@@ -155,13 +158,16 @@ function mapAiSuggestionToFixSuggestion(
   aiSuggestion: AiFixSuggestion,
   fallbackFilePath: string,
   issues: ReadonlyArray<IssueWithFile>,
-  suggestionIndex: number,
 ): FixSuggestion | undefined {
   if (!aiSuggestion.originalCode || !aiSuggestion.suggestedCode || !aiSuggestion.explanation) {
     return undefined;
   }
 
-  const matchingIssue = issues[suggestionIndex]?.issue;
+  if (aiSuggestion.issueIndex === undefined) {
+    return undefined;
+  }
+
+  const matchingIssue = issues[aiSuggestion.issueIndex]?.issue;
   if (!matchingIssue) {
     return undefined;
   }
@@ -187,8 +193,8 @@ async function processFileBatch(
     const parsed = parseAiResponse<AiBatchFixResponse>(response);
 
     const suggestions: Array<FixSuggestion> = [];
-    for (const [index, aiSuggestion] of (parsed.suggestions ?? []).entries()) {
-      const mapped = mapAiSuggestionToFixSuggestion(aiSuggestion, filePath, issues, index);
+    for (const aiSuggestion of parsed.suggestions ?? []) {
+      const mapped = mapAiSuggestionToFixSuggestion(aiSuggestion, filePath, issues);
       if (mapped) {
         suggestions.push(mapped);
       }

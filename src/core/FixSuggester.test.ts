@@ -151,7 +151,7 @@ describe('fixSuggester', () => {
   });
 
   describe('buildBatchPrompt', () => {
-    it('should include file path and code context in prompt', () => {
+    it('should include file path, code context, and issueIndex in prompt', () => {
       const issues = fixSuggester.collectIssuesWithFiles(sampleAuditResult);
       const prompt = fixSuggester.buildBatchPrompt(
         'src/utils/parser.ts',
@@ -162,6 +162,7 @@ describe('fixSuggester', () => {
       expect(prompt).toContain('src/utils/parser.ts');
       expect(prompt).toContain('function parse() {}');
       expect(prompt).toContain('suggestions');
+      expect(prompt).toContain('"issueIndex"');
     });
   });
 
@@ -170,6 +171,7 @@ describe('fixSuggester', () => {
       const aiResponse = JSON.stringify({
         suggestions: [
           {
+            issueIndex: 0,
             filePath: 'src/api/query.ts',
             originalCode: 'db.exec("SELECT * FROM users WHERE name = " + userInput)',
             suggestedCode: 'db.exec("SELECT * FROM users WHERE name = ?", [userInput])',
@@ -181,6 +183,7 @@ describe('fixSuggester', () => {
       const parserResponse = JSON.stringify({
         suggestions: [
           {
+            issueIndex: 0,
             filePath: 'src/utils/parser.ts',
             originalCode: 'function parse(input) { /* complex */ }',
             suggestedCode:
@@ -188,6 +191,7 @@ describe('fixSuggester', () => {
             explanation: 'Break down complex function into smaller steps.',
           },
           {
+            issueIndex: 1,
             filePath: 'src/utils/parser.ts',
             originalCode: 'return input;',
             suggestedCode:
@@ -267,6 +271,123 @@ describe('fixSuggester', () => {
 
       expect(result.totalSuggestionsGenerated).toBe(0);
       expect(aiService.generate).not.toHaveBeenCalled();
+    });
+
+    it('should match suggestions by issueIndex when AI reorders or omits', async () => {
+      const singleFileResult: AuditResult = {
+        projectName: 'test-project',
+        timestamp: '2024-01-15T10:30:00.000Z',
+        overallScore: 60,
+        aspects: [
+          {
+            aspectId: 'quality' as AspectId,
+            aspectName: 'Quality',
+            score: 60,
+            summary: 'Issues found.',
+            details: '',
+            issues: [
+              {
+                severity: 'high',
+                message: 'Unused variable',
+                filePath: 'src/utils/parser.ts',
+                line: 10,
+              },
+              {
+                severity: 'medium',
+                message: 'Missing return type',
+                filePath: 'src/utils/parser.ts',
+                line: 20,
+              },
+              {
+                severity: 'low',
+                message: 'Console log left in code',
+                filePath: 'src/utils/parser.ts',
+                line: 30,
+              },
+            ],
+          },
+        ],
+      };
+
+      // AI returns suggestions in reverse order and omits issue index 1
+      const aiResponse = JSON.stringify({
+        suggestions: [
+          {
+            issueIndex: 2,
+            filePath: 'src/utils/parser.ts',
+            originalCode: 'console.log(data)',
+            suggestedCode: '// removed console.log',
+            explanation: 'Remove debug console.log.',
+          },
+          {
+            issueIndex: 0,
+            filePath: 'src/utils/parser.ts',
+            originalCode: 'const unused = 42;',
+            suggestedCode: '// removed unused variable',
+            explanation: 'Remove unused variable.',
+          },
+        ],
+      });
+
+      const aiService = createMockAiService([aiResponse]);
+      const result = await generateFixSuggestions(singleFileResult, aiService, mockReadFile);
+
+      expect(result.totalSuggestionsGenerated).toBe(2);
+      // Verify correct issue was matched despite reordering
+      const consoleLogFix = result.suggestions.find((suggestion) =>
+        suggestion.explanation.includes('console.log'),
+      );
+      expect(consoleLogFix?.issue.message).toBe('Console log left in code');
+      expect(consoleLogFix?.issue.severity).toBe('low');
+
+      const unusedVariableFix = result.suggestions.find((suggestion) =>
+        suggestion.explanation.includes('unused variable'),
+      );
+      expect(unusedVariableFix?.issue.message).toBe('Unused variable');
+      expect(unusedVariableFix?.issue.severity).toBe('high');
+    });
+
+    it('should discard suggestions without issueIndex', async () => {
+      const singleFileResult: AuditResult = {
+        projectName: 'test-project',
+        timestamp: '2024-01-15T10:30:00.000Z',
+        overallScore: 70,
+        aspects: [
+          {
+            aspectId: 'quality' as AspectId,
+            aspectName: 'Quality',
+            score: 70,
+            summary: 'Issues found.',
+            details: '',
+            issues: [
+              {
+                severity: 'high',
+                message: 'Some issue',
+                filePath: 'src/utils/parser.ts',
+                line: 5,
+              },
+            ],
+          },
+        ],
+      };
+
+      // AI returns suggestion without issueIndex
+      const aiResponse = JSON.stringify({
+        suggestions: [
+          {
+            filePath: 'src/utils/parser.ts',
+            originalCode: 'old code',
+            suggestedCode: 'new code',
+            explanation: 'Fix the issue.',
+          },
+        ],
+      });
+
+      const aiService = createMockAiService([aiResponse]);
+      const result = await generateFixSuggestions(singleFileResult, aiService, mockReadFile);
+
+      expect(result.totalSuggestionsGenerated).toBe(0);
+      expect(result.suggestions).toHaveLength(0);
     });
   });
 
