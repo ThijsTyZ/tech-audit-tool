@@ -90,7 +90,7 @@ async function readFileContext(
     if (line !== undefined && line > 0) {
       const halfWindow = Math.floor(maxCodeContextLines / 2);
       const start = Math.max(0, line - 1 - halfWindow);
-      const end = Math.min(lines.length, line - 1 + halfWindow);
+      const end = Math.min(lines.length, line + halfWindow);
       return lines
         .slice(start, end)
         .map((lineContent, index) => `${(start + index + 1).toString()}: ${lineContent}`)
@@ -316,4 +316,5 @@ export const fixSuggester = {
   buildBatchPrompt,
   collectIssuesWithFiles,
   groupByFile,
+  readFileContext,
 };
