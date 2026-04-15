@@ -7,6 +7,7 @@ import {
   type Severity,
 } from '../types';
 import { parseAiResponse } from '../utils/aiResponseParser';
+import { toRelativePosixPath } from '../utils/fileFilters';
 
 const systemPrompt = `You are a senior developer providing concrete code fixes for issues found in a code audit.
 For each issue, provide the original problematic code and a corrected version with a clear explanation.
@@ -284,7 +285,10 @@ function getLanguageFromFilePath(filePath: string): string {
   return extensionMap[extension] ?? '';
 }
 
-export function formatFixSuggestionsAsMarkdown(result: FixSuggestionsResult): string {
+export function formatFixSuggestionsAsMarkdown(
+  result: FixSuggestionsResult,
+  projectRoot?: string,
+): string {
   const lines: Array<string> = [
     `# Fix Suggestions for ${result.projectName}`,
     '',
@@ -298,8 +302,11 @@ export function formatFixSuggestionsAsMarkdown(result: FixSuggestionsResult): st
     return lines.join('\n');
   }
 
+  const normalizePath = (filePath: string): string =>
+    projectRoot ? toRelativePosixPath(filePath, projectRoot) : filePath;
+
   const sortedSuggestions = result.suggestions.toSorted((a, b) => {
-    const fileCompare = a.filePath.localeCompare(b.filePath);
+    const fileCompare = normalizePath(a.filePath).localeCompare(normalizePath(b.filePath));
     if (fileCompare !== 0) {
       return fileCompare;
     }
@@ -313,8 +320,9 @@ export function formatFixSuggestionsAsMarkdown(result: FixSuggestionsResult): st
   let currentFile = '';
 
   for (const suggestion of sortedSuggestions) {
-    if (suggestion.filePath !== currentFile) {
-      currentFile = suggestion.filePath;
+    const normalizedPath = normalizePath(suggestion.filePath);
+    if (normalizedPath !== currentFile) {
+      currentFile = normalizedPath;
       lines.push(`## ${currentFile}`, '');
     }
 

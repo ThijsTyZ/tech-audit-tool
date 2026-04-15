@@ -595,5 +595,34 @@ describe('fixSuggester', () => {
       const lowIndex = bSection.indexOf('LOW');
       expect(criticalIndex).toBeLessThan(lowIndex);
     });
+
+    it('should normalize absolute file paths to repo-relative POSIX paths', () => {
+      const markdown = formatFixSuggestionsAsMarkdown(
+        {
+          projectName: 'test-project',
+          timestamp: '2024-01-15T10:30:00.000Z',
+          suggestions: [
+            {
+              filePath: '/home/user/projects/my-app/src/api/query.ts',
+              issue: {
+                severity: 'critical',
+                message: 'SQL injection vulnerability',
+                filePath: '/home/user/projects/my-app/src/api/query.ts',
+                line: 10,
+              },
+              originalCode: 'db.exec("SELECT * WHERE name = " + input)',
+              suggestedCode: 'db.exec("SELECT * WHERE name = ?", [input])',
+              explanation: 'Use parameterized queries.',
+            },
+          ],
+          totalIssuesProcessed: 1,
+          totalSuggestionsGenerated: 1,
+        },
+        '/home/user/projects/my-app',
+      );
+
+      expect(markdown).toContain('## src/api/query.ts');
+      expect(markdown).not.toContain('/home/user/projects/my-app');
+    });
   });
 });

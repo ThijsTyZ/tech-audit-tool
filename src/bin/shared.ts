@@ -718,7 +718,7 @@ async function runFixSuggestions(
   };
 
   const fixResult = await generateFixSuggestions(result, aiService, readFile);
-  const fixMarkdown = formatFixSuggestionsAsMarkdown(fixResult);
+  const fixMarkdown = formatFixSuggestionsAsMarkdown(fixResult, projectRoot);
 
   const fixPath = outputPath.replace(/\.\w+$/, '-fixes.md');
   await fs.writeFile(fixPath, fixMarkdown);
