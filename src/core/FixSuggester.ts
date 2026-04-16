@@ -124,8 +124,8 @@ function buildBatchPrompt(
   issues: ReadonlyArray<IssueWithFile>,
   codeContext: string,
 ): string {
-  const issueDescriptions = issues.map((item, index) => ({
-    index,
+  const issueDescriptions = issues.map((item, issueIndex) => ({
+    issueIndex,
     severity: item.issue.severity,
     message: item.issue.message,
     line: item.issue.line,
