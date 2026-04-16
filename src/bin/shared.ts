@@ -717,7 +717,7 @@ async function runFixSuggestions(
     return fs.readFile(absolutePath, 'utf8');
   };
 
-  const fixResult = await generateFixSuggestions(result, aiService, readFile);
+  const fixResult = await generateFixSuggestions(result, aiService, readFile, projectRoot);
   const fixMarkdown = formatFixSuggestionsAsMarkdown(fixResult, projectRoot);
 
   const fixPath = outputPath.replace(/\.\w+$/, '-fixes.md');

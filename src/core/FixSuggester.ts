@@ -35,12 +35,6 @@ interface AiBatchFixResponse {
   readonly suggestions?: ReadonlyArray<AiFixSuggestion>;
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
-
 function isRateLimitError(error: unknown): boolean {
   if (error instanceof Error) {
     const message = error.message.toLowerCase();
@@ -119,14 +113,40 @@ async function readFileContext(
       const minLine = Math.min(...validLines);
       const maxLine = Math.max(...validLines);
       const issueSpan = maxLine - minLine + 1;
-      const remainingPadding = Math.max(0, maxCodeContextLines - issueSpan);
-      const halfPadding = Math.floor(remainingPadding / 2);
-      const start = Math.max(0, minLine - 1 - halfPadding);
-      const end = Math.min(lines.length, maxLine + halfPadding);
-      return lines
-        .slice(start, end)
-        .map((lineContent, index) => `${(start + index + 1).toString()}: ${lineContent}`)
-        .join('\n');
+
+      if (issueSpan <= maxCodeContextLines) {
+        const remainingPadding = maxCodeContextLines - issueSpan;
+        const halfPadding = Math.floor(remainingPadding / 2);
+        const start = Math.max(0, minLine - 1 - halfPadding);
+        const end = Math.min(lines.length, maxLine + halfPadding);
+        return lines
+          .slice(start, end)
+          .map((lineContent, index) => `${(start + index + 1).toString()}: ${lineContent}`)
+          .join('\n');
+      }
+
+      const sortedLines = validLines.toSorted((a, b) => a - b);
+      const linesPerIssue = Math.max(3, Math.floor(maxCodeContextLines / sortedLines.length));
+      const halfWindow = Math.floor(linesPerIssue / 2);
+      const blocks: Array<string> = [];
+      let totalLines = 0;
+
+      for (const issueLine of sortedLines) {
+        if (totalLines >= maxCodeContextLines) {
+          break;
+        }
+        const blockStart = Math.max(0, issueLine - 1 - halfWindow);
+        const blockEnd = Math.min(lines.length, issueLine + halfWindow);
+        const remaining = maxCodeContextLines - totalLines;
+        const blockLines = lines.slice(blockStart, Math.min(blockEnd, blockStart + remaining));
+        const block = blockLines
+          .map((lineContent, index) => `${(blockStart + index + 1).toString()}: ${lineContent}`)
+          .join('\n');
+        blocks.push(block);
+        totalLines += blockLines.length;
+      }
+
+      return blocks.join('\n...\n');
     }
 
     return lines
@@ -219,8 +239,6 @@ async function processFileBatch(
   aiService: AiService,
 ): Promise<ReadonlyArray<FixSuggestion>> {
   const prompt = buildBatchPrompt(filePath, issues, codeContext);
-
-  void delay;
 
   try {
     const response = await aiService.generate(prompt, systemPrompt);
