@@ -253,8 +253,9 @@ export async function generateFixSuggestions(
   auditResult: AuditResult,
   aiService: AiService,
   readFile: (path: string) => Promise<string>,
+  projectRoot: string,
 ): Promise<FixSuggestionsResult> {
-  const allIssues = collectIssuesWithFiles(auditResult);
+  const allIssues = collectIssuesWithFiles(auditResult, projectRoot);
   const groupedIssues = groupByFile(allIssues);
   const allSuggestions: Array<FixSuggestion> = [];
 
