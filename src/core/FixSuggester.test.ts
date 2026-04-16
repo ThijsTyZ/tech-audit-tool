@@ -165,6 +165,26 @@ describe('fixSuggester', () => {
       expect(result).toContain('60:');
       expect(outputLines.at(-1)).toContain('64:');
     });
+
+    it('should generate per-issue context blocks when span exceeds maxCodeContextLines', async () => {
+      const fileLines = Array.from({ length: 300 }, (_, index) => `line ${(index + 1).toString()}`);
+      const fileContent = fileLines.join('\n');
+      const readFile = vi.fn(async () => fileContent);
+
+      // Issues at lines 10 and 200: span = 191, which exceeds maxCodeContextLines (50)
+      const result = await fixSuggester.readFileContext('test.ts', readFile, [10, 200]);
+
+      // Both issue lines should be present in the output
+      expect(result).toContain('10:');
+      expect(result).toContain('200:');
+
+      // Blocks should be separated by '...'
+      expect(result).toContain('...');
+
+      // Total non-separator lines should not exceed maxCodeContextLines (50)
+      const contentLines = result.split('\n').filter((line) => line !== '...');
+      expect(contentLines.length).toBeLessThanOrEqual(50);
+    });
   });
 
   describe('buildBatchPrompt', () => {
@@ -220,7 +240,12 @@ describe('fixSuggester', () => {
 
       const aiService = createMockAiService([aiResponse, parserResponse]);
 
-      const result = await generateFixSuggestions(sampleAuditResult, aiService, mockReadFile);
+      const result = await generateFixSuggestions(
+        sampleAuditResult,
+        aiService,
+        mockReadFile,
+        '/home/user/projects/test-root',
+      );
 
       expect(result.projectName).toBe('test-project');
       expect(result.totalIssuesProcessed).toBe(3);
@@ -237,7 +262,12 @@ describe('fixSuggester', () => {
         getAvailableModels: vi.fn(async () => []),
       };
 
-      const result = await generateFixSuggestions(sampleAuditResult, aiService, mockReadFile);
+      const result = await generateFixSuggestions(
+        sampleAuditResult,
+        aiService,
+        mockReadFile,
+        '/home/user/projects/test-root',
+      );
 
       expect(result.projectName).toBe('test-project');
       expect(result.totalIssuesProcessed).toBe(3);
@@ -245,9 +275,7 @@ describe('fixSuggester', () => {
       expect(result.suggestions).toHaveLength(0);
     });
 
-    it('should retry with backoff on rate-limit errors', async () => {
-      vi.useFakeTimers();
-
+    it('should delegate rate-limit retries to AiService and handle failure gracefully', async () => {
       const singleFileResult: AuditResult = {
         projectName: 'test-project',
         timestamp: '2024-01-15T10:30:00.000Z',
@@ -271,41 +299,24 @@ describe('fixSuggester', () => {
         ],
       };
 
-      let callCount = 0;
       const aiService: AiService = {
         generate: vi.fn(async (): Promise<string> => {
-          callCount += 1;
-          if (callCount <= 2) {
-            throw new Error('Rate limit exceeded (429)');
-          }
-          return JSON.stringify({
-            suggestions: [
-              {
-                issueIndex: 0,
-                filePath: 'src/utils/parser.ts',
-                originalCode: 'old',
-                suggestedCode: 'new',
-                explanation: 'Fixed.',
-              },
-            ],
-          });
+          throw new Error('Rate limit exceeded (429)');
         }),
         setModel: vi.fn(),
         getAvailableModels: vi.fn(async () => []),
       };
 
-      const resultPromise = generateFixSuggestions(singleFileResult, aiService, mockReadFile);
+      const result = await generateFixSuggestions(
+        singleFileResult,
+        aiService,
+        mockReadFile,
+        '/home/user/projects/test-root',
+      );
 
-      // Advance through rate-limit retry delays
-      await vi.advanceTimersByTimeAsync(2000);
-      await vi.advanceTimersByTimeAsync(4000);
-
-      const result = await resultPromise;
-
-      expect(aiService.generate).toHaveBeenCalledTimes(3);
-      expect(result.totalSuggestionsGenerated).toBe(1);
-
-      vi.useRealTimers();
+      // Rate-limit retries are delegated to AiService.generate(); outer code handles failure
+      expect(aiService.generate).toHaveBeenCalledTimes(1);
+      expect(result.totalSuggestionsGenerated).toBe(0);
     });
 
     it('should skip issues without file paths', async () => {
@@ -336,6 +347,7 @@ describe('fixSuggester', () => {
         resultWithOnlyGenericIssues,
         aiService,
         mockReadFile,
+        '/home/user/projects/test-root',
       );
 
       expect(result.totalIssuesProcessed).toBe(0);
@@ -347,7 +359,12 @@ describe('fixSuggester', () => {
       const emptyReadFile = vi.fn(async (): Promise<string> => '');
       const aiService = createMockAiService([]);
 
-      const result = await generateFixSuggestions(sampleAuditResult, aiService, emptyReadFile);
+      const result = await generateFixSuggestions(
+        sampleAuditResult,
+        aiService,
+        emptyReadFile,
+        '/home/user/projects/test-root',
+      );
 
       expect(result.totalSuggestionsGenerated).toBe(0);
       expect(aiService.generate).not.toHaveBeenCalled();
@@ -410,7 +427,12 @@ describe('fixSuggester', () => {
       });
 
       const aiService = createMockAiService([aiResponse]);
-      const result = await generateFixSuggestions(singleFileResult, aiService, mockReadFile);
+      const result = await generateFixSuggestions(
+        singleFileResult,
+        aiService,
+        mockReadFile,
+        '/home/user/projects/test-root',
+      );
 
       expect(result.totalSuggestionsGenerated).toBe(2);
       // Verify correct issue was matched despite reordering
@@ -464,7 +486,12 @@ describe('fixSuggester', () => {
       });
 
       const aiService = createMockAiService([aiResponse]);
-      const result = await generateFixSuggestions(singleFileResult, aiService, mockReadFile);
+      const result = await generateFixSuggestions(
+        singleFileResult,
+        aiService,
+        mockReadFile,
+        '/home/user/projects/test-root',
+      );
 
       expect(result.totalSuggestionsGenerated).toBe(0);
       expect(result.suggestions).toHaveLength(0);
