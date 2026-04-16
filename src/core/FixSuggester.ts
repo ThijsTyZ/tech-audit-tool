@@ -90,7 +90,7 @@ function groupByFile(
 async function readFileContext(
   filePath: string,
   readFile: (path: string) => Promise<string>,
-  line?: number,
+  issueLines?: ReadonlyArray<number>,
 ): Promise<string> {
   try {
     const content = await readFile(filePath);
@@ -99,11 +99,16 @@ async function readFileContext(
     }
 
     const lines = content.split('\n');
+    const validLines = (issueLines ?? []).filter((line) => line > 0);
 
-    if (line !== undefined && line > 0) {
-      const halfWindow = Math.floor(maxCodeContextLines / 2);
-      const start = Math.max(0, line - 1 - halfWindow);
-      const end = Math.min(lines.length, line + halfWindow);
+    if (validLines.length > 0) {
+      const minLine = Math.min(...validLines);
+      const maxLine = Math.max(...validLines);
+      const issueSpan = maxLine - minLine + 1;
+      const remainingPadding = Math.max(0, maxCodeContextLines - issueSpan);
+      const halfPadding = Math.floor(remainingPadding / 2);
+      const start = Math.max(0, minLine - 1 - halfPadding);
+      const end = Math.min(lines.length, maxLine + halfPadding);
       return lines
         .slice(start, end)
         .map((lineContent, index) => `${(start + index + 1).toString()}: ${lineContent}`)
@@ -240,8 +245,10 @@ export async function generateFixSuggestions(
   const allSuggestions: Array<FixSuggestion> = [];
 
   for (const [filePath, issues] of groupedIssues) {
-    const firstLine = issues[0]?.issue.line;
-    const codeContext = await readFileContext(filePath, readFile, firstLine);
+    const issueLines = issues
+      .map((item) => item.issue.line)
+      .filter((line): line is number => line !== undefined);
+    const codeContext = await readFileContext(filePath, readFile, issueLines);
 
     if (!codeContext) {
       continue;

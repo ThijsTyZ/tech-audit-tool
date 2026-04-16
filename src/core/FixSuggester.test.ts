@@ -119,15 +119,14 @@ describe('fixSuggester', () => {
       const fileContent = fileLines.join('\n');
       const readFile = vi.fn(async () => fileContent);
 
-      const result = await fixSuggester.readFileContext('test.ts', readFile, 50);
+      const result = await fixSuggester.readFileContext('test.ts', readFile, [50]);
       const outputLines = result.split('\n');
 
-      // halfWindow = 25, so window is [50-1-25, 50+25) = [24, 75) = lines 25..75 (1-indexed)
-      // Total: 51 lines (25 before + target + 25 after)
-      expect(outputLines).toHaveLength(51);
-      expect(outputLines[0]).toContain('25:');
-      expect(outputLines[25]).toContain('50:');
-      expect(outputLines[50]).toContain('75:');
+      // Single issue at line 50: span=1, remaining=49, halfPadding=24
+      // start = max(0, 50-1-24) = 25, end = min(100, 50+24) = 74 → lines 26..74 (1-indexed)
+      expect(outputLines).toHaveLength(49);
+      expect(outputLines[0]).toContain('26:');
+      expect(outputLines.at(-1)).toContain('74:');
     });
 
     it('should clamp window to file boundaries', async () => {
@@ -135,7 +134,7 @@ describe('fixSuggester', () => {
       const fileContent = fileLines.join('\n');
       const readFile = vi.fn(async () => fileContent);
 
-      const result = await fixSuggester.readFileContext('test.ts', readFile, 3);
+      const result = await fixSuggester.readFileContext('test.ts', readFile, [3]);
       const outputLines = result.split('\n');
 
       // File is only 10 lines, so window should be clamped
@@ -147,6 +146,21 @@ describe('fixSuggester', () => {
       const readFile = vi.fn(async () => '');
       const result = await fixSuggester.readFileContext('test.ts', readFile);
       expect(result).toBe('');
+    });
+
+    it('should span context window across multiple issue lines', async () => {
+      const fileLines = Array.from({ length: 200 }, (_, index) => `line ${(index + 1).toString()}`);
+      const fileContent = fileLines.join('\n');
+      const readFile = vi.fn(async () => fileContent);
+
+      const result = await fixSuggester.readFileContext('test.ts', readFile, [20, 60]);
+      const outputLines = result.split('\n');
+
+      // Issues at lines 20 and 60: span = 60-20+1 = 41, remaining = 50-41 = 9, halfPadding = 4
+      // start = max(0, 20-1-4) = 15, end = min(200, 60+4) = 64 → lines 16..64 (1-indexed)
+      expect(outputLines).toHaveLength(49);
+      expect(outputLines[0]).toContain('16:');
+      expect(outputLines.at(-1)).toContain('64:');
     });
   });
 
