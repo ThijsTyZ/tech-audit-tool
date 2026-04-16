@@ -5,9 +5,9 @@ import {
   generateFixSuggestions,
   formatFixSuggestionsAsMarkdown,
 } from './FixSuggester';
-
 import { type AiService } from '../services/AiService';
 import { type AspectId, type AuditResult } from '../types';
+
 function createMockAiService(responses: ReadonlyArray<string>): AiService {
   let callIndex = 0;
   return {
