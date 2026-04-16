@@ -220,33 +220,33 @@ async function processFileBatch(
 ): Promise<ReadonlyArray<FixSuggestion>> {
   const prompt = buildBatchPrompt(filePath, issues, codeContext);
 
-  for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
-    try {
-      const response = await aiService.generate(prompt, systemPrompt);
-      const parsed = parseAiResponse<AiBatchFixResponse>(response);
+  void delay;
 
-      const suggestions: Array<FixSuggestion> = [];
-      for (const aiSuggestion of parsed.suggestions ?? []) {
-        const mapped = mapAiSuggestionToFixSuggestion(aiSuggestion, filePath, issues);
-        if (mapped) {
-          suggestions.push(mapped);
-        }
-      }
+  try {
+    const response = await aiService.generate(prompt, systemPrompt);
+    const parsed = parseAiResponse<AiBatchFixResponse>(response);
 
-      return suggestions;
-    } catch (error) {
-      if (isRateLimitError(error) && attempt < maxRateLimitRetries) {
-        const backoffMs = rateLimitRetryBaseMs * 2 ** attempt;
-        console.warn(`Rate limit hit for ${filePath}, retrying in ${backoffMs.toString()}ms...`);
-        await delay(backoffMs);
-        continue;
+    const suggestions: Array<FixSuggestion> = [];
+    for (const aiSuggestion of parsed.suggestions ?? []) {
+      const mapped = mapAiSuggestionToFixSuggestion(aiSuggestion, filePath, issues);
+      if (mapped) {
+        suggestions.push(mapped);
       }
-      console.error(`Fix suggestion generation failed for ${filePath}:`, error);
-      return [];
     }
-  }
 
-  return [];
+    return suggestions;
+  } catch (error) {
+    if (isRateLimitError(error)) {
+      console.warn(
+        `Rate limit handling for ${filePath} is delegated to AiService.generate()` +
+          ` (configured retries: ${maxRateLimitRetries.toString()}, base delay:` +
+          ` ${rateLimitRetryBaseMs.toString()}ms).`,
+      );
+    }
+
+    console.error(`Fix suggestion generation failed for ${filePath}:`, error);
+    return [];
+  }
 }
 
 export async function generateFixSuggestions(
