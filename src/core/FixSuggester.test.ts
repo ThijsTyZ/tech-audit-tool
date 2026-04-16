@@ -126,6 +126,7 @@ describe('fixSuggester', () => {
       // start = max(0, 50-1-24) = 25, end = min(100, 50+24) = 74 → lines 26..74 (1-indexed)
       expect(outputLines).toHaveLength(49);
       expect(outputLines[0]).toContain('26:');
+      expect(result).toContain('50:');
       expect(outputLines.at(-1)).toContain('74:');
     });
 
@@ -160,6 +161,8 @@ describe('fixSuggester', () => {
       // start = max(0, 20-1-4) = 15, end = min(200, 60+4) = 64 → lines 16..64 (1-indexed)
       expect(outputLines).toHaveLength(49);
       expect(outputLines[0]).toContain('16:');
+      expect(result).toContain('20:');
+      expect(result).toContain('60:');
       expect(outputLines.at(-1)).toContain('64:');
     });
   });
