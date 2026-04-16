@@ -14,6 +14,7 @@ For each issue, provide the original problematic code and a corrected version wi
 Output ONLY valid JSON with no trailing commas.`;
 
 const maxCodeContextLines = 50;
+const minLinesPerIssue = 3;
 const severityOrder: ReadonlyArray<Severity> = ['critical', 'high', 'medium', 'low', 'info'];
 const rateLimitRetryBaseMs = 2000;
 const maxRateLimitRetries = 3;
@@ -126,7 +127,10 @@ async function readFileContext(
       }
 
       const sortedLines = validLines.toSorted((a, b) => a - b);
-      const linesPerIssue = Math.max(3, Math.floor(maxCodeContextLines / sortedLines.length));
+      const linesPerIssue = Math.max(
+        minLinesPerIssue,
+        Math.floor(maxCodeContextLines / sortedLines.length),
+      );
       const halfWindow = Math.floor(linesPerIssue / 2);
       const blocks: Array<string> = [];
       let totalLines = 0;
