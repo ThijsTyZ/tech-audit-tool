@@ -185,7 +185,7 @@ function mapAiSuggestionToFixSuggestion(
   }
 
   return {
-    filePath: aiSuggestion.filePath ?? fallbackFilePath,
+    filePath: fallbackFilePath,
     issue: matchingIssue,
     originalCode: aiSuggestion.originalCode,
     suggestedCode: aiSuggestion.suggestedCode,
