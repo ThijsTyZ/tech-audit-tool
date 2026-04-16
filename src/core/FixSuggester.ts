@@ -56,13 +56,27 @@ function severityRank(severity: Severity): number {
   return index === -1 ? severityOrder.length : index;
 }
 
-function collectIssuesWithFiles(auditResult: AuditResult): ReadonlyArray<IssueWithFile> {
+function normalizeIssueFilePath(filePath: string, projectRoot: string): string {
+  const normalizedPath = toRelativePosixPath(filePath, projectRoot);
+
+  if (normalizedPath.length > 0) {
+    return normalizedPath;
+  }
+
+  return filePath.replaceAll('\\', '/');
+}
+
+function collectIssuesWithFiles(
+  auditResult: AuditResult,
+  projectRoot: string = process.cwd(),
+): ReadonlyArray<IssueWithFile> {
   const issues: Array<IssueWithFile> = [];
 
   for (const aspect of auditResult.aspects) {
     for (const issue of aspect.issues) {
       if (issue.filePath) {
-        issues.push({ issue, filePath: issue.filePath });
+        const normalizedFilePath = normalizeIssueFilePath(issue.filePath, projectRoot);
+        issues.push({ issue, filePath: normalizedFilePath });
       }
     }
   }
