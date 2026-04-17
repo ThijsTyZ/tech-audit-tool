@@ -260,9 +260,7 @@ async function processFileBatch(
   } catch (error) {
     if (isRateLimitError(error)) {
       console.warn(
-        `Rate limit handling for ${filePath} is delegated to AiService.generate()` +
-          ` (configured retries: ${maxRateLimitRetries.toString()}, base delay:` +
-          ` ${rateLimitRetryBaseMs.toString()}ms).`,
+        `Rate limit handling for ${filePath} is delegated to AiService.generate().`,
       );
     }
 
