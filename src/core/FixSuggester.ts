@@ -16,8 +16,6 @@ Output ONLY valid JSON with no trailing commas.`;
 const maxCodeContextLines = 50;
 const minLinesPerIssue = 3;
 const severityOrder: ReadonlyArray<Severity> = ['critical', 'high', 'medium', 'low', 'info'];
-const rateLimitRetryBaseMs = 2000;
-const maxRateLimitRetries = 3;
 
 interface IssueWithFile {
   readonly issue: AuditIssue;
@@ -229,7 +227,7 @@ function mapAiSuggestionToFixSuggestion(
 
   return {
     filePath: fallbackFilePath,
-    issue: matchingIssue,
+    issue: { ...matchingIssue, filePath: fallbackFilePath },
     originalCode: aiSuggestion.originalCode,
     suggestedCode: aiSuggestion.suggestedCode,
     explanation: aiSuggestion.explanation,
@@ -259,9 +257,7 @@ async function processFileBatch(
     return suggestions;
   } catch (error) {
     if (isRateLimitError(error)) {
-      console.warn(
-        `Rate limit handling for ${filePath} is delegated to AiService.generate().`,
-      );
+      console.warn(`Rate limit handling for ${filePath} is delegated to AiService.generate().`);
     }
 
     console.error(`Fix suggestion generation failed for ${filePath}:`, error);
