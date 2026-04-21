@@ -33,7 +33,7 @@ export const htmlReporter = {
         ? presentCategories
             .map(
               (category) =>
-                `<option value="${category}">${category.charAt(0).toUpperCase()}${category.slice(1)}</option>`,
+                `<option value="${this.escapeHtml(category)}">${this.escapeHtml(category.charAt(0).toUpperCase() + category.slice(1))}</option>`,
             )
             .join('')
         : '';
@@ -410,8 +410,10 @@ export const htmlReporter = {
       var isSortedByScore = false;
 
       function applyFilters() {
-        var searchQuery = (document.getElementById('issue-search').value || '').toLowerCase().trim();
-        var severityValue = document.getElementById('severity-filter').value;
+        var searchEl = document.getElementById('issue-search');
+        var severityEl = document.getElementById('severity-filter');
+        var searchQuery = searchEl ? (searchEl.value || '').toLowerCase().trim() : '';
+        var severityValue = severityEl ? severityEl.value : '';
         var categoryFilterEl = document.getElementById('category-filter');
         var categoryValue = categoryFilterEl ? categoryFilterEl.value : '';
         var visibleAspects = 0;
@@ -504,36 +506,47 @@ export const htmlReporter = {
         });
       });
 
-      document.getElementById('issue-search').addEventListener('input', applyFilters);
-      document.getElementById('severity-filter').addEventListener('change', applyFilters);
+      var searchInputEl = document.getElementById('issue-search');
+      var severityFilterEl = document.getElementById('severity-filter');
+      if (searchInputEl) searchInputEl.addEventListener('input', applyFilters);
+      if (severityFilterEl) severityFilterEl.addEventListener('change', applyFilters);
       var categoryFilterEl = document.getElementById('category-filter');
       if (categoryFilterEl) {
         categoryFilterEl.addEventListener('change', applyFilters);
       }
 
-      document.getElementById('sort-score-btn').addEventListener('click', function () {
-        isSortedByScore = !isSortedByScore;
-        this.textContent = isSortedByScore ? 'Original Order' : 'Sort by Score (Worst First)';
-        this.setAttribute('aria-pressed', isSortedByScore ? 'true' : 'false');
-        this.classList.toggle('active', isSortedByScore);
-        applySorting();
-      });
-
-      document.getElementById('expand-all-btn').addEventListener('click', function () {
-        aspectDetails.forEach(function (aspectEl) {
-          aspectEl.classList.remove('collapsed');
-          var header = aspectEl.querySelector('.aspect-detail-header');
-          if (header) header.setAttribute('aria-expanded', 'true');
+      var sortBtn = document.getElementById('sort-score-btn');
+      if (sortBtn) {
+        sortBtn.addEventListener('click', function () {
+          isSortedByScore = !isSortedByScore;
+          this.textContent = isSortedByScore ? 'Original Order' : 'Sort by Score (Worst First)';
+          this.setAttribute('aria-pressed', isSortedByScore ? 'true' : 'false');
+          this.classList.toggle('active', isSortedByScore);
+          applySorting();
         });
-      });
+      }
 
-      document.getElementById('collapse-all-btn').addEventListener('click', function () {
-        aspectDetails.forEach(function (aspectEl) {
-          aspectEl.classList.add('collapsed');
-          var header = aspectEl.querySelector('.aspect-detail-header');
-          if (header) header.setAttribute('aria-expanded', 'false');
+      var expandAllBtn = document.getElementById('expand-all-btn');
+      if (expandAllBtn) {
+        expandAllBtn.addEventListener('click', function () {
+          aspectDetails.forEach(function (aspectEl) {
+            aspectEl.classList.remove('collapsed');
+            var header = aspectEl.querySelector('.aspect-detail-header');
+            if (header) header.setAttribute('aria-expanded', 'true');
+          });
         });
-      });
+      }
+
+      var collapseAllBtn = document.getElementById('collapse-all-btn');
+      if (collapseAllBtn) {
+        collapseAllBtn.addEventListener('click', function () {
+          aspectDetails.forEach(function (aspectEl) {
+            aspectEl.classList.add('collapsed');
+            var header = aspectEl.querySelector('.aspect-detail-header');
+            if (header) header.setAttribute('aria-expanded', 'false');
+          });
+        });
+      }
 
       applyFilters();
     })();
