@@ -1,0 +1,354 @@
+import { describe, expect, it } from 'vitest';
+
+import { type AspectId, type AuditCategory, type AuditResult } from '../types';
+import { htmlReporter } from './HtmlReporter';
+
+const mockAuditResult: AuditResult = {
+  projectName: 'test-project',
+  timestamp: '2024-01-01T00:00:00.000Z',
+  overallScore: 65,
+  isPullRequestMode: false,
+  aspects: [
+    {
+      aspectId: 'typescript' as AspectId,
+      aspectName: 'TypeScript Configuration',
+      score: 90,
+      summary: 'TypeScript is well configured.',
+      details: 'Strict mode is enabled.',
+      issues: [],
+    },
+    {
+      aspectId: 'npm-audit' as AspectId,
+      aspectName: 'NPM Audit',
+      score: 40,
+      summary: 'Vulnerable dependencies found.',
+      details: 'Run npm audit for details.',
+      issues: [
+        {
+          severity: 'critical',
+          message: 'Critical vulnerability in lodash',
+          filePath: 'package.json',
+          recommendation: 'Update lodash to 4.17.21',
+        },
+        {
+          severity: 'high',
+          message: 'High severity issue in axios',
+          filePath: 'package.json',
+        },
+      ],
+    },
+    {
+      aspectId: 'eslint' as AspectId,
+      aspectName: 'ESLint Configuration',
+      score: 70,
+      summary: 'ESLint is configured.',
+      details: 'Some rules are missing.',
+      issues: [
+        {
+          severity: 'medium',
+          message: 'Missing recommended rules',
+          recommendation: 'Add recommended ruleset',
+        },
+      ],
+    },
+  ],
+};
+
+const mockAspectCategories = new Map<AspectId, AuditCategory>([
+  ['typescript' as AspectId, 'typescript'],
+  ['npm-audit' as AspectId, 'security'],
+  ['eslint' as AspectId, 'eslint'],
+]);
+
+describe('htmlReporter', () => {
+  describe('generateHtml', () => {
+    it('should produce a string containing doctype', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).toContain('<!DOCTYPE html>');
+    });
+
+    it('should include the project name', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).toContain('test-project');
+    });
+
+    it('should include the overall score', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).toContain('65');
+    });
+
+    it('should include all aspect names', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).toContain('TypeScript Configuration');
+      expect(output).toContain('NPM Audit');
+      expect(output).toContain('ESLint Configuration');
+    });
+
+    it('should include severity filter control', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).toContain('id="severity-filter"');
+    });
+
+    it('should include search control', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).toContain('id="issue-search"');
+    });
+
+    it('should include sort by score button', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).toContain('id="sort-score-btn"');
+    });
+
+    it('should include expand all and collapse all buttons', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).toContain('id="expand-all-btn"');
+      expect(output).toContain('id="collapse-all-btn"');
+    });
+
+    it('should include inline JavaScript for interactivity', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).toContain('<script>');
+      expect(output).toContain('applyFilters');
+      expect(output).toContain('applySorting');
+    });
+
+    it('should include data-score attributes on aspect details', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).toContain('data-score="90"');
+      expect(output).toContain('data-score="40"');
+      expect(output).toContain('data-score="70"');
+    });
+
+    it('should include collapsible header elements', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).toContain('class="aspect-detail-header"');
+      expect(output).toContain('aria-expanded="true"');
+    });
+
+    it('should include aspect-body wrapper for collapsible content', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).toContain('class="aspect-body"');
+    });
+
+    it('should not include category filter when no aspectCategories provided', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).not.toContain('id="category-filter"');
+    });
+
+    it('should include category filter when aspectCategories provided', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult, mockAspectCategories);
+      expect(output).toContain('id="category-filter"');
+    });
+
+    it('should include category options when aspectCategories provided', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult, mockAspectCategories);
+      expect(output).toContain('<option value="eslint">Eslint</option>');
+      expect(output).toContain('<option value="security">Security</option>');
+      expect(output).toContain('<option value="typescript">Typescript</option>');
+    });
+
+    it('should include data-category attributes on aspect details', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult, mockAspectCategories);
+      expect(output).toContain('data-category="typescript"');
+      expect(output).toContain('data-category="security"');
+      expect(output).toContain('data-category="eslint"');
+    });
+
+    it('should include data-aspect-name attributes on aspect details', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult, mockAspectCategories);
+      expect(output).toContain('data-aspect-name="TypeScript Configuration"');
+      expect(output).toContain('data-aspect-name="NPM Audit"');
+    });
+
+    it('should include details-container wrapper', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).toContain('id="details-container"');
+    });
+
+    it('should display PR mode tag when isPullRequestMode is true', () => {
+      const prResult: AuditResult = { ...mockAuditResult, isPullRequestMode: true };
+      const output = htmlReporter.generateHtml(prResult);
+      expect(output).toContain('PR Mode');
+    });
+
+    it('should escape HTML special characters in project name', () => {
+      const xssResult: AuditResult = {
+        ...mockAuditResult,
+        projectName: '<script>alert("xss")</script>',
+      };
+      const output = htmlReporter.generateHtml(xssResult);
+      expect(output).not.toContain('<script>alert("xss")</script>');
+      expect(output).toContain('&lt;script&gt;');
+    });
+  });
+
+  describe('renderAspectSummary', () => {
+    it('should include the aspect name', () => {
+      const aspect = mockAuditResult.aspects[0];
+      if (!aspect) throw new Error('No aspect found');
+      const output = htmlReporter.renderAspectSummary(aspect);
+      expect(output).toContain('TypeScript Configuration');
+    });
+
+    it('should include the score', () => {
+      const aspect = mockAuditResult.aspects[0];
+      if (!aspect) throw new Error('No aspect found');
+      const output = htmlReporter.renderAspectSummary(aspect);
+      expect(output).toContain('90');
+    });
+
+    it('should include issue count', () => {
+      const aspect = mockAuditResult.aspects[1];
+      if (!aspect) throw new Error('No aspect found');
+      const output = htmlReporter.renderAspectSummary(aspect);
+      expect(output).toContain('2 issues found');
+    });
+
+    it('should include category badge when category is provided', () => {
+      const aspect = mockAuditResult.aspects[1];
+      if (!aspect) throw new Error('No aspect found');
+      const output = htmlReporter.renderAspectSummary(aspect, 'security');
+      expect(output).toContain('category-badge');
+      expect(output).toContain('security');
+    });
+
+    it('should not include category badge when category is not provided', () => {
+      const aspect = mockAuditResult.aspects[0];
+      if (!aspect) throw new Error('No aspect found');
+      const output = htmlReporter.renderAspectSummary(aspect);
+      expect(output).not.toContain('category-badge');
+    });
+  });
+
+  describe('renderAspectDetail', () => {
+    it('should include data-score attribute', () => {
+      const aspect = mockAuditResult.aspects[1];
+      if (!aspect) throw new Error('No aspect found');
+      const output = htmlReporter.renderAspectDetail(aspect);
+      expect(output).toContain('data-score="40"');
+    });
+
+    it('should include collapsible header', () => {
+      const aspect = mockAuditResult.aspects[0];
+      if (!aspect) throw new Error('No aspect found');
+      const output = htmlReporter.renderAspectDetail(aspect);
+      expect(output).toContain('aspect-detail-header');
+      expect(output).toContain('aria-expanded="true"');
+    });
+
+    it('should include aspect-body wrapper', () => {
+      const aspect = mockAuditResult.aspects[0];
+      if (!aspect) throw new Error('No aspect found');
+      const output = htmlReporter.renderAspectDetail(aspect);
+      expect(output).toContain('class="aspect-body"');
+    });
+
+    it('should include category in data-category when provided', () => {
+      const aspect = mockAuditResult.aspects[1];
+      if (!aspect) throw new Error('No aspect found');
+      const output = htmlReporter.renderAspectDetail(aspect, 'security');
+      expect(output).toContain('data-category="security"');
+    });
+
+    it('should include empty data-category when no category provided', () => {
+      const aspect = mockAuditResult.aspects[0];
+      if (!aspect) throw new Error('No aspect found');
+      const output = htmlReporter.renderAspectDetail(aspect);
+      expect(output).toContain('data-category=""');
+    });
+
+    it('should render issues with severity classes', () => {
+      const aspect = mockAuditResult.aspects[1];
+      if (!aspect) throw new Error('No aspect found');
+      const output = htmlReporter.renderAspectDetail(aspect);
+      expect(output).toContain('class="issue critical"');
+      expect(output).toContain('class="issue high"');
+    });
+  });
+
+  describe('renderIssue', () => {
+    it('should include severity class on issue div', () => {
+      const issue = mockAuditResult.aspects[1]?.issues[0];
+      if (!issue) throw new Error('No issue found');
+      const output = htmlReporter.renderIssue(issue);
+      expect(output).toContain('class="issue critical"');
+    });
+
+    it('should include severity tag', () => {
+      const issue = mockAuditResult.aspects[1]?.issues[0];
+      if (!issue) throw new Error('No issue found');
+      const output = htmlReporter.renderIssue(issue);
+      expect(output).toContain('class="tag critical"');
+    });
+
+    it('should include the issue message', () => {
+      const issue = mockAuditResult.aspects[1]?.issues[0];
+      if (!issue) throw new Error('No issue found');
+      const output = htmlReporter.renderIssue(issue);
+      expect(output).toContain('Critical vulnerability in lodash');
+    });
+
+    it('should include file path when present', () => {
+      const issue = mockAuditResult.aspects[1]?.issues[0];
+      if (!issue) throw new Error('No issue found');
+      const output = htmlReporter.renderIssue(issue);
+      expect(output).toContain('package.json');
+    });
+
+    it('should include recommendation when present', () => {
+      const issue = mockAuditResult.aspects[1]?.issues[0];
+      if (!issue) throw new Error('No issue found');
+      const output = htmlReporter.renderIssue(issue);
+      expect(output).toContain('Update lodash to 4.17.21');
+    });
+  });
+
+  describe('getScoreColor', () => {
+    it('should return high color for scores >= 80', () => {
+      expect(htmlReporter.getScoreColor(80)).toBe('var(--score-high)');
+      expect(htmlReporter.getScoreColor(100)).toBe('var(--score-high)');
+    });
+
+    it('should return medium color for scores 50-79', () => {
+      expect(htmlReporter.getScoreColor(50)).toBe('var(--score-medium)');
+      expect(htmlReporter.getScoreColor(79)).toBe('var(--score-medium)');
+    });
+
+    it('should return low color for scores < 50', () => {
+      expect(htmlReporter.getScoreColor(0)).toBe('var(--score-low)');
+      expect(htmlReporter.getScoreColor(49)).toBe('var(--score-low)');
+    });
+  });
+
+  describe('escapeHtml', () => {
+    it('should escape ampersands', () => {
+      expect(htmlReporter.escapeHtml('a & b')).toBe('a &amp; b');
+    });
+
+    it('should escape angle brackets', () => {
+      expect(htmlReporter.escapeHtml('<script>')).toBe('&lt;script&gt;');
+    });
+
+    it('should escape double quotes', () => {
+      expect(htmlReporter.escapeHtml('"hello"')).toBe('&quot;hello&quot;');
+    });
+
+    it('should escape single quotes', () => {
+      expect(htmlReporter.escapeHtml("it's")).toBe('it&#039;s');
+    });
+  });
+
+  describe('sanitizeId', () => {
+    it('should convert to lowercase', () => {
+      expect(htmlReporter.sanitizeId('TypeScript')).toBe('typescript');
+    });
+
+    it('should replace spaces and special chars with hyphens', () => {
+      expect(htmlReporter.sanitizeId('Code Quality')).toBe('code-quality');
+    });
+
+    it('should strip leading and trailing hyphens', () => {
+      expect(htmlReporter.sanitizeId(' test ')).toBe('test');
+    });
+  });
+});
