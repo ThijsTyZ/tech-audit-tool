@@ -138,4 +138,20 @@ export interface ReviewResult {
   readonly totalConcerns: number;
 }
 
+export interface FixSuggestion {
+  readonly filePath: string;
+  readonly issue: AuditIssue;
+  readonly originalCode: string;
+  readonly suggestedCode: string;
+  readonly explanation: string;
+}
+
+export interface FixSuggestionsResult {
+  readonly projectName: string;
+  readonly timestamp: string;
+  readonly suggestions: ReadonlyArray<FixSuggestion>;
+  readonly totalIssuesProcessed: number;
+  readonly totalSuggestionsGenerated: number;
+}
+
 export { type AiService } from '../services/AiService';

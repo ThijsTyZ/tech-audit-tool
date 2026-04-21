@@ -45,6 +45,8 @@ export interface CliOptions {
   levelFilter?: ReadonlyArray<Severity>;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --review flag
   review?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --suggest-fixes flag
+  suggestFixes?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-history flag
   history?: boolean;
 }
@@ -678,6 +680,56 @@ async function shouldRunAiReview(
   return shouldReview;
 }
 
+async function shouldRunFixSuggestions(
+  aiService: AiService | undefined,
+  options: CliOptions,
+): Promise<boolean> {
+  if (!aiService) return false;
+  if (options.suggestFixes === true) return true;
+
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const { shouldSuggest } = (await inquirer.prompt([
+    {
+      type: 'confirm',
+      name: 'shouldSuggest',
+      message: 'Would you like AI to generate fix suggestions for found issues?',
+      default: false,
+    },
+  ])) as { shouldSuggest: boolean };
+  return shouldSuggest;
+}
+
+async function runFixSuggestions(
+  result: AuditResult,
+  aiService: AiService,
+  projectRoot: string,
+  outputPath: string,
+): Promise<void> {
+  const fs = await import('node:fs/promises');
+  const { generateFixSuggestions, formatFixSuggestionsAsMarkdown } =
+    await import('../core/FixSuggester');
+
+  console.log(chalk.cyan('\nGenerating AI fix suggestions for found issues...'));
+
+  const readFile = async (filePath: string): Promise<string> => {
+    const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(projectRoot, filePath);
+    return fs.readFile(absolutePath, 'utf8');
+  };
+
+  const fixResult = await generateFixSuggestions(result, aiService, readFile, projectRoot);
+  const fixMarkdown = formatFixSuggestionsAsMarkdown(fixResult, projectRoot);
+
+  const fixPath = outputPath.replace(/\.\w+$/, '-fixes.md');
+  await fs.writeFile(fixPath, fixMarkdown);
+  console.log(chalk.green(`Fix suggestions saved to: ${fixPath}`));
+  console.log(
+    chalk.bold(
+      `Issues Processed: ${fixResult.totalIssuesProcessed.toString()} | Suggestions Generated: ${fixResult.totalSuggestionsGenerated.toString()}`,
+    ),
+  );
+}
+
 async function writeReportToFile(
   reportsDirectory: string,
   outputFilename: string,
@@ -882,6 +934,14 @@ export async function auditProject(
       await runAiReview(result, aiService, outputPath);
     } catch (error) {
       console.error(chalk.red('Failed to run AI report review:'), error);
+    }
+  }
+
+  if (outputPath && (await shouldRunFixSuggestions(aiService, options)) && aiService) {
+    try {
+      await runFixSuggestions(result, aiService, project.path, outputPath);
+    } catch (error) {
+      console.error(chalk.red('Failed to generate fix suggestions:'), error);
     }
   }
 }
