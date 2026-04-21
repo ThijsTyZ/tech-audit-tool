@@ -555,7 +555,12 @@ function generateReport(
   result: AuditResult,
   format: string | undefined,
   reporters: {
-    htmlReporter: { generateHtml: (result: AuditResult) => string };
+    htmlReporter: {
+      generateHtml: (
+        result: AuditResult,
+        aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
+      ) => string;
+    };
     jsonReporter: { generateJson: (result: AuditResult) => string };
     promptReporter: { generatePrompt: (result: AuditResult) => string };
     reportGenerator: {
@@ -573,7 +578,10 @@ function generateReport(
   scoreComparison?: ScoreComparison,
 ): { content: string; extension: string } {
   if (format === 'html') {
-    return { content: reporters.htmlReporter.generateHtml(result), extension: 'html' };
+    return {
+      content: reporters.htmlReporter.generateHtml(result, aspectCategories),
+      extension: 'html',
+    };
   }
   if (format === 'json') {
     return { content: reporters.jsonReporter.generateJson(result), extension: 'json' };
