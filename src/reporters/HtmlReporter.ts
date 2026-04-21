@@ -404,6 +404,7 @@ export const htmlReporter = {
       var detailsContainer = document.getElementById('details-container');
       var noResultsMessage = document.getElementById('no-results-message');
       var filterResultsEl = document.getElementById('filter-results');
+      if (!detailsContainer || !noResultsMessage || !filterResultsEl) return;
       var severities = ['critical', 'high', 'medium', 'low', 'info'];
       var aspectDetails = Array.from(detailsContainer.querySelectorAll('.aspect-detail'));
       var originalOrder = aspectDetails.slice();
