@@ -822,7 +822,8 @@ export async function auditProject(
   if (options.history !== false && !result.isPullRequestMode) {
     try {
       const { recordAndCompare } = await import('../core/ScoreHistory');
-      scoreComparison = await recordAndCompare(project.path, result);
+      const historyDirectory = getReportsDirectory(project);
+      scoreComparison = await recordAndCompare(historyDirectory, result);
       if (scoreComparison !== undefined) {
         const sign = (scoreComparison.overallDelta ?? 0) > 0 ? '+' : '';
         console.log(

@@ -37,8 +37,8 @@ export interface ScoreComparison {
   readonly regressionThreshold: number;
 }
 
-export function getHistoryFilePath(projectRoot: string): string {
-  return path.join(projectRoot, historyFileName);
+export function getHistoryFilePath(historyDirectory: string): string {
+  return path.join(historyDirectory, historyFileName);
 }
 
 function isErrorWithCode(
@@ -87,8 +87,8 @@ function isScoreHistoryFile(value: unknown): value is ScoreHistoryFile {
   );
 }
 
-export async function loadHistory(projectRoot: string): Promise<ScoreHistoryFile> {
-  const filePath = getHistoryFilePath(projectRoot);
+export async function loadHistory(historyDirectory: string): Promise<ScoreHistoryFile> {
+  const filePath = getHistoryFilePath(historyDirectory);
 
   let content: Buffer;
   try {
@@ -119,9 +119,14 @@ export async function loadHistory(projectRoot: string): Promise<ScoreHistoryFile
   return parsed;
 }
 
-export async function saveHistory(projectRoot: string, history: ScoreHistoryFile): Promise<void> {
-  const filePath = getHistoryFilePath(projectRoot);
+export async function saveHistory(
+  historyDirectory: string,
+  history: ScoreHistoryFile,
+): Promise<void> {
+  const filePath = getHistoryFilePath(historyDirectory);
   const directoryPath = path.dirname(filePath);
+
+  await fs.mkdir(directoryPath, { recursive: true });
   const temporaryFilePath = path.join(
     directoryPath,
     `${path.basename(filePath)}.${process.pid}.${Date.now()}.tmp`,
@@ -237,14 +242,14 @@ export function compareWithPrevious(
 }
 
 export async function recordAndCompare(
-  projectRoot: string,
+  historyDirectory: string,
   result: AuditResult,
   regressionThreshold?: number,
 ): Promise<ScoreComparison | undefined> {
-  const history = await loadHistory(projectRoot);
+  const history = await loadHistory(historyDirectory);
   const comparison = compareWithPrevious(result, history, regressionThreshold);
   const entry = createHistoryEntry(result);
   const updatedHistory = appendEntry(history, entry);
-  await saveHistory(projectRoot, updatedHistory);
+  await saveHistory(historyDirectory, updatedHistory);
   return comparison;
 }
