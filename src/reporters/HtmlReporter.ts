@@ -37,10 +37,7 @@ export const htmlReporter = {
                 category.charAt(0).toUpperCase() + category.slice(1),
               );
 
-              return (
-                `<option value="${escapedCategory}">` +
-                `${categoryLabel}</option>`
-              );
+              return `<option value="${escapedCategory}">${categoryLabel}</option>`;
             })
             .join('')
         : '';
