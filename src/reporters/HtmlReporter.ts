@@ -464,7 +464,7 @@ export const htmlReporter = {
           var shouldHide = false;
           if (issues.length > 0 && visibleIssues === 0 && (severityValue || (searchQuery && !aspectMatchesSearch))) {
             shouldHide = true;
-          } else if (issues.length === 0 && searchQuery && !aspectMatchesSearch) {
+          } else if (issues.length === 0 && (severityValue || (searchQuery && !aspectMatchesSearch))) {
             shouldHide = true;
           }
 
