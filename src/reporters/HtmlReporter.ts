@@ -31,10 +31,17 @@ export const htmlReporter = {
     const categoryOptionsHtml =
       presentCategories.length > 0
         ? presentCategories
-            .map(
-              (category) =>
-                `<option value="${this.escapeHtml(category)}">${this.escapeHtml(category.charAt(0).toUpperCase() + category.slice(1))}</option>`,
-            )
+            .map((category) => {
+              const escapedCategory = this.escapeHtml(category);
+              const categoryLabel = this.escapeHtml(
+                category.charAt(0).toUpperCase() + category.slice(1),
+              );
+
+              return (
+                `<option value="${escapedCategory}">` +
+                `${categoryLabel}</option>`
+              );
+            })
             .join('')
         : '';
 
