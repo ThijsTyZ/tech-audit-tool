@@ -1,14 +1,46 @@
-import { type AuditResult, type AspectResult, type AuditIssue } from '../types';
+import {
+  type AspectId,
+  type AuditCategory,
+  type AuditIssue,
+  type AuditResult,
+  type AspectResult,
+} from '../types';
 
 export const htmlReporter = {
-  generateHtml(result: AuditResult): string {
-    const title = `Tech Audit Report: ${result.projectName}`;
+  generateHtml(
+    result: AuditResult,
+    aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
+  ): string {
+    const title = `Tech Audit Report: ${this.escapeHtml(result.projectName)}`;
     const scoreColor = this.getScoreColor(result.overallScore);
 
     // Handle date formatting
     const dateDisplay = result.timestamp.endsWith('Z')
       ? new Date(result.timestamp).toLocaleString()
       : result.timestamp.replace('T', ' ').split('.')[0];
+
+    // Collect unique categories present in this result
+    const presentCategories = [
+      ...new Set(
+        result.aspects
+          .map((aspect) => aspectCategories?.get(aspect.aspectId))
+          .filter((category): category is AuditCategory => category !== undefined),
+      ),
+    ].toSorted((a, b) => a.localeCompare(b));
+
+    const categoryOptionsHtml =
+      presentCategories.length > 0
+        ? presentCategories
+            .map((category) => {
+              const escapedCategory = this.escapeHtml(category);
+              const categoryLabel = this.escapeHtml(
+                category.charAt(0).toUpperCase() + category.slice(1),
+              );
+
+              return `<option value="${escapedCategory}">${categoryLabel}</option>`;
+            })
+            .join('')
+        : '';
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -107,6 +139,78 @@ export const htmlReporter = {
       font-weight: bold;
     }
 
+    .controls-bar {
+      background: var(--surface);
+      border-radius: 0.5rem;
+      padding: 1rem 1.5rem;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+      margin-bottom: 1.5rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+      align-items: center;
+    }
+
+    .controls-group {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .controls-group label {
+      font-size: 0.875rem;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .controls-bar input[type="search"],
+    .controls-bar select {
+      padding: 0.375rem 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: 0.375rem;
+      font-size: 0.875rem;
+      color: var(--text);
+      background: var(--bg);
+      outline: none;
+    }
+
+    .controls-bar input[type="search"]:focus,
+    .controls-bar select:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(59,130,246,0.2);
+    }
+
+    .controls-bar input[type="search"] {
+      min-width: 200px;
+    }
+
+    .btn {
+      padding: 0.375rem 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: 0.375rem;
+      font-size: 0.875rem;
+      background: var(--bg);
+      color: var(--text);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .btn:hover {
+      background: var(--border);
+    }
+
+    .btn.active {
+      background: var(--primary);
+      color: white;
+      border-color: var(--primary);
+    }
+
+    .filter-results {
+      font-size: 0.875rem;
+      color: var(--text-secondary);
+      margin-left: auto;
+    }
+
     .details-section {
       background: var(--surface);
       border-radius: 0.5rem;
@@ -122,6 +226,64 @@ export const htmlReporter = {
 
     .aspect-detail:last-child {
       border-bottom: none;
+    }
+
+    .aspect-detail-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 0.5rem;
+      cursor: pointer;
+      user-select: none;
+      padding: 0.25rem 0;
+    }
+
+    .aspect-detail-header:hover .aspect-title {
+      color: var(--primary);
+    }
+
+    .aspect-title-row {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .collapse-icon {
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+      transition: transform 0.2s;
+      flex-shrink: 0;
+    }
+
+    .aspect-detail.collapsed .collapse-icon {
+      transform: rotate(-90deg);
+    }
+
+    .category-badge {
+      display: inline-block;
+      padding: 0.125rem 0.5rem;
+      border-radius: 9999px;
+      font-size: 0.7rem;
+      font-weight: 600;
+      background: var(--border);
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .aspect-body {
+      overflow: hidden;
+    }
+
+    .aspect-detail.collapsed .aspect-body {
+      display: none;
+    }
+
+    .no-results-message {
+      color: var(--text-secondary);
+      font-style: italic;
+      padding: 1rem 0;
+      text-align: center;
     }
 
     .issue {
@@ -194,26 +356,224 @@ export const htmlReporter = {
 
     <h2>Summary</h2>
     <div class="summary-grid">
-      ${result.aspects.map((aspect) => this.renderAspectSummary(aspect)).join('')}
+      ${result.aspects.map((aspect) => this.renderAspectSummary(aspect, aspectCategories?.get(aspect.aspectId))).join('')}
     </div>
 
     <h2>Detailed Findings</h2>
+    <div class="controls-bar" role="search" aria-label="Filter and sort findings">
+      <div class="controls-group">
+        <label for="issue-search">Search:</label>
+        <input type="search" id="issue-search" placeholder="Search issues..." aria-label="Search issues" />
+      </div>
+      <div class="controls-group">
+        <label for="severity-filter">Severity:</label>
+        <select id="severity-filter" aria-label="Filter by severity">
+          <option value="">All severities</option>
+          <option value="critical">Critical</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+          <option value="info">Info</option>
+        </select>
+      </div>${
+        categoryOptionsHtml
+          ? `
+      <div class="controls-group">
+        <label for="category-filter">Category:</label>
+        <select id="category-filter" aria-label="Filter by category">
+          <option value="">All categories</option>
+          ${categoryOptionsHtml}
+        </select>
+      </div>`
+          : ''
+      }
+      <div class="controls-group">
+        <button id="sort-score-btn" class="btn" aria-pressed="false">Sort by Score (Worst First)</button>
+      </div>
+      <div class="controls-group">
+        <button id="expand-all-btn" class="btn">Expand All</button>
+        <button id="collapse-all-btn" class="btn">Collapse All</button>
+      </div>
+      <span class="filter-results" id="filter-results" aria-live="polite"></span>
+    </div>
     <div class="details-section">
-      ${result.aspects.map((aspect) => this.renderAspectDetail(aspect)).join('')}
+      <div id="details-container">
+        ${result.aspects.map((aspect) => this.renderAspectDetail(aspect, aspectCategories?.get(aspect.aspectId))).join('')}
+      </div>
+      <div class="no-results-message" id="no-results-message" style="display:none">No aspects match the current filters.</div>
     </div>
   </div>
+  <script>
+    (function () {
+      var detailsContainer = document.getElementById('details-container');
+      var noResultsMessage = document.getElementById('no-results-message');
+      var filterResultsEl = document.getElementById('filter-results');
+      if (!detailsContainer || !noResultsMessage || !filterResultsEl) return;
+      var severities = ['critical', 'high', 'medium', 'low', 'info'];
+      var aspectDetails = Array.from(detailsContainer.querySelectorAll('.aspect-detail'));
+      var originalOrder = aspectDetails.slice();
+      var isSortedByScore = false;
+
+      function applyFilters() {
+        var searchEl = document.getElementById('issue-search');
+        var severityEl = document.getElementById('severity-filter');
+        var searchQuery = searchEl ? (searchEl.value || '').toLowerCase().trim() : '';
+        var severityValue = severityEl ? severityEl.value : '';
+        var categoryFilterEl = document.getElementById('category-filter');
+        var categoryValue = categoryFilterEl ? categoryFilterEl.value : '';
+        var visibleAspects = 0;
+
+        aspectDetails.forEach(function (aspectEl) {
+          var category = aspectEl.getAttribute('data-category') || '';
+          var aspectName = (aspectEl.getAttribute('data-aspect-name') || '').toLowerCase();
+
+          if (categoryValue && category !== categoryValue) {
+            aspectEl.style.display = 'none';
+            return;
+          }
+
+          var issues = Array.from(aspectEl.querySelectorAll('.issue'));
+          var visibleIssues = 0;
+
+          issues.forEach(function (issueEl) {
+            var issueSeverity = '';
+            for (var s = 0; s < severities.length; s++) {
+              if (issueEl.classList.contains(severities[s])) {
+                issueSeverity = severities[s];
+                break;
+              }
+            }
+            var issueText = (issueEl.textContent || '').toLowerCase();
+            var matchesSeverity = !severityValue || issueSeverity === severityValue;
+            var matchesSearch = !searchQuery || issueText.indexOf(searchQuery) !== -1;
+
+            if (matchesSeverity && matchesSearch) {
+              issueEl.style.display = '';
+              visibleIssues++;
+            } else {
+              issueEl.style.display = 'none';
+            }
+          });
+
+          var aspectSummaryText = (aspectEl.querySelector('p') ? aspectEl.querySelector('p').textContent || '' : '').toLowerCase();
+          var aspectMatchesSearch = !searchQuery || aspectName.indexOf(searchQuery) !== -1 || aspectSummaryText.indexOf(searchQuery) !== -1;
+
+          var shouldHide = false;
+          if (issues.length > 0 && visibleIssues === 0 && (severityValue || (searchQuery && !aspectMatchesSearch))) {
+            shouldHide = true;
+          } else if (issues.length === 0 && (severityValue || (searchQuery && !aspectMatchesSearch))) {
+            shouldHide = true;
+          }
+
+          if (shouldHide) {
+            aspectEl.style.display = 'none';
+          } else {
+            aspectEl.style.display = '';
+            visibleAspects++;
+          }
+        });
+
+        noResultsMessage.style.display = visibleAspects === 0 ? '' : 'none';
+        filterResultsEl.textContent = visibleAspects + ' of ' + aspectDetails.length + ' aspects shown';
+      }
+
+      function applySorting() {
+        var sorted = isSortedByScore
+          ? aspectDetails.slice().sort(function (a, b) {
+              return parseInt(a.getAttribute('data-score') || '0', 10) - parseInt(b.getAttribute('data-score') || '0', 10);
+            })
+          : originalOrder.slice();
+        sorted.forEach(function (el) {
+          detailsContainer.appendChild(el);
+        });
+        applyFilters();
+      }
+
+      function toggleCollapse(aspectEl) {
+        var isCollapsed = aspectEl.classList.toggle('collapsed');
+        var header = aspectEl.querySelector('.aspect-detail-header');
+        if (header) {
+          header.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+        }
+      }
+
+      aspectDetails.forEach(function (aspectEl) {
+        var header = aspectEl.querySelector('.aspect-detail-header');
+        if (!header) return;
+        header.addEventListener('click', function () {
+          toggleCollapse(aspectEl);
+        });
+        header.addEventListener('keydown', function (event) {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            toggleCollapse(aspectEl);
+          }
+        });
+      });
+
+      var searchInputEl = document.getElementById('issue-search');
+      var severityFilterEl = document.getElementById('severity-filter');
+      if (searchInputEl) searchInputEl.addEventListener('input', applyFilters);
+      if (severityFilterEl) severityFilterEl.addEventListener('change', applyFilters);
+      var categoryFilterEl = document.getElementById('category-filter');
+      if (categoryFilterEl) {
+        categoryFilterEl.addEventListener('change', applyFilters);
+      }
+
+      var sortBtn = document.getElementById('sort-score-btn');
+      if (sortBtn) {
+        sortBtn.addEventListener('click', function () {
+          isSortedByScore = !isSortedByScore;
+          this.textContent = isSortedByScore ? 'Original Order' : 'Sort by Score (Worst First)';
+          this.setAttribute('aria-pressed', isSortedByScore ? 'true' : 'false');
+          this.classList.toggle('active', isSortedByScore);
+          applySorting();
+        });
+      }
+
+      var expandAllBtn = document.getElementById('expand-all-btn');
+      if (expandAllBtn) {
+        expandAllBtn.addEventListener('click', function () {
+          aspectDetails.forEach(function (aspectEl) {
+            aspectEl.classList.remove('collapsed');
+            var header = aspectEl.querySelector('.aspect-detail-header');
+            if (header) header.setAttribute('aria-expanded', 'true');
+          });
+        });
+      }
+
+      var collapseAllBtn = document.getElementById('collapse-all-btn');
+      if (collapseAllBtn) {
+        collapseAllBtn.addEventListener('click', function () {
+          aspectDetails.forEach(function (aspectEl) {
+            aspectEl.classList.add('collapsed');
+            var header = aspectEl.querySelector('.aspect-detail-header');
+            if (header) header.setAttribute('aria-expanded', 'false');
+          });
+        });
+      }
+
+      applyFilters();
+    })();
+  </script>
 </body>
 </html>`;
   },
 
-  renderAspectSummary(aspect: AspectResult): string {
+  renderAspectSummary(aspect: AspectResult, category?: AuditCategory): string {
     const color = this.getScoreColor(aspect.score);
     const id = this.sanitizeId(aspect.aspectName);
+    const categoryBadge = category
+      ? `<span class="category-badge">${this.escapeHtml(category)}</span>`
+      : '';
     return `
       <a href="#${id}" style="text-decoration: none; color: inherit; display: block;">
         <div class="aspect-card">
           <div class="aspect-header">
-            <h3>${this.escapeHtml(aspect.aspectName)}</h3>
+            <div style="display:flex;align-items:center;gap:0.5rem;">
+              <h3>${this.escapeHtml(aspect.aspectName)}</h3>
+              ${categoryBadge}
+            </div>
             <span class="aspect-score" style="color: ${color}">${aspect.score}</span>
           </div>
           <div class="meta">${aspect.issues.length} issues found</div>
@@ -222,8 +582,11 @@ export const htmlReporter = {
     `;
   },
 
-  renderAspectDetail(aspect: AspectResult): string {
+  renderAspectDetail(aspect: AspectResult, category?: AuditCategory): string {
     const color = this.getScoreColor(aspect.score);
+    const categoryBadge = category
+      ? `<span class="category-badge">${this.escapeHtml(category)}</span>`
+      : '';
 
     let issuesHtml = '';
     if (aspect.issues.length > 0) {
@@ -234,14 +597,28 @@ export const htmlReporter = {
     }
 
     return `
-      <div class="aspect-detail" id="${this.sanitizeId(aspect.aspectName)}">
-        <div class="aspect-header">
-          <h3>${this.escapeHtml(aspect.aspectName)}</h3>
+      <div class="aspect-detail"
+           id="${this.sanitizeId(aspect.aspectName)}"
+           data-score="${aspect.score}"
+           data-category="${this.escapeHtml(category ?? '')}"
+           data-aspect-name="${this.escapeHtml(aspect.aspectName)}">
+        <div class="aspect-detail-header"
+             role="button"
+             tabindex="0"
+             aria-expanded="true"
+             aria-controls="${this.sanitizeId(aspect.aspectName)}-body">
+          <div class="aspect-title-row">
+            <span class="collapse-icon" aria-hidden="true">&#9660;</span>
+            <h3 class="aspect-title">${this.escapeHtml(aspect.aspectName)}</h3>
+            ${categoryBadge}
+          </div>
           <span class="aspect-score" style="color: ${color}">${aspect.score}/100</span>
         </div>
-        <p>${this.escapeHtml(aspect.summary)}</p>
-        ${aspect.details ? `<p><strong>Details:</strong><br>${this.escapeHtml(aspect.details).replaceAll('\n', '<br>')}</p>` : ''}
-        ${issuesHtml}
+        <div class="aspect-body" id="${this.sanitizeId(aspect.aspectName)}-body">
+          <p>${this.escapeHtml(aspect.summary)}</p>
+          ${aspect.details ? `<p><strong>Details:</strong><br>${this.escapeHtml(aspect.details).replaceAll('\n', '<br>')}</p>` : ''}
+          ${issuesHtml}
+        </div>
       </div>
     `;
   },
