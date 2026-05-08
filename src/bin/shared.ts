@@ -131,8 +131,11 @@ const categoryOrder: ReadonlyArray<AuditCategory> = [
   'eslint',
   'quality',
   'security',
+  'privacy',
   'architecture',
   'process',
+  'devops',
+  'vibecheck',
 ];
 
 const categoryLabels: Readonly<Record<AuditCategory, string>> = {
@@ -140,8 +143,11 @@ const categoryLabels: Readonly<Record<AuditCategory, string>> = {
   eslint: 'ESLint',
   quality: 'Quality',
   security: 'Security',
+  privacy: 'Privacy',
   architecture: 'Architecture',
   process: 'Process',
+  devops: 'DevOps',
+  vibecheck: 'Vibe Check',
 };
 
 export async function selectAspectIds(

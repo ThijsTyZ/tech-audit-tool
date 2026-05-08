@@ -214,6 +214,10 @@ Pay special attention to these architectural anti-patterns and include them in r
 3. Single-responsibility violations: files or functions that handle multiple unrelated concerns.
 4. Inconsistent error handling: mixing try/catch, .catch(), and unhandled promises within the same module.
 5. Overly complex module boundaries: circular or deeply nested import chains.
+6. Mixed concerns: API calls (fetch, axios) directly inside UI component files instead of in dedicated hooks or service modules.
+7. Business logic in frontend only: complex calculations, validation rules, or authorization logic implemented only in .tsx/.vue files without backend equivalents.
+8. Inconsistent state management: mixing multiple state management approaches (Redux + Context + Zustand) without clear boundaries.
+9. "God components": oversized components (300+ lines) that handle routing, state, API calls, and rendering in a single file.
 
 Expected JSON Structure:
 {

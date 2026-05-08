@@ -206,6 +206,39 @@ export class TestCoverageAspect implements AuditAspect {
     }
   }
 
+  private classifyTestFiles(files: ReadonlyArray<string>): {
+    unit: number;
+    integration: number;
+    e2e: number;
+    total: number;
+  } {
+    let unit = 0;
+    let integration = 0;
+    let e2e = 0;
+
+    for (const file of files) {
+      const lower = file.toLowerCase();
+      if (
+        lower.includes('.e2e.') ||
+        lower.includes('cypress/') ||
+        lower.includes('playwright/') ||
+        lower.includes('e2e/')
+      ) {
+        e2e++;
+      } else if (lower.includes('.integration.') || lower.includes('integration/')) {
+        integration++;
+      } else if (
+        lower.includes('.test.') ||
+        lower.includes('.spec.') ||
+        lower.includes('__tests__/')
+      ) {
+        unit++;
+      }
+    }
+
+    return { unit, integration, e2e, total: unit + integration + e2e };
+  }
+
   private async buildFallbackResult(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
     let details = '';
@@ -220,6 +253,21 @@ export class TestCoverageAspect implements AuditAspect {
       details = result.details;
     } catch {
       // Ignore
+    }
+
+    // Add test type classification
+    const testTypes = this.classifyTestFiles(context.files);
+    if (testTypes.total > 0) {
+      details += `\n\n**Test Type Distribution:**\n- Unit tests: ${testTypes.unit.toString()}\n- Integration tests: ${testTypes.integration.toString()}\n- E2E tests: ${testTypes.e2e.toString()}`;
+
+      if (testTypes.unit > 0 && testTypes.integration === 0 && testTypes.e2e === 0) {
+        issues.push({
+          severity: 'low',
+          message: 'Only unit tests detected — no integration or E2E tests',
+          recommendation:
+            'Add integration tests (API/database) and E2E tests (Cypress, Playwright) for more comprehensive coverage.',
+        });
+      }
     }
 
     return {

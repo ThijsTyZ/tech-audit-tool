@@ -66,6 +66,92 @@ async function checkBitbucketPipelines(context: AuditContext): Promise<PipelineC
   return { isFound: true, hasPrCheck, details };
 }
 
+async function checkGitLabCI(context: AuditContext): Promise<PipelineCheckResult> {
+  const gitlabFile = '.gitlab-ci.yml';
+  if (!(await context.fileExists(gitlabFile))) {
+    return { isFound: false, hasPrCheck: false, details: '' };
+  }
+
+  let details = '**GitLab CI:**\n';
+  let hasPrCheck = false;
+
+  try {
+    const content = await context.readFile(gitlabFile);
+    const hasMergeRequest =
+      content.includes('merge_requests') || content.includes('merge_request_event');
+    details += `- \`${gitlabFile}\`: ${hasMergeRequest ? '✅ Merge request trigger found' : '⚠️ No explicit merge request trigger found'}\n`;
+    if (hasMergeRequest) hasPrCheck = true;
+  } catch {
+    details += `- \`${gitlabFile}\`: _Could not read content_\n`;
+  }
+
+  return { isFound: true, hasPrCheck, details };
+}
+
+async function checkAzurePipelines(context: AuditContext): Promise<PipelineCheckResult> {
+  const azureFile = 'azure-pipelines.yml';
+  if (!(await context.fileExists(azureFile))) {
+    return { isFound: false, hasPrCheck: false, details: '' };
+  }
+
+  let details = '**Azure DevOps Pipelines:**\n';
+  let hasPrCheck = false;
+
+  try {
+    const content = await context.readFile(azureFile);
+    const hasPrTrigger = content.includes('pr:') || content.includes('pullRequest');
+    details += `- \`${azureFile}\`: ${hasPrTrigger ? '✅ PR trigger found' : '⚠️ No explicit PR trigger found'}\n`;
+    if (hasPrTrigger) hasPrCheck = true;
+  } catch {
+    details += `- \`${azureFile}\`: _Could not read content_\n`;
+  }
+
+  return { isFound: true, hasPrCheck, details };
+}
+
+function checkPipelineQuality(content: string, issues: Array<AuditIssue>, filePath: string): void {
+  // Check for build/test/lint steps
+  const hasLint = /lint|eslint|prettier/i.test(content);
+  const hasTest = /test|jest|vitest|mocha|cypress|playwright/i.test(content);
+  const hasBuild = /build|compile|tsc/i.test(content);
+
+  if (!hasLint) {
+    issues.push({
+      severity: 'low',
+      message: 'No linting step detected in CI pipeline',
+      filePath,
+      recommendation: 'Add a lint step to your CI pipeline to catch code quality issues early.',
+    });
+  }
+  if (!hasTest) {
+    issues.push({
+      severity: 'medium',
+      message: 'No test step detected in CI pipeline',
+      filePath,
+      recommendation: 'Add a test step to your CI pipeline to prevent regressions.',
+    });
+  }
+  if (!hasBuild) {
+    issues.push({
+      severity: 'low',
+      message: 'No build step detected in CI pipeline',
+      filePath,
+      recommendation: 'Add a build step to verify compilation succeeds in CI.',
+    });
+  }
+
+  // Check for hardcoded secrets in CI config
+  if (/(?:password|secret|api_key|apikey|token)\s*[:=]\s*['"][^'"]+['"]/i.test(content)) {
+    issues.push({
+      severity: 'critical',
+      message: 'Possible hardcoded secret in CI configuration',
+      filePath,
+      recommendation:
+        'Never hardcode secrets in CI config files. Use environment variables or secret managers.',
+    });
+  }
+}
+
 function calculatePipelineScore(
   foundPipelines: ReadonlyArray<string>,
   hasPrCheck: boolean,
@@ -134,15 +220,55 @@ export class PipelineAspect implements AuditAspect {
       details += bitbucket.details;
     }
 
+    const gitlab = await checkGitLabCI(context);
+    if (gitlab.isFound) {
+      foundPipelines.push('GitLab CI');
+      hasPrCheck ||= gitlab.hasPrCheck;
+      details += gitlab.details;
+    }
+
+    const azure = await checkAzurePipelines(context);
+    if (azure.isFound) {
+      foundPipelines.push('Azure DevOps');
+      hasPrCheck ||= azure.hasPrCheck;
+      details += azure.details;
+    }
+
     const { score, summary, issues } = calculatePipelineScore(foundPipelines, hasPrCheck);
+
+    // Check pipeline quality for detected pipelines
+    const qualityIssues: Array<AuditIssue> = [];
+    const pipelineFiles = context.files.filter(
+      (file) =>
+        file.includes('.github/workflows/') ||
+        file.endsWith('bitbucket-pipelines.yml') ||
+        file.endsWith('.gitlab-ci.yml') ||
+        file.endsWith('azure-pipelines.yml'),
+    );
+    for (const file of pipelineFiles) {
+      try {
+        const content = await context.readFile(file);
+        checkPipelineQuality(content, qualityIssues, file);
+      } catch {
+        // Ignore read errors
+      }
+    }
+
+    // Adjust score based on quality issues
+    let adjustedScore = score;
+    for (const issue of qualityIssues) {
+      if (issue.severity === 'critical') adjustedScore -= 15;
+      else if (issue.severity === 'medium') adjustedScore -= 5;
+      else adjustedScore -= 2;
+    }
 
     return {
       aspectId: this.id,
       aspectName: this.name,
-      score,
+      score: Math.max(0, adjustedScore),
       summary,
       details,
-      issues: [...issues],
+      issues: [...issues, ...qualityIssues],
     };
   }
 }

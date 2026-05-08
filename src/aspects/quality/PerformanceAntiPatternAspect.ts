@@ -11,6 +11,11 @@ const jsonClonePattern = /JSON\.parse\s*\(\s*JSON\.stringify\s*\(/;
 const newRegExpPattern = /new\s+RegExp\s*\(/;
 const loopStartPattern = /\b(?:for|while|do)\s*[({]/;
 const callbackLoopPattern = /\.(?:forEach|map|filter|reduce|flatMap|some|every|find)\s*\(/;
+const fetchAllPattern =
+  /\.find\s*\(\s*\{\s*\}\s*\)|\.findAll\s*\(\s*\)|SELECT\s+\*\s+FROM\s+(?!.*\bLIMIT\b)/i;
+const syncFsPattern =
+  /fs\.(?:readFileSync|writeFileSync|appendFileSync|mkdirSync|readdirSync)\s*\(/;
+const chattyApiPattern = /(?:fetch|axios\.(?:get|post|put|patch|delete))\s*\(/;
 
 interface LoopContext {
   readonly depth: number;
@@ -137,6 +142,49 @@ function analyzeFile(content: string, filePath: string): ReadonlyArray<AuditIssu
 
     const concatIssue = checkStringConcatInLoop(trimmed, index, isInsideLoop, filePath);
     if (concatIssue) issues.push(concatIssue);
+
+    // Fetch-all without pagination
+    if (fetchAllPattern.test(trimmed)) {
+      issues.push({
+        severity: 'medium',
+        message: 'Database query without filtering or pagination',
+        filePath,
+        line: index + 1,
+        snippet: trimmed.slice(0, 120),
+        recommendation:
+          'Add filtering, pagination (LIMIT/OFFSET), or cursor-based pagination to prevent loading entire tables into memory.',
+      });
+    }
+
+    // Synchronous file operations
+    if (syncFsPattern.test(trimmed)) {
+      issues.push({
+        severity: 'medium',
+        message: 'Synchronous file system operation',
+        filePath,
+        line: index + 1,
+        snippet: trimmed.slice(0, 120),
+        recommendation:
+          'Use async file system operations (fs.promises) to avoid blocking the event loop, especially in request handlers.',
+      });
+    }
+  }
+
+  // Detect chatty API patterns (multiple fetch/axios calls in same function)
+  let apiCallCount = 0;
+  for (const line of lines) {
+    if (chattyApiPattern.test(line.trim())) {
+      apiCallCount++;
+    }
+  }
+  if (apiCallCount >= 4) {
+    issues.push({
+      severity: 'low',
+      message: `${apiCallCount.toString()} separate API calls in a single file — consider batching`,
+      filePath,
+      recommendation:
+        'Multiple sequential API calls can be slow. Consider batching requests, using GraphQL, or creating a backend aggregation endpoint.',
+    });
   }
 
   return issues;

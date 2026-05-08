@@ -29,12 +29,21 @@ export interface AspectResult {
   readonly issues: ReadonlyArray<AuditIssue>;
 }
 
+export interface ProductionReadiness {
+  readonly level: number;
+  readonly label: string;
+  readonly mustFixCount: number;
+  readonly shouldImproveCount: number;
+  readonly blockers: ReadonlyArray<string>;
+}
+
 export interface AuditResult {
   readonly projectName: string;
   readonly timestamp: string;
   readonly aspects: ReadonlyArray<AspectResult>;
   readonly overallScore: number;
   readonly isPullRequestMode?: boolean;
+  readonly productionReadiness?: ProductionReadiness;
 }
 
 export interface AuditContext {
@@ -69,15 +78,21 @@ export interface AuditAspect {
 
 export type AuditCategory =
   | 'architecture'
+  | 'devops'
   | 'eslint'
+  | 'privacy'
   | 'process'
   | 'quality'
   | 'security'
-  | 'typescript';
+  | 'typescript'
+  | 'vibecheck';
 
 export type CategoryWeights = Partial<Readonly<Record<AuditCategory, number>>>;
 
+export type AuditProfile = 'prototype' | 'startup' | 'production' | 'enterprise';
+
 export interface AuditConfig {
+  readonly profile?: AuditProfile;
   readonly aspects?: {
     readonly enabled?: ReadonlyArray<string>;
     readonly disabled?: ReadonlyArray<string>;
@@ -97,6 +112,7 @@ export interface AuditConfig {
   readonly aspectTimeoutMs?: number;
   readonly aiAspectTimeoutMs?: number;
   readonly aspectTimeouts?: Readonly<Record<string, number>>;
+  readonly securityScoreCap?: number;
 }
 
 export type ReviewVerdict = 'valid' | 'concern' | 'incorrect' | 'needs-revision';

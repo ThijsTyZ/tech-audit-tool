@@ -1,17 +1,21 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { type AuditCategory, type AuditConfig } from '../types';
+import { mergeConfigWithProfile } from '../config/profiles';
+import { type AuditCategory, type AuditConfig, type AuditProfile } from '../types';
 
 const configFiles = ['.techauditrc.json'];
 
 const validCategories = new Set<AuditCategory>([
   'architecture',
+  'devops',
   'eslint',
+  'privacy',
   'process',
   'quality',
   'security',
   'typescript',
+  'vibecheck',
 ]);
 
 function validateCategoryWeights(config: AuditConfig, configPath: string): AuditConfig['weights'] {
@@ -357,6 +361,8 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   };
 }
 
+const validProfiles = new Set<AuditProfile>(['prototype', 'startup', 'production', 'enterprise']);
+
 export async function loadConfig(projectRoot: string): Promise<AuditConfig> {
   for (const configFile of configFiles) {
     const configPath = path.join(projectRoot, configFile);
@@ -364,7 +370,20 @@ export async function loadConfig(projectRoot: string): Promise<AuditConfig> {
       await fs.access(configPath);
       const content = await fs.readFile(configPath);
       const parsed = JSON.parse(content.toString()) as AuditConfig;
-      return validateAndSanitizeConfig(parsed, configPath);
+      let config = validateAndSanitizeConfig(parsed, configPath);
+
+      if (config.profile !== undefined) {
+        if (validProfiles.has(config.profile)) {
+          config = mergeConfigWithProfile(config, config.profile);
+        } else {
+          console.warn(
+            `Warning: Unknown profile "${config.profile}" in ${configPath}. ` +
+              `Valid profiles are: ${[...validProfiles].join(', ')}.`,
+          );
+        }
+      }
+
+      return config;
     } catch (error) {
       if ((error as { code?: string }).code !== 'ENOENT') {
         console.warn(`Warning: Failed to parse configuration file at ${configPath}:`, error);
