@@ -169,6 +169,19 @@ export class BundleSizeAspect implements AuditAspect {
     const knownPenalty = this.checkKnownProblematicPackages(dependencyNames, issues);
     score -= knownPenalty;
 
+    // Check for code splitting and image optimization
+    const allDependencies = {
+      ...dependencies,
+      ...projectPackageJson.devDependencies,
+    };
+    const optimizationPenalty = this.checkOptimizationPatterns(
+      allDependencies,
+      dependencyNames,
+      context,
+      issues,
+    );
+    score -= optimizationPenalty;
+
     const hasNodeModules = await context.fileExists('node_modules');
     if (hasNodeModules) {
       const analysisResults = await this.analyzeDependencies(context, dependencyNames);
@@ -230,6 +243,71 @@ export class BundleSizeAspect implements AuditAspect {
       details: `Analyzed ${dependencyNames.length.toString()} production dependencies (size analysis skipped — node_modules not installed).`,
       issues,
     };
+  }
+
+  private checkOptimizationPatterns(
+    allDependencies: Readonly<Record<string, string>>,
+    _dependencyNames: ReadonlyArray<string>,
+    context: AuditContext,
+    issues: Array<AuditIssue>,
+  ): number {
+    let penalty = 0;
+
+    // Check for React apps without code splitting
+    const isReactApp =
+      'react' in allDependencies || 'next' in allDependencies || 'gatsby' in allDependencies;
+    const isLargeApp =
+      context.files.filter((file) => file.endsWith('.tsx') || file.endsWith('.jsx')).length > 20;
+
+    if (isReactApp && isLargeApp) {
+      const hasDynamicImports = context.files.some(
+        (file) => file.endsWith('.tsx') || file.endsWith('.jsx'),
+      );
+      // Note: full dynamic import detection would need file content scanning;
+      // this is a dependency-level heuristic check
+      const hasNextJs = 'next' in allDependencies;
+      if (!hasNextJs) {
+        issues.push({
+          severity: 'low',
+          message: 'Large React app may benefit from code splitting',
+          recommendation:
+            'Use React.lazy() and dynamic import() for route-level code splitting to reduce initial bundle size.',
+        });
+        penalty += 3;
+      }
+    }
+
+    // Check for image optimization
+    if (isReactApp) {
+      const hasImageOptimization =
+        'next' in allDependencies ||
+        'sharp' in allDependencies ||
+        'imagemin' in allDependencies ||
+        '@squoosh/lib' in allDependencies ||
+        'next-optimized-images' in allDependencies;
+
+      const hasImageFiles = context.files.some((file) => {
+        const lower = file.toLowerCase();
+        return (
+          lower.endsWith('.png') ||
+          lower.endsWith('.jpg') ||
+          lower.endsWith('.jpeg') ||
+          lower.endsWith('.webp')
+        );
+      });
+
+      if (hasImageFiles && !hasImageOptimization) {
+        issues.push({
+          severity: 'low',
+          message: 'No image optimization detected',
+          recommendation:
+            'Add image optimization (next/image, sharp, imagemin) to reduce image payload and improve loading performance.',
+        });
+        penalty += 3;
+      }
+    }
+
+    return penalty;
   }
 
   private checkKnownProblematicPackages(

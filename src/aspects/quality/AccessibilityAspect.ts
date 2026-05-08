@@ -215,6 +215,124 @@ function detectAnchorWithoutHref(
   return findings;
 }
 
+function detectFormInputWithoutLabel(
+  content: string,
+  filePath: string,
+  lineIndex: ReadonlyArray<number>,
+): ReadonlyArray<AccessibilityFinding> {
+  const findings: Array<AccessibilityFinding> = [];
+  const inputRegex = /<input\b([^>]*?)>/gs;
+  let match: RegExpExecArray | null;
+
+  while ((match = inputRegex.exec(content)) !== null) {
+    const attributes = match[1] ?? '';
+    const inputType = /\btype\s*=\s*["'](\w+)["']/.exec(attributes);
+    const type = inputType?.[1] ?? 'text';
+
+    // Skip hidden/submit/button inputs
+    if (type === 'hidden' || type === 'submit' || type === 'button') continue;
+
+    const hasLabel = /(?:aria-label|aria-labelledby|id)\s*=/.test(attributes);
+    if (!hasLabel) {
+      // Check if there's a <label> nearby (rough heuristic: within 200 chars before)
+      const contextStart = Math.max(0, match.index - 200);
+      const context = content.slice(contextStart, match.index);
+      const hasNearbyLabel = /<label\b/.test(context);
+
+      if (!hasNearbyLabel) {
+        const line = getLineNumber(lineIndex, match.index);
+        findings.push({
+          issue: {
+            severity: 'medium' as Severity,
+            message: `<input type="${type}"> without associated label`,
+            filePath,
+            line,
+            snippet: match[0].trim().slice(0, 120),
+            recommendation:
+              'Associate inputs with labels using <label> with htmlFor, or add aria-label for screen reader support.',
+          },
+          deduction: 3,
+        });
+      }
+    }
+  }
+
+  return findings;
+}
+
+function detectHeadingHierarchy(
+  content: string,
+  filePath: string,
+): ReadonlyArray<AccessibilityFinding> {
+  const findings: Array<AccessibilityFinding> = [];
+  const headingRegex = /<h([1-6])\b/g;
+  const headings: Array<{ readonly level: number; readonly line: number }> = [];
+  const lines = content.split('\n');
+
+  for (const [index, line] of lines.entries()) {
+    let match: RegExpExecArray | null;
+    headingRegex.lastIndex = 0;
+    while ((match = headingRegex.exec(line)) !== null) {
+      headings.push({ level: Number(match[1]), line: index + 1 });
+    }
+  }
+
+  for (let index = 1; index < headings.length; index++) {
+    const current = headings[index];
+    const previous = headings[index - 1];
+    if (current !== undefined && previous !== undefined && current.level > previous.level + 1) {
+      findings.push({
+        issue: {
+          severity: 'medium' as Severity,
+          message: `Heading hierarchy skip: h${previous.level.toString()} to h${current.level.toString()}`,
+          filePath,
+          line: current.line,
+          recommendation:
+            'Maintain heading hierarchy (h1 -> h2 -> h3). Skipping heading levels makes content harder to navigate for screen reader users.',
+        },
+        deduction: 3,
+      });
+    }
+  }
+
+  return findings;
+}
+
+function detectMissingFocusStyles(
+  content: string,
+  filePath: string,
+): ReadonlyArray<AccessibilityFinding> {
+  const findings: Array<AccessibilityFinding> = [];
+  const lines = content.split('\n');
+
+  for (const [index, line] of lines.entries()) {
+    // Check CSS files for outline:none without replacement
+    if (/outline\s*:\s*(?:none|0)\s*;/.test(line)) {
+      // Check if there's a replacement focus style nearby
+      const contextEnd = Math.min(lines.length, index + 5);
+      const nearbyLines = lines.slice(index, contextEnd).join('\n');
+      const hasReplacementStyle = /(?:box-shadow|border|outline-offset)/.test(nearbyLines);
+
+      if (!hasReplacementStyle) {
+        findings.push({
+          issue: {
+            severity: 'medium' as Severity,
+            message: 'Focus outline removed without replacement',
+            filePath,
+            line: index + 1,
+            snippet: line.trim().slice(0, 120),
+            recommendation:
+              'Do not remove focus outlines without providing an alternative visible focus indicator (box-shadow, border, etc.).',
+          },
+          deduction: 3,
+        });
+      }
+    }
+  }
+
+  return findings;
+}
+
 function analyzeFileForAccessibility(
   content: string,
   file: string,
@@ -228,6 +346,9 @@ function analyzeFileForAccessibility(
     ...detectClickableNonInteractive(content, relativePath, lineIndex),
     ...detectPositiveTabIndex(content, relativePath),
     ...detectAnchorWithoutHref(content, relativePath, lineIndex),
+    ...detectFormInputWithoutLabel(content, relativePath, lineIndex),
+    ...detectHeadingHierarchy(content, relativePath),
+    ...detectMissingFocusStyles(content, relativePath),
   ];
 }
 
@@ -240,7 +361,7 @@ export class AccessibilityAspect implements AuditAspect {
     let score = 100;
 
     const gitignoreFilter = await createGitignoreFilter(context);
-    const sourceExtensions = ['.tsx', '.jsx', '.vue', '.svelte'];
+    const sourceExtensions = ['.tsx', '.jsx', '.vue', '.svelte', '.css', '.scss'];
     const sourceFiles = await filterSourceFiles(context, gitignoreFilter, sourceExtensions);
 
     for (const file of sourceFiles) {
@@ -273,7 +394,7 @@ export class AccessibilityAspect implements AuditAspect {
         issues.length > 0
           ? `Found ${String(issues.length)} accessibility issue(s).`
           : 'No accessibility issues detected.',
-      details: `Scanned ${String(sourceFiles.length)} component file(s) for accessibility issues (missing alt, clickable non-interactive elements, positive tabIndex, anchor misuse).`,
+      details: `Scanned ${String(sourceFiles.length)} file(s) for accessibility issues (missing alt, labels, heading hierarchy, focus styles, clickable elements, tabIndex, anchors).`,
       issues,
     };
   }
