@@ -260,9 +260,6 @@ export class BundleSizeAspect implements AuditAspect {
       context.files.filter((file) => file.endsWith('.tsx') || file.endsWith('.jsx')).length > 20;
 
     if (isReactApp && isLargeApp) {
-      const hasDynamicImports = context.files.some(
-        (file) => file.endsWith('.tsx') || file.endsWith('.jsx'),
-      );
       // Note: full dynamic import detection would need file content scanning;
       // this is a dependency-level heuristic check
       const hasNextJs = 'next' in allDependencies;

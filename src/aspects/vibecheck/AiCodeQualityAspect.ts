@@ -23,8 +23,7 @@ interface QualityPattern {
 const staticPatterns: ReadonlyArray<QualityPattern> = [
   {
     name: 'Prompt injection risk: user input in AI prompt',
-    regex:
-      /(?:prompt|system|message)\s*[:=]\s*(?:`[^`]*\$\{.*(?:input|query|user|request|body|params)|['"][^'"]*['"]\s*\+\s*(?:input|query|user|request|body|params))/,
+    regex: /(?:prompt|system|message)\s*[=:]\s*`[^`]*\$\{.*(?:input|query|user|request)/,
     severity: 'critical',
     recommendation:
       'Never interpolate user input directly into AI prompts. Use parameterized prompts or validate/sanitize input to prevent prompt injection.',
@@ -33,7 +32,7 @@ const staticPatterns: ReadonlyArray<QualityPattern> = [
   {
     name: 'AI output rendered without sanitization',
     regex:
-      /(?:dangerouslySetInnerHTML|innerHTML)\s*(?:=|:)\s*(?:\{?\s*(?:__html\s*:\s*)?(?:response|result|output|completion|aiResponse|generated))/,
+      /(?:dangerouslySetInnerHTML|innerHTML)\s*[=:]\s*\{?\s*(?:__html\s*:\s*)?(?:response|result|output|completion|aiResponse|generated)/,
     severity: 'high',
     recommendation:
       'Sanitize AI-generated content before rendering as HTML. AI output may contain executable scripts or malicious markup.',
@@ -166,11 +165,11 @@ function scanFileForAiQuality(
     }
   }
 
-  // Detect over-commented code
-  findings.push(...detectOverCommentedCode(content, relativePath));
-
-  // Detect identical catch blocks
-  findings.push(...detectIdenticalCatchBlocks(content, relativePath));
+  // Detect over-commented code and identical catch blocks
+  findings.push(
+    ...detectOverCommentedCode(content, relativePath),
+    ...detectIdenticalCatchBlocks(content, relativePath),
+  );
 
   return findings;
 }

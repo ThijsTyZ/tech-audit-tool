@@ -6,7 +6,6 @@ import {
   type AuditContext,
   type AuditCategory,
   type AspectId,
-  type ProductionReadiness,
 } from '../types';
 import { computeProductionReadiness } from './ProductionReadinessCalculator';
 

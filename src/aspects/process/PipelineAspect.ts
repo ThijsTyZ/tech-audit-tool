@@ -66,7 +66,7 @@ async function checkBitbucketPipelines(context: AuditContext): Promise<PipelineC
   return { isFound: true, hasPrCheck, details };
 }
 
-async function checkGitLabCI(context: AuditContext): Promise<PipelineCheckResult> {
+async function checkGitlabCi(context: AuditContext): Promise<PipelineCheckResult> {
   const gitlabFile = '.gitlab-ci.yml';
   if (!(await context.fileExists(gitlabFile))) {
     return { isFound: false, hasPrCheck: false, details: '' };
@@ -220,7 +220,7 @@ export class PipelineAspect implements AuditAspect {
       details += bitbucket.details;
     }
 
-    const gitlab = await checkGitLabCI(context);
+    const gitlab = await checkGitlabCi(context);
     if (gitlab.isFound) {
       foundPipelines.push('GitLab CI');
       hasPrCheck ||= gitlab.hasPrCheck;

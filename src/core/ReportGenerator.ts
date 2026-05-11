@@ -6,7 +6,6 @@ import {
   type AspectId,
   type AuditIssue,
   type AuditCategory,
-  type ProductionReadiness,
 } from '../types';
 import { type AspectDelta, type ScoreComparison } from './ScoreHistory';
 
@@ -67,9 +66,13 @@ export const reportGenerator = {
   },
 
   addExecutiveSummary(lines: Array<string>, result: AuditResult): void {
-    const readiness = result.productionReadiness!;
-    lines.push('## Executive Summary', '');
+    const readiness = result.productionReadiness;
+    if (readiness === undefined) {
+      return;
+    }
     lines.push(
+      '## Executive Summary',
+      '',
       `**Production Readiness:** ${readiness.level.toString()}/10 — ${readiness.label}`,
       '',
     );
@@ -105,10 +108,11 @@ export const reportGenerator = {
       low: 3,
       info: 4,
     };
-    const sorted = [...allIssues].sort(
-      (a, b) => (severityOrder[a.issue.severity] ?? 4) - (severityOrder[b.issue.severity] ?? 4),
-    );
-    const topIssues = sorted.slice(0, 5);
+    const topIssues = allIssues
+      .toSorted(
+        (a, b) => (severityOrder[a.issue.severity] ?? 4) - (severityOrder[b.issue.severity] ?? 4),
+      )
+      .slice(0, 5);
 
     if (topIssues.length > 0) {
       lines.push('**Top Issues:**');
@@ -153,9 +157,8 @@ export const reportGenerator = {
     for (const [category, entries] of byCategory) {
       lines.push(`### ${category.charAt(0).toUpperCase() + category.slice(1)}`, '');
       for (const entry of entries) {
-        const fileRef = entry.issue.filePath
-          ? ` (\`${entry.issue.filePath}${entry.issue.line === undefined ? '' : `:${entry.issue.line.toString()}`}\`)`
-          : '';
+        const lineSuffix = entry.issue.line === undefined ? '' : `:${entry.issue.line.toString()}`;
+        const fileRef = entry.issue.filePath ? ` (\`${entry.issue.filePath}${lineSuffix}\`)` : '';
         lines.push(`- [ ] ${entry.issue.message}${fileRef}`);
       }
       lines.push('');

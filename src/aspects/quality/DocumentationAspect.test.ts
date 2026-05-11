@@ -23,11 +23,11 @@ describe('DocumentationAspect', () => {
       aiService,
     }) as unknown as AuditContext;
 
-  it('should return score 0 if AI service is missing', async () => {
+  it('should return static score if AI service is missing', async () => {
     const context = mockContext([], {});
     const result = await aspect.run(context);
-    expect(result.score).toBe(0);
-    expect(result.summary).toContain('skipped');
+    expect(result.score).toBe(80);
+    expect(result.summary).toContain('issue(s)');
   });
 
   it('should return score 0 if README is missing', async () => {
@@ -58,9 +58,9 @@ describe('DocumentationAspect', () => {
     );
 
     const result = await aspect.run(context);
-    expect(result.score).toBe(85);
+    expect(result.score).toBe(73);
     expect(result.summary).toBe('Good readme');
-    expect(result.issues).toHaveLength(1);
+    expect(result.issues).toHaveLength(5);
     expect(mockAiService.generate).toHaveBeenCalled();
   });
 

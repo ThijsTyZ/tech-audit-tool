@@ -11,8 +11,9 @@ import {
   toRelativePosixPath,
 } from '../../utils/fileFilters';
 
-const apiCallPattern =
-  /(?:fetch\s*\(|axios\.|\.get\s*\(|\.post\s*\(|\.put\s*\(|\.patch\s*\(|\.delete\s*\(|useSWR|useQuery|useMutation)/;
+const fetchApiPattern = /(?:fetch\s*\(|axios\.)/;
+const httpMethodPattern = /\.(?:get|post|put|patch|delete)\s*\(/;
+const dataHookPattern = /(?:useSWR|useQuery|useMutation)/;
 const componentExtensions = new Set(['.tsx', '.jsx', '.vue', '.svelte']);
 const hooksPattern = /(?:\/hooks\/|\.hook\.|use[A-Z])/;
 const servicesPattern = /(?:\/services\/|\/api\/|\.service\.|\.api\.)/;
@@ -49,7 +50,9 @@ function scanFileForConcernIssues(
     if (
       isComponent &&
       !isHookOrService &&
-      apiCallPattern.test(trimmed) && // Exclude imports and type definitions
+      (fetchApiPattern.test(trimmed) ||
+        httpMethodPattern.test(trimmed) ||
+        dataHookPattern.test(trimmed)) &&
       !trimmed.startsWith('import') &&
       !trimmed.startsWith('type') &&
       !trimmed.startsWith('interface')
@@ -104,13 +107,7 @@ function scanFileForConcernIssues(
   return findings;
 }
 
-function detectMixedStateManagement(
-  content: string,
-  file: string,
-  projectRoot: string,
-  statePatterns: Map<string, number>,
-): void {
-  const relativePath = toRelativePosixPath(file, projectRoot);
+function detectMixedStateManagement(content: string, statePatterns: Map<string, number>): void {
   const patterns: ReadonlyArray<{ readonly name: string; readonly regex: RegExp }> = [
     { name: 'Redux', regex: /(?:useSelector|useDispatch|createSlice|configureStore|connect\()/ },
     { name: 'Context', regex: /(?:createContext|useContext)\s*[(<]/ },
@@ -153,7 +150,7 @@ export class ConcernSeparationAspect implements AuditAspect {
           issues.push(issue);
         }
 
-        detectMixedStateManagement(content, file, context.projectRoot, statePatterns);
+        detectMixedStateManagement(content, statePatterns);
       } catch {
         // Ignore read errors
       }

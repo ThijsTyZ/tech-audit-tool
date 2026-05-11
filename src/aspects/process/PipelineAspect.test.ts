@@ -25,7 +25,8 @@ describe('PipelineAspect', () => {
   it('should detect GitHub Actions', async () => {
     // Ensure files list includes the file so directory check passes
     const context = mockContext(['.github/workflows/ci.yml'], {
-      '.github/workflows/ci.yml': 'on: pull_request',
+      '.github/workflows/ci.yml':
+        'on: pull_request\njobs:\n  ci:\n    steps:\n      - run: npm run lint\n      - run: npm test\n      - run: npm run build',
     });
     const result = await aspect.run(context);
     expect(result.score).toBe(100);

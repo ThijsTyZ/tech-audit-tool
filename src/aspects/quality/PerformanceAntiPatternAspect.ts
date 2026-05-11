@@ -11,8 +11,9 @@ const jsonClonePattern = /JSON\.parse\s*\(\s*JSON\.stringify\s*\(/;
 const newRegExpPattern = /new\s+RegExp\s*\(/;
 const loopStartPattern = /\b(?:for|while|do)\s*[({]/;
 const callbackLoopPattern = /\.(?:forEach|map|filter|reduce|flatMap|some|every|find)\s*\(/;
-const fetchAllPattern =
-  /\.find\s*\(\s*\{\s*\}\s*\)|\.findAll\s*\(\s*\)|SELECT\s+\*\s+FROM\s+(?!.*\bLIMIT\b)/i;
+const emptyFindPattern = /\.find\s*\(\s*\{\s*\}\s*\)/;
+const findAllPattern = /\.findAll\s*\(\s*\)/;
+const selectAllPattern = /SELECT\s+\*\s+FROM\s+(?!.*\bLIMIT\b)/i;
 const syncFsPattern =
   /fs\.(?:readFileSync|writeFileSync|appendFileSync|mkdirSync|readdirSync)\s*\(/;
 const chattyApiPattern = /(?:fetch|axios\.(?:get|post|put|patch|delete))\s*\(/;
@@ -144,7 +145,11 @@ function analyzeFile(content: string, filePath: string): ReadonlyArray<AuditIssu
     if (concatIssue) issues.push(concatIssue);
 
     // Fetch-all without pagination
-    if (fetchAllPattern.test(trimmed)) {
+    if (
+      emptyFindPattern.test(trimmed) ||
+      findAllPattern.test(trimmed) ||
+      selectAllPattern.test(trimmed)
+    ) {
       issues.push({
         severity: 'medium',
         message: 'Database query without filtering or pagination',

@@ -564,7 +564,7 @@ export const getAvailableAspects = (aiService?: unknown): Array<AspectMetadata> 
       description: 'Documentation quality analysis (AI-enhanced when available)',
       value: 'documentation',
       category: 'quality' as AuditCategory,
-      create: () => new DocumentationAspect(),
+      create: (): AuditAspect => new DocumentationAspect(),
     },
   ];
 
