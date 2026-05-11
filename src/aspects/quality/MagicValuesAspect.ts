@@ -70,6 +70,59 @@ function detectMagicNumbers(
   return findings;
 }
 
+const commonStrings = new Set([
+  // HTTP methods
+  'GET',
+  'POST',
+  'PUT',
+  'PATCH',
+  'DELETE',
+  'HEAD',
+  'OPTIONS',
+  // Encodings and content types
+  'utf8',
+  'ascii',
+  'base64',
+  'hex',
+  'application/json',
+  'text/html',
+  'text/plain',
+  'multipart/form-data',
+  // DOM events
+  'click',
+  'submit',
+  'change',
+  'input',
+  'focus',
+  'blur',
+  'keydown',
+  'keyup',
+  'mousedown',
+  'mouseup',
+  'mouseover',
+  'scroll',
+  'resize',
+  'load',
+  'error',
+  // Common framework strings
+  'development',
+  'production',
+  'test',
+  'staging',
+  'true',
+  'false',
+  'null',
+  'undefined',
+  'asc',
+  'desc',
+  'ASC',
+  'DESC',
+  'div',
+  'span',
+  'button',
+  'input',
+]);
+
 const repeatedStringPattern = /(['"])([^'"]{3,})\1/g;
 
 function detectMagicStrings(
@@ -95,8 +148,13 @@ function detectMagicStrings(
     repeatedStringPattern.lastIndex = 0;
     while ((match = repeatedStringPattern.exec(trimmed)) !== null) {
       const value = match[2] ?? '';
-      // Skip common non-magic strings
-      if (value.startsWith('/') || value.startsWith('http') || value.includes(' ')) {
+      // Skip common non-magic strings (paths, URLs, sentences, framework constants)
+      if (
+        value.startsWith('/') ||
+        value.startsWith('http') ||
+        value.includes(' ') ||
+        commonStrings.has(value)
+      ) {
         continue;
       }
       const occurrences = stringCounts.get(value) ?? [];

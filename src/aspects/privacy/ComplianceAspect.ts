@@ -38,9 +38,10 @@ export class ComplianceAspect implements AuditAspect {
       score -= 8;
     }
 
-    // Check for cookie consent library in dependencies
+    // Check dependencies for cookie consent, tracking, and accessibility testing
     let hasCookieConsent = false;
     let hasTrackingLibrary = false;
+    let hasA11yTesting = false;
     const trackingLibraries: Array<string> = [];
 
     try {
@@ -73,6 +74,13 @@ export class ComplianceAspect implements AuditAspect {
           trackingLibraries.push(tracking.label);
         }
       }
+
+      hasA11yTesting =
+        'axe-core' in allDependencies ||
+        '@axe-core/react' in allDependencies ||
+        'jest-axe' in allDependencies ||
+        '@testing-library/jest-dom' in allDependencies ||
+        'pa11y' in allDependencies;
     } catch {
       // No package.json
     }
@@ -94,25 +102,6 @@ export class ComplianceAspect implements AuditAspect {
         recommendation:
           'Document all tracking libraries and their data collection practices in your privacy policy.',
       });
-    }
-
-    // Check for accessibility testing library
-    let hasA11yTesting = false;
-    try {
-      const packageJsonContent = await context.readFile('package.json');
-      const packageJson = JSON.parse(packageJsonContent) as Record<string, unknown>;
-      const allDependencies = {
-        ...(packageJson['dependencies'] as Record<string, string> | undefined),
-        ...(packageJson['devDependencies'] as Record<string, string> | undefined),
-      };
-      hasA11yTesting =
-        'axe-core' in allDependencies ||
-        '@axe-core/react' in allDependencies ||
-        'jest-axe' in allDependencies ||
-        '@testing-library/jest-dom' in allDependencies ||
-        'pa11y' in allDependencies;
-    } catch {
-      // No package.json
     }
 
     if (!hasA11yTesting) {

@@ -23,7 +23,7 @@ interface ValidationPattern {
 const validationPatterns: ReadonlyArray<ValidationPattern> = [
   {
     name: 'req.body used without validation',
-    regex: /req\.body\[/,
+    regex: /req\.body(?:\[|\.(?!(?:pipe|on|destroy|read)\b))/,
     severity: 'medium',
     recommendation:
       'Validate request body before use. Consider using zod, yup, joi, or class-validator to define and enforce schemas.',
@@ -31,7 +31,7 @@ const validationPatterns: ReadonlyArray<ValidationPattern> = [
   },
   {
     name: 'req.query used directly',
-    regex: /req\.query\[/,
+    regex: /req\.query(?:\[|\.(?!(?:pipe|on|destroy|read)\b))/,
     severity: 'medium',
     recommendation:
       'Validate and sanitize query parameters before use. Use a validation library to parse query params safely.',
@@ -39,7 +39,7 @@ const validationPatterns: ReadonlyArray<ValidationPattern> = [
   },
   {
     name: 'req.params used directly',
-    regex: /req\.params\[/,
+    regex: /req\.params(?:\[|\.(?!(?:pipe|on|destroy|read)\b))/,
     severity: 'low',
     recommendation:
       'Validate route parameters to ensure they match expected formats (e.g., UUIDs, numeric IDs).',

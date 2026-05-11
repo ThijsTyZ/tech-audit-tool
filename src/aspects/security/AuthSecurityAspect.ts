@@ -31,19 +31,11 @@ const authPatterns: ReadonlyArray<SecurityPattern> = [
   },
   {
     name: 'CORS wildcard origin',
-    regex: /cors\s*\(\s*\{[^}]*origin\s*:\s*['"]?\*['"]?/,
+    regex: /origin\s*:\s*['"]\*['"]/,
     severity: 'high',
     recommendation:
       'Avoid using wildcard (*) CORS origin in production. Specify allowed origins explicitly to prevent unauthorized cross-origin requests.',
     scoreDeduction: 8,
-  },
-  {
-    name: 'CORS with credentials and wildcard',
-    regex: /cors\s*\(\s*\{[^}]*credentials\s*:\s*true/,
-    severity: 'medium',
-    recommendation:
-      'When using credentials with CORS, ensure origin is not set to wildcard (*). Specify exact origins.',
-    scoreDeduction: 5,
   },
 ];
 
@@ -124,6 +116,25 @@ function scanFileForAuthIssues(
         });
       }
     }
+  }
+
+  // File-level CORS check: credentials with wildcard origin
+  const hasCorsImport = /cors/i.test(content);
+  if (
+    hasCorsImport &&
+    /credentials\s*:\s*true/.test(content) &&
+    /origin\s*:\s*['"]\*['"]/.test(content)
+  ) {
+    findings.push({
+      issue: {
+        severity: 'high',
+        message: 'CORS with credentials and wildcard origin detected',
+        filePath: relativePath,
+        recommendation:
+          'When using credentials with CORS, you must specify exact origins. Wildcard (*) is not allowed with credentials by the CORS spec.',
+      },
+      deduction: 10,
+    });
   }
 
   return findings;
