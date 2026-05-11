@@ -361,13 +361,22 @@ export function parseAuditReport(markdown: string): AuditResult {
 
   const { projectName, timestamp, overallScore, isPullRequestMode } = parseReportHeader(lines);
 
-  // Parse aspect sections
+  // Parse aspect sections (only under "## Detailed Results")
   const aspects: Array<AspectResult> = [];
   let index = 0;
+  let isInDetailedResults = false;
 
   while (index < lines.length) {
     const line = lines[index];
-    if (line?.startsWith('### ')) {
+    if (line === '## Detailed Results') {
+      isInDetailedResults = true;
+      index += 1;
+      continue;
+    }
+    if (isInDetailedResults && line?.startsWith('## ')) {
+      break;
+    }
+    if (isInDetailedResults && line?.startsWith('### ')) {
       const result = parseAspectSection(lines, index);
       aspects.push(result.aspect);
       index = result.endIndex;

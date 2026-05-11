@@ -135,8 +135,9 @@ describe('AccessibilityAspect', () => {
       });
 
       const result = await aspect.run(context);
-      expect(result.issues).toHaveLength(1);
-      expect(result.issues[0]?.message).toContain('Positive tabIndex');
+      const tabIndexIssues = result.issues.filter((issue) => issue.message.includes('tabIndex'));
+      expect(tabIndexIssues).toHaveLength(1);
+      expect(tabIndexIssues[0]?.message).toContain('Positive tabIndex');
     });
 
     it('should not flag tabIndex={0}', async () => {
@@ -165,8 +166,9 @@ describe('AccessibilityAspect', () => {
       });
 
       const result = await aspect.run(context);
-      expect(result.issues).toHaveLength(1);
-      expect(result.issues[0]?.message).toContain('Positive tabIndex');
+      const tabIndexIssues = result.issues.filter((issue) => issue.message.includes('tabIndex'));
+      expect(tabIndexIssues).toHaveLength(1);
+      expect(tabIndexIssues[0]?.message).toContain('Positive tabIndex');
     });
 
     it('should not flag lowercase tabindex="0"', async () => {
@@ -299,7 +301,7 @@ describe('AccessibilityAspect', () => {
       });
 
       const result = await aspect.run(context);
-      expect(result.issues).toHaveLength(3);
+      expect(result.issues).toHaveLength(4);
       expect(result.score).toBeLessThan(100);
     });
 

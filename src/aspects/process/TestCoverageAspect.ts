@@ -209,12 +209,12 @@ export class TestCoverageAspect implements AuditAspect {
   private classifyTestFiles(files: ReadonlyArray<string>): {
     unit: number;
     integration: number;
-    e2e: number;
+    endToEnd: number;
     total: number;
   } {
     let unit = 0;
     let integration = 0;
-    let e2e = 0;
+    let endToEnd = 0;
 
     for (const file of files) {
       const lower = file.toLowerCase();
@@ -224,7 +224,7 @@ export class TestCoverageAspect implements AuditAspect {
         lower.includes('playwright/') ||
         lower.includes('e2e/')
       ) {
-        e2e++;
+        endToEnd++;
       } else if (lower.includes('.integration.') || lower.includes('integration/')) {
         integration++;
       } else if (
@@ -236,7 +236,7 @@ export class TestCoverageAspect implements AuditAspect {
       }
     }
 
-    return { unit, integration, e2e, total: unit + integration + e2e };
+    return { unit, integration, endToEnd, total: unit + integration + endToEnd };
   }
 
   private async buildFallbackResult(context: AuditContext): Promise<AspectResult> {
@@ -258,9 +258,9 @@ export class TestCoverageAspect implements AuditAspect {
     // Add test type classification
     const testTypes = this.classifyTestFiles(context.files);
     if (testTypes.total > 0) {
-      details += `\n\n**Test Type Distribution:**\n- Unit tests: ${testTypes.unit.toString()}\n- Integration tests: ${testTypes.integration.toString()}\n- E2E tests: ${testTypes.e2e.toString()}`;
+      details += `\n\n**Test Type Distribution:**\n- Unit tests: ${testTypes.unit.toString()}\n- Integration tests: ${testTypes.integration.toString()}\n- E2E tests: ${testTypes.endToEnd.toString()}`;
 
-      if (testTypes.unit > 0 && testTypes.integration === 0 && testTypes.e2e === 0) {
+      if (testTypes.unit > 0 && testTypes.integration === 0 && testTypes.endToEnd === 0) {
         issues.push({
           severity: 'low',
           message: 'Only unit tests detected — no integration or E2E tests',

@@ -22,7 +22,8 @@ const allowedNumbers = new Set([
   24, 60, 1024,
 ]);
 
-const magicNumberPattern = /(?:===?\s*|!==?\s*|[<>]=?\s*|return\s+|:\s*)(-?\d+(?:\.\d+)?)\b/;
+const comparisonNumberPattern = /(?:===?\s*|!==?\s*)(-?\d+(?:\.\d+)?)\b/;
+const returnNumberPattern = /(?:return\s+|:\s*|[<>]=?\s*)(-?\d+(?:\.\d+)?)\b/;
 const constDeclarationPattern = /^\s*(?:const|readonly|static\s+readonly)\s/;
 const enumPattern = /^\s*(?:enum\s|[A-Z_]+\s*=)/;
 
@@ -46,7 +47,7 @@ function detectMagicNumbers(
       continue;
     }
 
-    const match = magicNumberPattern.exec(trimmed);
+    const match = comparisonNumberPattern.exec(trimmed) ?? returnNumberPattern.exec(trimmed);
     if (match?.[1] !== undefined) {
       const value = Number(match[1]);
       if (!allowedNumbers.has(value) && !Number.isNaN(value)) {

@@ -21,49 +21,6 @@ interface PatternCheck {
   readonly scoreDeduction: number;
 }
 
-function checkHallucinatedImports(
-  content: string,
-  filePath: string,
-  installedPackages: ReadonlySet<string>,
-): ReadonlyArray<{ readonly issue: AuditIssue; readonly deduction: number }> {
-  const findings: Array<{ readonly issue: AuditIssue; readonly deduction: number }> = [];
-  const importRegex =
-    /(?:import\s+.*\s+from\s+['"]([^./][^'"]*?)['"]|require\s*\(\s*['"]([^./][^'"]*?)['"]\s*\))/g;
-  const lines = content.split('\n');
-
-  for (const [index, line] of lines.entries()) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
-
-    let match: RegExpExecArray | null;
-    importRegex.lastIndex = 0;
-    while ((match = importRegex.exec(line)) !== null) {
-      const packageName = match[1] ?? match[2] ?? '';
-      // Get the root package name (handle scoped packages)
-      const rootPackage = packageName.startsWith('@')
-        ? packageName.split('/').slice(0, 2).join('/')
-        : (packageName.split('/')[0] ?? '');
-
-      if (rootPackage && !installedPackages.has(rootPackage) && !isBuiltinModule(rootPackage)) {
-        findings.push({
-          issue: {
-            severity: 'high',
-            message: `Import from uninstalled package "${rootPackage}"`,
-            filePath,
-            line: index + 1,
-            snippet: trimmed.slice(0, 120),
-            recommendation:
-              'This import references a package not listed in package.json. This may be a hallucinated import from AI-generated code. Install the package or remove the import.',
-          },
-          deduction: 8,
-        });
-      }
-    }
-  }
-
-  return findings;
-}
-
 const builtinModules = new Set([
   'node:assert',
   'node:buffer',
@@ -151,6 +108,68 @@ function isBuiltinModule(name: string): boolean {
   return builtinModules.has(name);
 }
 
+function processPackageMatch(
+  packageName: string,
+  index: number,
+  trimmed: string,
+  filePath: string,
+  installedPackages: ReadonlySet<string>,
+  findings: Array<{ readonly issue: AuditIssue; readonly deduction: number }>,
+): void {
+  if (!packageName) return;
+  // Get the root package name (handle scoped packages)
+  const rootPackage = packageName.startsWith('@')
+    ? packageName.split('/').slice(0, 2).join('/')
+    : (packageName.split('/')[0] ?? '');
+
+  if (rootPackage && !installedPackages.has(rootPackage) && !isBuiltinModule(rootPackage)) {
+    findings.push({
+      issue: {
+        severity: 'high',
+        message: `Import from uninstalled package "${rootPackage}"`,
+        filePath,
+        line: index + 1,
+        snippet: trimmed.slice(0, 120),
+        recommendation:
+          'This import references a package not listed in package.json. This may be a hallucinated import from AI-generated code. Install the package or remove the import.',
+      },
+      deduction: 8,
+    });
+  }
+}
+
+function checkHallucinatedImports(
+  content: string,
+  filePath: string,
+  installedPackages: ReadonlySet<string>,
+): ReadonlyArray<{ readonly issue: AuditIssue; readonly deduction: number }> {
+  const findings: Array<{ readonly issue: AuditIssue; readonly deduction: number }> = [];
+  const importFromRegex = /import\s+.*\s+from\s+['"]([^./][^'"]*?)['"]/g;
+  const requireRegex = /require\s*\(\s*['"]([^./][^'"]*?)['"]\s*\)/g;
+  const lines = content.split('\n');
+
+  for (const [index, line] of lines.entries()) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+
+    let match: RegExpExecArray | null;
+    importFromRegex.lastIndex = 0;
+    requireRegex.lastIndex = 0;
+
+    const matchImport = (regex: RegExp): void => {
+      while ((match = regex.exec(line)) !== null) {
+        const packageName = match[1] ?? '';
+        processPackageMatch(packageName, index, trimmed, filePath, installedPackages, findings);
+      }
+    };
+
+    matchImport(importFromRegex);
+    matchImport(requireRegex);
+  }
+
+  return findings;
+}
+
 const placeholderPatterns: ReadonlyArray<{
   readonly pattern: RegExp;
   readonly check: PatternCheck;
@@ -188,8 +207,9 @@ const placeholderPatterns: ReadonlyArray<{
   },
 ];
 
-const fakeAuthPattern =
-  /(?:isAuthenticated|isAuthorized|isAdmin|checkAuth|verifyAuth)\s*(?:=\s*\(\s*\)\s*(?:=>|:)\s*(?:true|Promise\.resolve\(true\))|[^{]*\{\s*return\s+true\s*;?\s*\})/;
+const authFunctionNamePattern = /(?:isAuthenticated|isAuthorized|isAdmin|checkAuth|verifyAuth)/;
+const arrowTruePattern = /[=]\s*\(\s*\)\s*=>\s*true/;
+const blockReturnTruePattern = /\{\s*return\s+true\s*;?\s*\}/;
 
 function scanFileForAiPatterns(
   content: string,
@@ -229,7 +249,10 @@ function scanFileForAiPatterns(
     }
 
     // Check for fake security checks
-    if (fakeAuthPattern.test(trimmed)) {
+    if (
+      authFunctionNamePattern.test(trimmed) &&
+      (arrowTruePattern.test(trimmed) || blockReturnTruePattern.test(trimmed))
+    ) {
       findings.push({
         issue: {
           severity: 'critical',

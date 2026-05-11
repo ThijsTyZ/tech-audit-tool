@@ -67,7 +67,7 @@ const privacyPatterns: ReadonlyArray<PrivacyPattern> = [
   },
   {
     name: 'Unencrypted password handling',
-    regex: /password\s*(?:=|:)\s*(?:req\.|request\.|body\.|params\.|query\.)/i,
+    regex: /password\s*[=:]\s*(?:req\.|request\.|body\.|params\.|query\.)/i,
     severity: 'medium',
     recommendation:
       'Ensure passwords are hashed (bcrypt, argon2) before storage. Never store or transmit plain-text passwords.',

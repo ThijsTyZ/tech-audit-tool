@@ -4,7 +4,6 @@ import {
   type AuditIssue,
   type AuditResult,
   type AspectResult,
-  type ProductionReadiness,
 } from '../types';
 
 export const htmlReporter = {
@@ -569,12 +568,12 @@ export const htmlReporter = {
     }
 
     const readiness = result.productionReadiness;
-    const gaugeColor =
-      readiness.level >= 7
-        ? 'var(--score-high)'
-        : readiness.level >= 5
-          ? 'var(--score-medium)'
-          : 'var(--score-low)';
+    let gaugeColor = 'var(--score-low)';
+    if (readiness.level >= 7) {
+      gaugeColor = 'var(--score-high)';
+    } else if (readiness.level >= 5) {
+      gaugeColor = 'var(--score-medium)';
+    }
     const gaugeWidth = ((readiness.level / 10) * 100).toString();
 
     const blockersHtml =
@@ -592,10 +591,11 @@ export const htmlReporter = {
     const allIssues = result.aspects.flatMap((aspect) =>
       aspect.issues.map((issue) => ({ aspectName: aspect.aspectName, issue })),
     );
-    const sorted = [...allIssues].sort(
-      (a, b) => (severityOrder[a.issue.severity] ?? 4) - (severityOrder[b.issue.severity] ?? 4),
-    );
-    const topIssues = sorted.slice(0, 5);
+    const topIssues = allIssues
+      .toSorted(
+        (a, b) => (severityOrder[a.issue.severity] ?? 4) - (severityOrder[b.issue.severity] ?? 4),
+      )
+      .slice(0, 5);
     const topIssuesHtml =
       topIssues.length > 0
         ? `<h4>Top Issues</h4><ul>${topIssues

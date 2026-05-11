@@ -23,55 +23,6 @@ export class DocumentationAspect implements AuditAspect {
   public readonly name = 'Documentation (AI)';
   public readonly aiMode = 'required' as const;
 
-  private runStaticChecks(context: AuditContext): ReadonlyArray<AuditIssue> {
-    const issues: Array<AuditIssue> = [];
-    const lowerFiles = context.files.map((file) => file.toLowerCase());
-
-    // CONTRIBUTING.md
-    if (!lowerFiles.some((file) => file.includes('contributing.md'))) {
-      issues.push({
-        severity: 'low',
-        message: 'No CONTRIBUTING.md found',
-        recommendation:
-          'Add a CONTRIBUTING.md with guidelines for code style, PR process, and development setup.',
-      });
-    }
-
-    // Architecture docs
-    const hasArchDocs =
-      lowerFiles.some((file) => file.includes('architecture.md')) ||
-      lowerFiles.some((file) => file.includes('/adr/') || file.includes('/adrs/'));
-    if (!hasArchDocs) {
-      issues.push({
-        severity: 'low',
-        message: 'No architecture documentation found',
-        recommendation:
-          'Add architecture docs (docs/architecture.md or ADR directory) to help new developers understand the system design.',
-      });
-    }
-
-    // .env.example
-    if (!lowerFiles.some((file) => file.includes('.env.example') || file.includes('.env.sample'))) {
-      issues.push({
-        severity: 'low',
-        message: 'No .env.example file found',
-        recommendation:
-          'Add a .env.example documenting all required environment variables with placeholder values.',
-      });
-    }
-
-    // CHANGELOG.md
-    if (!lowerFiles.some((file) => file.includes('changelog.md'))) {
-      issues.push({
-        severity: 'info',
-        message: 'No CHANGELOG.md found',
-        recommendation: 'Add a CHANGELOG.md to track notable changes between releases.',
-      });
-    }
-
-    return issues;
-  }
-
   public async run(context: AuditContext): Promise<AspectResult> {
     // Always run static checks
     const staticIssues = this.runStaticChecks(context);
@@ -197,5 +148,54 @@ ${truncatedContent}`;
         issues: [],
       };
     }
+  }
+
+  private runStaticChecks(context: AuditContext): ReadonlyArray<AuditIssue> {
+    const issues: Array<AuditIssue> = [];
+    const lowerFiles = context.files.map((file) => file.toLowerCase());
+
+    // CONTRIBUTING.md
+    if (!lowerFiles.some((file) => file.includes('contributing.md'))) {
+      issues.push({
+        severity: 'low',
+        message: 'No CONTRIBUTING.md found',
+        recommendation:
+          'Add a CONTRIBUTING.md with guidelines for code style, PR process, and development setup.',
+      });
+    }
+
+    // Architecture docs
+    const hasArchDocumentation =
+      lowerFiles.some((file) => file.includes('architecture.md')) ||
+      lowerFiles.some((file) => file.includes('/adr/') || file.includes('/adrs/'));
+    if (!hasArchDocumentation) {
+      issues.push({
+        severity: 'low',
+        message: 'No architecture documentation found',
+        recommendation:
+          'Add architecture docs (docs/architecture.md or ADR directory) to help new developers understand the system design.',
+      });
+    }
+
+    // .env.example
+    if (!lowerFiles.some((file) => file.includes('.env.example') || file.includes('.env.sample'))) {
+      issues.push({
+        severity: 'low',
+        message: 'No .env.example file found',
+        recommendation:
+          'Add a .env.example documenting all required environment variables with placeholder values.',
+      });
+    }
+
+    // CHANGELOG.md
+    if (!lowerFiles.some((file) => file.includes('changelog.md'))) {
+      issues.push({
+        severity: 'info',
+        message: 'No CHANGELOG.md found',
+        recommendation: 'Add a CHANGELOG.md to track notable changes between releases.',
+      });
+    }
+
+    return issues;
   }
 }

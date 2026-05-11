@@ -139,12 +139,12 @@ export class InfrastructureAspect implements AuditAspect {
     }
 
     // Check for deployment documentation
-    const hasDeploymentDocs = checkFilePresence(context.files, [
+    const hasDeploymentDocumentation = checkFilePresence(context.files, [
       'deployment.md',
       'deploy.md',
       'DEPLOYMENT.md',
     ]);
-    if (!hasDeploymentDocs && hasDockerfile) {
+    if (!hasDeploymentDocumentation && hasDockerfile) {
       issues.push({
         severity: 'low',
         message: 'No deployment documentation found',
