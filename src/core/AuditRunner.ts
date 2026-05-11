@@ -219,7 +219,18 @@ export class AuditRunner {
     results: ReadonlyArray<AspectResult>,
     context: AuditContext,
   ): number {
-    const cap = context.config.securityScoreCap ?? 60;
+    const cap = context.config.securityScoreCap;
+    if (cap === undefined) {
+      return score;
+    }
+
+    if (!Number.isFinite(cap) || cap < 0 || cap > 100) {
+      console.warn(
+        `Warning: Invalid securityScoreCap value "${String(cap)}". ` +
+          'Expected a finite number between 0 and 100. Ignoring cap.',
+      );
+      return score;
+    }
 
     const hasCriticalSecurityIssues = results.some((result) => {
       const category = this.aspectCategories.get(result.aspectId);
