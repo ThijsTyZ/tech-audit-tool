@@ -44,6 +44,7 @@ export interface AuditResult {
   readonly overallScore: number;
   readonly isPullRequestMode?: boolean;
   readonly productionReadiness?: ProductionReadiness;
+  readonly filesScanned?: ReadonlyArray<string>;
 }
 
 export interface AuditContext {
