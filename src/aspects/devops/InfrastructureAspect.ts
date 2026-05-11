@@ -5,6 +5,7 @@ import {
   type AuditContext,
   type AuditIssue,
 } from '../../types';
+import { createGitignoreFilter, filterSourceFiles } from '../../utils/fileFilters';
 
 function checkFilePresence(files: ReadonlyArray<string>, patterns: ReadonlyArray<string>): boolean {
   const lowerFiles = files.map((file) => file.toLowerCase());
@@ -91,18 +92,19 @@ export class InfrastructureAspect implements AuditAspect {
         'koa' in allDependencies;
 
       if (hasServer) {
-        // Check source files for health endpoints
-        for (const file of context.files) {
-          if (file.endsWith('.ts') || file.endsWith('.js')) {
-            try {
-              const content = await context.readFile(file);
-              if (/['"]\/health(?:z)?['"]/.test(content) || /['"]\/ready['"]/.test(content)) {
-                hasHealthCheck = true;
-                break;
-              }
-            } catch {
-              // Ignore
+        // Check source files for health endpoints (filtered to avoid scanning node_modules, etc.)
+        const ig = await createGitignoreFilter(context);
+        const sourceFiles = await filterSourceFiles(context, ig, ['.ts', '.js', '.mjs', '.cjs']);
+
+        for (const file of sourceFiles) {
+          try {
+            const content = await context.readFile(file);
+            if (/['"]\/health(?:z)?['"]/.test(content) || /['"]\/ready['"]/.test(content)) {
+              hasHealthCheck = true;
+              break;
             }
+          } catch {
+            // Ignore
           }
         }
 

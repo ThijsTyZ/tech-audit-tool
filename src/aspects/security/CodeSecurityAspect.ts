@@ -136,11 +136,11 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
     scoreDeduction: 5,
   },
   {
-    name: 'Cookie set without httpOnly or secure flags',
-    regex: /document\.cookie\s*=\s*(?!.*(?:httpOnly|secure))/,
+    name: 'Client-side cookie manipulation',
+    regex: /document\.cookie\s*=/,
     severity: 'medium',
     recommendation:
-      'Set cookies with httpOnly and secure flags to prevent XSS-based cookie theft and ensure cookies are only sent over HTTPS.',
+      'Avoid setting cookies via document.cookie. Use server-side Set-Cookie headers with httpOnly and secure flags instead, as client-side cookies are vulnerable to XSS attacks.',
     scoreDeduction: 5,
   },
   {

@@ -83,8 +83,8 @@ export function computeProductionReadiness(
   const blockers: Array<string> = [];
   const averageScore = results.reduce((sum, result) => sum + result.score, 0) / results.length;
 
-  // Base level from average score (0-100 mapped to 0-10)
-  let level = Math.round(averageScore / 10);
+  // Base level from average score (0-100 mapped to 0-10, conservative rounding)
+  let level = Math.floor(averageScore / 10);
 
   // Check for critical security issues — caps at 4
   const hasCriticalSecurity = hasCriticalSecurityIssues(results, aspectCategories);

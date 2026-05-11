@@ -38,14 +38,6 @@ const staticPatterns: ReadonlyArray<QualityPattern> = [
       'Sanitize AI-generated content before rendering as HTML. AI output may contain executable scripts or malicious markup.',
     scoreDeduction: 10,
   },
-  {
-    name: 'Over-commented trivial code',
-    regex: /^$/,
-    severity: 'info',
-    recommendation:
-      'Remove redundant comments that describe obvious code. Good code is self-documenting.',
-    scoreDeduction: 0,
-  },
 ];
 
 function detectOverCommentedCode(
@@ -146,9 +138,7 @@ function scanFileForAiQuality(
       continue;
     }
 
-    // Check static patterns (skip the placeholder over-commented pattern)
     for (const pattern of staticPatterns) {
-      if (pattern.scoreDeduction === 0) continue;
       if (pattern.regex.test(trimmed)) {
         findings.push({
           issue: {

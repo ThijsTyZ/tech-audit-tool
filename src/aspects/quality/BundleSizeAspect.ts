@@ -174,12 +174,7 @@ export class BundleSizeAspect implements AuditAspect {
       ...dependencies,
       ...projectPackageJson.devDependencies,
     };
-    const optimizationPenalty = this.checkOptimizationPatterns(
-      allDependencies,
-      dependencyNames,
-      context,
-      issues,
-    );
+    const optimizationPenalty = this.checkOptimizationPatterns(allDependencies, context, issues);
     score -= optimizationPenalty;
 
     const hasNodeModules = await context.fileExists('node_modules');
@@ -247,7 +242,6 @@ export class BundleSizeAspect implements AuditAspect {
 
   private checkOptimizationPatterns(
     allDependencies: Readonly<Record<string, string>>,
-    _dependencyNames: ReadonlyArray<string>,
     context: AuditContext,
     issues: Array<AuditIssue>,
   ): number {

@@ -97,6 +97,15 @@ export function getProfileDefaults(profile: AuditProfile): AuditConfig {
   return profileMap[profile];
 }
 
+function mergeRecord<T>(
+  userValue: Readonly<Record<string, T>> | undefined,
+  defaultValue: Readonly<Record<string, T>> | undefined,
+): Readonly<Record<string, T>> | undefined {
+  if (userValue === undefined) return defaultValue;
+  if (defaultValue === undefined) return userValue;
+  return { ...defaultValue, ...userValue };
+}
+
 export function mergeConfigWithProfile(
   userConfig: AuditConfig,
   profile: AuditProfile,
@@ -105,15 +114,31 @@ export function mergeConfigWithProfile(
 
   const aspects = userConfig.aspects ?? defaults.aspects;
   const ignore = userConfig.ignore ?? defaults.ignore;
-  const thresholds = userConfig.thresholds ?? defaults.thresholds;
   const licenses = userConfig.licenses ?? defaults.licenses;
-  const weights = userConfig.weights ?? defaults.weights;
-  const aspectWeights = userConfig.aspectWeights ?? defaults.aspectWeights;
   const concurrency = userConfig.concurrency ?? defaults.concurrency;
   const aspectTimeoutMs = userConfig.aspectTimeoutMs ?? defaults.aspectTimeoutMs;
   const aiAspectTimeoutMs = userConfig.aiAspectTimeoutMs ?? defaults.aiAspectTimeoutMs;
   const aspectTimeouts = userConfig.aspectTimeouts ?? defaults.aspectTimeouts;
   const securityScoreCap = userConfig.securityScoreCap ?? defaults.securityScoreCap;
+
+  // Deep merge for nested record types so partial user overrides don't replace entire defaults
+  const weights = mergeRecord(userConfig.weights, defaults.weights);
+  const aspectWeights = mergeRecord(userConfig.aspectWeights, defaults.aspectWeights);
+  const mergedThresholds = (): AuditConfig['thresholds'] => {
+    if (userConfig.thresholds === undefined && defaults.thresholds === undefined) {
+      return undefined;
+    }
+    const mergedCritical = mergeRecord(
+      userConfig.thresholds?.critical,
+      defaults.thresholds?.critical,
+    );
+    return {
+      ...defaults.thresholds,
+      ...userConfig.thresholds,
+      ...(mergedCritical === undefined ? {} : { critical: mergedCritical }),
+    };
+  };
+  const thresholds = mergedThresholds();
 
   return {
     profile,

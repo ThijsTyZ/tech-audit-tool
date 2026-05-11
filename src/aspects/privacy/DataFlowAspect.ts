@@ -37,11 +37,6 @@ function detectDirectDataExposure(
         deduction: 5,
       });
     }
-
-    // Check for missing data deletion endpoints pattern
-    if (/(?:router|app)\.(?:delete|del)\s*\(\s*['"].*(?:user|account|profile)/i.test(trimmed)) {
-      // This is good - we see a delete endpoint
-    }
   }
 
   return findings;
