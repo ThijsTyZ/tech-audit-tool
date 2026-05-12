@@ -409,11 +409,15 @@ export const reportGenerator = {
       '',
       `<details><summary>${files.length.toString()} files were included in this audit</summary>`,
       '',
-      ...files.map((file) => `- \`${file}\``),
+      ...files.map((file) => `- \`${this.escapeMarkdownInlineCode(file)}\``),
       '',
       '</details>',
       '',
     );
+  },
+
+  escapeMarkdownInlineCode(value: string): string {
+    return value.replaceAll('`', String.raw`\``).replaceAll(/\r\n|\n|\r/gu, String.raw`\n`);
   },
 
   getSeverityIcon(severity: Severity): string {
