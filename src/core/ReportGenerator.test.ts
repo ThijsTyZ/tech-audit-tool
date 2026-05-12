@@ -252,6 +252,16 @@ describe('reportGenerator', () => {
       expect(markdown).toContain('`package.json`');
     });
 
+    it('escapes markdown-breaking characters in files scanned entries', () => {
+      const result = makeResult({
+        filesScanned: ['src/file`name.ts', 'src/file\nname.ts'],
+      });
+      const markdown = reportGenerator.generateMarkdown(result);
+      expect(markdown).toContain('`src/file\\`name.ts`');
+      expect(markdown).toContain('`src/file\\nname.ts`');
+      expect(markdown).not.toContain('`src/file\nname.ts`');
+    });
+
     it('does not include files scanned section when filesScanned is undefined', () => {
       const result = makeResult();
       const markdown = reportGenerator.generateMarkdown(result);
