@@ -354,6 +354,8 @@ export const htmlReporter = {
       <div class="overall-score">${result.overallScore}</div>
     </div>
 
+    ${this.renderExecutiveSummary(result)}
+
     <h2>Summary</h2>
     <div class="summary-grid">
       ${result.aspects.map((aspect) => this.renderAspectSummary(aspect, aspectCategories?.get(aspect.aspectId))).join('')}
@@ -558,6 +560,72 @@ export const htmlReporter = {
   </script>
 </body>
 </html>`;
+  },
+
+  renderExecutiveSummary(result: AuditResult): string {
+    if (result.productionReadiness === undefined) {
+      return '';
+    }
+
+    const readiness = result.productionReadiness;
+    let gaugeColor = 'var(--score-low)';
+    if (readiness.level >= 7) {
+      gaugeColor = 'var(--score-high)';
+    } else if (readiness.level >= 5) {
+      gaugeColor = 'var(--score-medium)';
+    }
+    const gaugeWidth = ((readiness.level / 10) * 100).toString();
+
+    const blockersHtml =
+      readiness.blockers.length > 0
+        ? `<ul>${readiness.blockers.map((b) => `<li>${this.escapeHtml(b)}</li>`).join('')}</ul>`
+        : '';
+
+    const severityOrder: Record<string, number> = {
+      critical: 0,
+      high: 1,
+      medium: 2,
+      low: 3,
+      info: 4,
+    };
+    const allIssues = result.aspects.flatMap((aspect) =>
+      aspect.issues.map((issue) => ({ aspectName: aspect.aspectName, issue })),
+    );
+    const topIssues = allIssues
+      .toSorted(
+        (a, b) => (severityOrder[a.issue.severity] ?? 4) - (severityOrder[b.issue.severity] ?? 4),
+      )
+      .slice(0, 5);
+    const topIssuesHtml =
+      topIssues.length > 0
+        ? `<h4>Top Issues</h4><ul>${topIssues
+            .map(
+              (entry) =>
+                `<li><span class="tag ${entry.issue.severity}">${entry.issue.severity}</span> ${this.escapeHtml(entry.issue.message)} <em>(${this.escapeHtml(entry.aspectName)})</em></li>`,
+            )
+            .join('')}</ul>`
+        : '';
+
+    return `
+      <div class="score-card" style="flex-direction: column; align-items: stretch;">
+        <h2 style="margin-top: 0;">Executive Summary</h2>
+        <div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem;">
+          <div style="flex: 1;">
+            <div style="background: var(--border); border-radius: 9999px; height: 1.5rem; overflow: hidden;">
+              <div style="background: ${gaugeColor}; height: 100%; width: ${gaugeWidth}%; border-radius: 9999px; transition: width 0.3s;"></div>
+            </div>
+          </div>
+          <div style="font-size: 1.5rem; font-weight: bold; color: ${gaugeColor};">${readiness.level.toString()}/10</div>
+        </div>
+        <div style="font-size: 1.1rem; font-weight: 600; margin-bottom: 0.5rem;">${this.escapeHtml(readiness.label)}</div>
+        <div class="meta">
+          ${readiness.mustFixCount > 0 ? `<strong>${readiness.mustFixCount.toString()}</strong> critical/high issues must be fixed. ` : ''}
+          ${readiness.shouldImproveCount > 0 ? `<strong>${readiness.shouldImproveCount.toString()}</strong> medium issues should be improved.` : ''}
+        </div>
+        ${blockersHtml}
+        ${topIssuesHtml}
+      </div>
+    `;
   },
 
   renderAspectSummary(aspect: AspectResult, category?: AuditCategory): string {

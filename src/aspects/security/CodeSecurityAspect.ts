@@ -117,6 +117,41 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
       'Setting rejectUnauthorized to false disables TLS certificate verification. This should never be used in production.',
     scoreDeduction: 10,
   },
+  {
+    name: 'Token stored in localStorage',
+    regex:
+      /localStorage\.setItem\s*\(\s*['"](?:token|auth|jwt|access_token|refresh_token|session)['"]/,
+    severity: 'high',
+    recommendation:
+      'Do not store authentication tokens in localStorage. Use httpOnly cookies or a secure token storage mechanism instead, as localStorage is vulnerable to XSS attacks.',
+    scoreDeduction: 8,
+  },
+  {
+    name: 'Token stored in sessionStorage',
+    regex:
+      /sessionStorage\.setItem\s*\(\s*['"](?:token|auth|jwt|access_token|refresh_token|session)['"]/,
+    severity: 'medium',
+    recommendation:
+      'Avoid storing authentication tokens in sessionStorage. Prefer httpOnly cookies for secure token storage.',
+    scoreDeduction: 5,
+  },
+  {
+    name: 'Client-side cookie manipulation',
+    regex: /document\.cookie\s*=/,
+    severity: 'medium',
+    recommendation:
+      'Avoid setting cookies via document.cookie. Use server-side Set-Cookie headers with httpOnly and secure flags instead, as client-side cookies are vulnerable to XSS attacks.',
+    scoreDeduction: 5,
+  },
+  {
+    name: 'Prototype pollution risk via Object.assign',
+    regex:
+      /Object\.assign\s*\(\s*(?:{}|Object\.create\(null\))\s*,\s*(?:req\.|request\.|body|params|query|input|data|payload)/,
+    severity: 'high',
+    recommendation:
+      'Avoid using Object.assign with user-controlled input. Use a safe merge utility or validate/sanitize input first to prevent prototype pollution.',
+    scoreDeduction: 8,
+  },
 ];
 
 const propertyDefinitionPattern =

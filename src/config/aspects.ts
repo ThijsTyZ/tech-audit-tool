@@ -1,12 +1,18 @@
 import { ArchitectureAspect } from '../aspects/architecture/ArchitectureAspect';
 import { ArchitectureBoundariesAspect } from '../aspects/architecture/ArchitectureBoundariesAspect';
+import { ConcernSeparationAspect } from '../aspects/architecture/ConcernSeparationAspect';
 import { DependenciesAspect } from '../aspects/architecture/DependenciesAspect';
+import { CostRiskAspect } from '../aspects/devops/CostRiskAspect';
+import { InfrastructureAspect } from '../aspects/devops/InfrastructureAspect';
 import { EslintAspect } from '../aspects/eslint/EslintAspect';
 import { EslintOverridesAspect } from '../aspects/eslint/EslintOverridesAspect';
 import { LodashEslintAspect } from '../aspects/eslint/LodashEslintAspect';
 import { ReactEslintAspect } from '../aspects/eslint/ReactEslintAspect';
 import { SonarJsAspect } from '../aspects/eslint/SonarJsAspect';
 import { VueEslintAspect } from '../aspects/eslint/VueEslintAspect';
+import { ComplianceAspect } from '../aspects/privacy/ComplianceAspect';
+import { DataFlowAspect } from '../aspects/privacy/DataFlowAspect';
+import { PrivacyPatternsAspect } from '../aspects/privacy/PrivacyPatternsAspect';
 import { GitHooksAspect } from '../aspects/process/GitHooksAspect';
 import { PipelineAspect } from '../aspects/process/PipelineAspect';
 import { TestCoverageAspect } from '../aspects/process/TestCoverageAspect';
@@ -24,15 +30,21 @@ import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
 import { DryAnalysisAspect } from '../aspects/quality/DryAnalysisAspect';
 import { DuplicationAspect } from '../aspects/quality/DuplicationAspect';
 import { ErrorHandlingAspect } from '../aspects/quality/ErrorHandlingAspect';
+import { MagicValuesAspect } from '../aspects/quality/MagicValuesAspect';
 import { NamingAnalysisAspect } from '../aspects/quality/NamingAnalysisAspect';
 import { PerformanceAntiPatternAspect } from '../aspects/quality/PerformanceAntiPatternAspect';
 import { PrettierAspect } from '../aspects/quality/PrettierAspect';
+import { RenderPerformanceAspect } from '../aspects/quality/RenderPerformanceAspect';
+import { ResilienceAspect } from '../aspects/quality/ResilienceAspect';
+import { ScalabilityAspect } from '../aspects/quality/ScalabilityAspect';
 import { StrictEslintAspect } from '../aspects/quality/StrictEslintAspect';
 import { TestAdequacyAspect } from '../aspects/quality/TestAdequacyAspect';
 import { TodoCommentsAspect } from '../aspects/quality/TodoCommentsAspect';
 import { VariableDeclarationAspect } from '../aspects/quality/VariableDeclarationAspect';
+import { AuthSecurityAspect } from '../aspects/security/AuthSecurityAspect';
 import { CodeSecurityAspect } from '../aspects/security/CodeSecurityAspect';
 import { HardcodedUrlAspect } from '../aspects/security/HardcodedUrlAspect';
+import { InputValidationAspect } from '../aspects/security/InputValidationAspect';
 import { LicenseAspect } from '../aspects/security/LicenseAspect';
 import { NpmAuditAspect } from '../aspects/security/NpmAuditAspect';
 import { SecretsAspect } from '../aspects/security/SecretsAspect';
@@ -42,6 +54,8 @@ import { TypeScriptAspect } from '../aspects/typescript/TypeScriptAspect';
 import { TypeScriptCastingAspect } from '../aspects/typescript/TypeScriptCastingAspect';
 import { TypeScriptOverridesAspect } from '../aspects/typescript/TypeScriptOverridesAspect';
 import { TypeScriptTypesAspect } from '../aspects/typescript/TypeScriptTypesAspect';
+import { AiCodePatternsAspect } from '../aspects/vibecheck/AiCodePatternsAspect';
+import { AiCodeQualityAspect } from '../aspects/vibecheck/AiCodeQualityAspect';
 import { type AspectId, type AuditAspect, type AuditCategory } from '../types';
 
 export interface AspectMetadata {
@@ -414,31 +428,158 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'typescript',
     create: () => new ReadonlyArraySpreadAspect(),
   },
+  // Security
+  {
+    id: 'auth-security' as AspectId,
+    name: 'Authentication & Authorization Security',
+    description: 'Checks JWT handling, CORS, rate limiting, and security headers',
+    value: 'auth-security',
+    category: 'security',
+    isPullRequestRelevant: true,
+    create: () => new AuthSecurityAspect(),
+  },
+  {
+    id: 'input-validation' as AspectId,
+    name: 'Input Validation',
+    description: 'Detects unvalidated request input and missing validation libraries',
+    value: 'input-validation',
+    category: 'security',
+    isPullRequestRelevant: true,
+    create: () => new InputValidationAspect(),
+  },
+  // Privacy
+  {
+    id: 'privacy-patterns' as AspectId,
+    name: 'Privacy & Data Protection Patterns',
+    description: 'Detects PII in logs, sensitive data storage, tracking consent issues',
+    value: 'privacy-patterns',
+    category: 'privacy',
+    isPullRequestRelevant: true,
+    create: () => new PrivacyPatternsAspect(),
+  },
+  {
+    id: 'data-flow' as AspectId,
+    name: 'Data Flow Analysis',
+    description: 'Analyzes data flow patterns, tenant scoping, and deletion endpoints',
+    value: 'data-flow',
+    category: 'privacy',
+    create: () => new DataFlowAspect(),
+  },
+  {
+    id: 'compliance' as AspectId,
+    name: 'Compliance & Legal',
+    description: 'Checks privacy policy, cookie consent, tracking inventory, audit logging',
+    value: 'compliance',
+    category: 'privacy',
+    create: () => new ComplianceAspect(),
+  },
+  // Architecture
+  {
+    id: 'concern-separation' as AspectId,
+    name: 'Concern Separation',
+    description: 'Detects API calls in components, global state, mixed state management',
+    value: 'concern-separation',
+    category: 'architecture',
+    isPullRequestRelevant: true,
+    create: () => new ConcernSeparationAspect(),
+  },
+  // Quality
+  {
+    id: 'magic-values' as AspectId,
+    name: 'Magic Values Detection',
+    description: 'Finds magic numbers and repeated string literals',
+    value: 'magic-values',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    create: () => new MagicValuesAspect(),
+  },
+  {
+    id: 'scalability' as AspectId,
+    name: 'Scalability Analysis',
+    description: 'Checks caching strategy, AI API optimization, background job processing',
+    value: 'scalability',
+    category: 'quality',
+    create: () => new ScalabilityAspect(),
+  },
+  {
+    id: 'render-performance' as AspectId,
+    name: 'Render Performance',
+    description: 'Detects React re-render risks from inline objects, functions, and arrays',
+    value: 'render-performance',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    create: () => new RenderPerformanceAspect(),
+  },
+  {
+    id: 'resilience' as AspectId,
+    name: 'Resilience & Error Recovery',
+    description: 'Checks error boundaries, monitoring, and loading/error states',
+    value: 'resilience',
+    category: 'quality',
+    create: () => new ResilienceAspect(),
+  },
+  // DevOps
+  {
+    id: 'infrastructure' as AspectId,
+    name: 'Infrastructure & Deployment',
+    description: 'Checks Dockerfile quality, health endpoints, monitoring, environment config',
+    value: 'infrastructure',
+    category: 'devops',
+    create: () => new InfrastructureAspect(),
+  },
+  {
+    id: 'cost-risk' as AspectId,
+    name: 'Cost & Operational Risk',
+    description: 'Detects paid APIs, vendor lock-in, missing usage limits',
+    value: 'cost-risk',
+    category: 'devops',
+    create: () => new CostRiskAspect(),
+  },
+  // Vibe Check
+  {
+    id: 'ai-code-patterns' as AspectId,
+    name: 'AI Code Patterns (Vibe Check)',
+    description: 'Detects hallucinated imports, placeholders, fake auth, low test ratio',
+    value: 'ai-code-patterns',
+    category: 'vibecheck',
+    isPullRequestRelevant: true,
+    create: () => new AiCodePatternsAspect(),
+  },
+  {
+    id: 'ai-code-quality' as AspectId,
+    name: 'AI Code Quality (Vibe Check)',
+    description: 'Detects prompt injection, unsanitized AI output, copy-paste patterns',
+    value: 'ai-code-quality',
+    category: 'vibecheck',
+    create: () => new AiCodeQualityAspect(),
+  },
 ];
 
 export const getAvailableAspects = (aiService?: unknown): Array<AspectMetadata> => {
-  const aspects = [...availableAspects];
+  const aspects = [
+    ...availableAspects,
+    {
+      id: 'documentation' as AspectId,
+      name: 'Documentation',
+      description: 'Documentation quality analysis (AI-enhanced when available)',
+      value: 'documentation',
+      category: 'quality' as AuditCategory,
+      create: (): AuditAspect => new DocumentationAspect(),
+    },
+  ];
+
+  // Documentation now supports static-only mode, but is enhanced with AI
 
   if (aiService) {
-    aspects.push(
-      {
-        id: 'documentation' as AspectId,
-        name: 'Documentation (AI)',
-        description: 'AI-powered README and documentation quality analysis',
-        value: 'documentation',
-        category: 'quality' as AuditCategory,
-        create: () => new DocumentationAspect(),
-      },
-      {
-        id: 'naming-analysis' as AspectId,
-        name: 'Naming Conventions (AI)',
-        description: 'AI-powered analysis of naming patterns and consistency',
-        value: 'naming-analysis',
-        category: 'quality' as AuditCategory,
-        isPullRequestRelevant: true,
-        create: () => new NamingAnalysisAspect(),
-      },
-    );
+    aspects.push({
+      id: 'naming-analysis' as AspectId,
+      name: 'Naming Conventions (AI)',
+      description: 'AI-powered analysis of naming patterns and consistency',
+      value: 'naming-analysis',
+      category: 'quality' as AuditCategory,
+      isPullRequestRelevant: true,
+      create: () => new NamingAnalysisAspect(),
+    });
   }
 
   return aspects;

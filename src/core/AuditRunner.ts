@@ -7,6 +7,7 @@ import {
   type AuditCategory,
   type AspectId,
 } from '../types';
+import { computeProductionReadiness } from './ProductionReadinessCalculator';
 
 class AspectTimeoutError extends Error {
   public constructor(aspectName: string, timeoutSeconds: number) {
@@ -17,11 +18,14 @@ class AspectTimeoutError extends Error {
 
 export const defaultCategoryWeights: Readonly<Record<AuditCategory, number>> = {
   architecture: 1,
+  devops: 1,
   eslint: 1,
+  privacy: 2,
   process: 1,
   quality: 1,
   security: 2,
   typescript: 1,
+  vibecheck: 1.5,
 };
 
 const defaultConcurrency = 5;
@@ -59,7 +63,8 @@ export class AuditRunner {
 
     const results = await this.runAspectsParallel(context, concurrency);
 
-    const overallScore = this.computeWeightedScore(results, context);
+    let overallScore = this.computeWeightedScore(results, context);
+    overallScore = this.applySecurityScoreCap(overallScore, results, context);
 
     let projectName = 'Unknown Project';
     try {
@@ -76,12 +81,15 @@ export class AuditRunner {
     const offset = now.getTimezoneOffset() * 60_000;
     const localIsoTime = new Date(now.getTime() - offset).toISOString().slice(0, -1);
 
+    const productionReadiness = computeProductionReadiness(results, this.aspectCategories);
+
     return {
       projectName,
       timestamp: localIsoTime,
       aspects: results,
       overallScore,
       isPullRequestMode: context.isPullRequestMode,
+      productionReadiness,
     };
   }
 
@@ -204,6 +212,37 @@ export class AuditRunner {
     }
 
     return totalWeight > 0 ? Math.round(totalWeightedScore / totalWeight) : 0;
+  }
+
+  private applySecurityScoreCap(
+    score: number,
+    results: ReadonlyArray<AspectResult>,
+    context: AuditContext,
+  ): number {
+    const cap = context.config.securityScoreCap;
+    if (cap === undefined) {
+      return score;
+    }
+
+    if (!Number.isFinite(cap) || cap < 0 || cap > 100) {
+      console.warn(
+        `Warning: Invalid securityScoreCap value "${String(cap)}". ` +
+          'Expected a finite number between 0 and 100. Ignoring cap.',
+      );
+      return score;
+    }
+
+    const hasCriticalSecurityIssues = results.some((result) => {
+      const category = this.aspectCategories.get(result.aspectId);
+      if (category !== 'security') return false;
+      return result.issues.some((issue) => issue.severity === 'critical');
+    });
+
+    if (hasCriticalSecurityIssues && score > cap) {
+      return cap;
+    }
+
+    return score;
   }
 
   private getEffectiveWeight(

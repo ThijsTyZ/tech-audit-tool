@@ -284,6 +284,38 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('profile and security cap preservation', () => {
+    it('preserves profile when other fields are sanitized', async () => {
+      const configData = {
+        profile: 'production',
+        ignore: 'not-an-array',
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(config.profile).toBe('production');
+    });
+
+    it('preserves securityScoreCap when other fields are sanitized', async () => {
+      const configData = {
+        securityScoreCap: 72,
+        thresholds: {
+          overall: 200,
+        },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(config.securityScoreCap).toBe(72);
+    });
+  });
+
   it('warns on invalid JSON in config file', async () => {
     mockFs.access.mockResolvedValue(undefined);
     mockFs.readFile.mockResolvedValue(Buffer.from('{ invalid json }'));
