@@ -138,6 +138,17 @@ function processPackageMatch(
   }
 }
 
+function isImportInsideString(line: string): boolean {
+  // A real import/require statement starts at the beginning of the line (after optional whitespace).
+  // If the line doesn't start with import/require/export, the import keyword is embedded in a
+  // string literal (e.g. an ESLint message like: message: 'import { useState } from "react"').
+  const stripped = line.trimStart();
+  const hasImportKeyword = /import\s/.test(stripped) || /require\s*\(/.test(stripped);
+  if (!hasImportKeyword) return false;
+  const startsWithImport = /^(?:import|export|const|let|var|async)\b/.test(stripped);
+  return !startsWithImport;
+}
+
 function checkHallucinatedImports(
   content: string,
   filePath: string,
@@ -151,6 +162,9 @@ function checkHallucinatedImports(
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
     if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+
+    // Skip lines where import/require appears inside a string literal (e.g. ESLint rule messages)
+    if (isImportInsideString(trimmed)) continue;
 
     let match: RegExpExecArray | null;
     importFromRegex.lastIndex = 0;
