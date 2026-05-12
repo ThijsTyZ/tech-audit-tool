@@ -218,6 +218,56 @@ export const htmlReporter = {
       box-shadow: 0 1px 3px rgba(0,0,0,0.1);
     }
 
+    .files-scanned-section {
+      background: var(--surface);
+      border-radius: 0.5rem;
+      padding: 1.5rem;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+      margin-top: 2rem;
+    }
+
+    .files-scanned-section summary {
+      cursor: pointer;
+      user-select: none;
+      font-weight: 600;
+      font-size: 1.1rem;
+      padding: 0.25rem 0;
+    }
+
+    .files-scanned-section summary:hover {
+      color: var(--primary);
+    }
+
+    .files-scanned-list {
+      list-style: none;
+      padding: 0;
+      margin: 0.75rem 0 0 0;
+      max-height: 400px;
+      overflow-y: auto;
+      font-family: monospace;
+      font-size: 0.85rem;
+      line-height: 1.6;
+    }
+
+    .files-scanned-list li {
+      padding: 0.15rem 0.5rem;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .files-scanned-list li:last-child {
+      border-bottom: none;
+    }
+
+    .files-scanned-search {
+      width: 100%;
+      max-width: 400px;
+      padding: 0.4rem 0.6rem;
+      margin-top: 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: 0.25rem;
+      font-size: 0.875rem;
+    }
+
     .aspect-detail {
       margin-bottom: 2rem;
       padding-bottom: 1rem;
@@ -404,6 +454,7 @@ export const htmlReporter = {
       </div>
       <div class="no-results-message" id="no-results-message" style="display:none">No aspects match the current filters.</div>
     </div>
+    ${this.renderFilesScanned(result)}
   </div>
   <script>
     (function () {
@@ -556,6 +607,22 @@ export const htmlReporter = {
       }
 
       applyFilters();
+    })();
+
+    // Files scanned search filter
+    (function () {
+      var searchEl = document.getElementById('files-search');
+      var listEl = document.getElementById('files-scanned-list');
+      if (!searchEl || !listEl) return;
+      var items = Array.from(listEl.getElementsByTagName('li'));
+
+      searchEl.addEventListener('input', function () {
+        var query = (searchEl.value || '').toLowerCase().trim();
+        items.forEach(function (item) {
+          var text = (item.textContent || '').toLowerCase();
+          item.style.display = !query || text.indexOf(query) !== -1 ? '' : 'none';
+        });
+      });
     })();
   </script>
 </body>
@@ -719,6 +786,26 @@ export const htmlReporter = {
         ${recommendationHtml}
       </div>
     `;
+  },
+
+  renderFilesScanned(result: AuditResult): string {
+    const files = result.filesScanned;
+    if (files === undefined || files.length === 0) {
+      return '';
+    }
+
+    const fileItems = files.map((file) => `<li>${this.escapeHtml(file)}</li>`).join('\n          ');
+
+    return `
+    <div class="files-scanned-section">
+      <details>
+        <summary>Files Scanned (${files.length.toString()})</summary>
+        <input type="search" class="files-scanned-search" id="files-search" placeholder="Filter files..." aria-label="Filter scanned files" />
+        <ul class="files-scanned-list" id="files-scanned-list">
+          ${fileItems}
+        </ul>
+      </details>
+    </div>`;
   },
 
   getScoreColor(score: number): string {

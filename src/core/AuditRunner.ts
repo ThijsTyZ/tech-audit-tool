@@ -90,6 +90,7 @@ export class AuditRunner {
       overallScore,
       isPullRequestMode: context.isPullRequestMode,
       productionReadiness,
+      filesScanned: context.files.toSorted((a, b) => a.localeCompare(b)),
     };
   }
 
