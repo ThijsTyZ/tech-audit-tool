@@ -238,4 +238,40 @@ describe('reportGenerator', () => {
       expect(markdown).toContain('🗑️ removed');
     });
   });
+
+  describe('files scanned section', () => {
+    it('includes files scanned section when filesScanned is present', () => {
+      const result = makeResult({
+        filesScanned: ['package.json', 'src/app.ts', 'src/utils.ts'],
+      });
+      const markdown = reportGenerator.generateMarkdown(result);
+      expect(markdown).toContain('## Files Scanned');
+      expect(markdown).toContain('3 files were included in this audit');
+      expect(markdown).toContain('`src/app.ts`');
+      expect(markdown).toContain('`src/utils.ts`');
+      expect(markdown).toContain('`package.json`');
+    });
+
+    it('escapes markdown-breaking characters in files scanned entries', () => {
+      const result = makeResult({
+        filesScanned: ['src/file`name.ts', 'src/file\nname.ts'],
+      });
+      const markdown = reportGenerator.generateMarkdown(result);
+      expect(markdown).toContain('`src/file\\`name.ts`');
+      expect(markdown).toContain('`src/file\\nname.ts`');
+      expect(markdown).not.toContain('`src/file\nname.ts`');
+    });
+
+    it('does not include files scanned section when filesScanned is undefined', () => {
+      const result = makeResult();
+      const markdown = reportGenerator.generateMarkdown(result);
+      expect(markdown).not.toContain('Files Scanned');
+    });
+
+    it('does not include files scanned section when filesScanned is empty', () => {
+      const result = makeResult({ filesScanned: [] });
+      const markdown = reportGenerator.generateMarkdown(result);
+      expect(markdown).not.toContain('Files Scanned');
+    });
+  });
 });
