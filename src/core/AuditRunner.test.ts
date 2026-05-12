@@ -26,6 +26,17 @@ function makeAspect(id: string, score: number): AuditAspect {
   };
 }
 
+function makeAspectWithCriticalIssue(id: string, score: number): AuditAspect {
+  return {
+    id: makeAspectId(id),
+    name: id,
+    run: vi.fn().mockResolvedValue({
+      ...makeAspectResult(id, score),
+      issues: [{ severity: 'critical', message: 'Critical issue' }],
+    }),
+  };
+}
+
 function makeAiAspect(id: string, score: number): AuditAspect {
   return {
     id: makeAspectId(id),
@@ -55,10 +66,13 @@ function makeHangingAspect(
   return base;
 }
 
-function makeContext(config: AuditContext['config'] = {}): AuditContext {
+function makeContext(
+  config: AuditContext['config'] = {},
+  files: ReadonlyArray<string> = [],
+): AuditContext {
   return {
     projectRoot: '/test',
-    files: [],
+    files,
     config,
     isPullRequestMode: false,
     getChangedFiles: vi.fn().mockResolvedValue([]),
@@ -190,6 +204,38 @@ describe('AuditRunner', () => {
       const result = await runner.run(context);
       // secrets gets aspect weight 1, prettier gets quality default weight 1
       // (20*1 + 100*1) / (1+1) = 60
+      expect(result.overallScore).toBe(60);
+    });
+  });
+
+  describe('security score cap', () => {
+    it('does not cap score when securityScoreCap is not configured', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAspectWithCriticalIssue('security-check', 40), 'security');
+      runner.registerAspect(makeAspect('quality-check', 100), 'quality');
+
+      const result = await runner.run(makeContext());
+      expect(result.overallScore).toBe(60);
+    });
+
+    it('caps score when securityScoreCap is configured and security has critical issues', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAspectWithCriticalIssue('security-check', 40), 'security');
+      runner.registerAspect(makeAspect('quality-check', 100), 'quality');
+
+      const result = await runner.run(makeContext({ securityScoreCap: 50 }));
+      expect(result.overallScore).toBe(50);
+    });
+
+    it('ignores invalid configured securityScoreCap values', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAspectWithCriticalIssue('security-check', 40), 'security');
+      runner.registerAspect(makeAspect('quality-check', 100), 'quality');
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const result = await runner.run(makeContext({ securityScoreCap: -1 }));
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Invalid securityScoreCap'));
       expect(result.overallScore).toBe(60);
     });
   });
@@ -590,6 +636,22 @@ describe('AuditRunner', () => {
       const result = await runner.run(makeContext({ concurrency: 1 }));
 
       expect(result.aspects[0]?.score).toBe(85);
+    });
+  });
+
+  describe('filesScanned', () => {
+    it('includes sorted file list in result', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAspect('quality-1', 80), 'quality');
+
+      const result = await runner.run(makeContext({}, ['src/b.ts', 'src/a.ts', 'README.md']));
+      expect(result.filesScanned).toEqual(['README.md', 'src/a.ts', 'src/b.ts']);
+    });
+
+    it('returns empty array when no files exist', async () => {
+      const runner = new AuditRunner();
+      const result = await runner.run(makeContext());
+      expect(result.filesScanned).toEqual([]);
     });
   });
 

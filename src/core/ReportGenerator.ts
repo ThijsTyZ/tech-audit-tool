@@ -62,6 +62,9 @@ export const reportGenerator = {
       this.addAspectSection(lines, aspect);
     }
 
+    // Files Scanned
+    this.addFilesScannedSection(lines, result);
+
     return lines.join('\n');
   },
 
@@ -392,6 +395,29 @@ export const reportGenerator = {
     if (issue.recommendation) {
       lines.push(`  - Recommendation: ${issue.recommendation}`);
     }
+  },
+
+  addFilesScannedSection(lines: Array<string>, result: AuditResult): void {
+    const files = result.filesScanned;
+    if (files === undefined || files.length === 0) {
+      return;
+    }
+
+    lines.push(
+      '',
+      '## Files Scanned',
+      '',
+      `<details><summary>${files.length.toString()} files were included in this audit</summary>`,
+      '',
+      ...files.map((file) => `- \`${this.escapeMarkdownInlineCode(file)}\``),
+      '',
+      '</details>',
+      '',
+    );
+  },
+
+  escapeMarkdownInlineCode(value: string): string {
+    return value.replaceAll('`', String.raw`\``).replaceAll(/\r\n|\n|\r/gu, String.raw`\n`);
   },
 
   getSeverityIcon(severity: Severity): string {

@@ -351,4 +351,50 @@ describe('htmlReporter', () => {
       expect(htmlReporter.sanitizeId(' test ')).toBe('test');
     });
   });
+
+  describe('renderFilesScanned', () => {
+    it('should render files scanned section when files are present', () => {
+      const result: AuditResult = {
+        ...mockAuditResult,
+        filesScanned: ['src/app.ts', 'src/utils.ts', 'package.json'],
+      };
+      const html = htmlReporter.renderFilesScanned(result);
+      expect(html).toContain('Files Scanned (3)');
+      expect(html).toContain('src/app.ts');
+      expect(html).toContain('src/utils.ts');
+      expect(html).toContain('package.json');
+      expect(html).toContain('files-search');
+    });
+
+    it('should return empty string when filesScanned is undefined', () => {
+      const html = htmlReporter.renderFilesScanned(mockAuditResult);
+      expect(html).toBe('');
+    });
+
+    it('should return empty string when filesScanned is empty', () => {
+      const result: AuditResult = { ...mockAuditResult, filesScanned: [] };
+      const html = htmlReporter.renderFilesScanned(result);
+      expect(html).toBe('');
+    });
+
+    it('should escape HTML in file paths', () => {
+      const result: AuditResult = {
+        ...mockAuditResult,
+        filesScanned: ['src/<script>.ts'],
+      };
+      const html = htmlReporter.renderFilesScanned(result);
+      expect(html).toContain('&lt;script&gt;');
+      expect(html).not.toContain('<script>');
+    });
+
+    it('should include files scanned section in full HTML output', () => {
+      const result: AuditResult = {
+        ...mockAuditResult,
+        filesScanned: ['src/index.ts'],
+      };
+      const html = htmlReporter.generateHtml(result);
+      expect(html).toContain('Files Scanned (1)');
+      expect(html).toContain('src/index.ts');
+    });
+  });
 });
