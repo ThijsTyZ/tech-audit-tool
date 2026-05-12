@@ -37,10 +37,21 @@ export const reportGenerator = {
       this.addTrendSection(lines, scoreComparison);
     }
 
+    // Executive Summary
+    if (result.productionReadiness !== undefined) {
+      this.addExecutiveSummary(lines, result);
+    }
+
     // Threshold warnings
     if (config?.thresholds !== undefined) {
       this.addThresholdWarnings(lines, result, config.thresholds, aspectCategories);
     }
+
+    // Before-Production Checklist
+    this.addBeforeProductionChecklist(lines, result, aspectCategories);
+
+    // Roadmap
+    this.addRoadmap(lines, result, aspectCategories);
 
     // Summary Table
     this.addSummaryTable(lines, result.aspects);
@@ -52,6 +63,173 @@ export const reportGenerator = {
     }
 
     return lines.join('\n');
+  },
+
+  addExecutiveSummary(lines: Array<string>, result: AuditResult): void {
+    const readiness = result.productionReadiness;
+    if (readiness === undefined) {
+      return;
+    }
+    lines.push(
+      '## Executive Summary',
+      '',
+      `**Production Readiness:** ${readiness.level.toString()}/10 — ${readiness.label}`,
+      '',
+    );
+
+    if (readiness.blockers.length > 0) {
+      lines.push('**Blockers:**');
+      for (const blocker of readiness.blockers) {
+        lines.push(`- ${blocker}`);
+      }
+      lines.push('');
+    }
+
+    if (readiness.mustFixCount > 0) {
+      lines.push(
+        `This project has **${readiness.mustFixCount.toString()} critical/high issues** that must be resolved before production deployment.`,
+      );
+    }
+    if (readiness.shouldImproveCount > 0) {
+      lines.push(
+        `There are **${readiness.shouldImproveCount.toString()} medium-severity issues** that should be improved.`,
+      );
+    }
+    lines.push('');
+
+    // Top 5 most impactful issues
+    const allIssues = result.aspects.flatMap((aspect) =>
+      aspect.issues.map((issue) => ({ aspectName: aspect.aspectName, issue })),
+    );
+    const severityOrder: Record<string, number> = {
+      critical: 0,
+      high: 1,
+      medium: 2,
+      low: 3,
+      info: 4,
+    };
+    const topIssues = allIssues
+      .toSorted(
+        (a, b) => (severityOrder[a.issue.severity] ?? 4) - (severityOrder[b.issue.severity] ?? 4),
+      )
+      .slice(0, 5);
+
+    if (topIssues.length > 0) {
+      lines.push('**Top Issues:**');
+      for (const entry of topIssues) {
+        const icon = this.getSeverityIcon(entry.issue.severity);
+        lines.push(
+          `- ${icon} **[${entry.issue.severity.toUpperCase()}]** ${entry.issue.message} _(${entry.aspectName})_`,
+        );
+      }
+      lines.push('');
+    }
+  },
+
+  addBeforeProductionChecklist(
+    lines: Array<string>,
+    result: AuditResult,
+    aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
+  ): void {
+    const criticalAndHighIssues = result.aspects.flatMap((aspect) =>
+      aspect.issues
+        .filter((issue) => issue.severity === 'critical' || issue.severity === 'high')
+        .map((issue) => ({
+          category: aspectCategories?.get(aspect.aspectId) ?? 'quality',
+          aspectName: aspect.aspectName,
+          issue,
+        })),
+    );
+
+    if (criticalAndHighIssues.length === 0) {
+      return;
+    }
+
+    lines.push('## Before-Production Checklist', '');
+
+    const byCategory = new Map<string, typeof criticalAndHighIssues>();
+    for (const entry of criticalAndHighIssues) {
+      const group = byCategory.get(entry.category) ?? [];
+      group.push(entry);
+      byCategory.set(entry.category, group);
+    }
+
+    for (const [category, entries] of byCategory) {
+      lines.push(`### ${category.charAt(0).toUpperCase() + category.slice(1)}`, '');
+      for (const entry of entries) {
+        const lineSuffix = entry.issue.line === undefined ? '' : `:${entry.issue.line.toString()}`;
+        const fileRef = entry.issue.filePath ? ` (\`${entry.issue.filePath}${lineSuffix}\`)` : '';
+        lines.push(`- [ ] ${entry.issue.message}${fileRef}`);
+      }
+      lines.push('');
+    }
+  },
+
+  addRoadmap(
+    lines: Array<string>,
+    result: AuditResult,
+    aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
+  ): void {
+    const allIssues = result.aspects.flatMap((aspect) =>
+      aspect.issues.map((issue) => ({
+        category: aspectCategories?.get(aspect.aspectId) ?? 'quality',
+        aspectName: aspect.aspectName,
+        issue,
+      })),
+    );
+
+    if (allIssues.length === 0) {
+      return;
+    }
+
+    const beforeProduction = allIssues.filter(
+      (entry) => entry.issue.severity === 'critical' || entry.issue.severity === 'high',
+    );
+    const nextSprint = allIssues.filter((entry) => entry.issue.severity === 'medium');
+    const longTerm = allIssues.filter(
+      (entry) => entry.issue.severity === 'low' || entry.issue.severity === 'info',
+    );
+
+    lines.push('## Roadmap', '');
+
+    if (beforeProduction.length > 0) {
+      lines.push(`### Before Production (${beforeProduction.length.toString()} issues)`, '');
+      for (const entry of beforeProduction.slice(0, 10)) {
+        lines.push(
+          `- **[${entry.issue.severity.toUpperCase()}]** ${entry.issue.message} _(${entry.aspectName})_`,
+        );
+      }
+      if (beforeProduction.length > 10) {
+        lines.push(`- _... and ${(beforeProduction.length - 10).toString()} more_`);
+      }
+      lines.push('');
+    }
+
+    if (nextSprint.length > 0) {
+      lines.push(`### Next Sprint (${nextSprint.length.toString()} issues)`, '');
+      for (const entry of nextSprint.slice(0, 10)) {
+        lines.push(
+          `- **[${entry.issue.severity.toUpperCase()}]** ${entry.issue.message} _(${entry.aspectName})_`,
+        );
+      }
+      if (nextSprint.length > 10) {
+        lines.push(`- _... and ${(nextSprint.length - 10).toString()} more_`);
+      }
+      lines.push('');
+    }
+
+    if (longTerm.length > 0) {
+      lines.push(`### Long-term (${longTerm.length.toString()} issues)`, '');
+      for (const entry of longTerm.slice(0, 10)) {
+        lines.push(
+          `- **[${entry.issue.severity.toUpperCase()}]** ${entry.issue.message} _(${entry.aspectName})_`,
+        );
+      }
+      if (longTerm.length > 10) {
+        lines.push(`- _... and ${(longTerm.length - 10).toString()} more_`);
+      }
+      lines.push('');
+    }
   },
 
   addThresholdWarnings(
