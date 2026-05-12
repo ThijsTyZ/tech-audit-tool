@@ -151,8 +151,7 @@ function isImportInsideString(line: string): boolean {
   // as an actual statement. Real statements must either start with import/export/require or match
   // a variable assignment to require(...).
   const stripped = line.trimStart();
-  const hasImportOrRequireToken =
-    /\bimport\s/.test(stripped) || /\brequire\s*\(/.test(stripped);
+  const hasImportOrRequireToken = /\bimport\s/.test(stripped) || /\brequire\s*\(/.test(stripped);
 
   if (!hasImportOrRequireToken) {
     return false;
