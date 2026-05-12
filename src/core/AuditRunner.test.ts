@@ -55,10 +55,13 @@ function makeHangingAspect(
   return base;
 }
 
-function makeContext(config: AuditContext['config'] = {}): AuditContext {
+function makeContext(
+  config: AuditContext['config'] = {},
+  files: ReadonlyArray<string> = [],
+): AuditContext {
   return {
     projectRoot: '/test',
-    files: [],
+    files,
     config,
     isPullRequestMode: false,
     getChangedFiles: vi.fn().mockResolvedValue([]),
@@ -590,6 +593,22 @@ describe('AuditRunner', () => {
       const result = await runner.run(makeContext({ concurrency: 1 }));
 
       expect(result.aspects[0]?.score).toBe(85);
+    });
+  });
+
+  describe('filesScanned', () => {
+    it('includes sorted file list in result', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAspect('quality-1', 80), 'quality');
+
+      const result = await runner.run(makeContext({}, ['src/b.ts', 'src/a.ts', 'README.md']));
+      expect(result.filesScanned).toEqual(['README.md', 'src/a.ts', 'src/b.ts']);
+    });
+
+    it('returns empty array when no files exist', async () => {
+      const runner = new AuditRunner();
+      const result = await runner.run(makeContext());
+      expect(result.filesScanned).toEqual([]);
     });
   });
 
