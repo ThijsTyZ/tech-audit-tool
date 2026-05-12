@@ -138,15 +138,27 @@ function processPackageMatch(
   }
 }
 
+function isActualImportOrRequireStatement(line: string): boolean {
+  return (
+    /^(?:import|export)\b/.test(line) ||
+    /^require\s*\(/.test(line) ||
+    /^(?:const|let|var)\b[\s\S]*?=\s*require\s*\(/.test(line)
+  );
+}
+
 function isImportInsideString(line: string): boolean {
-  // A real import/require statement starts at the beginning of the line (after optional whitespace).
-  // If the line doesn't start with import/require/export, the import keyword is embedded in a
-  // string literal (e.g. an ESLint message like: message: 'import { useState } from "react"').
+  // Only skip scanning when import/require text appears inside a string-like context rather than
+  // as an actual statement. Real statements must either start with import/export/require or match
+  // a variable assignment to require(...).
   const stripped = line.trimStart();
-  const hasImportKeyword = /import\s/.test(stripped) || /require\s*\(/.test(stripped);
-  if (!hasImportKeyword) return false;
-  const startsWithImport = /^(?:import|export|const|let|var|async)\b/.test(stripped);
-  return !startsWithImport;
+  const hasImportOrRequireToken =
+    /\bimport\s/.test(stripped) || /\brequire\s*\(/.test(stripped);
+
+  if (!hasImportOrRequireToken) {
+    return false;
+  }
+
+  return !isActualImportOrRequireStatement(stripped);
 }
 
 function checkHallucinatedImports(
