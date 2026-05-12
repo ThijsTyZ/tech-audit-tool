@@ -85,6 +85,21 @@ describe('AiCodePatternsAspect', () => {
     ).toBe('critical');
   });
 
+  it('should not flag import-like text inside string literals', async () => {
+    const context = mockContext(['src/rules.ts'], {
+      'package.json': JSON.stringify({ dependencies: {} }),
+      'src/rules.ts': [
+        'const rule = {',
+        '  message: \'Use named imports instead: import { useState } from "react"\',',
+        '};',
+      ].join('\n'),
+    });
+    const result = await aspect.run(context);
+    expect(result.issues.some((issue) => issue.message.includes('uninstalled package'))).toBe(
+      false,
+    );
+  });
+
   it('should detect low test-to-source ratio', async () => {
     const sourceFiles = Array.from({ length: 25 }, (_, index) => `src/file${index.toString()}.ts`);
     const testFile = 'src/file0.test.ts';
