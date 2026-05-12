@@ -1,5 +1,6 @@
 import chalk from 'chalk';
 import fastGlob from 'fast-glob';
+import ignore from 'ignore';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 
@@ -513,7 +514,7 @@ async function collectProjectFiles(
     ? allProjects.filter((p) => !p.isRoot).map((p) => `${path.relative(project.path, p.path)}/**`)
     : [];
 
-  return fastGlob(['**/*'], {
+  const allFiles = await fastGlob(['**/*'], {
     cwd: project.path,
     ignore: [
       '**/node_modules/**',
@@ -528,6 +529,17 @@ async function collectProjectFiles(
     ],
     dot: true,
   });
+
+  // Apply .gitignore rules to exclude gitignored files
+  const gitignorePath = path.join(project.path, '.gitignore');
+  try {
+    const fs = await import('node:fs/promises');
+    const gitignoreContent = await fs.readFile(gitignorePath, 'utf8');
+    const ig = ignore().add(gitignoreContent);
+    return allFiles.filter((file) => !ig.ignores(file));
+  } catch {
+    return allFiles;
+  }
 }
 
 async function buildAuditContext(
