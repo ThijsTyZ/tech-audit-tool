@@ -348,6 +348,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   }
 
   return {
+    ...(config.profile === undefined ? {} : { profile: config.profile }),
     ...(sanitizedAspects === undefined ? {} : { aspects: sanitizedAspects }),
     ...(sanitizedIgnore === undefined ? {} : { ignore: sanitizedIgnore }),
     ...(sanitizedThresholds === undefined ? {} : { thresholds: sanitizedThresholds }),
@@ -358,6 +359,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedTimeoutMs === undefined ? {} : { aspectTimeoutMs: sanitizedTimeoutMs }),
     ...(sanitizedAiTimeoutMs === undefined ? {} : { aiAspectTimeoutMs: sanitizedAiTimeoutMs }),
     ...(sanitizedAspectTimeouts === undefined ? {} : { aspectTimeouts: sanitizedAspectTimeouts }),
+    ...(config.securityScoreCap === undefined ? {} : { securityScoreCap: config.securityScoreCap }),
   };
 }
 
