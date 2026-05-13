@@ -138,6 +138,28 @@ function processPackageMatch(
   }
 }
 
+function isActualImportOrRequireStatement(line: string): boolean {
+  return (
+    /^(?:import|export)\b/.test(line) ||
+    /^require\s*\(/.test(line) ||
+    /^(?:const|let|var)\b[\s\S]*?=\s*require\s*\(/.test(line)
+  );
+}
+
+function isImportInsideString(line: string): boolean {
+  // Only skip scanning when import/require text appears inside a string-like context rather than
+  // as an actual statement. Real statements must either start with import/export/require or match
+  // a variable assignment to require(...).
+  const stripped = line.trimStart();
+  const hasImportOrRequireToken = /\bimport\s/.test(stripped) || /\brequire\s*\(/.test(stripped);
+
+  if (!hasImportOrRequireToken) {
+    return false;
+  }
+
+  return !isActualImportOrRequireStatement(stripped);
+}
+
 function checkHallucinatedImports(
   content: string,
   filePath: string,
@@ -151,6 +173,9 @@ function checkHallucinatedImports(
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
     if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+
+    // Skip lines where import/require appears inside a string literal (e.g. ESLint rule messages)
+    if (isImportInsideString(trimmed)) continue;
 
     let match: RegExpExecArray | null;
     importFromRegex.lastIndex = 0;
