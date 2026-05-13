@@ -10,6 +10,16 @@ export type AspectId = Brand<string, 'AspectId'>;
 export type RuleId = Brand<string, 'RuleId'>;
 export type ProjectId = Brand<string, 'ProjectId'>;
 
+export interface CodeContextLine {
+  readonly lineNumber: number;
+  readonly content: string;
+  readonly isIssueLine: boolean;
+}
+
+export interface CodeContext {
+  readonly lines: ReadonlyArray<CodeContextLine>;
+}
+
 export interface AuditIssue {
   readonly severity: Severity;
   readonly message: string;
@@ -18,6 +28,7 @@ export interface AuditIssue {
   readonly snippet?: string;
   readonly details?: string;
   readonly recommendation?: string;
+  readonly codeContext?: CodeContext;
 }
 
 export interface AspectResult {

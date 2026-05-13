@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { type AspectId, type AuditCategory, type AuditResult } from '../types';
+import { type AspectId, type AuditCategory, type AuditIssue, type AuditResult } from '../types';
 import { htmlReporter } from './HtmlReporter';
 
 const mockAuditResult: AuditResult = {
@@ -300,6 +300,74 @@ describe('htmlReporter', () => {
       if (!issue) throw new Error('No issue found');
       const output = htmlReporter.renderIssue(issue);
       expect(output).toContain('Update lodash to 4.17.21');
+    });
+
+    it('should render code context table when codeContext is present', () => {
+      const issue: AuditIssue = {
+        severity: 'high',
+        message: 'Unused variable',
+        filePath: 'src/app.ts',
+        line: 3,
+        codeContext: {
+          lines: [
+            { lineNumber: 1, content: 'import React from "react";', isIssueLine: false },
+            { lineNumber: 2, content: '', isIssueLine: false },
+            { lineNumber: 3, content: 'const unused = 42;', isIssueLine: true },
+            { lineNumber: 4, content: '', isIssueLine: false },
+          ],
+        },
+      };
+      const output = htmlReporter.renderIssue(issue);
+      expect(output).toContain('class="code-context"');
+      expect(output).toContain('<table>');
+      expect(output).toContain('class="issue-line"');
+      expect(output).toContain('class="line-number"');
+      expect(output).toContain('class="line-content"');
+    });
+
+    it('should mark only the issue line with issue-line class', () => {
+      const issue: AuditIssue = {
+        severity: 'medium',
+        message: 'test',
+        filePath: 'src/app.ts',
+        line: 2,
+        codeContext: {
+          lines: [
+            { lineNumber: 1, content: 'line one', isIssueLine: false },
+            { lineNumber: 2, content: 'line two', isIssueLine: true },
+            { lineNumber: 3, content: 'line three', isIssueLine: false },
+          ],
+        },
+      };
+      const output = htmlReporter.renderIssue(issue);
+      const issueLineMatches = output.match(/class="issue-line"/g);
+      expect(issueLineMatches).toHaveLength(1);
+    });
+
+    it('should fall back to pre snippet when no codeContext', () => {
+      const issue: AuditIssue = {
+        severity: 'medium',
+        message: 'test',
+        snippet: 'const x = 1;',
+      };
+      const output = htmlReporter.renderIssue(issue);
+      expect(output).toContain('<pre>const x = 1;</pre>');
+      expect(output).not.toContain('code-context');
+    });
+
+    it('should escape HTML in code context content', () => {
+      const issue: AuditIssue = {
+        severity: 'medium',
+        message: 'test',
+        filePath: 'src/app.ts',
+        line: 1,
+        codeContext: {
+          lines: [{ lineNumber: 1, content: '<script>alert("xss")</script>', isIssueLine: true }],
+        },
+      };
+      const output = htmlReporter.renderIssue(issue);
+      expect(output).toContain('&lt;script&gt;');
+      expect(output).not.toContain('<script>alert');
     });
   });
 

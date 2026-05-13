@@ -387,6 +387,45 @@ export const htmlReporter = {
       font-style: italic;
       color: var(--text-secondary);
     }
+
+    .code-context {
+      background: #1e293b;
+      border-radius: 0.5rem;
+      overflow-x: auto;
+      margin-top: 0.5rem;
+    }
+
+    .code-context table {
+      border-collapse: collapse;
+      width: 100%;
+      font-family: monospace;
+      font-size: 0.85em;
+      line-height: 1.6;
+    }
+
+    .code-context .line-number {
+      color: #64748b;
+      text-align: right;
+      padding: 0 0.75rem;
+      user-select: none;
+      white-space: nowrap;
+      width: 1%;
+    }
+
+    .code-context .line-content {
+      color: #f1f5f9;
+      padding: 0 1rem 0 0;
+      white-space: pre;
+    }
+
+    .code-context .issue-line {
+      background: rgba(239, 68, 68, 0.15);
+    }
+
+    .code-context .issue-line .line-number {
+      color: #ef4444;
+      font-weight: bold;
+    }
   </style>
 </head>
 <body>
@@ -765,7 +804,19 @@ export const htmlReporter = {
       fileInfo = `<div style="margin-top: 0.5rem;">File: <code>${this.escapeHtml(location)}</code></div>`;
     }
 
-    const snippetHtml = issue.snippet ? `<pre>${this.escapeHtml(issue.snippet)}</pre>` : '';
+    let codeHtml = '';
+    if (issue.codeContext && issue.codeContext.lines.length > 0) {
+      const rows = issue.codeContext.lines
+        .map((line) => {
+          const rowClass = line.isIssueLine ? ' class="issue-line"' : '';
+          return `<tr${rowClass}><td class="line-number">${line.lineNumber.toString()}</td><td class="line-content">${this.escapeHtml(line.content)}</td></tr>`;
+        })
+        .join('');
+      codeHtml = `<div class="code-context"><table>${rows}</table></div>`;
+    } else if (issue.snippet) {
+      codeHtml = `<pre>${this.escapeHtml(issue.snippet)}</pre>`;
+    }
+
     const detailsHtml = issue.details
       ? `<div style="margin-top: 0.5rem; white-space: pre-wrap;">${this.escapeHtml(issue.details)}</div>`
       : '';
@@ -779,9 +830,9 @@ export const htmlReporter = {
           <span class="tag ${issue.severity}">${issue.severity}</span>
           <strong>${this.escapeHtml(issue.message)}</strong>
         </div>
-        
+
         ${fileInfo}
-        ${snippetHtml}
+        ${codeHtml}
         ${detailsHtml}
         ${recommendationHtml}
       </div>
