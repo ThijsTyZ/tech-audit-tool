@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import {
   type AspectId,
   type AuditCategory,
@@ -869,7 +871,12 @@ export const htmlReporter = {
     if (issue.filePath) {
       const location = issue.line ? `${issue.filePath}:${issue.line}` : issue.filePath;
       if (projectRoot) {
-        const dataFile = this.escapeHtml(`${projectRoot}/${issue.filePath}`);
+        const isAbsoluteIssuePath =
+          path.isAbsolute(issue.filePath) || path.win32.isAbsolute(issue.filePath);
+        const normalizedFilePath = isAbsoluteIssuePath
+          ? path.normalize(issue.filePath)
+          : path.normalize(path.join(projectRoot, issue.filePath));
+        const dataFile = this.escapeHtml(normalizedFilePath);
         const dataLine = issue.line ? ` data-line="${issue.line.toString()}"` : '';
         fileInfo = `<div style="margin-top: 0.5rem;">File: <a href="#" class="file-link" data-file="${dataFile}"${dataLine}><code>${this.escapeHtml(location)}</code></a></div>`;
       } else {
