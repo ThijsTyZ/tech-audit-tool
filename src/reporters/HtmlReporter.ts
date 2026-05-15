@@ -686,15 +686,28 @@ export const htmlReporter = {
       var saved = localStorage.getItem(STORAGE_KEY);
       if (saved) editorSelect.value = saved;
 
+      function encodeEditorPath(filePath) {
+        return encodeURI(filePath).replace(/\?/g, '%3F').replace(/#/g, '%23');
+      }
+
+      function encodeEditorQueryPath(filePath) {
+        return encodeURIComponent(filePath);
+      }
+
       function buildEditorUrl(editor, filePath, line) {
-        var encodedPath = encodeURI(filePath);
+        var encodedPath = encodeEditorPath(filePath);
+        var encodedQueryPath = encodeEditorQueryPath(filePath);
         switch (editor) {
           case 'cursor':
             return line ? 'cursor://file/' + encodedPath + ':' + line : 'cursor://file/' + encodedPath;
           case 'webstorm':
-            return line ? 'jetbrains://web-storm/navigate/reference?path=' + encodedPath + ':' + line : 'jetbrains://web-storm/navigate/reference?path=' + encodedPath;
+            return line
+              ? 'jetbrains://web-storm/navigate/reference?path=' + encodedQueryPath + ':' + line
+              : 'jetbrains://web-storm/navigate/reference?path=' + encodedQueryPath;
           case 'idea':
-            return line ? 'jetbrains://idea/navigate/reference?path=' + encodedPath + ':' + line : 'jetbrains://idea/navigate/reference?path=' + encodedPath;
+            return line
+              ? 'jetbrains://idea/navigate/reference?path=' + encodedQueryPath + ':' + line
+              : 'jetbrains://idea/navigate/reference?path=' + encodedQueryPath;
           default:
             return line ? 'vscode://file/' + encodedPath + ':' + line : 'vscode://file/' + encodedPath;
         }
