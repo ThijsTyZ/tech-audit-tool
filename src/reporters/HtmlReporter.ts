@@ -10,6 +10,7 @@ export const htmlReporter = {
   generateHtml(
     result: AuditResult,
     aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
+    projectRoot?: string,
   ): string {
     const title = `Tech Audit Report: ${this.escapeHtml(result.projectName)}`;
     const scoreColor = this.getScoreColor(result.overallScore);
@@ -388,6 +389,19 @@ export const htmlReporter = {
       color: var(--text-secondary);
     }
 
+    .file-link {
+      color: var(--primary);
+      text-decoration: none;
+    }
+
+    .file-link:hover {
+      text-decoration: underline;
+    }
+
+    .file-link code {
+      color: inherit;
+    }
+
     .code-context {
       background: #1e293b;
       border-radius: 0.5rem;
@@ -489,7 +503,7 @@ export const htmlReporter = {
     </div>
     <div class="details-section">
       <div id="details-container">
-        ${result.aspects.map((aspect) => this.renderAspectDetail(aspect, aspectCategories?.get(aspect.aspectId))).join('')}
+        ${result.aspects.map((aspect) => this.renderAspectDetail(aspect, aspectCategories?.get(aspect.aspectId), projectRoot)).join('')}
       </div>
       <div class="no-results-message" id="no-results-message" style="display:none">No aspects match the current filters.</div>
     </div>
@@ -756,7 +770,7 @@ export const htmlReporter = {
     `;
   },
 
-  renderAspectDetail(aspect: AspectResult, category?: AuditCategory): string {
+  renderAspectDetail(aspect: AspectResult, category?: AuditCategory, projectRoot?: string): string {
     const color = this.getScoreColor(aspect.score);
     const categoryBadge = category
       ? `<span class="category-badge">${this.escapeHtml(category)}</span>`
@@ -766,7 +780,7 @@ export const htmlReporter = {
     if (aspect.issues.length > 0) {
       issuesHtml = `
           <h4>Issues</h4>
-          ${aspect.issues.map((issue) => this.renderIssue(issue)).join('')}
+          ${aspect.issues.map((issue) => this.renderIssue(issue, projectRoot)).join('')}
         `;
     }
 
@@ -797,11 +811,19 @@ export const htmlReporter = {
     `;
   },
 
-  renderIssue(issue: AuditIssue): string {
+  renderIssue(issue: AuditIssue, projectRoot?: string): string {
     let fileInfo = '';
     if (issue.filePath) {
       const location = issue.line ? `${issue.filePath}:${issue.line}` : issue.filePath;
-      fileInfo = `<div style="margin-top: 0.5rem;">File: <code>${this.escapeHtml(location)}</code></div>`;
+      if (projectRoot) {
+        const absolutePath = `${projectRoot}/${issue.filePath}`;
+        const vscodeUri = issue.line
+          ? `vscode://file/${encodeURI(absolutePath)}:${issue.line.toString()}`
+          : `vscode://file/${encodeURI(absolutePath)}`;
+        fileInfo = `<div style="margin-top: 0.5rem;">File: <a href="${vscodeUri}" class="file-link"><code>${this.escapeHtml(location)}</code></a></div>`;
+      } else {
+        fileInfo = `<div style="margin-top: 0.5rem;">File: <code>${this.escapeHtml(location)}</code></div>`;
+      }
     }
 
     let codeHtml = '';

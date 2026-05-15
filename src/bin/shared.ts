@@ -577,6 +577,7 @@ function generateReport(
       generateHtml: (
         result: AuditResult,
         aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
+        projectRoot?: string,
       ) => string;
     };
     jsonReporter: { generateJson: (result: AuditResult) => string };
@@ -594,10 +595,11 @@ function generateReport(
   config?: AuditConfig,
   aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
   scoreComparison?: ScoreComparison,
+  projectRoot?: string,
 ): { content: string; extension: string } {
   if (format === 'html') {
     return {
-      content: reporters.htmlReporter.generateHtml(result, aspectCategories),
+      content: reporters.htmlReporter.generateHtml(result, aspectCategories, projectRoot),
       extension: 'html',
     };
   }
@@ -946,6 +948,7 @@ export async function auditProject(
     config,
     aspectCategoryMap,
     scoreComparison,
+    project.path,
   );
 
   const outputFilename = getOutputFilename(options.output, project, allProjects.length, extension);
