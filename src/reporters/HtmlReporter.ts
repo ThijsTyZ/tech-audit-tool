@@ -498,7 +498,20 @@ export const htmlReporter = {
       <div class="controls-group">
         <button id="expand-all-btn" class="btn">Expand All</button>
         <button id="collapse-all-btn" class="btn">Collapse All</button>
-      </div>
+      </div>${
+        projectRoot
+          ? `
+      <div class="controls-group">
+        <label for="editor-select">Open in:</label>
+        <select id="editor-select" aria-label="Select editor for file links">
+          <option value="vscode">VS Code</option>
+          <option value="cursor">Cursor</option>
+          <option value="webstorm">WebStorm</option>
+          <option value="idea">IntelliJ IDEA</option>
+        </select>
+      </div>`
+          : ''
+      }
       <span class="filter-results" id="filter-results" aria-live="polite"></span>
     </div>
     <div class="details-section">
@@ -662,6 +675,46 @@ export const htmlReporter = {
       applyFilters();
     })();
 
+    // Editor link handler
+    (function () {
+      var editorSelect = document.getElementById('editor-select');
+      if (!editorSelect) return;
+
+      var STORAGE_KEY = 'tech-audit-editor';
+      var saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) editorSelect.value = saved;
+
+      function buildEditorUrl(editor, filePath, line) {
+        var encodedPath = encodeURI(filePath);
+        switch (editor) {
+          case 'cursor':
+            return line ? 'cursor://file/' + encodedPath + ':' + line : 'cursor://file/' + encodedPath;
+          case 'webstorm':
+            return line ? 'jetbrains://web-storm/navigate/reference?path=' + encodedPath + ':' + line : 'jetbrains://web-storm/navigate/reference?path=' + encodedPath;
+          case 'idea':
+            return line ? 'jetbrains://idea/navigate/reference?path=' + encodedPath + ':' + line : 'jetbrains://idea/navigate/reference?path=' + encodedPath;
+          default:
+            return line ? 'vscode://file/' + encodedPath + ':' + line : 'vscode://file/' + encodedPath;
+        }
+      }
+
+      function updateLinks() {
+        var editor = editorSelect.value;
+        localStorage.setItem(STORAGE_KEY, editor);
+        var links = document.querySelectorAll('.file-link[data-file]');
+        links.forEach(function (link) {
+          var filePath = link.getAttribute('data-file');
+          var line = link.getAttribute('data-line');
+          if (filePath) {
+            link.href = buildEditorUrl(editor, filePath, line);
+          }
+        });
+      }
+
+      editorSelect.addEventListener('change', updateLinks);
+      updateLinks();
+    })();
+
     // Files scanned search filter
     (function () {
       var searchEl = document.getElementById('files-search');
@@ -816,11 +869,9 @@ export const htmlReporter = {
     if (issue.filePath) {
       const location = issue.line ? `${issue.filePath}:${issue.line}` : issue.filePath;
       if (projectRoot) {
-        const absolutePath = `${projectRoot}/${issue.filePath}`;
-        const vscodeUri = issue.line
-          ? `vscode://file/${encodeURI(absolutePath)}:${issue.line.toString()}`
-          : `vscode://file/${encodeURI(absolutePath)}`;
-        fileInfo = `<div style="margin-top: 0.5rem;">File: <a href="${vscodeUri}" class="file-link"><code>${this.escapeHtml(location)}</code></a></div>`;
+        const dataFile = this.escapeHtml(`${projectRoot}/${issue.filePath}`);
+        const dataLine = issue.line ? ` data-line="${issue.line.toString()}"` : '';
+        fileInfo = `<div style="margin-top: 0.5rem;">File: <a href="#" class="file-link" data-file="${dataFile}"${dataLine}><code>${this.escapeHtml(location)}</code></a></div>`;
       } else {
         fileInfo = `<div style="margin-top: 0.5rem;">File: <code>${this.escapeHtml(location)}</code></div>`;
       }
