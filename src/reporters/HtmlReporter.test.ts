@@ -369,6 +369,53 @@ describe('htmlReporter', () => {
       expect(output).toContain('&lt;script&gt;');
       expect(output).not.toContain('<script>alert');
     });
+
+    it('should render vscode:// link when projectRoot is provided', () => {
+      const issue: AuditIssue = {
+        severity: 'high',
+        message: 'test',
+        filePath: 'src/app.ts',
+        line: 10,
+      };
+      const output = htmlReporter.renderIssue(issue, '/Users/dev/my-project');
+      expect(output).toContain('vscode://file//Users/dev/my-project/src/app.ts:10');
+      expect(output).toContain('class="file-link"');
+    });
+
+    it('should render vscode:// link without line number when line is absent', () => {
+      const issue: AuditIssue = {
+        severity: 'high',
+        message: 'test',
+        filePath: 'src/app.ts',
+      };
+      const output = htmlReporter.renderIssue(issue, '/Users/dev/my-project');
+      expect(output).toContain('vscode://file//Users/dev/my-project/src/app.ts');
+      expect(output).not.toContain(':undefined');
+    });
+
+    it('should not render link when projectRoot is not provided', () => {
+      const issue: AuditIssue = {
+        severity: 'high',
+        message: 'test',
+        filePath: 'src/app.ts',
+        line: 10,
+      };
+      const output = htmlReporter.renderIssue(issue);
+      expect(output).not.toContain('vscode://');
+      expect(output).not.toContain('file-link');
+      expect(output).toContain('src/app.ts:10');
+    });
+
+    it('should encode special characters in file path for vscode:// link', () => {
+      const issue: AuditIssue = {
+        severity: 'medium',
+        message: 'test',
+        filePath: 'src/my file (copy).ts',
+        line: 5,
+      };
+      const output = htmlReporter.renderIssue(issue, '/Users/dev/project');
+      expect(output).toContain('vscode://file//Users/dev/project/src/my%20file%20(copy).ts:5');
+    });
   });
 
   describe('getScoreColor', () => {
