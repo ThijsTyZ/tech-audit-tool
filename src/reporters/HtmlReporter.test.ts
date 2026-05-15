@@ -407,6 +407,19 @@ describe('htmlReporter', () => {
       expect(output).not.toContain('data-line');
     });
 
+    it('should preserve absolute issue file path when projectRoot is provided', () => {
+      const issue: AuditIssue = {
+        severity: 'high',
+        message: 'test',
+        filePath: '/Users/dev/other-project/src/app.ts',
+      };
+      const output = htmlReporter.renderIssue(issue, '/Users/dev/my-project');
+      expect(output).toContain('data-file="/Users/dev/other-project/src/app.ts"');
+      expect(output).not.toContain(
+        'data-file="/Users/dev/my-project/Users/dev/other-project/src/app.ts"',
+      );
+    });
+
     it('should not render link when projectRoot is not provided', () => {
       const issue: AuditIssue = {
         severity: 'high',
