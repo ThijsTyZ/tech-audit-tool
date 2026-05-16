@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { type AspectId, type AuditCategory, type AuditResult } from '../types';
+import { type AspectId, type AuditCategory, type AuditIssue, type AuditResult } from '../types';
 import { htmlReporter } from './HtmlReporter';
 
 const mockAuditResult: AuditResult = {
@@ -171,6 +171,19 @@ describe('htmlReporter', () => {
       expect(output).toContain('PR Mode');
     });
 
+    it('should include editor selector when projectRoot is provided', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult, undefined, '/Users/dev/project');
+      expect(output).toContain('id="editor-select"');
+      expect(output).toContain('VS Code');
+      expect(output).toContain('Cursor');
+      expect(output).toContain('WebStorm');
+    });
+
+    it('should not include editor selector when projectRoot is not provided', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).not.toContain('id="editor-select"');
+    });
+
     it('should escape HTML special characters in project name', () => {
       const xssResult: AuditResult = {
         ...mockAuditResult,
@@ -300,6 +313,124 @@ describe('htmlReporter', () => {
       if (!issue) throw new Error('No issue found');
       const output = htmlReporter.renderIssue(issue);
       expect(output).toContain('Update lodash to 4.17.21');
+    });
+
+    it('should render code context table when codeContext is present', () => {
+      const issue: AuditIssue = {
+        severity: 'high',
+        message: 'Unused variable',
+        filePath: 'src/app.ts',
+        line: 3,
+        codeContext: {
+          lines: [
+            { lineNumber: 1, content: 'import React from "react";', isIssueLine: false },
+            { lineNumber: 2, content: '', isIssueLine: false },
+            { lineNumber: 3, content: 'const unused = 42;', isIssueLine: true },
+            { lineNumber: 4, content: '', isIssueLine: false },
+          ],
+        },
+      };
+      const output = htmlReporter.renderIssue(issue);
+      expect(output).toContain('class="code-context"');
+      expect(output).toContain('<table>');
+      expect(output).toContain('class="issue-line"');
+      expect(output).toContain('class="line-number"');
+      expect(output).toContain('class="line-content"');
+    });
+
+    it('should mark only the issue line with issue-line class', () => {
+      const issue: AuditIssue = {
+        severity: 'medium',
+        message: 'test',
+        filePath: 'src/app.ts',
+        line: 2,
+        codeContext: {
+          lines: [
+            { lineNumber: 1, content: 'line one', isIssueLine: false },
+            { lineNumber: 2, content: 'line two', isIssueLine: true },
+            { lineNumber: 3, content: 'line three', isIssueLine: false },
+          ],
+        },
+      };
+      const output = htmlReporter.renderIssue(issue);
+      const issueLineMatches = output.match(/class="issue-line"/g);
+      expect(issueLineMatches).toHaveLength(1);
+    });
+
+    it('should fall back to pre snippet when no codeContext', () => {
+      const issue: AuditIssue = {
+        severity: 'medium',
+        message: 'test',
+        snippet: 'const x = 1;',
+      };
+      const output = htmlReporter.renderIssue(issue);
+      expect(output).toContain('<pre>const x = 1;</pre>');
+      expect(output).not.toContain('code-context');
+    });
+
+    it('should escape HTML in code context content', () => {
+      const issue: AuditIssue = {
+        severity: 'medium',
+        message: 'test',
+        filePath: 'src/app.ts',
+        line: 1,
+        codeContext: {
+          lines: [{ lineNumber: 1, content: '<script>alert("xss")</script>', isIssueLine: true }],
+        },
+      };
+      const output = htmlReporter.renderIssue(issue);
+      expect(output).toContain('&lt;script&gt;');
+      expect(output).not.toContain('<script>alert');
+    });
+
+    it('should render file link with data attributes when projectRoot is provided', () => {
+      const issue: AuditIssue = {
+        severity: 'high',
+        message: 'test',
+        filePath: 'src/app.ts',
+        line: 10,
+      };
+      const output = htmlReporter.renderIssue(issue, '/Users/dev/my-project');
+      expect(output).toContain('class="file-link"');
+      expect(output).toContain('data-file="/Users/dev/my-project/src/app.ts"');
+      expect(output).toContain('data-line="10"');
+    });
+
+    it('should render file link without data-line when line is absent', () => {
+      const issue: AuditIssue = {
+        severity: 'high',
+        message: 'test',
+        filePath: 'src/app.ts',
+      };
+      const output = htmlReporter.renderIssue(issue, '/Users/dev/my-project');
+      expect(output).toContain('data-file="/Users/dev/my-project/src/app.ts"');
+      expect(output).not.toContain('data-line');
+    });
+
+    it('should preserve absolute issue file path when projectRoot is provided', () => {
+      const issue: AuditIssue = {
+        severity: 'high',
+        message: 'test',
+        filePath: '/Users/dev/other-project/src/app.ts',
+      };
+      const output = htmlReporter.renderIssue(issue, '/Users/dev/my-project');
+      expect(output).toContain('data-file="/Users/dev/other-project/src/app.ts"');
+      expect(output).not.toContain(
+        'data-file="/Users/dev/my-project/Users/dev/other-project/src/app.ts"',
+      );
+    });
+
+    it('should not render link when projectRoot is not provided', () => {
+      const issue: AuditIssue = {
+        severity: 'high',
+        message: 'test',
+        filePath: 'src/app.ts',
+        line: 10,
+      };
+      const output = htmlReporter.renderIssue(issue);
+      expect(output).not.toContain('file-link');
+      expect(output).not.toContain('data-file');
+      expect(output).toContain('src/app.ts:10');
     });
   });
 

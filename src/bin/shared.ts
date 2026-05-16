@@ -577,6 +577,7 @@ function generateReport(
       generateHtml: (
         result: AuditResult,
         aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
+        projectRoot?: string,
       ) => string;
     };
     jsonReporter: { generateJson: (result: AuditResult) => string };
@@ -594,10 +595,11 @@ function generateReport(
   config?: AuditConfig,
   aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
   scoreComparison?: ScoreComparison,
+  projectRoot?: string,
 ): { content: string; extension: string } {
   if (format === 'html') {
     return {
-      content: reporters.htmlReporter.generateHtml(result, aspectCategories),
+      content: reporters.htmlReporter.generateHtml(result, aspectCategories, projectRoot),
       extension: 'html',
     };
   }
@@ -887,10 +889,16 @@ export async function auditProject(
 
   const initialResult = await runner.run(context);
   const baseResult = { ...initialResult, projectName: project.name };
-  const result =
+  let result =
     options.levelFilter && options.levelFilter.length > 0
       ? filterResultsByLevel(baseResult, options.levelFilter)
       : baseResult;
+
+  // Enrich issues with surrounding code context for HTML reports
+  if (options.report === 'html') {
+    const { enrichResultWithCodeContext } = await import('../utils/codeContextEnricher');
+    result = await enrichResultWithCodeContext(result, (filePath) => context.readFile(filePath));
+  }
 
   console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
@@ -940,6 +948,7 @@ export async function auditProject(
     config,
     aspectCategoryMap,
     scoreComparison,
+    project.path,
   );
 
   const outputFilename = getOutputFilename(options.output, project, allProjects.length, extension);
