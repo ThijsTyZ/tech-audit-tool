@@ -687,7 +687,7 @@ export const htmlReporter = {
       if (saved) editorSelect.value = saved;
 
       function encodeEditorPath(filePath) {
-        return encodeURI(filePath).replace(/\?/g, '%3F').replace(/#/g, '%23');
+        return encodeURI(filePath).replace(/[?]/g, '%3F').replace(/#/g, '%23');
       }
 
       function encodeEditorQueryPath(filePath) {
