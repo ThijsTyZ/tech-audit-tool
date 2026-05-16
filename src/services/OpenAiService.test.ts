@@ -64,7 +64,7 @@ describe('OpenAiService', () => {
       await service.generate('My user prompt');
 
       const callArgument = mockCreate.mock.calls[0]?.[0] as {
-        messages: ReadonlyArray<{ role: string; content: string }>;
+        messages: Array<{ role: string; content: string }>;
       };
       const userMessage = callArgument.messages.find((m) => m.role === 'user');
       expect(userMessage?.content).toBe('My user prompt');
@@ -78,7 +78,7 @@ describe('OpenAiService', () => {
       await service.generate('user prompt', 'Be helpful.');
 
       const callArgument = mockCreate.mock.calls[0]?.[0] as {
-        messages: ReadonlyArray<{ role: string; content: string }>;
+        messages: Array<{ role: string; content: string }>;
       };
       const systemMessage = callArgument.messages.find((m) => m.role === 'system');
       expect(systemMessage?.content).toBe('Be helpful.');
@@ -92,7 +92,7 @@ describe('OpenAiService', () => {
       await service.generate('test');
 
       const callArgument = mockCreate.mock.calls[0]?.[0] as {
-        messages: ReadonlyArray<{ role: string; content: string }>;
+        messages: Array<{ role: string; content: string }>;
       };
       const systemMessage = callArgument.messages.find((m) => m.role === 'system');
       expect(systemMessage?.content).toBe('You are a helpful assistant.');
