@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import {
   type AspectId,
   type AuditCategory,
@@ -10,6 +12,7 @@ export const htmlReporter = {
   generateHtml(
     result: AuditResult,
     aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
+    projectRoot?: string,
   ): string {
     const title = `Tech Audit Report: ${this.escapeHtml(result.projectName)}`;
     const scoreColor = this.getScoreColor(result.overallScore);
@@ -387,6 +390,58 @@ export const htmlReporter = {
       font-style: italic;
       color: var(--text-secondary);
     }
+
+    .file-link {
+      color: var(--primary);
+      text-decoration: none;
+    }
+
+    .file-link:hover {
+      text-decoration: underline;
+    }
+
+    .file-link code {
+      color: inherit;
+    }
+
+    .code-context {
+      background: #1e293b;
+      border-radius: 0.5rem;
+      overflow-x: auto;
+      margin-top: 0.5rem;
+    }
+
+    .code-context table {
+      border-collapse: collapse;
+      width: 100%;
+      font-family: monospace;
+      font-size: 0.85em;
+      line-height: 1.6;
+    }
+
+    .code-context .line-number {
+      color: #64748b;
+      text-align: right;
+      padding: 0 0.75rem;
+      user-select: none;
+      white-space: nowrap;
+      width: 1%;
+    }
+
+    .code-context .line-content {
+      color: #f1f5f9;
+      padding: 0 1rem 0 0;
+      white-space: pre;
+    }
+
+    .code-context .issue-line {
+      background: rgba(239, 68, 68, 0.15);
+    }
+
+    .code-context .issue-line .line-number {
+      color: #ef4444;
+      font-weight: bold;
+    }
   </style>
 </head>
 <body>
@@ -445,12 +500,25 @@ export const htmlReporter = {
       <div class="controls-group">
         <button id="expand-all-btn" class="btn">Expand All</button>
         <button id="collapse-all-btn" class="btn">Collapse All</button>
-      </div>
+      </div>${
+        projectRoot
+          ? `
+      <div class="controls-group">
+        <label for="editor-select">Open in:</label>
+        <select id="editor-select" aria-label="Select editor for file links">
+          <option value="vscode">VS Code</option>
+          <option value="cursor">Cursor</option>
+          <option value="webstorm">WebStorm</option>
+          <option value="idea">IntelliJ IDEA</option>
+        </select>
+      </div>`
+          : ''
+      }
       <span class="filter-results" id="filter-results" aria-live="polite"></span>
     </div>
     <div class="details-section">
       <div id="details-container">
-        ${result.aspects.map((aspect) => this.renderAspectDetail(aspect, aspectCategories?.get(aspect.aspectId))).join('')}
+        ${result.aspects.map((aspect) => this.renderAspectDetail(aspect, aspectCategories?.get(aspect.aspectId), projectRoot)).join('')}
       </div>
       <div class="no-results-message" id="no-results-message" style="display:none">No aspects match the current filters.</div>
     </div>
@@ -609,6 +677,59 @@ export const htmlReporter = {
       applyFilters();
     })();
 
+    // Editor link handler
+    (function () {
+      var editorSelect = document.getElementById('editor-select');
+      if (!editorSelect) return;
+
+      var STORAGE_KEY = 'tech-audit-editor';
+      var saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) editorSelect.value = saved;
+
+      function encodeEditorPath(filePath) {
+        return encodeURI(filePath).replace(/[?]/g, '%3F').replace(/#/g, '%23');
+      }
+
+      function encodeEditorQueryPath(filePath) {
+        return encodeURIComponent(filePath);
+      }
+
+      function buildEditorUrl(editor, filePath, line) {
+        var encodedPath = encodeEditorPath(filePath);
+        var encodedQueryPath = encodeEditorQueryPath(filePath);
+        switch (editor) {
+          case 'cursor':
+            return line ? 'cursor://file/' + encodedPath + ':' + line : 'cursor://file/' + encodedPath;
+          case 'webstorm':
+            return line
+              ? 'jetbrains://web-storm/navigate/reference?path=' + encodedQueryPath + ':' + line
+              : 'jetbrains://web-storm/navigate/reference?path=' + encodedQueryPath;
+          case 'idea':
+            return line
+              ? 'jetbrains://idea/navigate/reference?path=' + encodedQueryPath + ':' + line
+              : 'jetbrains://idea/navigate/reference?path=' + encodedQueryPath;
+          default:
+            return line ? 'vscode://file/' + encodedPath + ':' + line : 'vscode://file/' + encodedPath;
+        }
+      }
+
+      function updateLinks() {
+        var editor = editorSelect.value;
+        localStorage.setItem(STORAGE_KEY, editor);
+        var links = document.querySelectorAll('.file-link[data-file]');
+        links.forEach(function (link) {
+          var filePath = link.getAttribute('data-file');
+          var line = link.getAttribute('data-line');
+          if (filePath) {
+            link.href = buildEditorUrl(editor, filePath, line);
+          }
+        });
+      }
+
+      editorSelect.addEventListener('change', updateLinks);
+      updateLinks();
+    })();
+
     // Files scanned search filter
     (function () {
       var searchEl = document.getElementById('files-search');
@@ -717,7 +838,7 @@ export const htmlReporter = {
     `;
   },
 
-  renderAspectDetail(aspect: AspectResult, category?: AuditCategory): string {
+  renderAspectDetail(aspect: AspectResult, category?: AuditCategory, projectRoot?: string): string {
     const color = this.getScoreColor(aspect.score);
     const categoryBadge = category
       ? `<span class="category-badge">${this.escapeHtml(category)}</span>`
@@ -727,7 +848,7 @@ export const htmlReporter = {
     if (aspect.issues.length > 0) {
       issuesHtml = `
           <h4>Issues</h4>
-          ${aspect.issues.map((issue) => this.renderIssue(issue)).join('')}
+          ${aspect.issues.map((issue) => this.renderIssue(issue, projectRoot)).join('')}
         `;
     }
 
@@ -758,14 +879,37 @@ export const htmlReporter = {
     `;
   },
 
-  renderIssue(issue: AuditIssue): string {
+  renderIssue(issue: AuditIssue, projectRoot?: string): string {
     let fileInfo = '';
     if (issue.filePath) {
       const location = issue.line ? `${issue.filePath}:${issue.line}` : issue.filePath;
-      fileInfo = `<div style="margin-top: 0.5rem;">File: <code>${this.escapeHtml(location)}</code></div>`;
+      if (projectRoot) {
+        const isAbsoluteIssuePath =
+          path.isAbsolute(issue.filePath) || path.win32.isAbsolute(issue.filePath);
+        const normalizedFilePath = isAbsoluteIssuePath
+          ? path.normalize(issue.filePath)
+          : path.normalize(path.join(projectRoot, issue.filePath));
+        const dataFile = this.escapeHtml(normalizedFilePath);
+        const dataLine = issue.line ? ` data-line="${issue.line.toString()}"` : '';
+        fileInfo = `<div style="margin-top: 0.5rem;">File: <a href="#" class="file-link" data-file="${dataFile}"${dataLine}><code>${this.escapeHtml(location)}</code></a></div>`;
+      } else {
+        fileInfo = `<div style="margin-top: 0.5rem;">File: <code>${this.escapeHtml(location)}</code></div>`;
+      }
     }
 
-    const snippetHtml = issue.snippet ? `<pre>${this.escapeHtml(issue.snippet)}</pre>` : '';
+    let codeHtml = '';
+    if (issue.codeContext && issue.codeContext.lines.length > 0) {
+      const rows = issue.codeContext.lines
+        .map((line) => {
+          const rowClass = line.isIssueLine ? ' class="issue-line"' : '';
+          return `<tr${rowClass}><td class="line-number">${line.lineNumber.toString()}</td><td class="line-content">${this.escapeHtml(line.content)}</td></tr>`;
+        })
+        .join('');
+      codeHtml = `<div class="code-context"><table>${rows}</table></div>`;
+    } else if (issue.snippet) {
+      codeHtml = `<pre>${this.escapeHtml(issue.snippet)}</pre>`;
+    }
+
     const detailsHtml = issue.details
       ? `<div style="margin-top: 0.5rem; white-space: pre-wrap;">${this.escapeHtml(issue.details)}</div>`
       : '';
@@ -779,9 +923,9 @@ export const htmlReporter = {
           <span class="tag ${issue.severity}">${issue.severity}</span>
           <strong>${this.escapeHtml(issue.message)}</strong>
         </div>
-        
+
         ${fileInfo}
-        ${snippetHtml}
+        ${codeHtml}
         ${detailsHtml}
         ${recommendationHtml}
       </div>
