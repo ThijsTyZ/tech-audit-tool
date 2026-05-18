@@ -8,7 +8,10 @@ const { mockCreate, mockList } = vi.hoisted(() => ({
 }));
 
 vi.mock('openai', () => ({
-  default: vi.fn(function () {
+  default: vi.fn(function makeOpenAiClient(): {
+    chat: { completions: { create: ReturnType<typeof vi.fn> } };
+    models: { list: ReturnType<typeof vi.fn> };
+  } {
     return {
       chat: { completions: { create: mockCreate } },
       models: { list: mockList },

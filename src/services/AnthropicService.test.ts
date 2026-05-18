@@ -8,7 +8,10 @@ const { mockCreate, mockList } = vi.hoisted(() => ({
 }));
 
 vi.mock('@anthropic-ai/sdk', () => ({
-  default: vi.fn(function () {
+  default: vi.fn(function makeAnthropicClient(): {
+    messages: { create: ReturnType<typeof vi.fn> };
+    models: { list: ReturnType<typeof vi.fn> };
+  } {
     return {
       messages: { create: mockCreate },
       models: { list: mockList },
