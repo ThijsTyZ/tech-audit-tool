@@ -42,6 +42,10 @@ export interface CliOptions {
   pullRequestHead?: string;
   githubToken?: string;
   pullRequestNumber?: string;
+  pullRequestUrl?: string;
+  repo?: string;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --install-deps flag
+  installDeps?: boolean;
   level?: string;
   levelFilter?: ReadonlyArray<Severity>;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --review flag
