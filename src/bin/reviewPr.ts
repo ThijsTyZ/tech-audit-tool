@@ -16,8 +16,14 @@ import {
 } from './shared';
 import { getAvailableAspects } from '../config/aspects';
 import { type Severity } from '../types';
+import {
+  detectRepoFromGitRemote,
+  fetchPullRequestInfo,
+  parseGithubPrUrl,
+} from '../utils/githubApi';
 import { allSeverityLevels } from '../utils/levelFilter';
 import { getLastBaseBranch, saveLastBaseBranch } from '../utils/projectHistory';
+import { cloneForPullRequestReview } from '../utils/repoCloner';
 
 // Load environment variables
 dotenv.config();
@@ -110,6 +116,9 @@ program
   .option('--pr-head <branch>', 'Head branch for PR review (defaults to HEAD)')
   .option('--github-token <token>', 'GitHub Token for posting PR comments')
   .option('--pr-number <number>', 'Pull Request number for posting comments')
+  .option('--pr-url <url>', 'GitHub PR URL (e.g., https://github.com/owner/repo/pull/123)')
+  .option('--repo <owner/repo>', 'GitHub repository (use with --pr-number for remote review)')
+  .option('--install-deps', 'Install dependencies in cloned repo for tooling-dependent aspects')
   .option(
     '--level <levels>',
     'Comma-separated list of issue levels to include (critical,high,medium,low,info)',
@@ -118,96 +127,204 @@ program
   .action(async (directory: string | undefined, options: CliOptions): Promise<void> => {
     console.log(chalk.cyan.bold('\n🔍 PR Review Mode\n'));
 
-    // --- 1. Project Selection ---
-    const rootDirectory = directory
-      ? path.resolve(process.cwd(), directory)
-      : await selectProjectDirectory();
-    console.log(chalk.blue(`Project: ${rootDirectory}`));
-
-    // --- 2. Base Branch Selection ---
-    if (!options.pullRequestBase) {
-      options.pullRequestBase = await selectBaseBranch(rootDirectory);
-    }
-
-    saveLastBaseBranch(rootDirectory, options.pullRequestBase);
-    console.log(chalk.blue(`Base branch: ${options.pullRequestBase}`));
-
-    // --- 3. Head Branch Selection ---
-    if (!options.pullRequestHead) {
-      options.pullRequestHead = 'HEAD';
-    }
-    console.log(chalk.blue(`Head: ${options.pullRequestHead}`));
-
-    // --- 4. AI Provider / Model Selection ---
-    const aiService = await selectAiProvider(options);
-
-    // --- 5. Aspect Selection ---
-    const hasAiKeys = Boolean(
-      options.anthropicKey ??
-      process.env['ANTHROPIC_API_KEY'] ??
-      options.openaiKey ??
-      process.env['OPENAI_API_KEY'],
+    // Detect remote PR mode:
+    // - --pr-url provided, OR
+    // - --repo + --pr-number provided, OR
+    // - --pr-number provided alone without a directory = remote mode (autodetect repo)
+    const isRemoteMode = Boolean(
+      options.pullRequestUrl ||
+      (options.repo && options.pullRequestNumber) ||
+      (options.pullRequestNumber && !directory),
     );
-    const availableAspects = getAvailableAspects(aiService || (hasAiKeys ? {} : undefined));
-    const isPullRequestRelevantAspects = availableAspects.filter((a) => a.isPullRequestRelevant);
-    const selectedAspectIds = await selectAspectIds(isPullRequestRelevantAspects);
 
-    // --- 6. Report Format Selection ---
-    if (!options.report) {
-      const inquirerModule = await import('inquirer');
-      const inquirer = inquirerModule.default;
-      const { format } = (await inquirer.prompt([
-        {
-          type: 'list',
-          name: 'format',
-          message: 'Select report format:',
-          choices: [
-            { name: 'Markdown', value: 'markdown' },
-            { name: 'HTML', value: 'html' },
-            { name: 'AI Prompt', value: 'prompt' },
-          ],
-          default: 'markdown',
-        },
-      ])) as { format: string };
-      options.report = format;
+    let rootDirectory: string;
+    let cloneCleanup: (() => Promise<void>) | undefined;
+    let isRemoteReview = false;
+
+    if (isRemoteMode) {
+      // --- Remote PR Review Mode ---
+      const token = options.githubToken ?? process.env['GITHUB_TOKEN'];
+      if (!token) {
+        console.error(
+          chalk.red(
+            'Error: GITHUB_TOKEN is required for remote PR review. ' +
+              'Provide via --github-token or GITHUB_TOKEN environment variable.',
+          ),
+        );
+        process.exit(1);
+      }
+
+      let owner: string;
+      let repo: string;
+      let prNumber: number;
+
+      if (options.pullRequestUrl) {
+        const parsed = parseGithubPrUrl(options.pullRequestUrl);
+        owner = parsed.owner;
+        repo = parsed.repo;
+        prNumber = parsed.prNumber;
+      } else if (options.repo) {
+        const parts = options.repo.split('/');
+        if (parts.length !== 2 || !parts[0] || !parts[1]) {
+          console.error(chalk.red('Error: --repo must be in the format owner/repo'));
+          process.exit(1);
+        }
+        owner = parts[0];
+        repo = parts[1];
+        prNumber = Number(options.pullRequestNumber);
+      } else {
+        const detected = detectRepoFromGitRemote(process.cwd());
+        owner = detected.owner;
+        repo = detected.repo;
+        prNumber = Number(options.pullRequestNumber);
+      }
+
+      if (Number.isNaN(prNumber) || prNumber <= 0) {
+        console.error(chalk.red('Error: Invalid PR number'));
+        process.exit(1);
+      }
+
+      console.log(chalk.blue(`Fetching PR #${String(prNumber)} from ${owner}/${repo}...`));
+      const prInfo = await fetchPullRequestInfo(owner, repo, prNumber, token);
+      console.log(chalk.blue(`PR: ${prInfo.title}`));
+      console.log(chalk.blue(`Branches: ${prInfo.headBranch} → ${prInfo.baseBranch}`));
+
+      if (prInfo.isFromFork) {
+        console.log(chalk.yellow('Note: This PR is from a fork'));
+      }
+
+      console.log(chalk.blue('Cloning repository...'));
+      const cloneResult = await cloneForPullRequestReview(prInfo, token, {
+        shouldInstallDeps: options.installDeps,
+      });
+
+      rootDirectory = cloneResult.cloneDirectory;
+      cloneCleanup = cloneResult.cleanup;
+      isRemoteReview = true;
+
+      options.pullRequestBase = cloneResult.baseBranchRef;
+      options.pullRequestHead = 'HEAD';
+      options.githubToken = token;
+      options.pullRequestNumber = String(prNumber);
+
+      console.log(chalk.green('Repository cloned successfully'));
+    } else {
+      // --- Local PR Review Mode ---
+      rootDirectory = directory
+        ? path.resolve(process.cwd(), directory)
+        : await selectProjectDirectory();
+      console.log(chalk.blue(`Project: ${rootDirectory}`));
+
+      // Base Branch Selection
+      if (!options.pullRequestBase) {
+        options.pullRequestBase = await selectBaseBranch(rootDirectory);
+      }
+
+      saveLastBaseBranch(rootDirectory, options.pullRequestBase);
+      console.log(chalk.blue(`Base branch: ${options.pullRequestBase}`));
+
+      // Head Branch Selection
+      if (!options.pullRequestHead) {
+        options.pullRequestHead = 'HEAD';
+      }
+      console.log(chalk.blue(`Head: ${options.pullRequestHead}`));
     }
 
-    // --- 7. GitHub Posting Info ---
-    const githubToken = options.githubToken ?? process.env['GITHUB_TOKEN'];
-    const pullRequestNumber = options.pullRequestNumber ?? process.env['PR_NUMBER'];
+    try {
+      // --- AI Provider / Model Selection ---
+      const aiService = await selectAiProvider(options);
 
-    if (githubToken && pullRequestNumber) {
-      options.githubToken = githubToken;
-      options.pullRequestNumber = pullRequestNumber;
-      console.log(chalk.blue(`GitHub PR #${pullRequestNumber} — will post comment after audit`));
-    }
-
-    // --- 7b. Level Filter Selection ---
-    options.levelFilter = options.level
-      ? options.level
-          .split(',')
-          .map((s) => s.trim().toLowerCase())
-          .filter((s): s is Severity => allSeverityLevels.includes(s as Severity))
-      : await selectLevelFilter();
-
-    // --- 8. Discover & Run Audit ---
-    console.log(chalk.cyan.bold('\nStarting PR review audit...\n'));
-
-    const projectsToAudit = await discoverProjects(rootDirectory);
-
-    for (const project of projectsToAudit) {
-      await auditProject(
-        project,
-        projectsToAudit,
-        selectedAspectIds,
-        availableAspects,
-        aiService,
-        rootDirectory,
-        options,
+      // --- Aspect Selection ---
+      const hasAiKeys = Boolean(
+        options.anthropicKey ??
+        process.env['ANTHROPIC_API_KEY'] ??
+        options.openaiKey ??
+        process.env['OPENAI_API_KEY'],
       );
-    }
+      const availableAspects = getAvailableAspects(aiService || (hasAiKeys ? {} : undefined));
+      let candidateAspects = availableAspects.filter((a) => a.isPullRequestRelevant);
 
-    console.log(chalk.cyan.bold('\nPR review complete!\n'));
+      // In remote mode without --install-deps, filter out aspects that require local tooling
+      if (isRemoteReview && !options.installDeps) {
+        const toolingAspects = candidateAspects.filter((a) => a.isLocalToolingRequired);
+        if (toolingAspects.length > 0) {
+          console.log(
+            chalk.yellow(
+              `\nNote: ${String(toolingAspects.length)} aspect(s) require local tooling and are excluded ` +
+                'in remote mode without --install-deps:',
+            ),
+          );
+          for (const aspect of toolingAspects) {
+            console.log(chalk.yellow(`  - ${aspect.name}`));
+          }
+          candidateAspects = candidateAspects.filter((a) => !a.isLocalToolingRequired);
+        }
+      }
+
+      const selectedAspectIds = await selectAspectIds(candidateAspects);
+
+      // --- Report Format Selection ---
+      if (!options.report) {
+        const inquirerModule = await import('inquirer');
+        const inquirer = inquirerModule.default;
+        const { format } = (await inquirer.prompt([
+          {
+            type: 'list',
+            name: 'format',
+            message: 'Select report format:',
+            choices: [
+              { name: 'Markdown', value: 'markdown' },
+              { name: 'HTML', value: 'html' },
+              { name: 'AI Prompt', value: 'prompt' },
+            ],
+            default: 'markdown',
+          },
+        ])) as { format: string };
+        options.report = format;
+      }
+
+      // --- GitHub Posting Info ---
+      const githubToken = options.githubToken ?? process.env['GITHUB_TOKEN'];
+      const pullRequestNumber = options.pullRequestNumber ?? process.env['PR_NUMBER'];
+
+      if (githubToken && pullRequestNumber) {
+        options.githubToken = githubToken;
+        options.pullRequestNumber = pullRequestNumber;
+        console.log(chalk.blue(`GitHub PR #${pullRequestNumber} — will post comment after audit`));
+      }
+
+      // --- Level Filter Selection ---
+      options.levelFilter = options.level
+        ? options.level
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .filter((s): s is Severity => allSeverityLevels.includes(s as Severity))
+        : await selectLevelFilter();
+
+      // --- Discover & Run Audit ---
+      console.log(chalk.cyan.bold('\nStarting PR review audit...\n'));
+
+      const projectsToAudit = await discoverProjects(rootDirectory);
+
+      for (const project of projectsToAudit) {
+        await auditProject(
+          project,
+          projectsToAudit,
+          selectedAspectIds,
+          availableAspects,
+          aiService,
+          rootDirectory,
+          options,
+        );
+      }
+
+      console.log(chalk.cyan.bold('\nPR review complete!\n'));
+    } finally {
+      if (cloneCleanup) {
+        console.log(chalk.blue('Cleaning up temporary clone...'));
+        await cloneCleanup();
+      }
+    }
   });
 
 program.parse();

@@ -1,0 +1,227 @@
+import { execFileSync } from 'node:child_process';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+import { detectRepoFromGitRemote, fetchPullRequestInfo, parseGithubPrUrl } from './githubApi';
+
+vi.mock('node:child_process');
+
+const mockExecFileSync = execFileSync as unknown as ReturnType<typeof vi.fn>;
+
+describe('githubApi', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  describe('parseGithubPrUrl', () => {
+    it('should parse a standard GitHub PR URL', () => {
+      const result = parseGithubPrUrl('https://github.com/owner/repo/pull/123');
+      expect(result).toEqual({ owner: 'owner', repo: 'repo', prNumber: 123 });
+    });
+
+    it('should parse a URL with trailing /files path', () => {
+      const result = parseGithubPrUrl('https://github.com/owner/repo/pull/456/files');
+      expect(result).toEqual({ owner: 'owner', repo: 'repo', prNumber: 456 });
+    });
+
+    it('should parse a URL with trailing /commits path', () => {
+      const result = parseGithubPrUrl('https://github.com/my-org/my-repo/pull/789/commits');
+      expect(result).toEqual({ owner: 'my-org', repo: 'my-repo', prNumber: 789 });
+    });
+
+    it('should parse a URL with http protocol', () => {
+      const result = parseGithubPrUrl('http://github.com/owner/repo/pull/1');
+      expect(result).toEqual({ owner: 'owner', repo: 'repo', prNumber: 1 });
+    });
+
+    it('should handle owner and repo with dots and underscores', () => {
+      const result = parseGithubPrUrl('https://github.com/my.org/my_repo.js/pull/42');
+      expect(result).toEqual({ owner: 'my.org', repo: 'my_repo.js', prNumber: 42 });
+    });
+
+    it('should throw for an invalid URL', () => {
+      expect(() => parseGithubPrUrl('https://github.com/owner/repo')).toThrow(
+        'Invalid GitHub PR URL',
+      );
+    });
+
+    it('should throw for a non-GitHub URL', () => {
+      expect(() => parseGithubPrUrl('https://gitlab.com/owner/repo/pull/123')).toThrow(
+        'Invalid GitHub PR URL',
+      );
+    });
+
+    it('should throw for an empty string', () => {
+      expect(() => parseGithubPrUrl('')).toThrow('Invalid GitHub PR URL');
+    });
+  });
+
+  describe('fetchPullRequestInfo', () => {
+    beforeEach(() => {
+      vi.stubGlobal('fetch', vi.fn());
+    });
+
+    it('should fetch and return pull request info for a regular PR', async () => {
+      const mockResponse = {
+        ok: true,
+        json: vi.fn().mockResolvedValue({
+          number: 123,
+          title: 'Add new feature',
+          base: {
+            ref: 'main',
+            repo: { clone_url: 'https://github.com/owner/repo.git' },
+          },
+          head: {
+            ref: 'feature/foo',
+            sha: 'abc123def456',
+            repo: {
+              clone_url: 'https://github.com/owner/repo.git',
+              full_name: 'owner/repo',
+            },
+          },
+        }),
+      };
+      vi.mocked(fetch).mockResolvedValue(mockResponse as unknown as Response);
+
+      const result = await fetchPullRequestInfo('owner', 'repo', 123, 'test-token');
+
+      expect(result).toEqual({
+        number: 123,
+        title: 'Add new feature',
+        baseBranch: 'main',
+        headBranch: 'feature/foo',
+        headSha: 'abc123def456',
+        owner: 'owner',
+        repo: 'repo',
+        cloneUrl: 'https://github.com/owner/repo.git',
+        isFromFork: false,
+        forkCloneUrl: undefined,
+      });
+
+      expect(fetch).toHaveBeenCalledWith(
+        'https://api.github.com/repos/owner/repo/pulls/123',
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            Authorization: 'token test-token',
+          }) as Record<string, string>,
+        }),
+      );
+    });
+
+    it('should detect a fork PR and include fork clone URL', async () => {
+      const mockResponse = {
+        ok: true,
+        json: vi.fn().mockResolvedValue({
+          number: 456,
+          title: 'Fork contribution',
+          base: {
+            ref: 'main',
+            repo: { clone_url: 'https://github.com/owner/repo.git' },
+          },
+          head: {
+            ref: 'feature/bar',
+            sha: 'def789',
+            repo: {
+              clone_url: 'https://github.com/contributor/repo.git',
+              full_name: 'contributor/repo',
+            },
+          },
+        }),
+      };
+      vi.mocked(fetch).mockResolvedValue(mockResponse as unknown as Response);
+
+      const result = await fetchPullRequestInfo('owner', 'repo', 456, 'test-token');
+
+      expect(result.isFromFork).toBe(true);
+      expect(result.forkCloneUrl).toBe('https://github.com/contributor/repo.git');
+      expect(result.cloneUrl).toBe('https://github.com/owner/repo.git');
+    });
+
+    it('should handle a head repo that is null (deleted fork)', async () => {
+      const mockResponse = {
+        ok: true,
+        json: vi.fn().mockResolvedValue({
+          number: 789,
+          title: 'Deleted fork PR',
+          base: {
+            ref: 'main',
+            repo: { clone_url: 'https://github.com/owner/repo.git' },
+          },
+          head: {
+            ref: 'feature/gone',
+            sha: 'ghi012',
+            repo: null,
+          },
+        }),
+      };
+      vi.mocked(fetch).mockResolvedValue(mockResponse as unknown as Response);
+
+      const result = await fetchPullRequestInfo('owner', 'repo', 789, 'test-token');
+
+      expect(result.isFromFork).toBe(false);
+      expect(result.forkCloneUrl).toBeUndefined();
+    });
+
+    it('should throw on API error', async () => {
+      const mockResponse = {
+        ok: false,
+        status: 404,
+        statusText: 'Not Found',
+        text: vi.fn().mockResolvedValue('{"message":"Not Found"}'),
+      };
+      vi.mocked(fetch).mockResolvedValue(mockResponse as unknown as Response);
+
+      await expect(fetchPullRequestInfo('owner', 'repo', 999, 'test-token')).rejects.toThrow(
+        'GitHub API error: 404 Not Found',
+      );
+    });
+  });
+
+  describe('detectRepoFromGitRemote', () => {
+    it('should detect owner/repo from an HTTPS remote URL', () => {
+      mockExecFileSync.mockReturnValue('https://github.com/my-owner/my-repo.git\n');
+
+      const result = detectRepoFromGitRemote('/some/path');
+
+      expect(result).toEqual({ owner: 'my-owner', repo: 'my-repo' });
+      expect(mockExecFileSync).toHaveBeenCalledWith(
+        'git',
+        ['config', '--get', 'remote.origin.url'],
+        expect.objectContaining({ cwd: '/some/path' }),
+      );
+    });
+
+    it('should detect owner/repo from an SSH remote URL', () => {
+      mockExecFileSync.mockReturnValue('git@github.com:my-owner/my-repo.git\n');
+
+      const result = detectRepoFromGitRemote('/some/path');
+
+      expect(result).toEqual({ owner: 'my-owner', repo: 'my-repo' });
+    });
+
+    it('should handle HTTPS URL without .git suffix', () => {
+      mockExecFileSync.mockReturnValue('https://github.com/owner/repo\n');
+
+      const result = detectRepoFromGitRemote('/some/path');
+
+      expect(result).toEqual({ owner: 'owner', repo: 'repo' });
+    });
+
+    it('should throw when not in a git repository', () => {
+      mockExecFileSync.mockImplementation(() => {
+        throw new Error('fatal: not a git repository');
+      });
+
+      expect(() => detectRepoFromGitRemote('/some/path')).toThrow(
+        'Could not detect GitHub repository from git remote',
+      );
+    });
+
+    it('should throw when remote does not point to GitHub', () => {
+      mockExecFileSync.mockReturnValue('https://gitlab.com/owner/repo.git\n');
+
+      expect(() => detectRepoFromGitRemote('/some/path')).toThrow(
+        'Git remote origin does not point to GitHub',
+      );
+    });
+  });
+});

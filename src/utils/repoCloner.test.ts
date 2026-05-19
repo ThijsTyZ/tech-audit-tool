@@ -1,0 +1,231 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+import { type PullRequestInfo } from './githubApi';
+import { cloneForPullRequestReview } from './repoCloner';
+
+const mockExecFileAsync = vi.hoisted(() =>
+  vi.fn<
+    (
+      command: string,
+      commandArguments: ReadonlyArray<string>,
+      options: Record<string, unknown>,
+    ) => Promise<{ stdout: string; stderr: string }>
+  >(),
+);
+
+vi.mock('node:child_process', () => ({
+  execFile: (): void => {
+    // Stub; the real calls go through promisify which is mocked below
+  },
+}));
+
+vi.mock('node:util', async (importOriginal) => {
+  const original = await importOriginal();
+  return {
+    ...(original as object),
+    promisify: (): typeof mockExecFileAsync => mockExecFileAsync,
+  };
+});
+
+vi.mock('node:fs/promises');
+vi.mock('node:os');
+
+describe('repoCloner', () => {
+  const mockTemporaryDirectory = '/mock-tmp/tech-audit-abc123';
+  const mockPrInfo: PullRequestInfo = {
+    number: 123,
+    title: 'Test PR',
+    baseBranch: 'main',
+    headBranch: 'feature/test',
+    headSha: 'abc123',
+    owner: 'owner',
+    repo: 'repo',
+    cloneUrl: 'https://github.com/owner/repo.git',
+    isFromFork: false,
+  };
+
+  const mockForkPrInfo: PullRequestInfo = {
+    ...mockPrInfo,
+    isFromFork: true,
+    forkCloneUrl: 'https://github.com/contributor/repo.git',
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+
+    vi.mocked(os.tmpdir).mockReturnValue('/mock-tmp');
+    vi.mocked(fs.mkdtemp).mockResolvedValue(mockTemporaryDirectory);
+    vi.mocked(fs.rm).mockResolvedValue();
+    vi.mocked(fs.access).mockRejectedValue(new Error('ENOENT'));
+
+    mockExecFileAsync.mockResolvedValue({ stdout: '', stderr: '' });
+  });
+
+  describe('cloneForPullRequestReview', () => {
+    it('should create a temp directory and clone the repo', async () => {
+      const result = await cloneForPullRequestReview(mockPrInfo, 'test-token');
+
+      expect(result.cloneDirectory).toBe(mockTemporaryDirectory);
+      expect(result.baseBranchRef).toBe('origin/main');
+      expect(typeof result.cleanup).toBe('function');
+      expect(fs.mkdtemp).toHaveBeenCalledWith('/mock-tmp/tech-audit-');
+    });
+
+    it('should use authenticated URL for cloning', async () => {
+      await cloneForPullRequestReview(mockPrInfo, 'test-token');
+
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'git',
+        [
+          'clone',
+          '--depth=1',
+          '--single-branch',
+          '--branch',
+          'feature/test',
+          'https://x-access-token:test-token@github.com/owner/repo.git',
+          mockTemporaryDirectory,
+        ],
+        expect.any(Object),
+      );
+    });
+
+    it('should fetch the base branch after cloning', async () => {
+      await cloneForPullRequestReview(mockPrInfo, 'test-token');
+
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'git',
+        ['fetch', '--depth=50', 'origin', 'main'],
+        expect.objectContaining({ cwd: mockTemporaryDirectory }),
+      );
+    });
+
+    it('should handle fork PRs by adding fork remote', async () => {
+      await cloneForPullRequestReview(mockForkPrInfo, 'test-token');
+
+      // Should clone the base repo first
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'git',
+        expect.arrayContaining([
+          'clone',
+          '--depth=1',
+          '--single-branch',
+          '--branch',
+          'main',
+        ]) as Array<string>,
+        expect.any(Object),
+      );
+
+      // Should add fork remote
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'git',
+        [
+          'remote',
+          'add',
+          'fork',
+          'https://x-access-token:test-token@github.com/contributor/repo.git',
+        ],
+        expect.any(Object),
+      );
+
+      // Should fetch head branch from fork
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'git',
+        ['fetch', '--depth=50', 'fork', 'feature/test'],
+        expect.any(Object),
+      );
+
+      // Should checkout fork branch
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'git',
+        ['checkout', '-b', 'feature/test', 'fork/feature/test'],
+        expect.any(Object),
+      );
+    });
+
+    it('should install deps with npm ci when package-lock.json is detected', async () => {
+      vi.mocked(fs.access).mockImplementation(async (filePath) => {
+        if (String(filePath).includes('package-lock.json')) {
+          return;
+        }
+        throw new Error('ENOENT');
+      });
+
+      await cloneForPullRequestReview(mockPrInfo, 'test-token', { shouldInstallDeps: true });
+
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'npm',
+        ['ci'],
+        expect.objectContaining({ cwd: mockTemporaryDirectory }),
+      );
+    });
+
+    it('should install deps with pnpm when pnpm-lock.yaml is detected', async () => {
+      vi.mocked(fs.access).mockImplementation(async (filePath) => {
+        if (String(filePath).includes('pnpm-lock.yaml')) {
+          return;
+        }
+        throw new Error('ENOENT');
+      });
+
+      await cloneForPullRequestReview(mockPrInfo, 'test-token', { shouldInstallDeps: true });
+
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'pnpm',
+        ['install', '--frozen-lockfile'],
+        expect.objectContaining({ cwd: mockTemporaryDirectory }),
+      );
+    });
+
+    it('should install deps with yarn when yarn.lock is detected', async () => {
+      vi.mocked(fs.access).mockImplementation(async (filePath) => {
+        if (String(filePath).includes('yarn.lock')) {
+          return;
+        }
+        throw new Error('ENOENT');
+      });
+
+      await cloneForPullRequestReview(mockPrInfo, 'test-token', { shouldInstallDeps: true });
+
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'yarn',
+        ['install', '--frozen-lockfile'],
+        expect.objectContaining({ cwd: mockTemporaryDirectory }),
+      );
+    });
+
+    it('should not install deps when shouldInstallDeps is not set', async () => {
+      await cloneForPullRequestReview(mockPrInfo, 'test-token');
+
+      const installCalls = mockExecFileAsync.mock.calls.filter(
+        (call) => call[0] === 'npm' || call[0] === 'pnpm' || call[0] === 'yarn',
+      );
+      expect(installCalls).toHaveLength(0);
+    });
+
+    it('should clean up temp directory on cleanup call', async () => {
+      const result = await cloneForPullRequestReview(mockPrInfo, 'test-token');
+
+      await result.cleanup();
+
+      expect(fs.rm).toHaveBeenCalledWith(mockTemporaryDirectory, {
+        recursive: true,
+        force: true,
+      });
+    });
+
+    it('should clean up on clone failure', async () => {
+      mockExecFileAsync.mockRejectedValue(new Error('Clone failed'));
+
+      await expect(cloneForPullRequestReview(mockPrInfo, 'test-token')).rejects.toThrow(
+        'Clone failed',
+      );
+
+      expect(fs.rm).toHaveBeenCalledWith(mockTemporaryDirectory, {
+        recursive: true,
+        force: true,
+      });
+    });
+  });
+});
