@@ -1,9 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 
 import {
   loadHistory,
   saveHistory,
   addProjectToHistory,
+  findLocalProjectByRepo,
   getProjectChoices,
   getHistoryPath,
   getLastBaseBranch,
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => ({
     resolve: vi.fn(),
     basename: vi.fn(),
   },
+  detectRepoFromGitRemote: vi.fn(),
 }));
 
 vi.mock('node:fs', () => ({
@@ -44,6 +46,10 @@ vi.mock('node:path', async () => {
     ...mocks.path,
   };
 });
+
+vi.mock('./githubApi', () => ({
+  detectRepoFromGitRemote: mocks.detectRepoFromGitRemote,
+}));
 
 describe('projectHistory', () => {
   const mockHomedir = '/home/user';
@@ -366,6 +372,100 @@ describe('projectHistory', () => {
       expect(c3.name).toContain('days ago');
 
       vi.useRealTimers();
+    });
+  });
+
+  describe('findLocalProjectByRepo', () => {
+    let cwdSpy: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      mocks.detectRepoFromGitRemote.mockReset();
+      cwdSpy = vi.spyOn(process, 'cwd') as unknown as ReturnType<typeof vi.fn>;
+    });
+
+    afterEach(() => {
+      cwdSpy.mockRestore();
+    });
+
+    it('should return cwd when it matches the target repo', () => {
+      cwdSpy.mockReturnValue('/current/working/dir');
+      mocks.detectRepoFromGitRemote.mockReturnValue({ owner: 'my-owner', repo: 'my-repo' });
+
+      const result = findLocalProjectByRepo('my-owner', 'my-repo');
+
+      expect(result).toBe('/current/working/dir');
+      expect(mocks.detectRepoFromGitRemote).toHaveBeenCalledWith('/current/working/dir');
+    });
+
+    it('should match case-insensitively', () => {
+      cwdSpy.mockReturnValue('/current/working/dir');
+      mocks.detectRepoFromGitRemote.mockReturnValue({ owner: 'My-Owner', repo: 'My-Repo' });
+
+      const result = findLocalProjectByRepo('my-owner', 'my-repo');
+
+      expect(result).toBe('/current/working/dir');
+    });
+
+    it('should search project history when cwd does not match', () => {
+      cwdSpy.mockReturnValue('/other/dir');
+      mocks.detectRepoFromGitRemote
+        .mockImplementationOnce((): never => {
+          throw new Error('not a git repo');
+        })
+        .mockReturnValueOnce({ owner: 'target-owner', repo: 'target-repo' });
+
+      const history = {
+        projects: [{ path: '/projects/target', name: 'target', lastAudited: 'date' }],
+      };
+      // First call to existsSync is for history file (loadHistory), second is for project path
+      mocks.fs.existsSync.mockReturnValue(true);
+      mocks.fs.readFileSync.mockReturnValue(JSON.stringify(history));
+
+      const result = findLocalProjectByRepo('target-owner', 'target-repo');
+
+      expect(result).toBe('/projects/target');
+    });
+
+    it('should return undefined when no match is found', () => {
+      cwdSpy.mockReturnValue('/other/dir');
+      mocks.detectRepoFromGitRemote.mockImplementation((): never => {
+        throw new Error('not a git repo');
+      });
+
+      mocks.fs.existsSync.mockReturnValue(false);
+
+      const result = findLocalProjectByRepo('unknown-owner', 'unknown-repo');
+
+      expect(result).toBeUndefined();
+    });
+
+    it('should skip history entries where the directory no longer exists', () => {
+      cwdSpy.mockReturnValue('/other/dir');
+      mocks.detectRepoFromGitRemote
+        .mockImplementationOnce((): never => {
+          throw new Error('not a git repo');
+        })
+        .mockReturnValueOnce({ owner: 'target-owner', repo: 'target-repo' });
+
+      const history = {
+        projects: [
+          { path: '/deleted/project', name: 'deleted', lastAudited: 'date' },
+          { path: '/valid/project', name: 'valid', lastAudited: 'date' },
+        ],
+      };
+
+      // existsSync: true for history file, false for deleted path, true for valid path
+      mocks.fs.existsSync
+        .mockReturnValueOnce(true) // loadHistory: history file exists
+        .mockReturnValueOnce(false) // /deleted/project does not exist
+        .mockReturnValueOnce(true); // /valid/project exists
+      mocks.fs.readFileSync.mockReturnValue(JSON.stringify(history));
+
+      const result = findLocalProjectByRepo('target-owner', 'target-repo');
+
+      expect(result).toBe('/valid/project');
+      // detectRepoFromGitRemote called for cwd + /valid/project (skips /deleted/project)
+      expect(mocks.detectRepoFromGitRemote).toHaveBeenCalledTimes(2);
     });
   });
 });

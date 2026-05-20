@@ -1,7 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-import { detectRepoFromGitRemote, fetchPullRequestInfo, parseGithubPrUrl } from './githubApi';
+import {
+  detectRepoFromGitRemote,
+  fetchPrBranchesWithGhCli,
+  fetchPullRequestInfo,
+  parseGithubPrUrl,
+} from './githubApi';
 
 vi.mock('node:child_process');
 
@@ -222,6 +227,51 @@ describe('githubApi', () => {
       expect(() => detectRepoFromGitRemote('/some/path')).toThrow(
         'Git remote origin does not point to GitHub',
       );
+    });
+  });
+
+  describe('fetchPrBranchesWithGhCli', () => {
+    it('should return base and head branch names from gh CLI output', () => {
+      mockExecFileSync.mockReturnValue(
+        JSON.stringify({ baseRefName: 'main', headRefName: 'feature/foo' }),
+      );
+
+      const result = fetchPrBranchesWithGhCli(123, 'owner', 'repo', '/some/path');
+
+      expect(result).toEqual({ baseBranch: 'main', headBranch: 'feature/foo' });
+      expect(mockExecFileSync).toHaveBeenCalledWith(
+        'gh',
+        ['pr', 'view', '123', '--repo', 'owner/repo', '--json', 'baseRefName,headRefName'],
+        expect.objectContaining({ cwd: '/some/path' }),
+      );
+    });
+
+    it('should return undefined when gh CLI fails', () => {
+      mockExecFileSync.mockImplementation(() => {
+        throw new Error('gh not found');
+      });
+
+      const result = fetchPrBranchesWithGhCli(456, 'owner', 'repo', '/some/path');
+
+      expect(result).toBeUndefined();
+    });
+
+    it('should return undefined when gh CLI returns invalid JSON', () => {
+      mockExecFileSync.mockReturnValue('not valid json');
+
+      const result = fetchPrBranchesWithGhCli(789, 'owner', 'repo', '/some/path');
+
+      expect(result).toBeUndefined();
+    });
+
+    it('should return undefined when response is missing branch names', () => {
+      mockExecFileSync.mockReturnValue(
+        JSON.stringify({ baseRefName: '', headRefName: 'feature/bar' }),
+      );
+
+      const result = fetchPrBranchesWithGhCli(101, 'owner', 'repo', '/some/path');
+
+      expect(result).toBeUndefined();
     });
   });
 });

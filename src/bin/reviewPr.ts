@@ -18,11 +18,16 @@ import { getAvailableAspects } from '../config/aspects';
 import { type Severity } from '../types';
 import {
   detectRepoFromGitRemote,
+  fetchPrBranchesWithGhCli,
   fetchPullRequestInfo,
   parseGithubPrUrl,
 } from '../utils/githubApi';
 import { allSeverityLevels } from '../utils/levelFilter';
-import { getLastBaseBranch, saveLastBaseBranch } from '../utils/projectHistory';
+import {
+  findLocalProjectByRepo,
+  getLastBaseBranch,
+  saveLastBaseBranch,
+} from '../utils/projectHistory';
 import { cloneForPullRequestReview } from '../utils/repoCloner';
 
 // Load environment variables
@@ -106,7 +111,7 @@ program
   .name('review-pr')
   .description('Interactive PR review tool — audit changes between two branches')
   .version('1.0.0')
-  .argument('[directory]', 'Directory to audit')
+  .argument('[directory-or-url]', 'Directory to audit or GitHub PR URL')
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--provider <provider>', 'AI Provider (anthropic or openai)')
@@ -124,25 +129,129 @@ program
     'Comma-separated list of issue levels to include (critical,high,medium,low,info)',
   )
   .option('--review', 'Run AI review of the audit report after completion')
-  .action(async (directory: string | undefined, options: CliOptions): Promise<void> => {
+  .action(async (directoryOrUrl: string | undefined, options: CliOptions): Promise<void> => {
     console.log(chalk.cyan.bold('\n🔍 PR Review Mode\n'));
 
-    // Detect remote PR mode:
+    // Detect if the positional argument is a GitHub PR URL
+    const isPositionalUrl = Boolean(
+      directoryOrUrl && /^https?:\/\/github\.com\/.+\/pull\/\d+/.test(directoryOrUrl),
+    );
+
+    // Detect remote PR mode (via --pr-url or --repo/--pr-number flags):
     // - --pr-url provided, OR
     // - --repo + --pr-number provided, OR
     // - --pr-number provided alone without a directory = remote mode (autodetect repo)
-    const isRemoteMode = Boolean(
+    const isFlagRemoteMode = Boolean(
       options.pullRequestUrl ||
       (options.repo && options.pullRequestNumber) ||
-      (options.pullRequestNumber && !directory),
+      (options.pullRequestNumber && !directoryOrUrl),
     );
 
     let rootDirectory: string;
     let cloneCleanup: (() => Promise<void>) | undefined;
     let isRemoteReview = false;
 
-    if (isRemoteMode) {
-      // --- Remote PR Review Mode ---
+    if (isPositionalUrl && directoryOrUrl) {
+      // --- Smart PR URL Mode: local-first, fall back to clone ---
+      const parsed = parseGithubPrUrl(directoryOrUrl);
+      const { owner, repo, prNumber } = parsed;
+
+      console.log(chalk.blue(`PR #${String(prNumber)} from ${owner}/${repo}`));
+
+      // 1. Try to find a local checkout
+      const localPath = findLocalProjectByRepo(owner, repo);
+
+      if (localPath) {
+        // --- Local checkout found: use gh CLI for branch info ---
+        console.log(chalk.blue(`Found local checkout: ${localPath}`));
+
+        const branches = fetchPrBranchesWithGhCli(prNumber, owner, repo, localPath);
+
+        if (branches) {
+          console.log(chalk.blue(`Branches: ${branches.headBranch} → ${branches.baseBranch}`));
+
+          // Fetch remote refs so we have up-to-date origin/<branch>
+          try {
+            execSync(`git fetch origin ${branches.headBranch} ${branches.baseBranch}`, {
+              cwd: localPath,
+              encoding: 'utf8',
+              stdio: 'pipe',
+            });
+          } catch {
+            console.log(chalk.yellow('Warning: git fetch failed, using existing local refs'));
+          }
+
+          rootDirectory = localPath;
+          options.pullRequestBase = `origin/${branches.baseBranch}`;
+          options.pullRequestHead = `origin/${branches.headBranch}`;
+
+          // Set PR metadata for GitHub comment posting if token is available
+          const token = options.githubToken ?? process.env['GITHUB_TOKEN'];
+          if (token) {
+            options.githubToken = token;
+          }
+          options.pullRequestNumber = String(prNumber);
+
+          console.log(chalk.green('Using local checkout for PR review'));
+        } else {
+          // gh CLI failed — fall back to interactive branch selection
+          console.log(
+            chalk.yellow('Could not fetch PR branch info via gh CLI, using interactive selection'),
+          );
+          rootDirectory = localPath;
+
+          if (!options.pullRequestBase) {
+            options.pullRequestBase = await selectBaseBranch(rootDirectory);
+          }
+          saveLastBaseBranch(rootDirectory, options.pullRequestBase);
+
+          if (!options.pullRequestHead) {
+            options.pullRequestHead = 'HEAD';
+          }
+
+          options.pullRequestNumber = String(prNumber);
+        }
+      } else {
+        // --- No local checkout: fall back to remote clone flow ---
+        const token = options.githubToken ?? process.env['GITHUB_TOKEN'];
+        if (!token) {
+          console.error(
+            chalk.red(
+              'Error: No local checkout found for ' +
+                `${owner}/${repo} and GITHUB_TOKEN is required to clone. ` +
+                'Provide via --github-token or GITHUB_TOKEN environment variable, ' +
+                'or run from within the project directory.',
+            ),
+          );
+          process.exit(1);
+        }
+
+        console.log(chalk.blue(`No local checkout found. Cloning ${owner}/${repo}...`));
+        const prInfo = await fetchPullRequestInfo(owner, repo, prNumber, token);
+        console.log(chalk.blue(`PR: ${prInfo.title}`));
+        console.log(chalk.blue(`Branches: ${prInfo.headBranch} → ${prInfo.baseBranch}`));
+
+        if (prInfo.isFromFork) {
+          console.log(chalk.yellow('Note: This PR is from a fork'));
+        }
+
+        const cloneResult = await cloneForPullRequestReview(prInfo, token, {
+          shouldInstallDeps: options.installDeps,
+        });
+
+        rootDirectory = cloneResult.cloneDirectory;
+        cloneCleanup = cloneResult.cleanup;
+        isRemoteReview = true;
+
+        options.pullRequestBase = cloneResult.baseBranchRef;
+        options.pullRequestHead = 'HEAD';
+        options.githubToken = token;
+        options.pullRequestNumber = String(prNumber);
+
+        console.log(chalk.green('Repository cloned successfully'));
+      }
+    } else if (isFlagRemoteMode) {
+      // --- Remote PR Review Mode (via flags) ---
       const token = options.githubToken ?? process.env['GITHUB_TOKEN'];
       if (!token) {
         console.error(
@@ -210,8 +319,8 @@ program
       console.log(chalk.green('Repository cloned successfully'));
     } else {
       // --- Local PR Review Mode ---
-      rootDirectory = directory
-        ? path.resolve(process.cwd(), directory)
+      rootDirectory = directoryOrUrl
+        ? path.resolve(process.cwd(), directoryOrUrl)
         : await selectProjectDirectory();
       console.log(chalk.blue(`Project: ${rootDirectory}`));
 

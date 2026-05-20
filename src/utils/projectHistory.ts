@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { detectRepoFromGitRemote } from './githubApi';
+
 interface ProjectHistoryEntry {
   path: string;
   name: string;
@@ -139,4 +141,40 @@ export function saveLastBaseBranch(projectPath: string, branch: string): void {
     };
     saveHistory({ projects: [newEntry, ...history.projects].slice(0, maxHistoryEntries) });
   }
+}
+
+/**
+ * Find a local project checkout that matches the given GitHub owner/repo.
+ * Checks cwd first, then searches project history.
+ */
+export function findLocalProjectByRepo(owner: string, repo: string): string | undefined {
+  const targetOwner = owner.toLowerCase();
+  const targetRepo = repo.toLowerCase();
+
+  const isMatch = (directory: string): boolean => {
+    try {
+      const detected = detectRepoFromGitRemote(directory);
+      return (
+        detected.owner.toLowerCase() === targetOwner && detected.repo.toLowerCase() === targetRepo
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  // Check cwd first
+  const cwd = process.cwd();
+  if (isMatch(cwd)) {
+    return cwd;
+  }
+
+  // Check project history
+  const history = loadHistory();
+  for (const project of history.projects) {
+    if (fs.existsSync(project.path) && isMatch(project.path)) {
+      return project.path;
+    }
+  }
+
+  return undefined;
 }

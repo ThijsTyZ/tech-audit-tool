@@ -136,3 +136,42 @@ export function detectRepoFromGitRemote(cwd: string): {
 
   return { owner: match[1], repo: match[2] };
 }
+
+interface GhPrViewResponse {
+  readonly baseRefName: string;
+  readonly headRefName: string;
+}
+
+/**
+ * Fetch PR base/head branch names using the `gh` CLI.
+ * Returns undefined if `gh` is not available or the command fails.
+ */
+export function fetchPrBranchesWithGhCli(
+  prNumber: number,
+  owner: string,
+  repo: string,
+  cwd: string,
+): { readonly baseBranch: string; readonly headBranch: string } | undefined {
+  try {
+    const stdout = execFileSync(
+      'gh',
+      [
+        'pr',
+        'view',
+        String(prNumber),
+        '--repo',
+        `${owner}/${repo}`,
+        '--json',
+        'baseRefName,headRefName',
+      ],
+      { cwd, encoding: 'utf8' },
+    );
+    const data = JSON.parse(stdout) as GhPrViewResponse;
+    if (!data.baseRefName || !data.headRefName) {
+      return undefined;
+    }
+    return { baseBranch: data.baseRefName, headBranch: data.headRefName };
+  } catch {
+    return undefined;
+  }
+}
