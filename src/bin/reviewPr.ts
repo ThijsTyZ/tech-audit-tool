@@ -129,6 +129,28 @@ program
     'Comma-separated list of issue levels to include (critical,high,medium,low,info)',
   )
   .option('--review', 'Run AI review of the audit report after completion')
+  .addHelpText(
+    'after',
+    `
+Examples:
+  # Review a PR by URL (uses local checkout if available, no token needed)
+  $ review-pr https://github.com/owner/repo/pull/123
+
+  # Interactive mode: select project directory and branches
+  $ review-pr
+
+  # Review a local directory with a specific base branch
+  $ review-pr ./my-project --pr-base main
+
+  # Remote review (clones the repo, requires GITHUB_TOKEN)
+  $ review-pr --pr-url https://github.com/owner/repo/pull/123 --github-token $GITHUB_TOKEN
+
+When a GitHub PR URL is passed as the first argument, the tool:
+  1. Looks for a local checkout of the repo (current directory or project history)
+  2. Uses the gh CLI to resolve base/head branches and fetches remote refs
+  3. Falls back to cloning (requires GITHUB_TOKEN) if no local checkout is found
+`,
+  )
   .action(async (directoryOrUrl: string | undefined, options: CliOptions): Promise<void> => {
     console.log(chalk.cyan.bold('\n🔍 PR Review Mode\n'));
 
