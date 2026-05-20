@@ -24,13 +24,23 @@ interface PackageJsonDependencies {
   readonly devDependencies?: Readonly<Record<string, string>>;
 }
 
+function normalizeDependencyMap(
+  value: unknown,
+): Readonly<Record<string, string>> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return {};
+  }
+
+  return value as Readonly<Record<string, string>>;
+}
+
 function hasDependency(
   packageJson: PackageJsonDependencies,
   ...names: ReadonlyArray<string>
 ): boolean {
   const allDependencies = {
-    ...packageJson.dependencies,
-    ...packageJson.devDependencies,
+    ...normalizeDependencyMap(packageJson.dependencies),
+    ...normalizeDependencyMap(packageJson.devDependencies),
   };
   return names.some((name) => name in allDependencies);
 }
