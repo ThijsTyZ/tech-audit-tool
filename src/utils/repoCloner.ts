@@ -18,8 +18,17 @@ interface CloneOptions {
 
 const execFileAsync = promisify(execFile);
 
-async function execGit(gitArguments: ReadonlyArray<string>, cwd: string): Promise<string> {
-  const { stdout } = await execFileAsync('git', [...gitArguments], { cwd, timeout: 120_000 });
+async function execGit(
+  gitArguments: ReadonlyArray<string>,
+  cwd: string,
+  token?: string,
+): Promise<string> {
+  const authArguments: Array<string> =
+    token === undefined ? [] : ['-c', `http.extraHeader=Authorization: Bearer ${token}`];
+  const { stdout } = await execFileAsync('git', [...authArguments, ...gitArguments], {
+    cwd,
+    timeout: 120_000,
+  });
   return stdout;
 }
 
@@ -33,13 +42,6 @@ async function execInstallCommand(
     timeout: 300_000,
   });
   return stdout;
-}
-
-function buildAuthenticatedUrl(cloneUrl: string, token: string): string {
-  const url = new URL(cloneUrl);
-  url.username = 'x-access-token';
-  url.password = token;
-  return url.toString();
 }
 
 async function detectPackageManager(directory: string): Promise<'pnpm' | 'yarn' | 'npm'> {
@@ -74,12 +76,8 @@ export async function cloneForPullRequestReview(
   };
 
   try {
-    const authenticatedBaseUrl = buildAuthenticatedUrl(prInfo.cloneUrl, token);
-
     if (prInfo.isFromFork && prInfo.forkCloneUrl) {
       // For fork PRs: clone the base repo, then fetch the head branch from the fork
-      const authenticatedForkUrl = buildAuthenticatedUrl(prInfo.forkCloneUrl, token);
-
       await execGit(
         [
           'clone',
@@ -87,19 +85,24 @@ export async function cloneForPullRequestReview(
           '--single-branch',
           '--branch',
           prInfo.baseBranch,
-          authenticatedBaseUrl,
+          prInfo.cloneUrl,
           temporaryDirectory,
         ],
         os.tmpdir(),
+        token,
       );
 
-      await execGit(['remote', 'add', 'fork', authenticatedForkUrl], temporaryDirectory);
-      await execGit(['fetch', '--depth=50', 'fork', prInfo.headBranch], temporaryDirectory);
+      await execGit(['remote', 'add', 'fork', prInfo.forkCloneUrl], temporaryDirectory);
+      await execGit(['fetch', '--depth=50', 'fork', prInfo.headBranch], temporaryDirectory, token);
       await execGit(
         ['checkout', '-b', prInfo.headBranch, `fork/${prInfo.headBranch}`],
         temporaryDirectory,
       );
-      await execGit(['fetch', '--depth=50', 'origin', prInfo.baseBranch], temporaryDirectory);
+      await execGit(
+        ['fetch', '--depth=50', 'origin', prInfo.baseBranch],
+        temporaryDirectory,
+        token,
+      );
     } else {
       // Regular PR: clone head branch, then fetch base
       await execGit(
@@ -109,13 +112,18 @@ export async function cloneForPullRequestReview(
           '--single-branch',
           '--branch',
           prInfo.headBranch,
-          authenticatedBaseUrl,
+          prInfo.cloneUrl,
           temporaryDirectory,
         ],
         os.tmpdir(),
+        token,
       );
 
-      await execGit(['fetch', '--depth=50', 'origin', prInfo.baseBranch], temporaryDirectory);
+      await execGit(
+        ['fetch', '--depth=50', 'origin', prInfo.baseBranch],
+        temporaryDirectory,
+        token,
+      );
     }
 
     if (options?.shouldInstallDeps) {
