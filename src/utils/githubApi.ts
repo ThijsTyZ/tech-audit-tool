@@ -114,6 +114,7 @@ export function detectRepoFromGitRemote(cwd: string): {
 } {
   let remoteUrl: string;
   try {
+    // eslint-disable-next-line sonarjs/no-os-command-from-path
     remoteUrl = execFileSync('git', ['config', '--get', 'remote.origin.url'], {
       cwd,
       encoding: 'utf8',
