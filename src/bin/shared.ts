@@ -816,6 +816,27 @@ async function postToGitHub(
   }
 }
 
+export async function assertDockerIsRunning(
+  filteredAspectIds: ReadonlyArray<AspectId>,
+  availableAspects: ReadonlyArray<AspectMetadata>,
+): Promise<void> {
+  const dockerAspectNames = filteredAspectIds
+    .map((id) => availableAspects.find((a) => a.id === id))
+    .filter((aspect): aspect is AspectMetadata => aspect?.isDockerRequired === true)
+    .map((aspect) => aspect.name);
+
+  if (dockerAspectNames.length > 0) {
+    const { isDockerRunning } = await import('../utils/docker');
+    if (!isDockerRunning()) {
+      const aspectList = dockerAspectNames.join(', ');
+      throw new Error(
+        `Docker is required but not running. The following selected aspects need Docker: ${aspectList}. ` +
+          'Please start Docker and try again, or deselect these aspects.',
+      );
+    }
+  }
+}
+
 export function filterAspectsByConfig(
   selectedAspectIds: ReadonlyArray<AspectId>,
   config: AuditConfig,
@@ -878,6 +899,8 @@ export async function auditProject(
   context.config = config;
 
   const filteredAspectIds = filterAspectsByConfig(selectedAspectIds, config);
+
+  await assertDockerIsRunning(filteredAspectIds, availableAspects);
 
   const runner = new AuditRunner();
   for (const id of filteredAspectIds) {
