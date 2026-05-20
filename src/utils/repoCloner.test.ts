@@ -190,6 +190,16 @@ describe('repoCloner', () => {
       );
     });
 
+    it('should install deps with npm install when no npm lockfile exists', async () => {
+      await cloneForPullRequestReview(mockPrInfo, 'test-token', { shouldInstallDeps: true });
+
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'npm',
+        ['install'],
+        expect.objectContaining({ cwd: mockTemporaryDirectory }),
+      );
+    });
+
     it('should install deps with pnpm when pnpm-lock.yaml is detected', async () => {
       vi.mocked(fs.access).mockImplementation(async (filePath) => {
         if (String(filePath).includes('pnpm-lock.yaml')) {
