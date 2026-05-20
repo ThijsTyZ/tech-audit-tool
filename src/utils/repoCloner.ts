@@ -60,6 +60,24 @@ async function detectPackageManager(directory: string): Promise<'pnpm' | 'yarn' 
   return 'npm';
 }
 
+async function hasNpmLockfile(directory: string): Promise<boolean> {
+  try {
+    await fs.access(path.join(directory, 'package-lock.json'));
+    return true;
+  } catch {
+    // not package-lock
+  }
+
+  try {
+    await fs.access(path.join(directory, 'npm-shrinkwrap.json'));
+    return true;
+  } catch {
+    // not npm-shrinkwrap
+  }
+
+  return false;
+}
+
 export async function cloneForPullRequestReview(
   prInfo: PullRequestInfo,
   token: string,
@@ -146,7 +164,10 @@ export async function cloneForPullRequestReview(
           break;
         }
         case 'npm': {
-          await execInstallCommand('npm', ['ci'], temporaryDirectory);
+          const npmCommandArguments = (await hasNpmLockfile(temporaryDirectory))
+            ? ['ci']
+            : ['install'];
+          await execInstallCommand('npm', npmCommandArguments, temporaryDirectory);
           break;
         }
         default: {
