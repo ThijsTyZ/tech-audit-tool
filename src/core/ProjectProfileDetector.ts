@@ -24,9 +24,7 @@ interface PackageJsonDependencies {
   readonly devDependencies?: Readonly<Record<string, string>>;
 }
 
-function normalizeDependencyMap(
-  value: unknown,
-): Readonly<Record<string, string>> {
+function normalizeDependencyMap(value: unknown): Readonly<Record<string, string>> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return {};
   }
