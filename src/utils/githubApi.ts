@@ -155,6 +155,7 @@ export function fetchPrBranchesWithGhCli(
 ): { readonly baseBranch: string; readonly headBranch: string } | undefined {
   try {
     const stdout = execFileSync(
+      // eslint-disable-next-line sonarjs/no-os-command-from-path
       'gh',
       [
         'pr',
