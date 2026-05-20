@@ -832,7 +832,7 @@ export const htmlReporter = {
             </div>
             <span class="aspect-score" style="color: ${color}">${aspect.score}</span>
           </div>
-          <div class="meta">${aspect.issues.length} issues found</div>
+          <div class="meta">${this.formatIssueCount(aspect)}</div>
         </div>
       </a>
     `;
@@ -950,6 +950,14 @@ export const htmlReporter = {
         </ul>
       </details>
     </div>`;
+  },
+
+  formatIssueCount(aspect: AspectResult): string {
+    const total = aspect.totalIssueCount;
+    if (total !== undefined && total !== aspect.issues.length) {
+      return `${aspect.issues.length} of ${total} issues shown (filtered)`;
+    }
+    return `${aspect.issues.length} issues found`;
   },
 
   getScoreColor(score: number): string {

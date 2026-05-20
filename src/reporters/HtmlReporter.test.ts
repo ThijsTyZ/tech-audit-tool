@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { type AspectId, type AuditCategory, type AuditIssue, type AuditResult } from '../types';
+import {
+  type AspectId,
+  type AspectResult,
+  type AuditCategory,
+  type AuditIssue,
+  type AuditResult,
+} from '../types';
 import { htmlReporter } from './HtmlReporter';
 
 const mockAuditResult: AuditResult = {
@@ -215,6 +221,20 @@ describe('htmlReporter', () => {
       if (!aspect) throw new Error('No aspect found');
       const output = htmlReporter.renderAspectSummary(aspect);
       expect(output).toContain('2 issues found');
+    });
+
+    it('should show filtered count when totalIssueCount differs from issues length', () => {
+      const aspect: AspectResult = {
+        aspectId: 'test' as AspectId,
+        aspectName: 'Test',
+        score: 80,
+        summary: 'Test',
+        details: '',
+        issues: [{ severity: 'critical', message: 'Critical issue' }],
+        totalIssueCount: 5,
+      };
+      const output = htmlReporter.renderAspectSummary(aspect);
+      expect(output).toContain('1 of 5 issues shown (filtered)');
     });
 
     it('should include category badge when category is provided', () => {

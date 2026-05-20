@@ -38,6 +38,7 @@ export interface AspectResult {
   readonly summary: string;
   readonly details: string;
   readonly issues: ReadonlyArray<AuditIssue>;
+  readonly totalIssueCount?: number; // Original issue count before level filtering
 }
 
 export interface ProductionReadiness {

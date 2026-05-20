@@ -28,10 +28,14 @@ export function filterResultsByLevel(
   }
 
   const filteredAspects: ReadonlyArray<AspectResult> = result.aspects.map(
-    (aspect): AspectResult => ({
-      ...aspect,
-      issues: aspect.issues.filter((issue) => levelsSet.has(issue.severity)),
-    }),
+    (aspect): AspectResult => {
+      const filteredIssues = aspect.issues.filter((issue) => levelsSet.has(issue.severity));
+      return {
+        ...aspect,
+        issues: filteredIssues,
+        totalIssueCount: aspect.totalIssueCount ?? aspect.issues.length,
+      };
+    },
   );
 
   return {

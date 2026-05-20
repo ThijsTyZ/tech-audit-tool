@@ -78,6 +78,35 @@ describe('filterResultsByLevel', () => {
     ).toBe(true);
   });
 
+  it('should set totalIssueCount to original count when filtering reduces issues', () => {
+    const issues: ReadonlyArray<AuditIssue> = [
+      makeIssue({ severity: 'critical' }),
+      makeIssue({ severity: 'low' }),
+      makeIssue({ severity: 'info' }),
+    ];
+    const result = makeAuditResult([makeAspectResult(issues)]);
+
+    const filtered = filterResultsByLevel(result, ['critical']);
+
+    const firstAspect = filtered.aspects[0];
+    expect(firstAspect?.issues).toHaveLength(1);
+    expect(firstAspect?.totalIssueCount).toBe(3);
+  });
+
+  it('should set totalIssueCount even when all issues are filtered out', () => {
+    const issues: ReadonlyArray<AuditIssue> = [
+      makeIssue({ severity: 'low' }),
+      makeIssue({ severity: 'info' }),
+    ];
+    const result = makeAuditResult([makeAspectResult(issues)]);
+
+    const filtered = filterResultsByLevel(result, ['critical']);
+
+    const firstAspect = filtered.aspects[0];
+    expect(firstAspect?.issues).toHaveLength(0);
+    expect(firstAspect?.totalIssueCount).toBe(2);
+  });
+
   it('should preserve issues whose severity matches the filter', () => {
     const issues: ReadonlyArray<AuditIssue> = [
       makeIssue({ severity: 'medium', message: 'Medium issue' }),

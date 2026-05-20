@@ -346,9 +346,12 @@ export const reportGenerator = {
   addSummaryTable(lines: Array<string>, aspects: ReadonlyArray<AspectResult>): void {
     lines.push('## Summary', '| Aspect | Score | Issues |', '|---|---|---|');
     for (const aspect of aspects) {
-      lines.push(
-        `| ${aspect.aspectName} | ${aspect.score.toString()}/100 | ${aspect.issues.length.toString()} |`,
-      );
+      const total = aspect.totalIssueCount;
+      const issueDisplay =
+        total !== undefined && total !== aspect.issues.length
+          ? `${aspect.issues.length.toString()} / ${total.toString()}`
+          : aspect.issues.length.toString();
+      lines.push(`| ${aspect.aspectName} | ${aspect.score.toString()}/100 | ${issueDisplay} |`);
     }
     lines.push('');
   },
