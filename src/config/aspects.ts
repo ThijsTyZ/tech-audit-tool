@@ -65,6 +65,7 @@ export interface AspectMetadata {
   readonly value: string;
   readonly category: AuditCategory;
   readonly isPullRequestRelevant?: boolean;
+  readonly isDockerRequired?: boolean;
   readonly create: () => AuditAspect;
 }
 
@@ -151,6 +152,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'strict-eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
+    isDockerRequired: true,
     create: () => new StrictEslintAspect(),
   },
   {
@@ -160,6 +162,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'sonarjs',
     category: 'eslint',
     isPullRequestRelevant: true,
+    isDockerRequired: true,
     create: () => new SonarJsAspect(),
   },
   {
@@ -169,6 +172,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'vue-eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
+    isDockerRequired: true,
     create: () => new VueEslintAspect(),
   },
   {
@@ -178,6 +182,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'react-eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
+    isDockerRequired: true,
     create: () => new ReactEslintAspect(),
   },
   {
@@ -187,6 +192,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'lodash-eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
+    isDockerRequired: true,
     create: () => new LodashEslintAspect(),
   },
   {
@@ -195,6 +201,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     description: 'Checks for TODOs, stubs, and incomplete implementations',
     value: 'code-complete',
     category: 'quality',
+    isDockerRequired: true,
     create: () => new CodeCompleteAspect(),
   },
   {
@@ -220,6 +227,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     description: 'Checks module boundaries and import restrictions',
     value: 'architecture-boundaries',
     category: 'architecture',
+    isDockerRequired: true,
     create: () => new ArchitectureBoundariesAspect(),
   },
   {
@@ -236,6 +244,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     description: 'Cyclomatic complexity, nesting depth, function size',
     value: 'complexity',
     category: 'quality',
+    isDockerRequired: true,
     create: () => new ComplexityAspect(),
   },
   {

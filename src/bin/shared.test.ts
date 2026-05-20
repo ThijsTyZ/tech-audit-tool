@@ -1,10 +1,12 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { type AspectMetadata } from '../config/aspects';
 import { type AspectId, type AuditConfig } from '../types';
 import {
+  assertDockerIsRunning,
   detectLernaPackages,
   detectNpmYarnWorkspaces,
   detectNxProjects,
@@ -12,6 +14,10 @@ import {
   discoverProjects,
   filterAspectsByConfig,
 } from './shared';
+
+vi.mock('../utils/docker', () => ({
+  isDockerRunning: vi.fn(),
+}));
 
 function makeAspectId(value: string): AspectId {
   return value as AspectId;
@@ -334,5 +340,78 @@ describe('monorepo detection', () => {
       expect(result[0]?.name).toBe('unknown-project');
       expect(result[0]?.isRoot).toBe(true);
     });
+  });
+});
+
+describe('assertDockerIsRunning', () => {
+  function makeAspectMetadata(
+    overrides: Partial<AspectMetadata> & { id: AspectId },
+  ): AspectMetadata {
+    return {
+      name: overrides.id,
+      description: '',
+      value: overrides.id,
+      category: 'quality',
+      create: () => ({ run: vi.fn() }) as unknown as ReturnType<AspectMetadata['create']>,
+      ...overrides,
+    };
+  }
+
+  const dockerAspect = makeAspectMetadata({
+    id: 'strict-eslint' as AspectId,
+    name: 'Strict ESLint Audit',
+    isDockerRequired: true,
+  });
+
+  const nonDockerAspect = makeAspectMetadata({
+    id: 'typescript' as AspectId,
+    name: 'TypeScript Configuration',
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('throws when Docker aspects are selected but Docker is not running', async () => {
+    const { isDockerRunning } = await import('../utils/docker');
+    vi.mocked(isDockerRunning).mockReturnValue(false);
+
+    await expect(
+      assertDockerIsRunning(['strict-eslint' as AspectId], [dockerAspect, nonDockerAspect]),
+    ).rejects.toThrow('Docker is required but not running');
+  });
+
+  it('includes aspect names in the error message', async () => {
+    const { isDockerRunning } = await import('../utils/docker');
+    vi.mocked(isDockerRunning).mockReturnValue(false);
+
+    await expect(
+      assertDockerIsRunning(['strict-eslint' as AspectId], [dockerAspect, nonDockerAspect]),
+    ).rejects.toThrow('Strict ESLint Audit');
+  });
+
+  it('does not throw when Docker is running', async () => {
+    const { isDockerRunning } = await import('../utils/docker');
+    vi.mocked(isDockerRunning).mockReturnValue(true);
+
+    await expect(
+      assertDockerIsRunning(['strict-eslint' as AspectId], [dockerAspect, nonDockerAspect]),
+    ).resolves.toBeUndefined();
+  });
+
+  it('does not throw when no Docker aspects are selected', async () => {
+    await expect(
+      assertDockerIsRunning(['typescript' as AspectId], [dockerAspect, nonDockerAspect]),
+    ).resolves.toBeUndefined();
+  });
+
+  it('does not call isDockerRunning when no Docker aspects are selected', async () => {
+    const { isDockerRunning } = await import('../utils/docker');
+    vi.mocked(isDockerRunning).mockClear();
+    vi.mocked(isDockerRunning).mockReturnValue(false);
+
+    await assertDockerIsRunning(['typescript' as AspectId], [dockerAspect, nonDockerAspect]);
+
+    expect(isDockerRunning).not.toHaveBeenCalled();
   });
 });
