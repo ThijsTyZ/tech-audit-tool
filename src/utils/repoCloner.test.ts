@@ -173,7 +173,7 @@ describe('repoCloner', () => {
       );
     });
 
-    it('should install deps with npm ci when package-lock.json is detected', async () => {
+    it('should install deps with npm ci when npm lockfile (package-lock.json) is present', async () => {
       vi.mocked(fs.access).mockImplementation(async (filePath) => {
         if (String(filePath).includes('package-lock.json')) {
           return;
