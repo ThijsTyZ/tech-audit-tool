@@ -73,30 +73,39 @@ describe('repoCloner', () => {
       expect(fs.mkdtemp).toHaveBeenCalledWith('/mock-tmp/tech-audit-');
     });
 
-    it('should use authenticated URL for cloning', async () => {
+    it('should use http.extraHeader for authentication when cloning', async () => {
       await cloneForPullRequestReview(mockPrInfo, 'test-token');
 
       expect(mockExecFileAsync).toHaveBeenCalledWith(
         'git',
         [
+          '-c',
+          'http.extraHeader=Authorization: Bearer test-token',
           'clone',
           '--depth=1',
           '--single-branch',
           '--branch',
           'feature/test',
-          'https://x-access-token:test-token@github.com/owner/repo.git',
+          'https://github.com/owner/repo.git',
           mockTemporaryDirectory,
         ],
         expect.any(Object),
       );
     });
 
-    it('should fetch the base branch after cloning', async () => {
+    it('should fetch the base branch after cloning using http.extraHeader auth', async () => {
       await cloneForPullRequestReview(mockPrInfo, 'test-token');
 
       expect(mockExecFileAsync).toHaveBeenCalledWith(
         'git',
-        ['fetch', '--depth=50', 'origin', 'main'],
+        [
+          '-c',
+          'http.extraHeader=Authorization: Bearer test-token',
+          'fetch',
+          '--depth=50',
+          'origin',
+          'main',
+        ],
         expect.objectContaining({ cwd: mockTemporaryDirectory }),
       );
     });
@@ -117,22 +126,24 @@ describe('repoCloner', () => {
         expect.any(Object),
       );
 
-      // Should add fork remote
+      // Should add fork remote with clean URL (no token embedded)
       expect(mockExecFileAsync).toHaveBeenCalledWith(
         'git',
-        [
-          'remote',
-          'add',
-          'fork',
-          'https://x-access-token:test-token@github.com/contributor/repo.git',
-        ],
+        ['remote', 'add', 'fork', 'https://github.com/contributor/repo.git'],
         expect.any(Object),
       );
 
-      // Should fetch head branch from fork
+      // Should fetch head branch from fork using http.extraHeader auth
       expect(mockExecFileAsync).toHaveBeenCalledWith(
         'git',
-        ['fetch', '--depth=50', 'fork', 'feature/test'],
+        [
+          '-c',
+          'http.extraHeader=Authorization: Bearer test-token',
+          'fetch',
+          '--depth=50',
+          'fork',
+          'feature/test',
+        ],
         expect.any(Object),
       );
 
