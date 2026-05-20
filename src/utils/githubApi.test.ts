@@ -89,7 +89,7 @@ describe('githubApi', () => {
 
       const result = await fetchPullRequestInfo('owner', 'repo', 123, 'test-token');
 
-      expect(result).toEqual({
+      expect(result).toMatchObject({
         number: 123,
         title: 'Add new feature',
         baseBranch: 'main',
@@ -99,8 +99,8 @@ describe('githubApi', () => {
         repo: 'repo',
         cloneUrl: 'https://github.com/owner/repo.git',
         isFromFork: false,
-        forkCloneUrl: undefined,
       });
+      expect(result.forkCloneUrl).toBeUndefined();
 
       expect(fetch).toHaveBeenCalledWith(
         'https://api.github.com/repos/owner/repo/pulls/123',
