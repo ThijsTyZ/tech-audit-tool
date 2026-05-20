@@ -110,6 +110,24 @@ describe('repoCloner', () => {
       );
     });
 
+    it('should throw a clear error when isFromFork is true but forkCloneUrl is missing', async () => {
+      const forkPrInfoWithoutCloneUrl: PullRequestInfo = {
+        ...mockPrInfo,
+        isFromFork: true,
+      };
+
+      await expect(
+        cloneForPullRequestReview(forkPrInfoWithoutCloneUrl, 'test-token'),
+      ).rejects.toThrow(
+        'Pull request is from a fork but no fork clone URL is available. Cannot clone the head branch.',
+      );
+
+      expect(fs.rm).toHaveBeenCalledWith(mockTemporaryDirectory, {
+        recursive: true,
+        force: true,
+      });
+    });
+
     it('should handle fork PRs by adding fork remote', async () => {
       await cloneForPullRequestReview(mockForkPrInfo, 'test-token');
 

@@ -76,6 +76,12 @@ export async function cloneForPullRequestReview(
   };
 
   try {
+    if (prInfo.isFromFork && !prInfo.forkCloneUrl) {
+      throw new Error(
+        `Pull request is from a fork but no fork clone URL is available. Cannot clone the head branch.`,
+      );
+    }
+
     if (prInfo.isFromFork && prInfo.forkCloneUrl) {
       // For fork PRs: clone the base repo, then fetch the head branch from the fork
       await execGit(
