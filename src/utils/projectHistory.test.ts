@@ -9,6 +9,8 @@ import {
   getHistoryPath,
   getLastBaseBranch,
   saveLastBaseBranch,
+  getProjectHistoryEntry,
+  saveSelectedAspects,
 } from './projectHistory';
 
 const mocks = vi.hoisted(() => ({
@@ -333,6 +335,171 @@ describe('projectHistory', () => {
       expect(writtenHistory.projects).toHaveLength(1);
       expect(writtenHistory.projects[0]).toEqual(
         expect.objectContaining({ path: '/new/project', name: 'project', lastBaseBranch: 'main' }),
+      );
+    });
+  });
+
+  describe('getProjectHistoryEntry', () => {
+    it('should return undefined when history is empty', () => {
+      mocks.fs.existsSync.mockReturnValue(false);
+      expect(getProjectHistoryEntry('/some/project')).toBeUndefined();
+    });
+
+    it('should return undefined when project is not in history', () => {
+      const history = {
+        projects: [{ path: '/other/project', name: 'Other', lastAudited: 'date' }],
+      };
+      mocks.fs.existsSync.mockReturnValue(true);
+      mocks.fs.readFileSync.mockReturnValue(JSON.stringify(history));
+
+      expect(getProjectHistoryEntry('/some/project')).toBeUndefined();
+    });
+
+    it('should return the entry when project exists in history', () => {
+      const history = {
+        projects: [
+          {
+            path: '/some/project',
+            name: 'Some',
+            lastAudited: 'date',
+            lastBaseBranch: 'main',
+            lastSelectedAspects: ['eslint', 'typescript'],
+          },
+        ],
+      };
+      mocks.fs.existsSync.mockReturnValue(true);
+      mocks.fs.readFileSync.mockReturnValue(JSON.stringify(history));
+
+      const entry = getProjectHistoryEntry('/some/project');
+      expect(entry).toBeDefined();
+      expect(entry?.name).toBe('Some');
+      expect(entry?.lastBaseBranch).toBe('main');
+      expect(entry?.lastSelectedAspects).toEqual(['eslint', 'typescript']);
+    });
+  });
+
+  describe('saveSelectedAspects', () => {
+    it('should update lastSelectedAspects for an existing project', () => {
+      const history = {
+        projects: [{ path: '/some/project', name: 'Some', lastAudited: 'date' }],
+      };
+      mocks.fs.existsSync.mockReturnValue(true);
+      mocks.fs.readFileSync.mockReturnValue(JSON.stringify(history));
+
+      saveSelectedAspects('/some/project', ['eslint', 'prettier', 'typescript']);
+
+      const calls = mocks.fs.writeFileSync.mock.calls;
+      if (!calls[0]) throw new Error('writeFileSync not called');
+      const writtenArgument = calls[0][1] as string;
+      const writtenHistory = JSON.parse(writtenArgument) as {
+        projects: ReadonlyArray<{
+          path: string;
+          lastSelectedAspects?: ReadonlyArray<string>;
+        }>;
+      };
+
+      expect(writtenHistory.projects).toHaveLength(1);
+      expect(writtenHistory.projects[0]).toEqual(
+        expect.objectContaining({
+          path: '/some/project',
+          lastSelectedAspects: ['eslint', 'prettier', 'typescript'],
+        }),
+      );
+    });
+
+    it('should preserve other fields when updating selected aspects', () => {
+      const history = {
+        projects: [
+          {
+            path: '/some/project',
+            name: 'Some',
+            lastAudited: 'date',
+            lastBaseBranch: 'develop',
+          },
+        ],
+      };
+      mocks.fs.existsSync.mockReturnValue(true);
+      mocks.fs.readFileSync.mockReturnValue(JSON.stringify(history));
+
+      saveSelectedAspects('/some/project', ['eslint']);
+
+      const calls = mocks.fs.writeFileSync.mock.calls;
+      if (!calls[0]) throw new Error('writeFileSync not called');
+      const writtenArgument = calls[0][1] as string;
+      const writtenHistory = JSON.parse(writtenArgument) as {
+        projects: ReadonlyArray<{
+          path: string;
+          lastBaseBranch?: string;
+          lastSelectedAspects?: ReadonlyArray<string>;
+        }>;
+      };
+
+      expect(writtenHistory.projects[0]).toEqual(
+        expect.objectContaining({
+          path: '/some/project',
+          lastBaseBranch: 'develop',
+          lastSelectedAspects: ['eslint'],
+        }),
+      );
+    });
+
+    it('should create a new entry when project is not in history', () => {
+      mocks.fs.existsSync.mockReturnValue(false);
+
+      saveSelectedAspects('/new/project', ['eslint', 'prettier']);
+
+      const calls = mocks.fs.writeFileSync.mock.calls;
+      if (!calls[0]) throw new Error('writeFileSync not called');
+      const writtenArgument = calls[0][1] as string;
+      const writtenHistory = JSON.parse(writtenArgument) as {
+        projects: ReadonlyArray<{
+          path: string;
+          name: string;
+          lastSelectedAspects?: ReadonlyArray<string>;
+        }>;
+      };
+
+      expect(writtenHistory.projects).toHaveLength(1);
+      expect(writtenHistory.projects[0]).toEqual(
+        expect.objectContaining({
+          path: '/new/project',
+          name: 'project',
+          lastSelectedAspects: ['eslint', 'prettier'],
+        }),
+      );
+    });
+
+    it('should overwrite previously stored aspects', () => {
+      const history = {
+        projects: [
+          {
+            path: '/some/project',
+            name: 'Some',
+            lastAudited: 'date',
+            lastSelectedAspects: ['old-aspect-1', 'old-aspect-2'],
+          },
+        ],
+      };
+      mocks.fs.existsSync.mockReturnValue(true);
+      mocks.fs.readFileSync.mockReturnValue(JSON.stringify(history));
+
+      saveSelectedAspects('/some/project', ['new-aspect']);
+
+      const calls = mocks.fs.writeFileSync.mock.calls;
+      if (!calls[0]) throw new Error('writeFileSync not called');
+      const writtenArgument = calls[0][1] as string;
+      const writtenHistory = JSON.parse(writtenArgument) as {
+        projects: ReadonlyArray<{
+          path: string;
+          lastSelectedAspects?: ReadonlyArray<string>;
+        }>;
+      };
+
+      expect(writtenHistory.projects[0]).toEqual(
+        expect.objectContaining({
+          path: '/some/project',
+          lastSelectedAspects: ['new-aspect'],
+        }),
       );
     });
   });
