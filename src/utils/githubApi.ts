@@ -1,0 +1,179 @@
+import { execFileSync } from 'node:child_process';
+
+export interface PullRequestInfo {
+  readonly number: number;
+  readonly title: string;
+  readonly baseBranch: string;
+  readonly headBranch: string;
+  readonly headSha: string;
+  readonly owner: string;
+  readonly repo: string;
+  readonly cloneUrl: string;
+  readonly isFromFork: boolean;
+  readonly forkCloneUrl?: string;
+}
+
+interface GitHubPullResponse {
+  readonly number: number;
+  readonly title: string;
+  readonly base: {
+    readonly ref: string;
+    readonly repo: {
+      // eslint-disable-next-line @typescript-eslint/naming-convention -- GitHub API field
+      readonly clone_url: string;
+    };
+  };
+  readonly head: {
+    readonly ref: string;
+    readonly sha: string;
+    readonly repo: {
+      // eslint-disable-next-line @typescript-eslint/naming-convention -- GitHub API field
+      readonly clone_url: string;
+      // eslint-disable-next-line @typescript-eslint/naming-convention -- GitHub API field
+      readonly full_name: string;
+    } | null;
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/naming-convention -- Regex constant
+const githubPrUrlRegex =
+  /^https?:\/\/github\.com\/([a-zA-Z0-9._-]+)\/([a-zA-Z0-9._-]+)\/pull\/(\d+)/;
+
+// eslint-disable-next-line @typescript-eslint/naming-convention -- Regex constant
+const gitRemoteRegex = /github\.com[/:]([a-zA-Z0-9._-]+)\/([a-zA-Z0-9._-]+?)(?:\.git)?$/;
+
+export function parseGithubPrUrl(input: string): {
+  readonly owner: string;
+  readonly repo: string;
+  readonly prNumber: number;
+} {
+  const match = githubPrUrlRegex.exec(input);
+  if (!match?.[1] || !match[2] || !match[3]) {
+    throw new Error(
+      `Invalid GitHub PR URL: ${input}. Expected format: https://github.com/owner/repo/pull/123`,
+    );
+  }
+  return {
+    owner: match[1],
+    repo: match[2],
+    prNumber: Number(match[3]),
+  };
+}
+
+export async function fetchPullRequestInfo(
+  owner: string,
+  repo: string,
+  prNumber: number,
+  token: string,
+): Promise<PullRequestInfo> {
+  const apiUrl = `https://api.github.com/repos/${owner}/${repo}/pulls/${String(prNumber)}`;
+
+  const response = await fetch(apiUrl, {
+    headers: {
+      Accept: 'application/vnd.github.v3+json',
+      Authorization: `token ${token}`,
+      'User-Agent': 'tech-audit-tool',
+    },
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(
+      `GitHub API error: ${String(response.status)} ${response.statusText} - ${errorText}`,
+    );
+  }
+
+  const data = (await response.json()) as GitHubPullResponse;
+
+  const baseFullName = `${owner}/${repo}`;
+  const headFullName = data.head.repo?.full_name ?? baseFullName;
+  const isFromFork = headFullName !== baseFullName;
+
+  const result: PullRequestInfo = {
+    number: data.number,
+    title: data.title,
+    baseBranch: data.base.ref,
+    headBranch: data.head.ref,
+    headSha: data.head.sha,
+    owner,
+    repo,
+    cloneUrl: data.base.repo.clone_url,
+    isFromFork,
+  };
+
+  if (isFromFork && data.head.repo?.clone_url) {
+    return { ...result, forkCloneUrl: data.head.repo.clone_url };
+  }
+
+  return result;
+}
+
+export function detectRepoFromGitRemote(cwd: string): {
+  readonly owner: string;
+  readonly repo: string;
+} {
+  let remoteUrl: string;
+  try {
+    // eslint-disable-next-line sonarjs/no-os-command-from-path
+    remoteUrl = execFileSync('git', ['config', '--get', 'remote.origin.url'], {
+      cwd,
+      encoding: 'utf8',
+    }).trim();
+  } catch {
+    throw new Error(
+      'Could not detect GitHub repository from git remote. ' +
+        'Make sure you are in a git repository with a GitHub remote, ' +
+        'or use --repo owner/repo or --pr-url instead.',
+    );
+  }
+
+  const match = gitRemoteRegex.exec(remoteUrl);
+  if (!match?.[1] || !match[2]) {
+    throw new Error(
+      `Git remote origin does not point to GitHub: ${remoteUrl}. ` +
+        'Use --repo owner/repo or --pr-url instead.',
+    );
+  }
+
+  return { owner: match[1], repo: match[2] };
+}
+
+interface GhPrViewResponse {
+  readonly baseRefName: string;
+  readonly headRefName: string;
+}
+
+/**
+ * Fetch PR base/head branch names using the `gh` CLI.
+ * Returns undefined if `gh` is not available or the command fails.
+ */
+export function fetchPrBranchesWithGhCli(
+  prNumber: number,
+  owner: string,
+  repo: string,
+  cwd: string,
+): { readonly baseBranch: string; readonly headBranch: string } | undefined {
+  try {
+    const stdout = execFileSync(
+      // eslint-disable-next-line sonarjs/no-os-command-from-path
+      'gh',
+      [
+        'pr',
+        'view',
+        String(prNumber),
+        '--repo',
+        `${owner}/${repo}`,
+        '--json',
+        'baseRefName,headRefName',
+      ],
+      { cwd, encoding: 'utf8' },
+    );
+    const data = JSON.parse(stdout) as GhPrViewResponse;
+    if (!data.baseRefName || !data.headRefName) {
+      return undefined;
+    }
+    return { baseBranch: data.baseRefName, headBranch: data.headRefName };
+  } catch {
+    return undefined;
+  }
+}
