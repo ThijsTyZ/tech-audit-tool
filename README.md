@@ -56,6 +56,27 @@ This command offers:
 - 🎯 **Automatic PR-relevant filtering** — only shows audit aspects that apply to changed files
 - 📊 **Report format selection** — choose between Markdown, HTML, or AI Prompt output interactively
 
+#### Review by GitHub PR URL
+
+The simplest way to review a PR is to pass its GitHub URL directly:
+
+```bash
+npm run review-pr -- https://github.com/owner/repo/pull/123
+```
+
+This will:
+
+1. Parse the URL to determine owner, repo, and PR number
+2. Look for a local checkout of the repository (current directory first, then project history in `~/.tech-audit-history.json`)
+3. Use the `gh` CLI to resolve the base and head branches, then `git fetch` the latest refs
+4. Run the audit locally — **no `GITHUB_TOKEN` needed** for this flow
+
+If no local checkout is found, the tool falls back to cloning the repository (which requires a `GITHUB_TOKEN`).
+
+**Prerequisites for URL mode:** the [`gh` CLI](https://cli.github.com/) must be installed and authenticated (`gh auth login`).
+
+#### Manual branch selection
+
 You can also pass options directly to skip the interactive prompts:
 
 ```bash
@@ -67,6 +88,15 @@ npm run review-pr -- --pr-base main --pr-head my-feature-branch
 
 # Automatically post the results to a GitHub PR
 npm run review-pr -- --pr-base main --pr-number 123 --github-token $GITHUB_TOKEN
+```
+
+#### Remote PR review (clone-based)
+
+For repos you don't have locally, use `--pr-url` or `--repo` with `--pr-number`. This clones the repository into a temporary directory and requires a `GITHUB_TOKEN`:
+
+```bash
+npm run review-pr -- --pr-url https://github.com/owner/repo/pull/123 --github-token $GITHUB_TOKEN
+npm run review-pr -- --repo owner/repo --pr-number 123 --github-token $GITHUB_TOKEN
 ```
 
 Alternatively, you can invoke PR mode via the standard audit command:
