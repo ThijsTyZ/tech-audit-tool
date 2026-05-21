@@ -15,9 +15,15 @@ import {
   selectProjectDirectory,
 } from './shared';
 import { getAvailableAspects } from '../config/aspects';
+import { detectProjectProfile, formatProfileSummary } from '../core/ProjectProfileDetector';
 import { type Severity } from '../types';
 import { allSeverityLevels } from '../utils/levelFilter';
-import { getLastBaseBranch, saveLastBaseBranch } from '../utils/projectHistory';
+import {
+  getLastBaseBranch,
+  getProjectHistoryEntry,
+  saveLastBaseBranch,
+  saveSelectedAspects,
+} from '../utils/projectHistory';
 
 // Load environment variables
 dotenv.config();
@@ -150,7 +156,19 @@ program
     );
     const availableAspects = getAvailableAspects(aiService || (hasAiKeys ? {} : undefined));
     const isPullRequestRelevantAspects = availableAspects.filter((a) => a.isPullRequestRelevant);
-    const selectedAspectIds = await selectAspectIds(isPullRequestRelevantAspects);
+
+    const projectProfile = await detectProjectProfile(rootDirectory);
+    console.log(chalk.blue(`Detected: ${formatProfileSummary(projectProfile)}`));
+
+    const historyEntry = getProjectHistoryEntry(rootDirectory);
+    const previouslySelectedAspects = historyEntry?.lastSelectedAspects;
+
+    const selectedAspectIds = await selectAspectIds(
+      isPullRequestRelevantAspects,
+      projectProfile,
+      previouslySelectedAspects,
+    );
+    saveSelectedAspects(rootDirectory, selectedAspectIds);
 
     // --- 6. Report Format Selection ---
     if (!options.report) {
