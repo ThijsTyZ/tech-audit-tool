@@ -13,10 +13,15 @@ import {
   selectLevelFilter,
 } from './shared';
 import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
+import { detectProjectProfile, formatProfileSummary } from '../core/ProjectProfileDetector';
 import { type AiService } from '../services/AiService';
 import { type AspectId, type Severity } from '../types';
 import { allSeverityLevels } from '../utils/levelFilter';
-import { getProjectChoices } from '../utils/projectHistory';
+import {
+  getProjectChoices,
+  getProjectHistoryEntry,
+  saveSelectedAspects,
+} from '../utils/projectHistory';
 
 // Load environment variables
 dotenv.config();
@@ -227,7 +232,19 @@ program
       options.report = await selectReportFormat();
     }
 
-    const selectedAspectIds = await selectAspectIds(availableAspects);
+    const projectProfile = await detectProjectProfile(rootDirectory);
+    console.log(chalk.blue(`Detected: ${formatProfileSummary(projectProfile)}`));
+
+    const historyEntry = getProjectHistoryEntry(rootDirectory);
+    const previouslySelectedAspects = historyEntry?.lastSelectedAspects;
+
+    const selectedAspectIds = await selectAspectIds(
+      availableAspects,
+      projectProfile,
+      previouslySelectedAspects,
+    );
+    saveSelectedAspects(rootDirectory, selectedAspectIds);
+
     const aiService = await initializeAiService(options, selectedAspectIds, availableAspects);
 
     const projectsToAudit = await discoverProjects(rootDirectory);
