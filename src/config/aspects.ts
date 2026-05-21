@@ -56,6 +56,7 @@ import { TypeScriptOverridesAspect } from '../aspects/typescript/TypeScriptOverr
 import { TypeScriptTypesAspect } from '../aspects/typescript/TypeScriptTypesAspect';
 import { AiCodePatternsAspect } from '../aspects/vibecheck/AiCodePatternsAspect';
 import { AiCodeQualityAspect } from '../aspects/vibecheck/AiCodeQualityAspect';
+import { type ProjectProfile } from '../core/ProjectProfileDetector';
 import { type AspectId, type AuditAspect, type AuditCategory } from '../types';
 
 export interface AspectMetadata {
@@ -65,6 +66,7 @@ export interface AspectMetadata {
   readonly value: string;
   readonly category: AuditCategory;
   readonly isPullRequestRelevant?: boolean;
+  readonly relevance?: (profile: ProjectProfile) => boolean;
   readonly isDockerRequired?: boolean;
   readonly create: () => AuditAspect;
 }
@@ -76,6 +78,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     description: 'Checks tsconfig.json strictness and compiler options',
     value: 'typescript',
     category: 'typescript',
+    relevance: (profile) => profile.hasTypeScript,
     create: () => new TypeScriptAspect(),
   },
   {
@@ -84,6 +87,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     description: 'Detects tsconfig overrides that weaken strict settings',
     value: 'typescript-overrides',
     category: 'typescript',
+    relevance: (profile) => profile.hasTypeScript,
     create: () => new TypeScriptOverridesAspect(),
   },
   {
@@ -92,6 +96,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     description: 'Finds type assertions (as X) and non-null assertions (!)',
     value: 'typescript-casting',
     category: 'typescript',
+    relevance: (profile) => profile.hasTypeScript,
     create: () => new TypeScriptCastingAspect(),
   },
   {
@@ -100,6 +105,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     description: 'Analyzes type coverage and any/unknown usage',
     value: 'typescript-types',
     category: 'typescript',
+    relevance: (profile) => profile.hasTypeScript,
     create: () => new TypeScriptTypesAspect(),
   },
   {
@@ -108,6 +114,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     description: 'Detects primitive types used where branded types fit',
     value: 'primitive-obsession',
     category: 'typescript',
+    relevance: (profile) => profile.hasTypeScript,
     create: () => new PrimitiveObsessionAspect(),
   },
   {
@@ -172,6 +179,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'vue-eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasVue,
     isDockerRequired: true,
     create: () => new VueEslintAspect(),
   },
@@ -182,6 +190,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'react-eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasReact,
     isDockerRequired: true,
     create: () => new ReactEslintAspect(),
   },
@@ -192,6 +201,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'lodash-eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasLodash,
     isDockerRequired: true,
     create: () => new LodashEslintAspect(),
   },
@@ -417,6 +427,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'bundle-size',
     category: 'quality',
     isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasUi,
     create: () => new BundleSizeAspect(),
   },
   {
@@ -427,6 +438,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'accessibility',
     category: 'quality',
     isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasUi,
     create: () => new AccessibilityAspect(),
   },
   {
@@ -435,6 +447,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     description: 'Finds ReadonlyArray-to-mutable-Array conversions',
     value: 'readonly-array-spread',
     category: 'typescript',
+    relevance: (profile) => profile.hasTypeScript,
     create: () => new ReadonlyArraySpreadAspect(),
   },
   // Security
@@ -445,6 +458,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'auth-security',
     category: 'security',
     isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasServer,
     create: () => new AuthSecurityAspect(),
   },
   {
@@ -454,6 +468,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'input-validation',
     category: 'security',
     isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasServer,
     create: () => new InputValidationAspect(),
   },
   // Privacy
@@ -490,6 +505,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'concern-separation',
     category: 'architecture',
     isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasUi,
     create: () => new ConcernSeparationAspect(),
   },
   // Quality
@@ -508,6 +524,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     description: 'Checks caching strategy, AI API optimization, background job processing',
     value: 'scalability',
     category: 'quality',
+    relevance: (profile) => profile.hasServer || profile.hasAiSdk,
     create: () => new ScalabilityAspect(),
   },
   {
@@ -517,6 +534,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'render-performance',
     category: 'quality',
     isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasReact,
     create: () => new RenderPerformanceAspect(),
   },
   {
@@ -534,6 +552,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     description: 'Checks Dockerfile quality, health endpoints, monitoring, environment config',
     value: 'infrastructure',
     category: 'devops',
+    relevance: (profile) => profile.hasDocker || profile.hasServer,
     create: () => new InfrastructureAspect(),
   },
   {
