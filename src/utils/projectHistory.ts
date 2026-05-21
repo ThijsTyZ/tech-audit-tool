@@ -4,11 +4,12 @@ import path from 'node:path';
 
 import { detectRepoFromGitRemote } from './githubApi';
 
-interface ProjectHistoryEntry {
+export interface ProjectHistoryEntry {
   path: string;
   name: string;
   lastAudited: string;
   lastBaseBranch?: string;
+  lastSelectedAspects?: ReadonlyArray<string>;
 }
 
 interface ProjectHistory {
@@ -117,6 +118,39 @@ export function getLastBaseBranch(projectPath: string): string | undefined {
   const absolutePath = path.resolve(projectPath);
   const entry = history.projects.find((project) => project.path === absolutePath);
   return entry?.lastBaseBranch;
+}
+
+/**
+ * Get a project history entry by path
+ */
+export function getProjectHistoryEntry(projectPath: string): ProjectHistoryEntry | undefined {
+  const history = loadHistory();
+  const absolutePath = path.resolve(projectPath);
+  return history.projects.find((project) => project.path === absolutePath);
+}
+
+/**
+ * Save the selected aspects for a project
+ */
+export function saveSelectedAspects(projectPath: string, aspects: ReadonlyArray<string>): void {
+  const history = loadHistory();
+  const absolutePath = path.resolve(projectPath);
+  const existing = history.projects.find((project) => project.path === absolutePath);
+
+  if (existing) {
+    const updated = history.projects.map((project) =>
+      project.path === absolutePath ? { ...project, lastSelectedAspects: [...aspects] } : project,
+    );
+    saveHistory({ projects: updated });
+  } else {
+    const newEntry: ProjectHistoryEntry = {
+      path: absolutePath,
+      name: path.basename(absolutePath),
+      lastAudited: new Date().toISOString(),
+      lastSelectedAspects: [...aspects],
+    };
+    saveHistory({ projects: [newEntry, ...history.projects].slice(0, maxHistoryEntries) });
+  }
 }
 
 /**

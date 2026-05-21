@@ -15,6 +15,7 @@ import {
   selectProjectDirectory,
 } from './shared';
 import { getAvailableAspects } from '../config/aspects';
+import { detectProjectProfile, formatProfileSummary } from '../core/ProjectProfileDetector';
 import { type Severity } from '../types';
 import {
   detectRepoFromGitRemote,
@@ -26,7 +27,9 @@ import { allSeverityLevels } from '../utils/levelFilter';
 import {
   findLocalProjectByRepo,
   getLastBaseBranch,
+  getProjectHistoryEntry,
   saveLastBaseBranch,
+  saveSelectedAspects,
 } from '../utils/projectHistory';
 import { cloneForPullRequestReview } from '../utils/repoCloner';
 
@@ -392,7 +395,18 @@ When a GitHub PR URL is passed as the first argument, the tool:
         }
       }
 
-      const selectedAspectIds = await selectAspectIds(candidateAspects);
+      const projectProfile = await detectProjectProfile(rootDirectory);
+      console.log(chalk.blue(`Detected: ${formatProfileSummary(projectProfile)}`));
+
+      const historyEntry = getProjectHistoryEntry(rootDirectory);
+      const previouslySelectedAspects = historyEntry?.lastSelectedAspects;
+
+      const selectedAspectIds = await selectAspectIds(
+        candidateAspects,
+        projectProfile,
+        previouslySelectedAspects,
+      );
+      saveSelectedAspects(rootDirectory, selectedAspectIds);
 
       // --- Report Format Selection ---
       if (!options.report) {

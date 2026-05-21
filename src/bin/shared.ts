@@ -7,6 +7,7 @@ import { parse as parseYaml } from 'yaml';
 import { type AspectMetadata } from '../config/aspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
+import { type ProjectProfile } from '../core/ProjectProfileDetector';
 import { type ScoreComparison } from '../core/ScoreHistory';
 import { type AiService } from '../services/AiService';
 import { AnthropicService } from '../services/AnthropicService';
@@ -157,6 +158,8 @@ const categoryLabels: Readonly<Record<AuditCategory, string>> = {
 
 export async function selectAspectIds(
   availableAspects: ReadonlyArray<AspectMetadata>,
+  projectProfile?: ProjectProfile,
+  previouslySelectedAspects?: ReadonlyArray<string>,
 ): Promise<ReadonlyArray<AspectId>> {
   const enabledAspectsEnvironment = process.env['ENABLED_ASPECTS'];
   if (enabledAspectsEnvironment) {
@@ -172,6 +175,8 @@ export async function selectAspectIds(
       ),
     );
   }
+
+  const previousSet = previouslySelectedAspects ? new Set(previouslySelectedAspects) : undefined;
 
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
@@ -193,10 +198,23 @@ export async function selectAspectIds(
 
     choices.push(new Separator(`── ${categoryLabels[category]} ${'─'.repeat(50)}`));
     for (const aspect of group) {
+      let isChecked: boolean;
+      if (previousSet) {
+        isChecked = previousSet.has(aspect.id);
+      } else if (aspect.relevance && projectProfile) {
+        isChecked = aspect.relevance(projectProfile);
+      } else {
+        isChecked = true;
+      }
+
+      const isNotDetected =
+        !previousSet && projectProfile && aspect.relevance && !aspect.relevance(projectProfile);
+      const suffix = isNotDetected ? chalk.dim(' (not detected)') : '';
+
       choices.push({
-        name: `${aspect.name.padEnd(35)}${chalk.dim(aspect.description)}`,
+        name: `${aspect.name.padEnd(35)}${chalk.dim(aspect.description)}${suffix}`,
         value: aspect.value,
-        checked: true,
+        checked: isChecked,
       });
     }
   }
