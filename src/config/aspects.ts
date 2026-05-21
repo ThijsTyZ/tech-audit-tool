@@ -180,7 +180,6 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'eslint',
     isPullRequestRelevant: true,
     relevance: (profile) => profile.hasVue,
-    isDockerRequired: true,
     create: () => new VueEslintAspect(),
   },
   {
@@ -191,7 +190,6 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'eslint',
     isPullRequestRelevant: true,
     relevance: (profile) => profile.hasReact,
-    isDockerRequired: true,
     create: () => new ReactEslintAspect(),
   },
   {
@@ -202,7 +200,6 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'eslint',
     isPullRequestRelevant: true,
     relevance: (profile) => profile.hasLodash,
-    isDockerRequired: true,
     create: () => new LodashEslintAspect(),
   },
   {
