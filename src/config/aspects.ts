@@ -66,6 +66,7 @@ export interface AspectMetadata {
   readonly value: string;
   readonly category: AuditCategory;
   readonly isPullRequestRelevant?: boolean;
+  readonly isLocalToolingRequired?: boolean;
   readonly relevance?: (profile: ProjectProfile) => boolean;
   readonly create: () => AuditAspect;
 }
@@ -140,6 +141,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
+    isLocalToolingRequired: true,
     create: () => new EslintAspect(),
   },
   {
@@ -158,6 +160,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'strict-eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
+    isLocalToolingRequired: true,
     create: () => new StrictEslintAspect(),
   },
   {
@@ -167,6 +170,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'sonarjs',
     category: 'eslint',
     isPullRequestRelevant: true,
+    isLocalToolingRequired: true,
     create: () => new SonarJsAspect(),
   },
   {
@@ -176,6 +180,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'vue-eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
+    isLocalToolingRequired: true,
     relevance: (profile) => profile.hasVue,
     create: () => new VueEslintAspect(),
   },
@@ -186,6 +191,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'react-eslint',
     category: 'eslint',
     isPullRequestRelevant: true,
+    isLocalToolingRequired: true,
     relevance: (profile) => profile.hasReact,
     create: () => new ReactEslintAspect(),
   },
@@ -222,6 +228,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'dependencies',
     category: 'architecture',
     isPullRequestRelevant: true,
+    isLocalToolingRequired: true,
     create: () => new DependenciesAspect(),
   },
   {
@@ -322,6 +329,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'npm-audit',
     category: 'security',
     isPullRequestRelevant: true,
+    isLocalToolingRequired: true,
     create: () => new NpmAuditAspect(),
   },
   {
@@ -331,6 +339,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'license-check',
     category: 'security',
     isPullRequestRelevant: true,
+    isLocalToolingRequired: true,
     create: () => new LicenseAspect(),
   },
   {
@@ -418,6 +427,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'bundle-size',
     category: 'quality',
     isPullRequestRelevant: true,
+    isLocalToolingRequired: true,
     relevance: (profile) => profile.hasUi,
     create: () => new BundleSizeAspect(),
   },
