@@ -55,6 +55,7 @@ export interface CliOptions {
   suggestFixes?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-history flag
   history?: boolean;
+  projects?: string;
 }
 
 export function getOutputFilename(
@@ -525,6 +526,87 @@ export async function discoverProjects(rootDirectory: string): Promise<ReadonlyA
   }
 
   return projectsToAudit;
+}
+
+function filterProjectsByNames(
+  allProjects: ReadonlyArray<ProjectInfo>,
+  namesCsv: string,
+): ReadonlyArray<ProjectInfo> {
+  const requestedNames = new Set(
+    namesCsv
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.length > 0),
+  );
+  return allProjects.filter((project) => requestedNames.has(project.name.toLowerCase()));
+}
+
+export async function selectProjectsToAudit(
+  allProjects: ReadonlyArray<ProjectInfo>,
+  cliProjectsFlag?: string,
+): Promise<ReadonlyArray<ProjectInfo>> {
+  if (allProjects.length <= 1) {
+    return allProjects;
+  }
+
+  // 1. AUDIT_PROJECTS env var (CI/CD)
+  const environmentProjects = process.env['AUDIT_PROJECTS'];
+  if (environmentProjects) {
+    const filtered = filterProjectsByNames(allProjects, environmentProjects);
+    if (filtered.length > 0) return filtered;
+
+    console.warn(
+      chalk.yellow(
+        'Warning: No valid projects found in AUDIT_PROJECTS. Falling back to interactive selection.',
+      ),
+    );
+  }
+
+  // 2. --projects CLI flag (scripted)
+  if (cliProjectsFlag) {
+    const filtered = filterProjectsByNames(allProjects, cliProjectsFlag);
+    if (filtered.length > 0) return filtered;
+
+    console.warn(
+      chalk.yellow(
+        'Warning: No valid projects found for --projects flag. Falling back to interactive selection.',
+      ),
+    );
+  }
+
+  // 3. Interactive prompt
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+
+  const choices = allProjects.map((project) => {
+    const suffix = project.isRoot ? chalk.dim(' (root)') : '';
+    const relativePath =
+      !project.isRoot && project.parentName
+        ? chalk.dim(` ${path.relative(process.cwd(), project.path)}`)
+        : '';
+    return {
+      name: `${project.name}${suffix}${relativePath}`,
+      value: project.name,
+      checked: true,
+    };
+  });
+
+  const answers = (await inquirer.prompt([
+    {
+      type: 'checkbox',
+      name: 'projects',
+      message: 'Select projects to audit:',
+      choices,
+      pageSize: choices.length,
+      validate: (answer: ReadonlyArray<string>): string | true => {
+        if (answer.length === 0) return 'You must choose at least one project.';
+        return true;
+      },
+    },
+  ])) as { readonly projects: ReadonlyArray<string> };
+
+  const selectedNames = new Set(answers.projects.map((name) => name.toLowerCase()));
+  return allProjects.filter((project) => selectedNames.has(project.name.toLowerCase()));
 }
 
 async function collectProjectFiles(
