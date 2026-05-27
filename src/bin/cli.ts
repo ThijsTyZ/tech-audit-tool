@@ -11,6 +11,7 @@ import {
   getAiService,
   selectAspectIds,
   selectLevelFilter,
+  selectProjectsToAudit,
 } from './shared';
 import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
 import { detectProjectProfile, formatProfileSummary } from '../core/ProjectProfileDetector';
@@ -215,6 +216,7 @@ program
   .option('--review', 'Run AI review of the audit report after completion')
   .option('--suggest-fixes', 'Generate AI-powered fix suggestions for found issues')
   .option('--no-history', 'Disable saving score history after audit')
+  .option('--projects <names>', 'Comma-separated project names to audit (for monorepos)')
   .action(async (directory: string | undefined, options: CliOptions): Promise<void> => {
     const rootDirectory = await resolveProjectDirectory(directory);
     console.log(chalk.blue(`Initializing audit at: ${rootDirectory}`));
@@ -247,7 +249,8 @@ program
 
     const aiService = await initializeAiService(options, selectedAspectIds, availableAspects);
 
-    const projectsToAudit = await discoverProjects(rootDirectory);
+    const allDiscoveredProjects = await discoverProjects(rootDirectory);
+    const selectedProjects = await selectProjectsToAudit(allDiscoveredProjects, options.projects);
 
     options.levelFilter = options.level
       ? options.level
@@ -256,10 +259,10 @@ program
           .filter((s): s is Severity => allSeverityLevels.includes(s as Severity))
       : await selectLevelFilter();
 
-    for (const project of projectsToAudit) {
+    for (const project of selectedProjects) {
       await auditProject(
         project,
-        projectsToAudit,
+        allDiscoveredProjects,
         selectedAspectIds,
         availableAspects,
         aiService,
