@@ -16,6 +16,7 @@ import {
   type AspectId,
   type AuditCategory,
   type AuditConfig,
+  type AuditIssue,
   type AuditResult,
   type Severity,
 } from '../types';
@@ -817,22 +818,85 @@ async function writeReportToFile(
   return outputPath;
 }
 
+async function selectIssuesToPost(result: AuditResult): Promise<ReadonlyArray<AuditIssue>> {
+  const allIssues = result.aspects.flatMap((aspect) => [...aspect.issues]);
+  const selected: Array<AuditIssue> = [];
+
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+
+  for (const issue of allIssues) {
+    const locationSuffix =
+      issue.filePath !== undefined
+        ? ` — ${issue.filePath}${issue.line !== undefined ? `:${String(issue.line)}` : ''}`
+        : '';
+    const label = `[${issue.severity.toUpperCase()}]${locationSuffix} ${issue.message}`;
+
+    const { shouldPost } = (await inquirer.prompt([
+      {
+        type: 'confirm',
+        name: 'shouldPost',
+        message: `Post PR comment for: ${label}?`,
+        default: true,
+      },
+    ])) as { shouldPost: boolean };
+
+    if (shouldPost) selected.push(issue);
+  }
+
+  return selected;
+}
+
 async function postToGitHub(
   result: AuditResult,
   project: ProjectInfo,
   options: CliOptions,
 ): Promise<void> {
-  if (!options.githubToken || !options.pullRequestNumber) return;
+  const isInlineMode =
+    options.report === 'github-inline-all' || options.report === 'github-inline-select';
+
+  if (!options.pullRequestNumber) return;
+
+  if (!options.githubToken) {
+    if (isInlineMode) {
+      console.error(
+        chalk.red(
+          'Cannot post PR comments: no GitHub token available. ' +
+            'Set GITHUB_TOKEN or pass --github-token.',
+        ),
+      );
+    }
+    return;
+  }
+
+  const { githubPrReporter } = await import('../reporters/GithubPrReporter');
 
   try {
-    const { githubPrReporter } = await import('../reporters/GithubPrReporter');
-    await githubPrReporter.postComment(
-      result,
-      options.githubToken,
-      options.pullRequestNumber,
-      project.path,
-    );
-    console.log(chalk.green(`Successfully posted PR comment to GitHub for ${project.name}`));
+    if (options.report === 'github-inline-all' || options.report === 'github-inline-select') {
+      const issuesToPost =
+        options.report === 'github-inline-select'
+          ? await selectIssuesToPost(result)
+          : result.aspects.flatMap((aspect) => [...aspect.issues]);
+
+      await githubPrReporter.postInlineComments(
+        result,
+        options.githubToken,
+        options.pullRequestNumber,
+        project.path,
+        issuesToPost,
+      );
+      console.log(
+        chalk.green(`Successfully posted inline PR comments to GitHub for ${project.name}`),
+      );
+    } else {
+      await githubPrReporter.postComment(
+        result,
+        options.githubToken,
+        options.pullRequestNumber,
+        project.path,
+      );
+      console.log(chalk.green(`Successfully posted PR comment to GitHub for ${project.name}`));
+    }
   } catch (error) {
     console.error(chalk.red(`Failed to post PR comment to GitHub for ${project.name}:`), error);
   }
@@ -978,6 +1042,14 @@ export async function auditProject(
   const aspectCategoryMap = new Map<AspectId, AuditCategory>();
   for (const aspect of availableAspects) {
     aspectCategoryMap.set(aspect.id, aspect.category);
+  }
+
+  const isGitHubInlineMode =
+    options.report === 'github-inline-all' || options.report === 'github-inline-select';
+
+  if (isGitHubInlineMode) {
+    await postToGitHub(result, project, options);
+    return;
   }
 
   const { content: reportContent, extension } = generateReport(
