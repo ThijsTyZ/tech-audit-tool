@@ -891,8 +891,22 @@ async function selectAndPostIssues(
       await poster.postNow(issue);
       console.log(chalk.green('  ✓ Posted'));
     } else {
-      cannotInline.push(issue);
-      console.log(chalk.yellow('  ⚠ Outside diff — will post as summary'));
+      console.log(chalk.yellow('  ⚠ This issue is outside the PR diff — cannot post as inline comment.'));
+      const { postAsSummary } = (await inquirer.prompt([
+        {
+          type: 'confirm',
+          name: 'postAsSummary',
+          message: 'Post as summary comment instead?',
+          default: false,
+        },
+      ])) as { postAsSummary: boolean };
+
+      if (postAsSummary) {
+        cannotInline.push(issue);
+        console.log(chalk.green('  ✓ Will be included in summary'));
+      } else {
+        console.log(chalk.dim('  Skipped'));
+      }
     }
   }
 
