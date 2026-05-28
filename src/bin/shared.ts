@@ -889,11 +889,9 @@ async function writeReportToFile(
   await fs.writeFile(outputPath, reportContent);
   console.log(chalk.green(`Report saved to: ${outputPath}`));
 
-  if (project.isRoot) {
-    addProjectToHistory(project.path, project.name);
-    if (options.report === 'html' || options.report === 'prompt') {
-      await openReportInBrowser(outputPath);
-    }
+  addProjectToHistory(project.path, project.name);
+  if (options.report === 'html' || options.report === 'prompt') {
+    await openReportInBrowser(outputPath);
   }
 
   return outputPath;
