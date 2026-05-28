@@ -834,18 +834,53 @@ async function selectAndPostIssues(
   const inquirer = inquirerModule.default;
   const cannotInline: Array<AuditIssue> = [];
 
+  const severityColor: Readonly<Record<string, (s: string) => string>> = {
+    critical: chalk.red.bold,
+    high: chalk.red,
+    medium: chalk.yellow,
+    low: chalk.blue,
+    info: chalk.gray,
+  };
+
   for (const issue of allIssues) {
-    const locationSuffix =
+    const colorFn = severityColor[issue.severity] ?? chalk.white;
+    const location =
       issue.filePath !== undefined
-        ? ` — ${issue.filePath}${issue.line !== undefined ? `:${String(issue.line)}` : ''}`
-        : '';
-    const label = `[${issue.severity.toUpperCase()}]${locationSuffix} ${issue.message}`;
+        ? `${issue.filePath}${issue.line !== undefined ? `:${String(issue.line)}` : ''}`
+        : undefined;
+
+    console.log('');
+    console.log(colorFn(`● [${issue.severity.toUpperCase()}] ${issue.message}`));
+    if (location !== undefined) {
+      console.log(chalk.dim(`  ${location}`));
+    }
+    if (issue.details !== undefined) {
+      console.log(chalk.white(`  ${issue.details}`));
+    }
+    if (issue.recommendation !== undefined) {
+      console.log(chalk.cyan(`  → ${issue.recommendation}`));
+    }
+    if (issue.codeContext !== undefined && issue.codeContext.lines.length > 0) {
+      console.log('');
+      for (const contextLine of issue.codeContext.lines) {
+        const linePrefix = `  ${String(contextLine.lineNumber).padStart(4)} │ `;
+        if (contextLine.isIssueLine) {
+          console.log(chalk.red(`${linePrefix}${contextLine.content}`));
+        } else {
+          console.log(chalk.dim(`${linePrefix}${contextLine.content}`));
+        }
+      }
+    } else if (issue.snippet !== undefined) {
+      console.log('');
+      console.log(chalk.dim(`  ${String(issue.line ?? '').padStart(4)} │ `) + issue.snippet);
+    }
+    console.log('');
 
     const { shouldPost } = (await inquirer.prompt([
       {
         type: 'confirm',
         name: 'shouldPost',
-        message: `Post PR comment for: ${label}?`,
+        message: 'Post as PR comment?',
         default: true,
       },
     ])) as { shouldPost: boolean };
