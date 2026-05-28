@@ -96,12 +96,22 @@ export function runDockerContainer(
     return execSync(finalCommand, {
       encoding: 'utf8',
       maxBuffer: 50 * 1024 * 1024, // 50MB buffer
+      timeout: 10 * 60 * 1000, // 10 minutes
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (error) {
-    const execError = error as { stdout?: string; stderr?: string; message: string };
+    const execError = error as {
+      stdout?: string;
+      stderr?: string;
+      message: string;
+      signal?: string;
+    };
+    const isTimeout = execError.signal === 'SIGTERM';
+    const prefix = isTimeout
+      ? 'Docker container timed out after 10 minutes'
+      : 'Docker container failed';
     throw new Error(
-      `Docker container failed: ${execError.message}\nStdout: ${execError.stdout ?? ''}\nStderr: ${execError.stderr ?? ''}`,
+      `${prefix}: ${execError.message}\nStdout: ${execError.stdout ?? ''}\nStderr: ${execError.stderr ?? ''}`,
     );
   }
 }
