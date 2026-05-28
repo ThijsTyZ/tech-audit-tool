@@ -226,6 +226,41 @@ async function sendRequest(
   }
 }
 
+async function sendSingleInlineComment(
+  owner: string,
+  repo: string,
+  pullRequestNumber: string,
+  token: string,
+  commitSha: string,
+  comment: GitHubReviewComment,
+): Promise<void> {
+  const apiUrl = `https://api.github.com/repos/${owner}/${repo}/pulls/${pullRequestNumber}/comments`;
+
+  const response = await fetch(apiUrl, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/vnd.github.v3+json',
+      Authorization: `token ${token}`,
+      'Content-Type': 'application/json',
+      'User-Agent': 'tech-audit-tool',
+    },
+    body: JSON.stringify({
+      // eslint-disable-next-line @typescript-eslint/naming-convention -- GitHub API field name
+      commit_id: commitSha,
+      path: comment.path,
+      line: comment.line,
+      body: comment.body,
+    }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(
+      `Failed to post inline comment: ${response.status} ${response.statusText} - ${errorText}`,
+    );
+  }
+}
+
 async function sendInlineReview(
   owner: string,
   repo: string,
@@ -263,6 +298,12 @@ async function sendInlineReview(
   }
 }
 
+export interface InlinePoster {
+  readonly isInDiff: (issue: AuditIssue) => boolean;
+  readonly postNow: (issue: AuditIssue) => Promise<void>;
+  readonly postFallbackSummary: (issues: ReadonlyArray<AuditIssue>) => Promise<void>;
+}
+
 export const githubPrReporter = {
   async postComment(
     result: AuditResult,
@@ -273,6 +314,51 @@ export const githubPrReporter = {
     const markdownReport = reportGenerator.generateMarkdown(result);
     const { owner, repo } = await detectOwnerAndRepo(projectRoot);
     await sendRequest(owner, repo, markdownReport, token, pullRequestNumber, result.projectName);
+  },
+
+  async createInlinePoster(
+    token: string,
+    pullRequestNumber: string,
+    projectRoot: string | undefined,
+  ): Promise<InlinePoster> {
+    const { owner, repo } = await detectOwnerAndRepo(projectRoot);
+    const [diffLines, commitSha] = await Promise.all([
+      fetchPrDiffLines(owner, repo, pullRequestNumber, token),
+      fetchHeadCommitSha(owner, repo, pullRequestNumber, token),
+    ]);
+
+    return {
+      isInDiff(issue: AuditIssue): boolean {
+        if (!isInlineableIssue(issue)) return false;
+        const validLines = diffLines.get(issue.filePath);
+        return validLines !== undefined && validLines.has(issue.line);
+      },
+
+      async postNow(issue: AuditIssue): Promise<void> {
+        if (!isInlineableIssue(issue)) return;
+        await sendSingleInlineComment(owner, repo, pullRequestNumber, token, commitSha, {
+          path: issue.filePath,
+          line: issue.line,
+          body: formatInlineCommentBody(issue),
+        });
+      },
+
+      async postFallbackSummary(issues: ReadonlyArray<AuditIssue>): Promise<void> {
+        if (issues.length === 0) return;
+        const issueLines = issues
+          .map((issue) => {
+            const location =
+              issue.filePath !== undefined
+                ? ` (${issue.filePath}${issue.line !== undefined ? `:${String(issue.line)}` : ''})`
+                : '';
+            return `- **[${issue.severity.toUpperCase()}]**${location} ${issue.message}`;
+          })
+          .join('\n');
+        const body =
+          `> ⚠️ ${String(issues.length)} issue(s) are outside the PR diff and could not be posted as inline comments:\n\n${issueLines}`;
+        await sendRequest(owner, repo, body, token, pullRequestNumber);
+      },
+    };
   },
 
   async postInlineComments(

@@ -818,12 +818,21 @@ async function writeReportToFile(
   return outputPath;
 }
 
-async function selectIssuesToPost(result: AuditResult): Promise<ReadonlyArray<AuditIssue>> {
-  const allIssues = result.aspects.flatMap((aspect) => [...aspect.issues]);
-  const selected: Array<AuditIssue> = [];
+async function selectAndPostIssues(
+  result: AuditResult,
+  token: string,
+  pullRequestNumber: string,
+  projectPath: string,
+): Promise<void> {
+  const { githubPrReporter } = await import('../reporters/GithubPrReporter');
 
+  console.log(chalk.cyan('Preparing PR diff context...'));
+  const poster = await githubPrReporter.createInlinePoster(token, pullRequestNumber, projectPath);
+
+  const allIssues = result.aspects.flatMap((aspect) => [...aspect.issues]);
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
+  const cannotInline: Array<AuditIssue> = [];
 
   for (const issue of allIssues) {
     const locationSuffix =
@@ -841,10 +850,18 @@ async function selectIssuesToPost(result: AuditResult): Promise<ReadonlyArray<Au
       },
     ])) as { shouldPost: boolean };
 
-    if (shouldPost) selected.push(issue);
+    if (!shouldPost) continue;
+
+    if (poster.isInDiff(issue)) {
+      await poster.postNow(issue);
+      console.log(chalk.green('  ✓ Posted'));
+    } else {
+      cannotInline.push(issue);
+      console.log(chalk.yellow('  ⚠ Outside diff — will post as summary'));
+    }
   }
 
-  return selected;
+  await poster.postFallbackSummary(cannotInline);
 }
 
 async function postToGitHub(
@@ -869,26 +886,31 @@ async function postToGitHub(
     return;
   }
 
-  const { githubPrReporter } = await import('../reporters/GithubPrReporter');
-
   try {
-    if (options.report === 'github-inline-all' || options.report === 'github-inline-select') {
-      const issuesToPost =
-        options.report === 'github-inline-select'
-          ? await selectIssuesToPost(result)
-          : result.aspects.flatMap((aspect) => [...aspect.issues]);
-
+    if (options.report === 'github-inline-select') {
+      await selectAndPostIssues(
+        result,
+        options.githubToken,
+        options.pullRequestNumber,
+        project.path,
+      );
+      console.log(
+        chalk.green(`Done posting selected inline PR comments for ${project.name}`),
+      );
+    } else if (options.report === 'github-inline-all') {
+      const { githubPrReporter } = await import('../reporters/GithubPrReporter');
       await githubPrReporter.postInlineComments(
         result,
         options.githubToken,
         options.pullRequestNumber,
         project.path,
-        issuesToPost,
+        result.aspects.flatMap((aspect) => [...aspect.issues]),
       );
       console.log(
         chalk.green(`Successfully posted inline PR comments to GitHub for ${project.name}`),
       );
     } else {
+      const { githubPrReporter } = await import('../reporters/GithubPrReporter');
       await githubPrReporter.postComment(
         result,
         options.githubToken,
