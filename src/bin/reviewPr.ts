@@ -408,26 +408,6 @@ When a GitHub PR URL is passed as the first argument, the tool:
       );
       saveSelectedAspects(rootDirectory, selectedAspectIds);
 
-      // --- Report Format Selection ---
-      if (!options.report) {
-        const inquirerModule = await import('inquirer');
-        const inquirer = inquirerModule.default;
-        const { format } = (await inquirer.prompt([
-          {
-            type: 'list',
-            name: 'format',
-            message: 'Select report format:',
-            choices: [
-              { name: 'Markdown', value: 'markdown' },
-              { name: 'HTML', value: 'html' },
-              { name: 'AI Prompt', value: 'prompt' },
-            ],
-            default: 'markdown',
-          },
-        ])) as { format: string };
-        options.report = format;
-      }
-
       // --- GitHub Posting Info ---
       const githubToken = options.githubToken ?? process.env['GITHUB_TOKEN'];
       const pullRequestNumber = options.pullRequestNumber ?? process.env['PR_NUMBER'];
@@ -436,6 +416,45 @@ When a GitHub PR URL is passed as the first argument, the tool:
         options.githubToken = githubToken;
         options.pullRequestNumber = pullRequestNumber;
         console.log(chalk.blue(`GitHub PR #${pullRequestNumber} — will post comment after audit`));
+      }
+
+      // --- Report Format Selection ---
+      if (!options.report) {
+        const isGitHubPr = Boolean(pullRequestNumber);
+        const inquirerModule = await import('inquirer');
+        const inquirer = inquirerModule.default;
+        const choices: Array<{ name: string; value: string }> = [
+          { name: 'Markdown', value: 'markdown' },
+          { name: 'HTML', value: 'html' },
+          { name: 'AI Prompt', value: 'prompt' },
+        ];
+        if (isGitHubPr) {
+          choices.push(
+            { name: 'Create PR comment for all issues', value: 'github-inline-all' },
+            { name: 'Create PR comment for selected issues', value: 'github-inline-select' },
+          );
+        }
+        const { format } = (await inquirer.prompt([
+          {
+            type: 'list',
+            name: 'format',
+            message: 'Select report format:',
+            choices,
+            default: 'markdown',
+          },
+        ])) as { format: string };
+        options.report = format;
+
+        const isGitHubInlineFormat =
+          format === 'github-inline-all' || format === 'github-inline-select';
+        if (isGitHubInlineFormat && !githubToken) {
+          console.log(
+            chalk.yellow(
+              'Warning: No GitHub token found. Set GITHUB_TOKEN or pass --github-token ' +
+                'to post PR comments.',
+            ),
+          );
+        }
       }
 
       // --- Level Filter Selection ---
