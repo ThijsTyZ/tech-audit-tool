@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type AspectMetadata } from '../config/aspects';
 import { type AspectId, type AuditConfig } from '../types';
 import {
+  type ProjectInfo,
   assertDockerIsRunning,
   detectLernaPackages,
   detectNpmYarnWorkspaces,
@@ -13,6 +14,7 @@ import {
   detectPnpmWorkspaces,
   discoverProjects,
   filterAspectsByConfig,
+  selectProjectsToAudit,
 } from './shared';
 
 vi.mock('../utils/docker', () => ({
@@ -413,5 +415,82 @@ describe('assertDockerIsRunning', () => {
     await assertDockerIsRunning(['typescript' as AspectId], [dockerAspect, nonDockerAspect]);
 
     expect(isDockerRunning).not.toHaveBeenCalled();
+  });
+});
+
+describe('selectProjectsToAudit', () => {
+  const rootProject: ProjectInfo = {
+    name: 'my-monorepo',
+    path: '/projects/my-monorepo',
+    isRoot: true,
+  };
+
+  const subProjectA: ProjectInfo = {
+    name: '@mono/app-a',
+    path: '/projects/my-monorepo/packages/app-a',
+    isRoot: false,
+    parentName: 'my-monorepo',
+  };
+
+  const subProjectB: ProjectInfo = {
+    name: '@mono/app-b',
+    path: '/projects/my-monorepo/packages/app-b',
+    isRoot: false,
+    parentName: 'my-monorepo',
+  };
+
+  const allProjects: ReadonlyArray<ProjectInfo> = [rootProject, subProjectA, subProjectB];
+
+  afterEach(() => {
+    delete process.env['AUDIT_PROJECTS'];
+  });
+
+  it('returns immediately when there is only one project', async () => {
+    const result = await selectProjectsToAudit([rootProject]);
+    expect(result).toEqual([rootProject]);
+  });
+
+  it('returns immediately when there are no projects', async () => {
+    const result = await selectProjectsToAudit([]);
+    expect(result).toEqual([]);
+  });
+
+  it('filters projects by AUDIT_PROJECTS env var', async () => {
+    process.env['AUDIT_PROJECTS'] = '@mono/app-a';
+    const result = await selectProjectsToAudit(allProjects);
+    expect(result).toHaveLength(1);
+    expect(result[0]?.name).toBe('@mono/app-a');
+  });
+
+  it('filters projects by AUDIT_PROJECTS env var with multiple names', async () => {
+    process.env['AUDIT_PROJECTS'] = 'my-monorepo, @mono/app-b';
+    const result = await selectProjectsToAudit(allProjects);
+    expect(result).toHaveLength(2);
+    expect(result.map((p) => p.name)).toEqual(['my-monorepo', '@mono/app-b']);
+  });
+
+  it('filters projects by CLI flag', async () => {
+    const result = await selectProjectsToAudit(allProjects, '@mono/app-b');
+    expect(result).toHaveLength(1);
+    expect(result[0]?.name).toBe('@mono/app-b');
+  });
+
+  it('filters projects by CLI flag with multiple names', async () => {
+    const result = await selectProjectsToAudit(allProjects, '@mono/app-a, @mono/app-b');
+    expect(result).toHaveLength(2);
+    expect(result.map((p) => p.name)).toEqual(['@mono/app-a', '@mono/app-b']);
+  });
+
+  it('matches project names case-insensitively', async () => {
+    const result = await selectProjectsToAudit(allProjects, '@MONO/APP-A');
+    expect(result).toHaveLength(1);
+    expect(result[0]?.name).toBe('@mono/app-a');
+  });
+
+  it('env var takes precedence over CLI flag', async () => {
+    process.env['AUDIT_PROJECTS'] = '@mono/app-a';
+    const result = await selectProjectsToAudit(allProjects, '@mono/app-b');
+    expect(result).toHaveLength(1);
+    expect(result[0]?.name).toBe('@mono/app-a');
   });
 });
