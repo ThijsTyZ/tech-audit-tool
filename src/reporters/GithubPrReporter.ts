@@ -442,6 +442,11 @@ export interface InlinePoster {
 }
 
 export const githubPrReporter = {
+  async getPullRequestUrl(pullRequestNumber: string, projectRoot?: string): Promise<string> {
+    const { owner, repo } = await detectOwnerAndRepo(projectRoot);
+    return `https://github.com/${owner}/${repo}/pull/${pullRequestNumber}`;
+  },
+
   async postComment(
     result: AuditResult,
     token: string,

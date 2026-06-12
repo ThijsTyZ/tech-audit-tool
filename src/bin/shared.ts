@@ -670,7 +670,7 @@ async function promptOverwrite(outputFilename: string, outputPath: string): Prom
   }
 }
 
-async function openReportInBrowser(outputPath: string): Promise<void> {
+async function openInBrowser(target: string, description = 'report'): Promise<void> {
   const { execFile } = await import('node:child_process');
   let openCommand = 'xdg-open';
   if (process.platform === 'darwin') {
@@ -679,13 +679,30 @@ async function openReportInBrowser(outputPath: string): Promise<void> {
     openCommand = 'start';
   }
 
-  execFile(openCommand, [outputPath], (error) => {
+  execFile(openCommand, [target], (error) => {
     if (error) {
-      console.debug('Failed to open report automatically:', error);
+      console.debug(`Failed to open ${description} automatically:`, error);
     } else {
-      console.log(chalk.blue(`Opening report in browser...`));
+      console.log(chalk.blue(`Opening ${description} in browser...`));
     }
   });
+}
+
+async function openPullRequestPage(options: CliOptions, projectPath: string): Promise<void> {
+  if (!options.pullRequestNumber) return;
+
+  let url = options.pullRequestUrl;
+  if (!url) {
+    try {
+      const { githubPrReporter } = await import('../reporters/GithubPrReporter');
+      url = await githubPrReporter.getPullRequestUrl(options.pullRequestNumber, projectPath);
+    } catch (error) {
+      console.debug('Could not determine PR URL to open:', error);
+      return;
+    }
+  }
+
+  await openInBrowser(url, 'pull request');
 }
 
 async function runAiReview(
@@ -822,7 +839,7 @@ async function writeReportToFile(
   if (project.isRoot) {
     addProjectToHistory(project.path, project.name);
     if (options.report === 'html' || options.report === 'prompt') {
-      await openReportInBrowser(outputPath);
+      await openInBrowser(outputPath);
     }
   }
 
@@ -1072,6 +1089,8 @@ async function postToGitHub(
       );
       console.log(chalk.green(`Successfully posted PR comment to GitHub for ${project.name}`));
     }
+
+    await openPullRequestPage(options, project.path);
   } catch (error) {
     console.error(chalk.red(`Failed to post PR comment to GitHub for ${project.name}:`), error);
   }
