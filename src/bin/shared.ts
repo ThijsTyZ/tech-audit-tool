@@ -1096,11 +1096,19 @@ async function postToGitHub(
   if (!options.pullRequestNumber) return;
 
   if (!options.githubToken) {
+    const { resolveGithubToken } = await import('../utils/githubApi');
+    const resolvedToken = resolveGithubToken();
+    if (resolvedToken !== undefined) {
+      options.githubToken = resolvedToken;
+    }
+  }
+
+  if (!options.githubToken) {
     if (isInlineMode) {
       console.error(
         chalk.red(
           'Cannot post PR comments: no GitHub token available. ' +
-            'Set GITHUB_TOKEN or pass --github-token.',
+            'Set GITHUB_TOKEN, pass --github-token, or run `gh auth login`.',
         ),
       );
     }

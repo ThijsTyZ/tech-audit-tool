@@ -138,6 +138,31 @@ export function detectRepoFromGitRemote(cwd: string): {
   return { owner: match[1], repo: match[2] };
 }
 
+/**
+ * Resolves a GitHub token in order of preference:
+ * explicit flag value → GITHUB_TOKEN env var → `gh auth token` (gh CLI).
+ * Returns undefined when no token can be found.
+ */
+export function resolveGithubToken(explicitToken?: string): string | undefined {
+  if (explicitToken) return explicitToken;
+
+  const environmentToken = process.env['GITHUB_TOKEN'];
+  if (environmentToken) return environmentToken;
+
+  try {
+    // eslint-disable-next-line sonarjs/no-os-command-from-path
+    const ghToken = execFileSync('gh', ['auth', 'token'], { encoding: 'utf8' }).trim();
+    if (ghToken) {
+      console.log('Using GitHub token from gh CLI.');
+      return ghToken;
+    }
+  } catch {
+    // gh CLI not installed or not authenticated
+  }
+
+  return undefined;
+}
+
 interface GhPrViewResponse {
   readonly baseRefName: string;
   readonly headRefName: string;

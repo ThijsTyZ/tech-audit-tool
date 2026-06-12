@@ -22,6 +22,7 @@ import {
   fetchPrBranchesWithGhCli,
   fetchPullRequestInfo,
   parseGithubPrUrl,
+  resolveGithubToken,
 } from '../utils/githubApi';
 import { allSeverityLevels } from '../utils/levelFilter';
 import {
@@ -215,7 +216,7 @@ When a GitHub PR URL is passed as the first argument, the tool:
           options.pullRequestHead = `origin/${branches.headBranch}`;
 
           // Set PR metadata for GitHub comment posting if token is available
-          const token = options.githubToken ?? process.env['GITHUB_TOKEN'];
+          const token = resolveGithubToken(options.githubToken);
           if (token) {
             options.githubToken = token;
           }
@@ -242,13 +243,13 @@ When a GitHub PR URL is passed as the first argument, the tool:
         }
       } else {
         // --- No local checkout: fall back to remote clone flow ---
-        const token = options.githubToken ?? process.env['GITHUB_TOKEN'];
+        const token = resolveGithubToken(options.githubToken);
         if (!token) {
           console.error(
             chalk.red(
               'Error: No local checkout found for ' +
-                `${owner}/${repo} and GITHUB_TOKEN is required to clone. ` +
-                'Provide via --github-token or GITHUB_TOKEN environment variable, ' +
+                `${owner}/${repo} and a GitHub token is required to clone. ` +
+                'Provide via --github-token, GITHUB_TOKEN, `gh auth login`, ' +
                 'or run from within the project directory.',
             ),
           );
@@ -281,12 +282,12 @@ When a GitHub PR URL is passed as the first argument, the tool:
       }
     } else if (isFlagRemoteMode) {
       // --- Remote PR Review Mode (via flags) ---
-      const token = options.githubToken ?? process.env['GITHUB_TOKEN'];
+      const token = resolveGithubToken(options.githubToken);
       if (!token) {
         console.error(
           chalk.red(
-            'Error: GITHUB_TOKEN is required for remote PR review. ' +
-              'Provide via --github-token or GITHUB_TOKEN environment variable.',
+            'Error: a GitHub token is required for remote PR review. ' +
+              'Provide via --github-token, GITHUB_TOKEN, or `gh auth login`.',
           ),
         );
         process.exit(1);
@@ -413,7 +414,7 @@ When a GitHub PR URL is passed as the first argument, the tool:
       saveSelectedAspects(rootDirectory, selectedAspectIds);
 
       // --- GitHub Posting Info ---
-      const githubToken = options.githubToken ?? process.env['GITHUB_TOKEN'];
+      const githubToken = resolveGithubToken(options.githubToken);
       const pullRequestNumber = options.pullRequestNumber ?? process.env['PR_NUMBER'];
 
       if (githubToken && pullRequestNumber) {
@@ -454,8 +455,8 @@ When a GitHub PR URL is passed as the first argument, the tool:
         if (isGitHubInlineFormat && !githubToken) {
           console.log(
             chalk.yellow(
-              'Warning: No GitHub token found. Set GITHUB_TOKEN or pass --github-token ' +
-                'to post PR comments.',
+              'Warning: No GitHub token found. Set GITHUB_TOKEN, pass --github-token, ' +
+                'or run `gh auth login` to post PR comments.',
             ),
           );
         }
