@@ -1,4 +1,5 @@
 import { exec } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
 import { reportGenerator } from '../core/ReportGenerator';
@@ -93,6 +94,84 @@ async function fetchPrDiffLines(
 
 function isInlineableIssue(issue: AuditIssue): issue is InlineableIssue {
   return issue.filePath !== undefined && issue.line !== undefined;
+}
+
+const markerHashLength = 12;
+
+/**
+ * Stable, invisible marker embedded in every posted comment so that
+ * repeated runs can recognize and skip issues that were already posted.
+ */
+export function buildIssueMarker(issue: AuditIssue): string {
+  // eslint-disable-next-line sonarjs/hashing -- non-cryptographic use: stable dedupe fingerprint
+  const hash = createHash('sha1')
+    .update(
+      `${issue.filePath ?? ''}|${issue.line === undefined ? '' : String(issue.line)}|${issue.message}`,
+    )
+    .digest('hex')
+    .slice(0, markerHashLength);
+  return `<!-- tech-audit:${hash} -->`;
+}
+
+const commentsPerPage = 100;
+const maxCommentPages = 3;
+
+async function fetchCommentBodies(apiUrl: string, token: string): Promise<ReadonlyArray<string>> {
+  const bodies: Array<string> = [];
+
+  for (let page = 1; page <= maxCommentPages; page++) {
+    const response = await fetch(
+      `${apiUrl}?per_page=${String(commentsPerPage)}&page=${String(page)}`,
+      {
+        headers: {
+          Accept: 'application/vnd.github.v3+json',
+          Authorization: `token ${token}`,
+          'User-Agent': 'tech-audit-tool',
+        },
+      },
+    );
+
+    // Dedupe is best-effort — never fail the run because comments could not be listed
+    if (!response.ok) break;
+
+    const comments = (await response.json()) as ReadonlyArray<{ readonly body?: string }>;
+    for (const comment of comments) {
+      if (comment.body !== undefined) {
+        bodies.push(comment.body);
+      }
+    }
+    if (comments.length < commentsPerPage) break;
+  }
+
+  return bodies;
+}
+
+async function fetchExistingMarkers(
+  owner: string,
+  repo: string,
+  pullRequestNumber: string,
+  token: string,
+): Promise<ReadonlySet<string>> {
+  const endpoints = [
+    `https://api.github.com/repos/${owner}/${repo}/pulls/${pullRequestNumber}/comments`,
+    `https://api.github.com/repos/${owner}/${repo}/issues/${pullRequestNumber}/comments`,
+  ];
+
+  const markers = new Set<string>();
+  for (const endpoint of endpoints) {
+    try {
+      const bodies = await fetchCommentBodies(endpoint, token);
+      for (const body of bodies) {
+        for (const match of body.matchAll(/<!-- tech-audit:[a-f0-9]+ -->/g)) {
+          markers.add(match[0]);
+        }
+      }
+    } catch {
+      // Best-effort: posting duplicates is preferable to failing the run
+    }
+  }
+
+  return markers;
 }
 
 function escapeHtml(text: string): string {
@@ -279,7 +358,7 @@ function formatInlineCommentBody(
     lines.push('', `🔗 ${buildPermalink(repoContext, issue.filePath, issue.line)}`);
   }
 
-  lines.push('', '*Posted by tech-audit-tool 🤖*');
+  lines.push('', '*Posted by tech-audit-tool 🤖*', buildIssueMarker(issue));
   return lines.join('\n');
 }
 
@@ -316,6 +395,7 @@ function formatSummaryIssueBody(
     lines.push(...formatFixLines(issue, fix, false));
   }
 
+  lines.push('', buildIssueMarker(issue));
   return lines.join('\n');
 }
 
@@ -360,13 +440,14 @@ async function sendRequest(
   }
 }
 
-async function sendSingleInlineComment(
+async function sendFileLevelComment(
   owner: string,
   repo: string,
   pullRequestNumber: string,
   token: string,
   commitSha: string,
-  comment: GitHubReviewComment,
+  filePath: string,
+  body: string,
 ): Promise<void> {
   const apiUrl = `https://api.github.com/repos/${owner}/${repo}/pulls/${pullRequestNumber}/comments`;
 
@@ -378,19 +459,19 @@ async function sendSingleInlineComment(
       'Content-Type': 'application/json',
       'User-Agent': 'tech-audit-tool',
     },
+    // GitHub API field names are snake_case
     body: JSON.stringify({
-      // eslint-disable-next-line @typescript-eslint/naming-convention -- GitHub API field name
       commit_id: commitSha,
-      path: comment.path,
-      line: comment.line,
-      body: comment.body,
+      path: filePath,
+      subject_type: 'file',
+      body,
     }),
   });
 
   if (!response.ok) {
     const errorText = await response.text();
     throw new Error(
-      `Failed to post inline comment: ${response.status} ${response.statusText} - ${errorText}`,
+      `Failed to post file-level comment: ${response.status} ${response.statusText} - ${errorText}`,
     );
   }
 }
@@ -432,13 +513,28 @@ async function sendInlineReview(
   }
 }
 
+/**
+ * Where a comment for an issue can land on the PR:
+ * - 'inline': the exact line is part of the diff
+ * - 'file': the file is changed in the PR but the line is outside the diff
+ * - 'summary': the issue has no file, or the file is not part of the PR
+ */
+export type CommentPlacement = 'inline' | 'file' | 'summary';
+
+export interface BatchPostResult {
+  readonly postedInline: number;
+  readonly postedFileLevel: number;
+  readonly postedSummary: number;
+  readonly skippedAlreadyPosted: number;
+}
+
 export interface InlinePoster {
-  readonly isInDiff: (issue: AuditIssue) => boolean;
-  readonly postNow: (issue: AuditIssue, fix?: FixSuggestion) => Promise<void>;
-  readonly postFallbackSummary: (
+  readonly getPlacement: (issue: AuditIssue) => CommentPlacement;
+  readonly isAlreadyPosted: (issue: AuditIssue) => boolean;
+  readonly postBatch: (
     issues: ReadonlyArray<AuditIssue>,
     fixes?: ReadonlyMap<AuditIssue, FixSuggestion>,
-  ) => Promise<void>;
+  ) => Promise<BatchPostResult>;
 }
 
 export const githubPrReporter = {
@@ -464,98 +560,106 @@ export const githubPrReporter = {
     projectRoot: string | undefined,
   ): Promise<InlinePoster> {
     const { owner, repo } = await detectOwnerAndRepo(projectRoot);
-    const [diffLines, commitSha] = await Promise.all([
+    const [diffLines, commitSha, existingMarkers] = await Promise.all([
       fetchPrDiffLines(owner, repo, pullRequestNumber, token),
       fetchHeadCommitSha(owner, repo, pullRequestNumber, token),
+      fetchExistingMarkers(owner, repo, pullRequestNumber, token),
     ]);
     const repoContext: RepoContext = { owner, repo, commitSha };
 
+    function getPlacement(issue: AuditIssue): CommentPlacement {
+      if (issue.filePath === undefined || !diffLines.has(issue.filePath)) return 'summary';
+      if (issue.line !== undefined && diffLines.get(issue.filePath)?.has(issue.line) === true) {
+        return 'inline';
+      }
+      return 'file';
+    }
+
     return {
-      isInDiff(issue: AuditIssue): boolean {
-        if (!isInlineableIssue(issue)) return false;
-        return diffLines.get(issue.filePath)?.has(issue.line) === true;
+      getPlacement,
+
+      isAlreadyPosted(issue: AuditIssue): boolean {
+        return existingMarkers.has(buildIssueMarker(issue));
       },
 
-      async postNow(issue: AuditIssue, fix?: FixSuggestion): Promise<void> {
-        if (!isInlineableIssue(issue)) return;
-        await sendSingleInlineComment(owner, repo, pullRequestNumber, token, commitSha, {
-          path: issue.filePath,
-          line: issue.line,
-          body: formatInlineCommentBody(issue, repoContext, fix),
-        });
-      },
-
-      async postFallbackSummary(
+      async postBatch(
         issues: ReadonlyArray<AuditIssue>,
         fixes?: ReadonlyMap<AuditIssue, FixSuggestion>,
-      ): Promise<void> {
-        if (issues.length === 0) return;
-        const body = formatSummaryBody(issues, repoContext, fixes);
-        await sendRequest(owner, repo, body, token, pullRequestNumber);
+      ): Promise<BatchPostResult> {
+        const newIssues = issues.filter((issue) => !existingMarkers.has(buildIssueMarker(issue)));
+        const skippedAlreadyPosted = issues.length - newIssues.length;
+
+        const inlineIssues = newIssues.filter(
+          (issue): issue is InlineableIssue =>
+            isInlineableIssue(issue) && getPlacement(issue) === 'inline',
+        );
+        const fileLevelIssues = newIssues.filter((issue) => getPlacement(issue) === 'file');
+        const summaryIssues = newIssues.filter((issue) => getPlacement(issue) === 'summary');
+
+        const summaryBody =
+          summaryIssues.length > 0
+            ? formatSummaryBody(summaryIssues, repoContext, fixes)
+            : undefined;
+
+        if (inlineIssues.length > 0) {
+          const comments: ReadonlyArray<GitHubReviewComment> = inlineIssues.map((issue) => ({
+            path: issue.filePath,
+            line: issue.line,
+            body: formatInlineCommentBody(issue, repoContext, fixes?.get(issue)),
+          }));
+          await sendInlineReview(
+            owner,
+            repo,
+            pullRequestNumber,
+            token,
+            commitSha,
+            comments,
+            summaryBody,
+          );
+        } else if (summaryBody !== undefined) {
+          await sendRequest(owner, repo, summaryBody, token, pullRequestNumber);
+        }
+
+        for (const issue of fileLevelIssues) {
+          if (issue.filePath === undefined) continue;
+          await sendFileLevelComment(
+            owner,
+            repo,
+            pullRequestNumber,
+            token,
+            commitSha,
+            issue.filePath,
+            formatInlineCommentBody(issue, repoContext, fixes?.get(issue)),
+          );
+        }
+
+        return {
+          postedInline: inlineIssues.length,
+          postedFileLevel: fileLevelIssues.length,
+          postedSummary: summaryIssues.length,
+          skippedAlreadyPosted,
+        };
       },
     };
   },
 
   async postInlineComments(
-    result: AuditResult,
+    _result: AuditResult,
     token: string,
     pullRequestNumber: string,
     projectRoot: string | undefined,
     issuesToPost: ReadonlyArray<AuditIssue>,
     fixes?: ReadonlyMap<AuditIssue, FixSuggestion>,
-  ): Promise<void> {
-    if (issuesToPost.length === 0) return;
+  ): Promise<BatchPostResult> {
+    const emptyResult: BatchPostResult = {
+      postedInline: 0,
+      postedFileLevel: 0,
+      postedSummary: 0,
+      skippedAlreadyPosted: 0,
+    };
+    if (issuesToPost.length === 0) return emptyResult;
 
-    const { owner, repo } = await detectOwnerAndRepo(projectRoot);
-
-    // Fetch which file+line combinations are actually in the PR diff
-    const [diffLines, commitSha] = await Promise.all([
-      fetchPrDiffLines(owner, repo, pullRequestNumber, token),
-      fetchHeadCommitSha(owner, repo, pullRequestNumber, token),
-    ]);
-    const repoContext: RepoContext = { owner, repo, commitSha };
-
-    const hasFilePath = issuesToPost.filter((issue): issue is InlineableIssue =>
-      isInlineableIssue(issue),
-    );
-    const noFilePath = issuesToPost.filter((issue) => !isInlineableIssue(issue));
-
-    // Only issues whose exact line appears in the PR diff can be inline comments
-    const inDiff = hasFilePath.filter(
-      (issue) => diffLines.get(issue.filePath)?.has(issue.line) === true,
-    );
-    const notInDiff = hasFilePath.filter(
-      (issue) => diffLines.get(issue.filePath)?.has(issue.line) !== true,
-    );
-
-    const cannotInline = [...noFilePath, ...notInDiff];
-
-    if (inDiff.length === 0) {
-      // Nothing lands in the diff — fall back to a regular summary comment
-      const markdownReport = reportGenerator.generateMarkdown(result);
-      await sendRequest(owner, repo, markdownReport, token, pullRequestNumber, result.projectName);
-      return;
-    }
-
-    const comments: ReadonlyArray<GitHubReviewComment> = inDiff.map((issue) => ({
-      path: issue.filePath,
-      line: issue.line,
-      body: formatInlineCommentBody(issue, repoContext, fixes?.get(issue)),
-    }));
-
-    let fallbackBody: string | undefined;
-    if (cannotInline.length > 0) {
-      fallbackBody = formatSummaryBody(cannotInline, repoContext, fixes);
-    }
-
-    await sendInlineReview(
-      owner,
-      repo,
-      pullRequestNumber,
-      token,
-      commitSha,
-      comments,
-      fallbackBody,
-    );
+    const poster = await this.createInlinePoster(token, pullRequestNumber, projectRoot);
+    return poster.postBatch(issuesToPost, fixes);
   },
 };
