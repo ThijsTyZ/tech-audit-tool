@@ -511,6 +511,29 @@ describe('GithubPrReporter', () => {
       expect(fileLevelComment?.body).toContain('src/app.ts:250');
     });
 
+    it('should render a post plan without making any POST requests', async () => {
+      const getRequests = stubGithubApi([buildIssueMarker(outOfDiffIssue)]);
+      const outsideDiffLineIssue: AuditIssue = {
+        severity: 'low',
+        message: 'Magic number detected',
+        filePath: 'src/app.ts',
+        line: 250,
+      };
+
+      const poster = await githubPrReporter.createInlinePoster(mockToken, '42', undefined);
+      const plan = poster.renderPlan([inDiffIssue, outsideDiffLineIssue, outOfDiffIssue]);
+
+      expect(plan.skippedAlreadyPosted).toBe(1);
+      expect(plan.comments).toHaveLength(2);
+      expect(plan.comments[0]).toMatchObject({ placement: 'inline', target: 'src/app.ts:3' });
+      expect(plan.comments[1]).toMatchObject({ placement: 'file', target: 'src/app.ts' });
+      expect(plan.comments[0]?.body).toContain('Avoid using any');
+
+      const requests = getRequests();
+      expect(requests.reviewCallCount).toBe(0);
+      expect(requests.fileLevelComments).toHaveLength(0);
+    });
+
     it('should compute placement and already-posted state via createInlinePoster', async () => {
       stubGithubApi([buildIssueMarker(outOfDiffIssue)]);
 

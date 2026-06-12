@@ -528,9 +528,24 @@ export interface BatchPostResult {
   readonly skippedAlreadyPosted: number;
 }
 
+export interface PlannedComment {
+  readonly placement: CommentPlacement;
+  readonly target: string;
+  readonly body: string;
+}
+
+export interface PostPlan {
+  readonly comments: ReadonlyArray<PlannedComment>;
+  readonly skippedAlreadyPosted: number;
+}
+
 export interface InlinePoster {
   readonly getPlacement: (issue: AuditIssue) => CommentPlacement;
   readonly isAlreadyPosted: (issue: AuditIssue) => boolean;
+  readonly renderPlan: (
+    issues: ReadonlyArray<AuditIssue>,
+    fixes?: ReadonlyMap<AuditIssue, FixSuggestion>,
+  ) => PostPlan;
   readonly postBatch: (
     issues: ReadonlyArray<AuditIssue>,
     fixes?: ReadonlyMap<AuditIssue, FixSuggestion>,
@@ -575,6 +590,26 @@ export const githubPrReporter = {
       return 'file';
     }
 
+    interface CategorizedIssues {
+      readonly inlineIssues: ReadonlyArray<InlineableIssue>;
+      readonly fileLevelIssues: ReadonlyArray<AuditIssue>;
+      readonly summaryIssues: ReadonlyArray<AuditIssue>;
+      readonly skippedAlreadyPosted: number;
+    }
+
+    function categorizeIssues(issues: ReadonlyArray<AuditIssue>): CategorizedIssues {
+      const newIssues = issues.filter((issue) => !existingMarkers.has(buildIssueMarker(issue)));
+      return {
+        inlineIssues: newIssues.filter(
+          (issue): issue is InlineableIssue =>
+            isInlineableIssue(issue) && getPlacement(issue) === 'inline',
+        ),
+        fileLevelIssues: newIssues.filter((issue) => getPlacement(issue) === 'file'),
+        summaryIssues: newIssues.filter((issue) => getPlacement(issue) === 'summary'),
+        skippedAlreadyPosted: issues.length - newIssues.length,
+      };
+    }
+
     return {
       getPlacement,
 
@@ -582,19 +617,42 @@ export const githubPrReporter = {
         return existingMarkers.has(buildIssueMarker(issue));
       },
 
+      renderPlan(
+        issues: ReadonlyArray<AuditIssue>,
+        fixes?: ReadonlyMap<AuditIssue, FixSuggestion>,
+      ): PostPlan {
+        const { inlineIssues, fileLevelIssues, summaryIssues, skippedAlreadyPosted } =
+          categorizeIssues(issues);
+
+        const comments: Array<PlannedComment> = [
+          ...inlineIssues.map((issue) => ({
+            placement: 'inline' as const,
+            target: `${issue.filePath}:${String(issue.line)}`,
+            body: formatInlineCommentBody(issue, repoContext, fixes?.get(issue)),
+          })),
+          ...fileLevelIssues.map((issue) => ({
+            placement: 'file' as const,
+            target: issue.filePath ?? '',
+            body: formatInlineCommentBody(issue, repoContext, fixes?.get(issue)),
+          })),
+        ];
+        if (summaryIssues.length > 0) {
+          comments.push({
+            placement: 'summary',
+            target: 'PR summary comment',
+            body: formatSummaryBody(summaryIssues, repoContext, fixes),
+          });
+        }
+
+        return { comments, skippedAlreadyPosted };
+      },
+
       async postBatch(
         issues: ReadonlyArray<AuditIssue>,
         fixes?: ReadonlyMap<AuditIssue, FixSuggestion>,
       ): Promise<BatchPostResult> {
-        const newIssues = issues.filter((issue) => !existingMarkers.has(buildIssueMarker(issue)));
-        const skippedAlreadyPosted = issues.length - newIssues.length;
-
-        const inlineIssues = newIssues.filter(
-          (issue): issue is InlineableIssue =>
-            isInlineableIssue(issue) && getPlacement(issue) === 'inline',
-        );
-        const fileLevelIssues = newIssues.filter((issue) => getPlacement(issue) === 'file');
-        const summaryIssues = newIssues.filter((issue) => getPlacement(issue) === 'summary');
+        const { inlineIssues, fileLevelIssues, summaryIssues, skippedAlreadyPosted } =
+          categorizeIssues(issues);
 
         const summaryBody =
           summaryIssues.length > 0
