@@ -66,6 +66,21 @@ export interface CliOptions {
   history?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --dry-run flag
   dryRun?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --non-interactive flag
+  nonInteractive?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --fail-under flag
+  failUnder?: string;
+}
+
+let isNonInteractiveModeEnabled = false;
+
+/** Enables CI mode: all interactive prompts are skipped and defaults are used. */
+export function setNonInteractiveMode(isEnabled: boolean): void {
+  isNonInteractiveModeEnabled = isEnabled;
+}
+
+export function isNonInteractiveMode(): boolean {
+  return isNonInteractiveModeEnabled;
 }
 
 export function getOutputFilename(
@@ -187,6 +202,10 @@ export async function selectAspectIds(
     );
   }
 
+  if (isNonInteractiveModeEnabled) {
+    return availableAspects.map((aspect) => aspect.id);
+  }
+
   const previousSet = previouslySelectedAspects ? new Set(previouslySelectedAspects) : undefined;
 
   const inquirerModule = await import('inquirer');
@@ -260,6 +279,10 @@ export async function selectLevelFilter(): Promise<ReadonlyArray<Severity>> {
         'Warning: No valid levels found in LEVEL_FILTER. Falling back to interactive selection.',
       ),
     );
+  }
+
+  if (isNonInteractiveModeEnabled) {
+    return allSeverityLevels;
   }
 
   const inquirerModule = await import('inquirer');
@@ -666,6 +689,7 @@ async function promptOverwrite(outputFilename: string, outputPath: string): Prom
   const fs = await import('node:fs/promises');
   try {
     await fs.access(outputPath);
+    if (isNonInteractiveModeEnabled) return true;
     const inquirerModule = await import('inquirer');
     const inquirer = inquirerModule.default;
     const { overwrite } = (await inquirer.prompt([
@@ -750,6 +774,7 @@ async function shouldRunAiReview(
 ): Promise<boolean> {
   if (!write || !aiService) return false;
   if (options.review === true) return true;
+  if (isNonInteractiveModeEnabled) return false;
 
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
@@ -780,6 +805,7 @@ async function shouldRunFixSuggestions(
 ): Promise<boolean> {
   if (!aiService) return false;
   if (options.suggestFixes === true) return true;
+  if (isNonInteractiveModeEnabled) return false;
 
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
@@ -1009,6 +1035,26 @@ async function selectAndPostIssues(
     return;
   }
 
+  if (isNonInteractiveModeEnabled) {
+    // CI mode: post everything that is new, no prompts
+    let ciFixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
+    if (options.suggestFixes === true && aiService) {
+      const issuesWithFile = allIssues.filter((issue) => issue.filePath !== undefined);
+      ciFixes = await generateFixesForIssues(
+        issuesWithFile,
+        aiService,
+        projectPath,
+        result.projectName,
+      );
+    }
+    if (options.dryRun === true) {
+      printDryRunPlan(poster.renderPlan(allIssues, ciFixes));
+      return;
+    }
+    logBatchResult(await poster.postBatch(allIssues, ciFixes));
+    return;
+  }
+
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
   const { Separator } = inquirer;
@@ -1128,6 +1174,25 @@ async function selectAndPostIssues(
   console.log(chalk.cyan(`Posting ${String(issuesToPost.length)} issue(s) to the PR...`));
   const batchResult = await poster.postBatch(issuesToPost, fixes);
   logBatchResult(batchResult);
+}
+
+function applyFailUnderThreshold(result: AuditResult, options: CliOptions): void {
+  if (options.failUnder === undefined) return;
+
+  const threshold = Number(options.failUnder);
+  if (Number.isNaN(threshold)) {
+    console.warn(chalk.yellow(`Warning: invalid --fail-under value: ${options.failUnder}`));
+    return;
+  }
+
+  if (result.overallScore < threshold) {
+    process.exitCode = 1;
+    console.error(
+      chalk.red(
+        `✗ Overall score ${result.overallScore.toString()} is below the --fail-under threshold of ${threshold.toString()}`,
+      ),
+    );
+  }
 }
 
 async function postToGitHub(
@@ -1358,6 +1423,8 @@ export async function auditProject(
   console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
 
+  applyFailUnderThreshold(result, options);
+
   // Score history: record and compare with previous run (skip in PR mode)
   let scoreComparison: ScoreComparison | undefined;
   if (options.history !== false && !result.isPullRequestMode) {
@@ -1491,6 +1558,7 @@ export async function selectProjectDirectory(): Promise<string> {
 }
 
 async function selectAiModel(aiService: AiService): Promise<void> {
+  if (isNonInteractiveModeEnabled) return;
   try {
     const availableModels = await aiService.getAvailableModels();
     if (availableModels.length === 0) return;
@@ -1535,6 +1603,10 @@ export async function selectAiProvider(options: CliOptions): Promise<AiService |
   }
 
   let selectedProvider = options.provider ?? process.env['AI_PROVIDER'];
+
+  if (!selectedProvider && isNonInteractiveModeEnabled) {
+    selectedProvider = anthropicKey ? 'anthropic' : 'openai';
+  }
 
   if (!selectedProvider) {
     if (anthropicKey && openaiKey) {
