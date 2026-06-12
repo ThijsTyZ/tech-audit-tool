@@ -51,6 +51,27 @@ describe('GithubPrReporter', () => {
     delete process.env['GITHUB_REPOSITORY'];
   });
 
+  describe('getPullRequestUrl', () => {
+    it('should build the PR URL from the git remote', async () => {
+      mockExecAsync.mockResolvedValue({
+        stdout: 'https://github.com/owner/repo.git\n',
+        stderr: '',
+      });
+
+      const url = await githubPrReporter.getPullRequestUrl('42');
+
+      expect(url).toBe('https://github.com/owner/repo/pull/42');
+    });
+
+    it('should fall back to GITHUB_REPOSITORY when git fails', async () => {
+      process.env['GITHUB_REPOSITORY'] = 'owner/repo';
+
+      const url = await githubPrReporter.getPullRequestUrl('7');
+
+      expect(url).toBe('https://github.com/owner/repo/pull/7');
+    });
+  });
+
   describe('postComment', () => {
     describe('URL parsing from git remote', () => {
       it('should parse HTTPS GitHub URL with .git suffix', async () => {
