@@ -137,6 +137,7 @@ program
     '--suggest-fixes',
     'Generate AI-powered fix suggestions for issues posted as PR comments (skips the prompt)',
   )
+  .option('--dry-run', 'Preview the PR comments in the terminal without posting to GitHub')
   .addHelpText(
     'after',
     `

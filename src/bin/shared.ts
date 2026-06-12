@@ -9,7 +9,11 @@ import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
 import { type ProjectProfile } from '../core/ProjectProfileDetector';
 import { type ScoreComparison } from '../core/ScoreHistory';
-import { type BatchPostResult, type CommentPlacement } from '../reporters/GithubPrReporter';
+import {
+  type BatchPostResult,
+  type CommentPlacement,
+  type PostPlan,
+} from '../reporters/GithubPrReporter';
 import { type AiService } from '../services/AiService';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAiService } from '../services/OpenAiService';
@@ -58,6 +62,8 @@ export interface CliOptions {
   suggestFixes?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-history flag
   history?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --dry-run flag
+  dryRun?: boolean;
 }
 
 export function getOutputFilename(
@@ -925,6 +931,33 @@ function printIssuePreview(issue: AuditIssue): void {
   console.log('');
 }
 
+function printDryRunPlan(plan: PostPlan): void {
+  const placementLabel: Readonly<Record<CommentPlacement, string>> = {
+    inline: 'inline comment on',
+    file: 'file-level comment on',
+    summary: 'summary comment:',
+  };
+
+  console.log(chalk.bold.cyan('\n── Dry run: no comments will be posted ──'));
+  for (const comment of plan.comments) {
+    console.log('');
+    console.log(
+      chalk.cyan(`── would post ${placementLabel[comment.placement]} ${comment.target} ──`),
+    );
+    console.log(comment.body);
+  }
+  if (plan.skippedAlreadyPosted > 0) {
+    console.log('');
+    console.log(
+      chalk.dim(`⏭ Would skip ${String(plan.skippedAlreadyPosted)} already posted issue(s)`),
+    );
+  }
+  if (plan.comments.length === 0) {
+    console.log(chalk.dim('Nothing would be posted.'));
+  }
+  console.log('');
+}
+
 function logBatchResult(batchResult: BatchPostResult): void {
   const parts: Array<string> = [];
   if (batchResult.postedInline > 0) {
@@ -1079,6 +1112,11 @@ async function selectAndPostIssues(
     console.log(chalk.green(`Generated ${String(fixes.size)} fix suggestion(s).`));
   }
 
+  if (options.dryRun === true) {
+    printDryRunPlan(poster.renderPlan(issuesToPost, fixes));
+    return;
+  }
+
   console.log(chalk.cyan(`Posting ${String(issuesToPost.length)} issue(s) to the PR...`));
   const batchResult = await poster.postBatch(issuesToPost, fixes);
   logBatchResult(batchResult);
@@ -1125,7 +1163,9 @@ async function postToGitHub(
         aiService,
         options,
       );
-      console.log(chalk.green(`Done posting selected inline PR comments for ${project.name}`));
+      if (options.dryRun !== true) {
+        console.log(chalk.green(`Done posting selected inline PR comments for ${project.name}`));
+      }
     } else if (options.report === 'github-inline-all') {
       const { githubPrReporter } = await import('../reporters/GithubPrReporter');
       const issuesToPost = result.aspects.flatMap((aspect) => [...aspect.issues]);
@@ -1149,6 +1189,16 @@ async function postToGitHub(
         console.log(chalk.green(`Generated ${String(fixes.size)} fix suggestion(s).`));
       }
 
+      if (options.dryRun === true) {
+        const poster = await githubPrReporter.createInlinePoster(
+          options.githubToken,
+          options.pullRequestNumber,
+          project.path,
+        );
+        printDryRunPlan(poster.renderPlan(issuesToPost, fixes));
+        return;
+      }
+
       const batchResult = await githubPrReporter.postInlineComments(
         result,
         options.githubToken,
@@ -1163,6 +1213,12 @@ async function postToGitHub(
       );
     } else {
       const { githubPrReporter } = await import('../reporters/GithubPrReporter');
+      if (options.dryRun === true) {
+        const { reportGenerator } = await import('../core/ReportGenerator');
+        console.log(chalk.bold.cyan('\n── Dry run: would post this summary comment ──\n'));
+        console.log(reportGenerator.generateMarkdown(result));
+        return;
+      }
       await githubPrReporter.postComment(
         result,
         options.githubToken,
@@ -1172,7 +1228,9 @@ async function postToGitHub(
       console.log(chalk.green(`Successfully posted PR comment to GitHub for ${project.name}`));
     }
 
-    await openPullRequestPage(options, project.path);
+    if (options.dryRun !== true) {
+      await openPullRequestPage(options, project.path);
+    }
   } catch (error) {
     console.error(chalk.red(`Failed to post PR comment to GitHub for ${project.name}:`), error);
   }
