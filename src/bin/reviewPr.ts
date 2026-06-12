@@ -13,6 +13,7 @@ import {
   selectAspectIds,
   selectLevelFilter,
   selectProjectDirectory,
+  selectProjectsToAudit,
   setNonInteractiveMode,
 } from './shared';
 import { getAvailableAspects } from '../config/aspects';
@@ -134,6 +135,7 @@ program
     'Comma-separated list of issue levels to include (critical,high,medium,low,info)',
   )
   .option('--review', 'Run AI review of the audit report after completion')
+  .option('--projects <names>', 'Comma-separated project names to audit (for monorepos)')
   .option(
     '--suggest-fixes',
     'Generate AI-powered fix suggestions for issues posted as PR comments (skips the prompt)',
@@ -528,12 +530,13 @@ When a GitHub PR URL is passed as the first argument, the tool:
       // --- Discover & Run Audit ---
       console.log(chalk.cyan.bold('\nStarting PR review audit...\n'));
 
-      const projectsToAudit = await discoverProjects(rootDirectory);
+      const allDiscoveredProjects = await discoverProjects(rootDirectory);
+      const selectedProjects = await selectProjectsToAudit(allDiscoveredProjects, options.projects);
 
-      for (const project of projectsToAudit) {
+      for (const project of selectedProjects) {
         await auditProject(
           project,
-          projectsToAudit,
+          allDiscoveredProjects,
           selectedAspectIds,
           availableAspects,
           aiService,

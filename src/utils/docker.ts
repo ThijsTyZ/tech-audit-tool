@@ -73,6 +73,7 @@ export function runDockerContainer(
   projectPath: string,
   environmentVariables: Readonly<Record<string, string>> = {},
 ): string {
+  const dockerTimeoutMs = 10 * 60 * 1000;
   try {
     // Build environment variable flags
     const environmentFlags = Object.entries(environmentVariables)
@@ -96,12 +97,23 @@ export function runDockerContainer(
     return execSync(finalCommand, {
       encoding: 'utf8',
       maxBuffer: 50 * 1024 * 1024, // 50MB buffer
+      timeout: dockerTimeoutMs,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (error) {
-    const execError = error as { stdout?: string; stderr?: string; message: string };
+    const execError = error as {
+      stdout?: string;
+      stderr?: string;
+      message: string;
+      signal?: string;
+    };
+    const dockerTimeoutMinutes = dockerTimeoutMs / 60 / 1000;
+    const isTimeout = execError.signal === 'SIGTERM';
+    const prefix = isTimeout
+      ? `Docker container timed out after ${dockerTimeoutMinutes} minutes`
+      : 'Docker container failed';
     throw new Error(
-      `Docker container failed: ${execError.message}\nStdout: ${execError.stdout ?? ''}\nStderr: ${execError.stderr ?? ''}`,
+      `${prefix}: ${execError.message}\nStdout: ${execError.stdout ?? ''}\nStderr: ${execError.stderr ?? ''}`,
     );
   }
 }

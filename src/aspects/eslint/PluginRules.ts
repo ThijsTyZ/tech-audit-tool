@@ -7,7 +7,7 @@ export const pluginRules: Record<string, unknown> = {
   'import/no-absolute-path': 'error',
   'import/no-dynamic-require': 'error',
   'import/no-self-import': 'error',
-  'import/no-cycle': 'warn',
+  'import/no-cycle': 'off',
   'import/no-useless-path-segments': 'error',
   'import/export': 'error',
   'import/no-named-as-default': 'warn',
