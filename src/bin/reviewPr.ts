@@ -200,6 +200,12 @@ When a GitHub PR URL is passed as the first argument, the tool:
 
         if (branches) {
           console.log(chalk.blue(`Branches: ${branches.headBranch} → ${branches.baseBranch}`));
+          if (branches.title !== undefined) {
+            options.pullRequestTitle = branches.title;
+          }
+          if (branches.description !== undefined) {
+            options.pullRequestDescription = branches.description;
+          }
 
           // Fetch remote refs so we have up-to-date origin/<branch>
           try {
@@ -278,6 +284,10 @@ When a GitHub PR URL is passed as the first argument, the tool:
         options.pullRequestHead = 'HEAD';
         options.githubToken = token;
         options.pullRequestNumber = String(prNumber);
+        options.pullRequestTitle = prInfo.title;
+        if (prInfo.description !== undefined) {
+          options.pullRequestDescription = prInfo.description;
+        }
 
         console.log(chalk.green('Repository cloned successfully'));
       }
@@ -346,6 +356,10 @@ When a GitHub PR URL is passed as the first argument, the tool:
       options.pullRequestHead = 'HEAD';
       options.githubToken = token;
       options.pullRequestNumber = String(prNumber);
+      options.pullRequestTitle = prInfo.title;
+      if (prInfo.description !== undefined) {
+        options.pullRequestDescription = prInfo.description;
+      }
 
       console.log(chalk.green('Repository cloned successfully'));
     } else {

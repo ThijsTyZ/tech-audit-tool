@@ -68,6 +68,8 @@ export interface AuditContext {
 
   // PR Review Mode context
   readonly isPullRequestMode: boolean;
+  readonly pullRequestTitle?: string | undefined;
+  readonly pullRequestDescription?: string | undefined;
   readonly getChangedFiles: () => Promise<ReadonlyArray<string>>;
   readonly getDiff: (filePath?: string) => Promise<string>;
 

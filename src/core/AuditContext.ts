@@ -7,6 +7,9 @@ import { type AiService } from '../services/AiService';
 import { type AuditConfig, type AuditContext } from '../types';
 
 export class FileSystemAuditContext implements AuditContext {
+  public pullRequestTitle?: string;
+  public pullRequestDescription?: string;
+
   private changedFilesCache: ReadonlyArray<string> | null = null;
   private readonly diffCache = new Map<string, string>();
 
