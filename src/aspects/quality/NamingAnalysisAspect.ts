@@ -8,6 +8,7 @@ import {
 } from '../../types';
 import { parseAiResponse } from '../../utils/aiResponseParser';
 import { fileFilters } from '../../utils/fileFilters';
+import { buildPullRequestPromptContext } from '../../utils/promptContext';
 
 interface NamingIssue {
   name: string;
@@ -70,7 +71,7 @@ export class NamingAnalysisAspect implements AuditAspect {
 
     // 2. Construct Prompt
     const prompt = `
-You are a Super Senior Technical Director and Code Reviewer known for being extremely strict about naming conventions.
+${buildPullRequestPromptContext(context)}You are a Super Senior Technical Director and Code Reviewer known for being extremely strict about naming conventions.
 Review the following code samples and critique the naming of variables, functions, classes, interfaces, and components.
 
 Code Samples:

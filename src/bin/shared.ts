@@ -51,6 +51,8 @@ export interface CliOptions {
   githubToken?: string;
   pullRequestNumber?: string;
   pullRequestUrl?: string;
+  pullRequestTitle?: string;
+  pullRequestDescription?: string;
   repo?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --install-deps flag
   installDeps?: boolean;
@@ -597,6 +599,12 @@ async function buildAuditContext(
   );
 
   context.config = await loadConfig(project.path);
+  if (options.pullRequestTitle !== undefined) {
+    context.pullRequestTitle = options.pullRequestTitle;
+  }
+  if (options.pullRequestDescription !== undefined) {
+    context.pullRequestDescription = options.pullRequestDescription;
+  }
   return { context };
 }
 

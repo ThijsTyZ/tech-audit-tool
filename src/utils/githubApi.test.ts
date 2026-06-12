@@ -242,9 +242,37 @@ describe('githubApi', () => {
       expect(result).toEqual({ baseBranch: 'main', headBranch: 'feature/foo' });
       expect(mockExecFileSync).toHaveBeenCalledWith(
         'gh',
-        ['pr', 'view', '123', '--repo', 'owner/repo', '--json', 'baseRefName,headRefName'],
+        [
+          'pr',
+          'view',
+          '123',
+          '--repo',
+          'owner/repo',
+          '--json',
+          'baseRefName,headRefName,title,body',
+        ],
         expect.objectContaining({ cwd: '/some/path' }),
       );
+    });
+
+    it('should include the PR title and description when gh returns them', () => {
+      mockExecFileSync.mockReturnValue(
+        JSON.stringify({
+          baseRefName: 'main',
+          headRefName: 'feature/foo',
+          title: 'Add login form',
+          body: 'Implements OAuth login.',
+        }),
+      );
+
+      const result = fetchPrBranchesWithGhCli(123, 'owner', 'repo', '/some/path');
+
+      expect(result).toEqual({
+        baseBranch: 'main',
+        headBranch: 'feature/foo',
+        title: 'Add login form',
+        description: 'Implements OAuth login.',
+      });
     });
 
     it('should return undefined when gh CLI fails', () => {

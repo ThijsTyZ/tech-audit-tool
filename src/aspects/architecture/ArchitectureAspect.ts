@@ -9,6 +9,7 @@ import {
   type Severity,
   type AspectId,
 } from '../../types';
+import { buildPullRequestPromptContext } from '../../utils/promptContext';
 
 interface ArchitectureRecommendation {
   severity?: string;
@@ -71,7 +72,7 @@ export class ArchitectureAspect implements AuditAspect {
     const configContent = await this.gatherConfigContents(context);
 
     try {
-      const prompt = this.constructPrompt(fileTree, configContent);
+      const prompt = this.constructPrompt(fileTree, configContent, context);
       const response = await context.aiService.generate(
         prompt,
         'You are an automated code analysis tool. You must output ONLY RAW JSON. Do not use Markdown formatting. Do not explain your output.',
@@ -206,8 +207,8 @@ export class ArchitectureAspect implements AuditAspect {
     return content;
   }
 
-  private constructPrompt(fileTree: string, configContent: string): string {
-    return `Analyze this project structure and evidence.
+  private constructPrompt(fileTree: string, configContent: string, context: AuditContext): string {
+    return `${buildPullRequestPromptContext(context)}Analyze this project structure and evidence.
 IMPORTANT: Output ONLY valid JSON. No markdown, no conversational text, no preambles.
 FILES:
 ${fileTree}
