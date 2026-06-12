@@ -17,5 +17,5 @@ export function findLineInFile(content: string, searchText: string): number | un
  * or undefined when not found.
  */
 export function findLineOfJsonKey(content: string, key: string): number | undefined {
-  return findLineInFile(content, `"${key}"`);
+  return findLineInFile(content, `"${key}":`);
 }
