@@ -132,6 +132,10 @@ program
     'Comma-separated list of issue levels to include (critical,high,medium,low,info)',
   )
   .option('--review', 'Run AI review of the audit report after completion')
+  .option(
+    '--suggest-fixes',
+    'Generate AI-powered fix suggestions for issues posted as PR comments (skips the prompt)',
+  )
   .addHelpText(
     'after',
     `

@@ -18,6 +18,7 @@ import {
   type AuditConfig,
   type AuditIssue,
   type AuditResult,
+  type FixSuggestion,
   type Severity,
 } from '../types';
 import { allSeverityLevels, filterResultsByLevel } from '../utils/levelFilter';
@@ -731,9 +732,19 @@ async function shouldRunAiReview(
   return shouldReview;
 }
 
+function createProjectFileReader(projectRoot: string): (filePath: string) => Promise<string> {
+  return async (filePath: string): Promise<string> => {
+    const fs = await import('node:fs/promises');
+    const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(projectRoot, filePath);
+    return fs.readFile(absolutePath, 'utf8');
+  };
+}
+
 async function shouldRunFixSuggestions(
   aiService: AiService | undefined,
   options: CliOptions,
+  promptMessage = 'Would you like AI to generate fix suggestions for found issues?',
+  promptDefault = false,
 ): Promise<boolean> {
   if (!aiService) return false;
   if (options.suggestFixes === true) return true;
@@ -744,8 +755,8 @@ async function shouldRunFixSuggestions(
     {
       type: 'confirm',
       name: 'shouldSuggest',
-      message: 'Would you like AI to generate fix suggestions for found issues?',
-      default: false,
+      message: promptMessage,
+      default: promptDefault,
     },
   ])) as { shouldSuggest: boolean };
   return shouldSuggest;
@@ -763,12 +774,12 @@ async function runFixSuggestions(
 
   console.log(chalk.cyan('\nGenerating AI fix suggestions for found issues...'));
 
-  const readFile = async (filePath: string): Promise<string> => {
-    const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(projectRoot, filePath);
-    return fs.readFile(absolutePath, 'utf8');
-  };
-
-  const fixResult = await generateFixSuggestions(result, aiService, readFile, projectRoot);
+  const fixResult = await generateFixSuggestions(
+    result,
+    aiService,
+    createProjectFileReader(projectRoot),
+    projectRoot,
+  );
   const fixMarkdown = formatFixSuggestionsAsMarkdown(fixResult, projectRoot);
 
   const fixPath = outputPath.replace(/\.\w+$/, '-fixes.md');
@@ -818,11 +829,46 @@ async function writeReportToFile(
   return outputPath;
 }
 
+async function generateFixesForIssues(
+  issues: ReadonlyArray<AuditIssue>,
+  aiService: AiService,
+  projectRoot: string,
+  projectName: string,
+): Promise<ReadonlyMap<AuditIssue, FixSuggestion>> {
+  const { generateFixSuggestionsForIssues } = await import('../core/FixSuggester');
+
+  const fixResult = await generateFixSuggestionsForIssues(
+    issues,
+    aiService,
+    createProjectFileReader(projectRoot),
+    projectRoot,
+    projectName,
+  );
+
+  // FixSuggester copies issue objects, so match suggestions back by content
+  const fixes = new Map<AuditIssue, FixSuggestion>();
+  for (const suggestion of fixResult.suggestions) {
+    const match = issues.find(
+      (issue) =>
+        !fixes.has(issue) &&
+        issue.message === suggestion.issue.message &&
+        issue.line === suggestion.issue.line &&
+        issue.severity === suggestion.issue.severity,
+    );
+    if (match) {
+      fixes.set(match, suggestion);
+    }
+  }
+  return fixes;
+}
+
 async function selectAndPostIssues(
   result: AuditResult,
   token: string,
   pullRequestNumber: string,
   projectPath: string,
+  aiService: AiService | undefined,
+  options: CliOptions,
 ): Promise<void> {
   const { githubPrReporter } = await import('../reporters/GithubPrReporter');
 
@@ -833,6 +879,14 @@ async function selectAndPostIssues(
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
   const cannotInline: Array<AuditIssue> = [];
+  const summaryFixes = new Map<AuditIssue, FixSuggestion>();
+
+  const shouldGenerateFixes = await shouldRunFixSuggestions(
+    aiService,
+    options,
+    'Generate AI fix suggestions for the issues you post?',
+    true,
+  );
 
   const severityColor: Readonly<Record<string, (s: string) => string>> = {
     critical: chalk.red.bold,
@@ -843,14 +897,15 @@ async function selectAndPostIssues(
   };
 
   for (const issue of allIssues) {
-    const colorFn = severityColor[issue.severity] ?? chalk.white;
-    const location =
-      issue.filePath !== undefined
-        ? `${issue.filePath}${issue.line !== undefined ? `:${String(issue.line)}` : ''}`
-        : undefined;
+    const colorFunction = severityColor[issue.severity] ?? chalk.white;
+    let location: string | undefined;
+    if (issue.filePath !== undefined) {
+      location =
+        issue.line === undefined ? issue.filePath : `${issue.filePath}:${String(issue.line)}`;
+    }
 
     console.log('');
-    console.log(colorFn(`● [${issue.severity.toUpperCase()}] ${issue.message}`));
+    console.log(colorFunction(`● [${issue.severity.toUpperCase()}] ${issue.message}`));
     if (location !== undefined) {
       console.log(chalk.dim(`  ${location}`));
     }
@@ -874,6 +929,27 @@ async function selectAndPostIssues(
       console.log('');
       console.log(chalk.dim(`  ${String(issue.line ?? '').padStart(4)} │ `) + issue.snippet);
     }
+
+    let fix: FixSuggestion | undefined;
+    if (shouldGenerateFixes && aiService && issue.filePath !== undefined) {
+      console.log(chalk.dim('  Generating fix suggestion...'));
+      const fixes = await generateFixesForIssues(
+        [issue],
+        aiService,
+        projectPath,
+        result.projectName,
+      );
+      fix = fixes.get(issue);
+      if (fix === undefined) {
+        console.log(chalk.dim('  No fix suggestion could be generated.'));
+      } else {
+        console.log('');
+        console.log(chalk.cyan(`  💡 Suggested fix: ${fix.explanation}`));
+        for (const fixLine of fix.suggestedCode.split('\n')) {
+          console.log(chalk.green(`  + ${fixLine}`));
+        }
+      }
+    }
     console.log('');
 
     const { shouldPost } = (await inquirer.prompt([
@@ -888,21 +964,26 @@ async function selectAndPostIssues(
     if (!shouldPost) continue;
 
     if (poster.isInDiff(issue)) {
-      await poster.postNow(issue);
+      await poster.postNow(issue, fix);
       console.log(chalk.green('  ✓ Posted'));
     } else {
-      console.log(chalk.yellow('  ⚠ This issue is outside the PR diff — cannot post as inline comment.'));
-      const { postAsSummary } = (await inquirer.prompt([
+      console.log(
+        chalk.yellow('  ⚠ This issue is outside the PR diff — cannot post as inline comment.'),
+      );
+      const { shouldPostAsSummary } = (await inquirer.prompt([
         {
           type: 'confirm',
-          name: 'postAsSummary',
+          name: 'shouldPostAsSummary',
           message: 'Post as summary comment instead?',
           default: false,
         },
-      ])) as { postAsSummary: boolean };
+      ])) as { shouldPostAsSummary: boolean };
 
-      if (postAsSummary) {
+      if (shouldPostAsSummary) {
         cannotInline.push(issue);
+        if (fix !== undefined) {
+          summaryFixes.set(issue, fix);
+        }
         console.log(chalk.green('  ✓ Will be included in summary'));
       } else {
         console.log(chalk.dim('  Skipped'));
@@ -910,13 +991,14 @@ async function selectAndPostIssues(
     }
   }
 
-  await poster.postFallbackSummary(cannotInline);
+  await poster.postFallbackSummary(cannotInline, summaryFixes);
 }
 
 async function postToGitHub(
   result: AuditResult,
   project: ProjectInfo,
   options: CliOptions,
+  aiService: AiService | undefined,
 ): Promise<void> {
   const isInlineMode =
     options.report === 'github-inline-all' || options.report === 'github-inline-select';
@@ -942,18 +1024,40 @@ async function postToGitHub(
         options.githubToken,
         options.pullRequestNumber,
         project.path,
+        aiService,
+        options,
       );
-      console.log(
-        chalk.green(`Done posting selected inline PR comments for ${project.name}`),
-      );
+      console.log(chalk.green(`Done posting selected inline PR comments for ${project.name}`));
     } else if (options.report === 'github-inline-all') {
       const { githubPrReporter } = await import('../reporters/GithubPrReporter');
+      const issuesToPost = result.aspects.flatMap((aspect) => [...aspect.issues]);
+
+      let fixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
+      const shouldGenerateFixes = await shouldRunFixSuggestions(
+        aiService,
+        options,
+        'Generate AI fix suggestions for the issues being posted?',
+        true,
+      );
+      if (shouldGenerateFixes && aiService) {
+        console.log(chalk.cyan('Generating AI fix suggestions for issues to post...'));
+        const issuesWithFile = issuesToPost.filter((issue) => issue.filePath !== undefined);
+        fixes = await generateFixesForIssues(
+          issuesWithFile,
+          aiService,
+          project.path,
+          result.projectName,
+        );
+        console.log(chalk.green(`Generated ${String(fixes.size)} fix suggestion(s).`));
+      }
+
       await githubPrReporter.postInlineComments(
         result,
         options.githubToken,
         options.pullRequestNumber,
         project.path,
-        result.aspects.flatMap((aspect) => [...aspect.issues]),
+        issuesToPost,
+        fixes,
       );
       console.log(
         chalk.green(`Successfully posted inline PR comments to GitHub for ${project.name}`),
@@ -1074,8 +1178,12 @@ export async function auditProject(
       ? filterResultsByLevel(baseResult, options.levelFilter)
       : baseResult;
 
-  // Enrich issues with surrounding code context for HTML reports
-  if (options.report === 'html') {
+  // Enrich issues with surrounding code context for HTML reports and GitHub PR comments
+  const isGitHubPostingMode =
+    options.report === 'github-inline-all' ||
+    options.report === 'github-inline-select' ||
+    options.pullRequestNumber !== undefined;
+  if (options.report === 'html' || isGitHubPostingMode) {
     const { enrichResultWithCodeContext } = await import('../utils/codeContextEnricher');
     result = await enrichResultWithCodeContext(result, (filePath) => context.readFile(filePath));
   }
@@ -1119,7 +1227,7 @@ export async function auditProject(
     options.report === 'github-inline-all' || options.report === 'github-inline-select';
 
   if (isGitHubInlineMode) {
-    await postToGitHub(result, project, options);
+    await postToGitHub(result, project, options, aiService);
     return;
   }
 
@@ -1151,7 +1259,7 @@ export async function auditProject(
     options,
   );
 
-  await postToGitHub(result, project, options);
+  await postToGitHub(result, project, options, aiService);
 
   if (outputPath && (await shouldRunAiReview(true, aiService, options)) && aiService) {
     try {

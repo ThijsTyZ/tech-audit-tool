@@ -14,7 +14,8 @@ interface NamingIssue {
   severity?: string;
   reason: string;
   improvement: string;
-  location: string;
+  filePath?: string;
+  line?: number;
 }
 
 interface NamingAnalysisResult {
@@ -50,7 +51,7 @@ export class NamingAnalysisAspect implements AuditAspect {
       };
     }
 
-    const { codeSample, fileCount } = await this.collectCodeSample(context);
+    const { codeSample, fileCount, files } = await this.collectCodeSample(context);
 
     if (!codeSample || codeSample.trim() === '') {
       return {
@@ -93,7 +94,8 @@ Output a JSON object with this format:
       "severity": "critical|high|medium|low",
       "reason": "<why is it bad? be critical>",
       "improvement": "<better name suggestion>",
-      "location": "<filename or context>"
+      "filePath": "<the exact path from the '--- File: ... ---' header the name appears in>",
+      "line": <1-based line number where the name is declared, omit if not certain>
     }
   ]
 }
@@ -113,12 +115,27 @@ Keep explanations concise to avoid response truncation.
       // Use the shared utility to parse and repair the JSON response
       const result: NamingAnalysisResult = parseAiResponse<NamingAnalysisResult>(response);
 
-      const issues: Array<AuditIssue> = (result.issues ?? []).map((issue) => ({
-        severity: (issue.severity?.toLowerCase() ?? 'medium') as Severity,
-        message: `Poor Naming: ${issue.name}`,
-        details: `Reason: ${issue.reason}\nLocation: ${issue.location}`,
-        recommendation: `Rename to: ${issue.improvement}`,
-      }));
+      const knownFiles = new Set(files);
+      const issues: Array<AuditIssue> = (result.issues ?? []).map((issue) => {
+        // Only accept file references the AI actually saw, to avoid posting bogus paths
+        let filePath: string | undefined;
+        if (issue.filePath !== undefined && knownFiles.has(issue.filePath)) {
+          filePath = issue.filePath;
+        }
+        let line: number | undefined;
+        if (filePath !== undefined && typeof issue.line === 'number' && issue.line > 0) {
+          line = Math.floor(issue.line);
+        }
+
+        return {
+          severity: (issue.severity?.toLowerCase() ?? 'medium') as Severity,
+          message: `Poor Naming: ${issue.name}`,
+          details: `Reason: ${issue.reason}`,
+          recommendation: `Rename to: ${issue.improvement}`,
+          ...(filePath === undefined ? {} : { filePath }),
+          ...(line === undefined ? {} : { line }),
+        };
+      });
 
       return {
         aspectId: this.id,
@@ -141,9 +158,11 @@ Keep explanations concise to avoid response truncation.
     }
   }
 
-  private async collectCodeSample(
-    context: AuditContext,
-  ): Promise<{ readonly codeSample: string; readonly fileCount: number }> {
+  private async collectCodeSample(context: AuditContext): Promise<{
+    readonly codeSample: string;
+    readonly fileCount: number;
+    readonly files: ReadonlyArray<string>;
+  }> {
     let sourceFiles: ReadonlyArray<string>;
     if (context.isPullRequestMode) {
       const changedFiles = await context.getChangedFiles();
@@ -170,6 +189,6 @@ Keep explanations concise to avoid response truncation.
       }
     }
 
-    return { codeSample, fileCount: sortedFiles.length };
+    return { codeSample, fileCount: sortedFiles.length, files: sortedFiles };
   }
 }

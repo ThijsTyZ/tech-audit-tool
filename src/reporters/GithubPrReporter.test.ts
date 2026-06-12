@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { type AuditResult } from '../types';
+import { type AuditIssue, type AuditResult, type FixSuggestion } from '../types';
 import { githubPrReporter } from './GithubPrReporter';
 
 const { mockExecAsync } = vi.hoisted(() => ({
@@ -246,6 +246,158 @@ describe('GithubPrReporter', () => {
         expect(requestBody.body).toContain('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;');
         expect(requestBody.body).not.toContain('<script>');
       });
+    });
+  });
+
+  describe('postInlineComments', () => {
+    const commitSha = 'abc123def456';
+    const diffPatch =
+      '@@ -1,2 +1,6 @@\n line one\n+line two\n+line three\n+line four\n+line five\n+line six';
+
+    const inDiffIssue: AuditIssue = {
+      severity: 'high',
+      message: 'Avoid using any',
+      filePath: 'src/app.ts',
+      line: 3,
+      details: 'Using any disables type checking.',
+      recommendation: 'Use a concrete type or unknown.',
+      codeContext: {
+        lines: [
+          { lineNumber: 2, content: 'line two', isIssueLine: false },
+          { lineNumber: 3, content: 'line three', isIssueLine: true },
+          { lineNumber: 4, content: 'line four', isIssueLine: false },
+        ],
+      },
+    };
+
+    const outOfDiffIssue: AuditIssue = {
+      severity: 'medium',
+      message: 'strict mode disabled',
+      filePath: 'tsconfig.json',
+      line: 99,
+      details: 'Strict mode is recommended.',
+      recommendation: 'Set "strict": true.',
+    };
+
+    function stubGithubApi(): () => { body?: string; comments?: Array<{ body: string }> } {
+      let reviewRequestBody: { body?: string; comments?: Array<{ body: string }> } | undefined;
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, options?: RequestInit) => {
+          if (url.endsWith('/pulls/42/files')) {
+            return {
+              ok: true,
+              json: async () => [{ filename: 'src/app.ts', patch: diffPatch }],
+            } as unknown as Response;
+          }
+          if (url.endsWith('/pulls/42')) {
+            return {
+              ok: true,
+              json: async () => ({ head: { sha: commitSha } }),
+            } as unknown as Response;
+          }
+          if (url.endsWith('/pulls/42/reviews')) {
+            reviewRequestBody = JSON.parse((options?.body ?? '{}') as string) as {
+              body?: string;
+              comments?: Array<{ body: string }>;
+            };
+            return { ok: true, text: async () => '' } as unknown as Response;
+          }
+          return { ok: true, text: async () => '' } as unknown as Response;
+        }),
+      );
+
+      return () => reviewRequestBody ?? {};
+    }
+
+    beforeEach(() => {
+      process.env['GITHUB_REPOSITORY'] = 'owner/repo';
+    });
+
+    it('should include location, recommendation, code context and permalink in inline comment bodies', async () => {
+      const getReviewBody = stubGithubApi();
+
+      await githubPrReporter.postInlineComments(mockAuditResult, mockToken, '42', undefined, [
+        inDiffIssue,
+      ]);
+
+      const commentBody = getReviewBody().comments?.[0]?.body ?? '';
+      expect(commentBody).toContain('🟠 **[HIGH]** Avoid using any — `src/app.ts:3`');
+      expect(commentBody).toContain('**Details:** Using any disables type checking.');
+      expect(commentBody).toContain('> 💡 **Recommendation:** Use a concrete type or unknown.');
+      expect(commentBody).toContain('```typescript\nline two\nline three\nline four\n```');
+      expect(commentBody).toContain(
+        `https://github.com/owner/repo/blob/${commitSha}/src/app.ts#L3`,
+      );
+    });
+
+    it('should render out-of-diff issues as rich summary sections with a permalink', async () => {
+      const getReviewBody = stubGithubApi();
+
+      await githubPrReporter.postInlineComments(mockAuditResult, mockToken, '42', undefined, [
+        inDiffIssue,
+        outOfDiffIssue,
+      ]);
+
+      const fallbackBody = getReviewBody().body ?? '';
+      expect(fallbackBody).toContain('### 🟡 [MEDIUM] strict mode disabled');
+      expect(fallbackBody).toContain('📍 `tsconfig.json:99`');
+      expect(fallbackBody).toContain(
+        `https://github.com/owner/repo/blob/${commitSha}/tsconfig.json#L99`,
+      );
+      expect(fallbackBody).toContain('**Details:** Strict mode is recommended.');
+      expect(fallbackBody).toContain('> 💡 **Recommendation:** Set "strict": true.');
+    });
+
+    it('should embed a GitHub suggestion block when the fix exactly matches the issue line', async () => {
+      const getReviewBody = stubGithubApi();
+      const fix: FixSuggestion = {
+        filePath: 'src/app.ts',
+        issue: inDiffIssue,
+        originalCode: 'line three',
+        suggestedCode: 'line three fixed',
+        explanation: 'Replace with the fixed line.',
+      };
+
+      await githubPrReporter.postInlineComments(
+        mockAuditResult,
+        mockToken,
+        '42',
+        undefined,
+        [inDiffIssue],
+        new Map([[inDiffIssue, fix]]),
+      );
+
+      const commentBody = getReviewBody().comments?.[0]?.body ?? '';
+      expect(commentBody).toContain('💡 **Suggested fix:** Replace with the fixed line.');
+      expect(commentBody).toContain('```suggestion\nline three fixed\n```');
+    });
+
+    it('should fall back to before/after blocks when the fix does not match the issue line exactly', async () => {
+      const getReviewBody = stubGithubApi();
+      const fix: FixSuggestion = {
+        filePath: 'src/app.ts',
+        issue: inDiffIssue,
+        originalCode: 'something else entirely',
+        suggestedCode: 'a better implementation',
+        explanation: 'Restructure the code.',
+      };
+
+      await githubPrReporter.postInlineComments(
+        mockAuditResult,
+        mockToken,
+        '42',
+        undefined,
+        [inDiffIssue],
+        new Map([[inDiffIssue, fix]]),
+      );
+
+      const commentBody = getReviewBody().comments?.[0]?.body ?? '';
+      expect(commentBody).not.toContain('```suggestion');
+      expect(commentBody).toContain('**Before:**');
+      expect(commentBody).toContain('**After:**');
+      expect(commentBody).toContain('a better implementation');
     });
   });
 });
