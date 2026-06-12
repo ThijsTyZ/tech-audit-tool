@@ -9,6 +9,7 @@ import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
 import { type ProjectProfile } from '../core/ProjectProfileDetector';
 import { type ScoreComparison } from '../core/ScoreHistory';
+import { type BatchPostResult, type CommentPlacement } from '../reporters/GithubPrReporter';
 import { type AiService } from '../services/AiService';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAiService } from '../services/OpenAiService';
@@ -879,6 +880,75 @@ async function generateFixesForIssues(
   return fixes;
 }
 
+const severityColor: Readonly<Record<string, (s: string) => string>> = {
+  critical: chalk.red.bold,
+  high: chalk.red,
+  medium: chalk.yellow,
+  low: chalk.blue,
+  info: chalk.gray,
+};
+
+function formatIssueLocation(issue: AuditIssue): string | undefined {
+  if (issue.filePath === undefined) return undefined;
+  return issue.line === undefined ? issue.filePath : `${issue.filePath}:${String(issue.line)}`;
+}
+
+function printIssuePreview(issue: AuditIssue): void {
+  const colorFunction = severityColor[issue.severity] ?? chalk.white;
+  const location = formatIssueLocation(issue);
+
+  console.log('');
+  console.log(colorFunction(`● [${issue.severity.toUpperCase()}] ${issue.message}`));
+  if (location !== undefined) {
+    console.log(chalk.dim(`  ${location}`));
+  }
+  if (issue.details !== undefined) {
+    console.log(chalk.white(`  ${issue.details}`));
+  }
+  if (issue.recommendation !== undefined) {
+    console.log(chalk.cyan(`  → ${issue.recommendation}`));
+  }
+  if (issue.codeContext !== undefined && issue.codeContext.lines.length > 0) {
+    console.log('');
+    for (const contextLine of issue.codeContext.lines) {
+      const linePrefix = `  ${String(contextLine.lineNumber).padStart(4)} │ `;
+      if (contextLine.isIssueLine) {
+        console.log(chalk.red(`${linePrefix}${contextLine.content}`));
+      } else {
+        console.log(chalk.dim(`${linePrefix}${contextLine.content}`));
+      }
+    }
+  } else if (issue.snippet !== undefined) {
+    console.log('');
+    console.log(chalk.dim(`  ${String(issue.line ?? '').padStart(4)} │ `) + issue.snippet);
+  }
+  console.log('');
+}
+
+function logBatchResult(batchResult: BatchPostResult): void {
+  const parts: Array<string> = [];
+  if (batchResult.postedInline > 0) {
+    parts.push(`${String(batchResult.postedInline)} inline`);
+  }
+  if (batchResult.postedFileLevel > 0) {
+    parts.push(`${String(batchResult.postedFileLevel)} file-level`);
+  }
+  if (batchResult.postedSummary > 0) {
+    parts.push(`${String(batchResult.postedSummary)} in summary`);
+  }
+  if (parts.length > 0) {
+    console.log(chalk.green(`✓ Posted ${parts.join(', ')} comment(s)`));
+  }
+  if (batchResult.skippedAlreadyPosted > 0) {
+    console.log(
+      chalk.dim(`⏭ Skipped ${String(batchResult.skippedAlreadyPosted)} already posted issue(s)`),
+    );
+  }
+  if (parts.length === 0 && batchResult.skippedAlreadyPosted === 0) {
+    console.log(chalk.dim('Nothing to post.'));
+  }
+}
+
 async function selectAndPostIssues(
   result: AuditResult,
   token: string,
@@ -893,10 +963,101 @@ async function selectAndPostIssues(
   const poster = await githubPrReporter.createInlinePoster(token, pullRequestNumber, projectPath);
 
   const allIssues = result.aspects.flatMap((aspect) => [...aspect.issues]);
+  if (allIssues.length === 0) {
+    console.log(chalk.green('No issues found — nothing to post.'));
+    return;
+  }
+
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
-  const cannotInline: Array<AuditIssue> = [];
-  const summaryFixes = new Map<AuditIssue, FixSuggestion>();
+  const { Separator } = inquirer;
+
+  const placementAnnotation: Readonly<Record<CommentPlacement, string>> = {
+    inline: '',
+    file: chalk.yellow(' (outside diff → file-level)'),
+    summary: chalk.yellow(' (not in PR → summary)'),
+  };
+
+  const severityRank = (severity: Severity): number => allSeverityLevels.indexOf(severity);
+  const sortedIssues = allIssues.toSorted(
+    (a, b) => severityRank(a.severity) - severityRank(b.severity),
+  );
+
+  const choices: Array<
+    { name: string; value: AuditIssue; checked: boolean } | InstanceType<typeof Separator>
+  > = [];
+  let currentSeverity: Severity | undefined;
+  for (const issue of sortedIssues) {
+    if (issue.severity !== currentSeverity) {
+      currentSeverity = issue.severity;
+      choices.push(new Separator(`── ${currentSeverity.toUpperCase()} ${'─'.repeat(50)}`));
+    }
+
+    const placement = poster.getPlacement(issue);
+    const isPosted = poster.isAlreadyPosted(issue);
+    const location = formatIssueLocation(issue);
+    const colorFunction = severityColor[issue.severity] ?? chalk.white;
+    const name =
+      colorFunction(issue.message) +
+      (location === undefined ? '' : chalk.dim(` — ${location}`)) +
+      placementAnnotation[placement] +
+      (isPosted ? chalk.dim(' (already posted)') : '');
+
+    choices.push({
+      name,
+      value: issue,
+      checked: placement === 'inline' && !isPosted,
+    });
+  }
+
+  const { selectedIssues } = (await inquirer.prompt([
+    {
+      type: 'checkbox',
+      name: 'selectedIssues',
+      message: 'Select issues to post to the PR',
+      choices,
+      pageSize: 20,
+    },
+  ])) as { selectedIssues: Array<AuditIssue> };
+
+  if (selectedIssues.length === 0) {
+    console.log(chalk.dim('No issues selected — nothing posted.'));
+    return;
+  }
+
+  const { shouldReviewIndividually } = (await inquirer.prompt([
+    {
+      type: 'confirm',
+      name: 'shouldReviewIndividually',
+      message: 'Review each selected issue individually before posting?',
+      default: false,
+    },
+  ])) as { shouldReviewIndividually: boolean };
+
+  let issuesToPost = selectedIssues;
+  if (shouldReviewIndividually) {
+    const confirmedIssues: Array<AuditIssue> = [];
+    for (const issue of selectedIssues) {
+      printIssuePreview(issue);
+      const { shouldInclude } = (await inquirer.prompt([
+        {
+          type: 'confirm',
+          name: 'shouldInclude',
+          message: 'Include this issue?',
+          default: true,
+        },
+      ])) as { shouldInclude: boolean };
+      if (shouldInclude) {
+        confirmedIssues.push(issue);
+      }
+    }
+    issuesToPost = confirmedIssues;
+  }
+
+  if (issuesToPost.length === 0) {
+    console.log(chalk.dim('No issues left after review — nothing posted.'));
+    return;
+  }
 
   const shouldGenerateFixes = await shouldRunFixSuggestions(
     aiService,
@@ -905,110 +1066,22 @@ async function selectAndPostIssues(
     true,
   );
 
-  const severityColor: Readonly<Record<string, (s: string) => string>> = {
-    critical: chalk.red.bold,
-    high: chalk.red,
-    medium: chalk.yellow,
-    low: chalk.blue,
-    info: chalk.gray,
-  };
-
-  for (const issue of allIssues) {
-    const colorFunction = severityColor[issue.severity] ?? chalk.white;
-    let location: string | undefined;
-    if (issue.filePath !== undefined) {
-      location =
-        issue.line === undefined ? issue.filePath : `${issue.filePath}:${String(issue.line)}`;
-    }
-
-    console.log('');
-    console.log(colorFunction(`● [${issue.severity.toUpperCase()}] ${issue.message}`));
-    if (location !== undefined) {
-      console.log(chalk.dim(`  ${location}`));
-    }
-    if (issue.details !== undefined) {
-      console.log(chalk.white(`  ${issue.details}`));
-    }
-    if (issue.recommendation !== undefined) {
-      console.log(chalk.cyan(`  → ${issue.recommendation}`));
-    }
-    if (issue.codeContext !== undefined && issue.codeContext.lines.length > 0) {
-      console.log('');
-      for (const contextLine of issue.codeContext.lines) {
-        const linePrefix = `  ${String(contextLine.lineNumber).padStart(4)} │ `;
-        if (contextLine.isIssueLine) {
-          console.log(chalk.red(`${linePrefix}${contextLine.content}`));
-        } else {
-          console.log(chalk.dim(`${linePrefix}${contextLine.content}`));
-        }
-      }
-    } else if (issue.snippet !== undefined) {
-      console.log('');
-      console.log(chalk.dim(`  ${String(issue.line ?? '').padStart(4)} │ `) + issue.snippet);
-    }
-
-    let fix: FixSuggestion | undefined;
-    if (shouldGenerateFixes && aiService && issue.filePath !== undefined) {
-      console.log(chalk.dim('  Generating fix suggestion...'));
-      const fixes = await generateFixesForIssues(
-        [issue],
-        aiService,
-        projectPath,
-        result.projectName,
-      );
-      fix = fixes.get(issue);
-      if (fix === undefined) {
-        console.log(chalk.dim('  No fix suggestion could be generated.'));
-      } else {
-        console.log('');
-        console.log(chalk.cyan(`  💡 Suggested fix: ${fix.explanation}`));
-        for (const fixLine of fix.suggestedCode.split('\n')) {
-          console.log(chalk.green(`  + ${fixLine}`));
-        }
-      }
-    }
-    console.log('');
-
-    const { shouldPost } = (await inquirer.prompt([
-      {
-        type: 'confirm',
-        name: 'shouldPost',
-        message: 'Post as PR comment?',
-        default: true,
-      },
-    ])) as { shouldPost: boolean };
-
-    if (!shouldPost) continue;
-
-    if (poster.isInDiff(issue)) {
-      await poster.postNow(issue, fix);
-      console.log(chalk.green('  ✓ Posted'));
-    } else {
-      console.log(
-        chalk.yellow('  ⚠ This issue is outside the PR diff — cannot post as inline comment.'),
-      );
-      const { shouldPostAsSummary } = (await inquirer.prompt([
-        {
-          type: 'confirm',
-          name: 'shouldPostAsSummary',
-          message: 'Post as summary comment instead?',
-          default: false,
-        },
-      ])) as { shouldPostAsSummary: boolean };
-
-      if (shouldPostAsSummary) {
-        cannotInline.push(issue);
-        if (fix !== undefined) {
-          summaryFixes.set(issue, fix);
-        }
-        console.log(chalk.green('  ✓ Will be included in summary'));
-      } else {
-        console.log(chalk.dim('  Skipped'));
-      }
-    }
+  let fixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
+  if (shouldGenerateFixes && aiService) {
+    console.log(chalk.cyan('Generating AI fix suggestions for selected issues...'));
+    const issuesWithFile = issuesToPost.filter((issue) => issue.filePath !== undefined);
+    fixes = await generateFixesForIssues(
+      issuesWithFile,
+      aiService,
+      projectPath,
+      result.projectName,
+    );
+    console.log(chalk.green(`Generated ${String(fixes.size)} fix suggestion(s).`));
   }
 
-  await poster.postFallbackSummary(cannotInline, summaryFixes);
+  console.log(chalk.cyan(`Posting ${String(issuesToPost.length)} issue(s) to the PR...`));
+  const batchResult = await poster.postBatch(issuesToPost, fixes);
+  logBatchResult(batchResult);
 }
 
 async function postToGitHub(
@@ -1068,7 +1141,7 @@ async function postToGitHub(
         console.log(chalk.green(`Generated ${String(fixes.size)} fix suggestion(s).`));
       }
 
-      await githubPrReporter.postInlineComments(
+      const batchResult = await githubPrReporter.postInlineComments(
         result,
         options.githubToken,
         options.pullRequestNumber,
@@ -1076,6 +1149,7 @@ async function postToGitHub(
         issuesToPost,
         fixes,
       );
+      logBatchResult(batchResult);
       console.log(
         chalk.green(`Successfully posted inline PR comments to GitHub for ${project.name}`),
       );
