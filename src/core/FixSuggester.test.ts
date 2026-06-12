@@ -203,6 +203,55 @@ describe('fixSuggester', () => {
     });
   });
 
+  describe('generateFixSuggestionsForIssues', () => {
+    it('should generate suggestions for an explicit subset of issues', async () => {
+      const aiResponse = JSON.stringify({
+        suggestions: [
+          {
+            issueIndex: 0,
+            filePath: 'src/api/query.ts',
+            originalCode: 'db.exec("SELECT * FROM users WHERE name = " + userInput)',
+            suggestedCode: 'db.exec("SELECT * FROM users WHERE name = ?", [userInput])',
+            explanation: 'Use parameterized queries to prevent SQL injection.',
+          },
+        ],
+      });
+      const aiService = createMockAiService([aiResponse]);
+      const singleIssue = sampleAuditResult.aspects[1]?.issues[0];
+      expect(singleIssue).toBeDefined();
+
+      const result = await fixSuggester.generateFixSuggestionsForIssues(
+        singleIssue ? [singleIssue] : [],
+        aiService,
+        mockReadFile,
+        '/home/user/projects/test-root',
+        'test-project',
+      );
+
+      expect(result.projectName).toBe('test-project');
+      expect(result.totalIssuesProcessed).toBe(1);
+      expect(result.suggestions).toHaveLength(1);
+      expect(result.suggestions[0]?.issue.message).toBe('SQL injection vulnerability');
+      expect(aiService.generate).toHaveBeenCalledTimes(1);
+    });
+
+    it('should skip issues without a file path', async () => {
+      const aiService = createMockAiService([]);
+
+      const result = await fixSuggester.generateFixSuggestionsForIssues(
+        [{ severity: 'low', message: 'Generic issue without file' }],
+        aiService,
+        mockReadFile,
+        '/home/user/projects/test-root',
+        'test-project',
+      );
+
+      expect(result.totalIssuesProcessed).toBe(0);
+      expect(result.suggestions).toHaveLength(0);
+      expect(aiService.generate).not.toHaveBeenCalled();
+    });
+  });
+
   describe('generateFixSuggestions', () => {
     it('should return fix suggestions for issues with file paths', async () => {
       const aiResponse = JSON.stringify({

@@ -327,12 +327,23 @@ function checkTestToSourceRatio(
   const testFiles = allFiles.filter((file) => file.includes('.test.') || file.includes('.spec.'));
 
   if (sourceFiles.length > 20 && testFiles.length < sourceFiles.length * 0.1) {
+    const maxListedFiles = 10;
+    const testedBaseNames = new Set(
+      testFiles.map((file) => path.basename(file).replace(/\.(test|spec)\./, '.')),
+    );
+    const untestedExamples = sourceFiles
+      .filter((file) => !testedBaseNames.has(path.basename(file)))
+      .slice(0, maxListedFiles);
+    const exampleList = untestedExamples.map((file) => `- \`${file}\``).join('\n');
+    const moreCount = sourceFiles.length - untestedExamples.length;
+
     return {
       issue: {
         severity: 'high',
         message: `Very low test-to-source ratio: ${testFiles.length.toString()} test files for ${sourceFiles.length.toString()} source files (${((testFiles.length / sourceFiles.length) * 100).toFixed(0)}%)`,
+        details: `Source files without a matching test file (showing ${untestedExamples.length.toString()} of ${sourceFiles.length.toString()}):\n${exampleList}${moreCount > 0 ? `\n…and ${moreCount.toString()} more` : ''}`,
         recommendation:
-          'AI-generated projects often lack adequate test coverage. Add tests for critical business logic and edge cases.',
+          'AI-generated projects often lack adequate test coverage. Add tests for critical business logic and edge cases, starting with the files listed above.',
       },
       deduction: 10,
     };
