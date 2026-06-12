@@ -46,11 +46,10 @@ function parseDiffValidLines(patch: string): ReadonlySet<number> {
       currentLine = Number(hunkHeader[1]) - 1;
       continue;
     }
-    if (line.startsWith('-')) continue;
-    currentLine++;
-    // Both context lines (+) and added lines are valid comment targets
-    validLines.add(currentLine);
-  }
+    if (line.startsWith('+') || line.startsWith(' ')) {
+      currentLine++;
+      validLines.add(currentLine);
+    }
 
   return validLines;
 }
