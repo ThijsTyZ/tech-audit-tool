@@ -8,6 +8,9 @@ import {
   type Severity,
   type AspectId,
 } from '../../types';
+import { findLineOfJsonKey } from '../../utils/lineFinder';
+
+const tsconfigPath = 'tsconfig.json';
 
 interface Config {
   compilerOptions?: Record<string, unknown>;
@@ -114,11 +117,13 @@ export class TypeScriptAspect implements AuditAspect {
           message: 'Strict mode is not explicitly enabled',
           details: 'TypeScript strict mode is recommended as a baseline.',
           recommendation: 'Set "strict": true in compilerOptions.',
+          filePath: tsconfigPath,
+          ...this.configLine(content, 'strict'),
         });
       }
 
-      score -= this.checkFlags(options, strictFlags, issues, true);
-      score -= this.checkFlags(options, extraFlags, issues, false);
+      score -= this.checkFlags(options, strictFlags, issues, true, content);
+      score -= this.checkFlags(options, extraFlags, issues, false, content);
 
       const tscScoreDeduction = await this.checkTscErrors(context, issues);
       score -= tscScoreDeduction;
@@ -148,6 +153,7 @@ export class TypeScriptAspect implements AuditAspect {
     flags: typeof strictFlags,
     issues: Array<AuditIssue>,
     isStrict: boolean,
+    content: string,
   ): number {
     let deduction = 0;
     for (const flag of flags) {
@@ -159,10 +165,18 @@ export class TypeScriptAspect implements AuditAspect {
           message: `${flag.name} is disabled`,
           details: flag.rationale,
           recommendation: `Enable "${flag.name}": true.`,
+          filePath: tsconfigPath,
+          ...this.configLine(content, flag.name),
         });
       }
     }
     return deduction;
+  }
+
+  /** Points at the flag's own line when present, otherwise at compilerOptions. */
+  private configLine(content: string, key: string): { line?: number } {
+    const line = findLineOfJsonKey(content, key) ?? findLineOfJsonKey(content, 'compilerOptions');
+    return line === undefined ? {} : { line };
   }
 
   private async checkTscErrors(context: AuditContext, issues: Array<AuditIssue>): Promise<number> {

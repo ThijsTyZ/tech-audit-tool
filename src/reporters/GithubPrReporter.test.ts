@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { type AuditResult } from '../types';
-import { githubPrReporter } from './GithubPrReporter';
+import { type AuditIssue, type AuditResult, type FixSuggestion } from '../types';
+import { buildIssueMarker, githubPrReporter } from './GithubPrReporter';
 
 const { mockExecAsync } = vi.hoisted(() => ({
   mockExecAsync: vi.fn<() => Promise<{ stdout: string; stderr: string }>>(),
@@ -49,6 +49,27 @@ describe('GithubPrReporter', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     delete process.env['GITHUB_REPOSITORY'];
+  });
+
+  describe('getPullRequestUrl', () => {
+    it('should build the PR URL from the git remote', async () => {
+      mockExecAsync.mockResolvedValue({
+        stdout: 'https://github.com/owner/repo.git\n',
+        stderr: '',
+      });
+
+      const url = await githubPrReporter.getPullRequestUrl('42');
+
+      expect(url).toBe('https://github.com/owner/repo/pull/42');
+    });
+
+    it('should fall back to GITHUB_REPOSITORY when git fails', async () => {
+      process.env['GITHUB_REPOSITORY'] = 'owner/repo';
+
+      const url = await githubPrReporter.getPullRequestUrl('7');
+
+      expect(url).toBe('https://github.com/owner/repo/pull/7');
+    });
   });
 
   describe('postComment', () => {
@@ -246,6 +267,283 @@ describe('GithubPrReporter', () => {
         expect(requestBody.body).toContain('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;');
         expect(requestBody.body).not.toContain('<script>');
       });
+    });
+  });
+
+  describe('postInlineComments', () => {
+    const commitSha = 'abc123def456';
+    const diffPatch =
+      '@@ -1,2 +1,6 @@\n line one\n+line two\n+line three\n+line four\n+line five\n+line six';
+
+    const inDiffIssue: AuditIssue = {
+      severity: 'high',
+      message: 'Avoid using any',
+      filePath: 'src/app.ts',
+      line: 3,
+      details: 'Using any disables type checking.',
+      recommendation: 'Use a concrete type or unknown.',
+      codeContext: {
+        lines: [
+          { lineNumber: 2, content: 'line two', isIssueLine: false },
+          { lineNumber: 3, content: 'line three', isIssueLine: true },
+          { lineNumber: 4, content: 'line four', isIssueLine: false },
+        ],
+      },
+    };
+
+    const outOfDiffIssue: AuditIssue = {
+      severity: 'medium',
+      message: 'strict mode disabled',
+      filePath: 'tsconfig.json',
+      line: 99,
+      details: 'Strict mode is recommended.',
+      recommendation: 'Set "strict": true.',
+    };
+
+    interface FileLevelCommentRequest {
+      readonly path: string;
+      // eslint-disable-next-line @typescript-eslint/naming-convention -- GitHub API field name
+      readonly subject_type?: string;
+      readonly body: string;
+    }
+
+    interface CapturedRequests {
+      readonly review: { body?: string; comments?: Array<{ body: string }> };
+      readonly fileLevelComments: Array<FileLevelCommentRequest>;
+      readonly reviewCallCount: number;
+    }
+
+    function stubGithubApi(
+      existingCommentBodies: ReadonlyArray<string> = [],
+    ): () => CapturedRequests {
+      let reviewRequestBody: { body?: string; comments?: Array<{ body: string }> } | undefined;
+      let reviewCallCount = 0;
+      const fileLevelComments: Array<FileLevelCommentRequest> = [];
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, options?: RequestInit) => {
+          if (url.endsWith('/pulls/42/files')) {
+            return {
+              ok: true,
+              json: async () => [{ filename: 'src/app.ts', patch: diffPatch }],
+            } as unknown as Response;
+          }
+          if (url.endsWith('/pulls/42')) {
+            return {
+              ok: true,
+              json: async () => ({ head: { sha: commitSha } }),
+            } as unknown as Response;
+          }
+          if (url.includes('/comments?per_page=')) {
+            // Listing existing comments for dedupe
+            return {
+              ok: true,
+              json: async () => existingCommentBodies.map((body) => ({ body })),
+            } as unknown as Response;
+          }
+          if (url.endsWith('/pulls/42/reviews')) {
+            reviewCallCount += 1;
+            reviewRequestBody = JSON.parse((options?.body ?? '{}') as string) as {
+              body?: string;
+              comments?: Array<{ body: string }>;
+            };
+            return { ok: true, text: async () => '' } as unknown as Response;
+          }
+          if (url.endsWith('/pulls/42/comments') && options?.method === 'POST') {
+            fileLevelComments.push(
+              JSON.parse((options.body ?? '{}') as string) as FileLevelCommentRequest,
+            );
+            return { ok: true, text: async () => '' } as unknown as Response;
+          }
+          return { ok: true, text: async () => '' } as unknown as Response;
+        }),
+      );
+
+      return () => ({
+        review: reviewRequestBody ?? {},
+        fileLevelComments,
+        reviewCallCount,
+      });
+    }
+
+    beforeEach(() => {
+      process.env['GITHUB_REPOSITORY'] = 'owner/repo';
+    });
+
+    it('should include location, recommendation, code context and permalink in inline comment bodies', async () => {
+      const getRequests = stubGithubApi();
+
+      await githubPrReporter.postInlineComments(mockAuditResult, mockToken, '42', undefined, [
+        inDiffIssue,
+      ]);
+
+      const commentBody = getRequests().review.comments?.[0]?.body ?? '';
+      expect(commentBody).toContain('🟠 **[HIGH]** Avoid using any — `src/app.ts:3`');
+      expect(commentBody).toContain('**Details:** Using any disables type checking.');
+      expect(commentBody).toContain('> 💡 **Recommendation:** Use a concrete type or unknown.');
+      expect(commentBody).toContain('```typescript\nline two\nline three\nline four\n```');
+      expect(commentBody).toContain(
+        `https://github.com/owner/repo/blob/${commitSha}/src/app.ts#L3`,
+      );
+    });
+
+    it('should render out-of-diff issues as rich summary sections with a permalink', async () => {
+      const getRequests = stubGithubApi();
+
+      await githubPrReporter.postInlineComments(mockAuditResult, mockToken, '42', undefined, [
+        inDiffIssue,
+        outOfDiffIssue,
+      ]);
+
+      const fallbackBody = getRequests().review.body ?? '';
+      expect(fallbackBody).toContain('### 🟡 [MEDIUM] strict mode disabled');
+      expect(fallbackBody).toContain('📍 `tsconfig.json:99`');
+      expect(fallbackBody).toContain(
+        `https://github.com/owner/repo/blob/${commitSha}/tsconfig.json#L99`,
+      );
+      expect(fallbackBody).toContain('**Details:** Strict mode is recommended.');
+      expect(fallbackBody).toContain('> 💡 **Recommendation:** Set "strict": true.');
+    });
+
+    it('should embed a GitHub suggestion block when the fix exactly matches the issue line', async () => {
+      const getRequests = stubGithubApi();
+      const fix: FixSuggestion = {
+        filePath: 'src/app.ts',
+        issue: inDiffIssue,
+        originalCode: 'line three',
+        suggestedCode: 'line three fixed',
+        explanation: 'Replace with the fixed line.',
+      };
+
+      await githubPrReporter.postInlineComments(
+        mockAuditResult,
+        mockToken,
+        '42',
+        undefined,
+        [inDiffIssue],
+        new Map([[inDiffIssue, fix]]),
+      );
+
+      const commentBody = getRequests().review.comments?.[0]?.body ?? '';
+      expect(commentBody).toContain('💡 **Suggested fix:** Replace with the fixed line.');
+      expect(commentBody).toContain('```suggestion\nline three fixed\n```');
+    });
+
+    it('should fall back to before/after blocks when the fix does not match the issue line exactly', async () => {
+      const getRequests = stubGithubApi();
+      const fix: FixSuggestion = {
+        filePath: 'src/app.ts',
+        issue: inDiffIssue,
+        originalCode: 'something else entirely',
+        suggestedCode: 'a better implementation',
+        explanation: 'Restructure the code.',
+      };
+
+      await githubPrReporter.postInlineComments(
+        mockAuditResult,
+        mockToken,
+        '42',
+        undefined,
+        [inDiffIssue],
+        new Map([[inDiffIssue, fix]]),
+      );
+
+      const commentBody = getRequests().review.comments?.[0]?.body ?? '';
+      expect(commentBody).not.toContain('```suggestion');
+      expect(commentBody).toContain('**Before:**');
+      expect(commentBody).toContain('**After:**');
+      expect(commentBody).toContain('a better implementation');
+    });
+
+    it('should embed a dedupe marker in every comment body', async () => {
+      const getRequests = stubGithubApi();
+
+      await githubPrReporter.postInlineComments(mockAuditResult, mockToken, '42', undefined, [
+        inDiffIssue,
+        outOfDiffIssue,
+      ]);
+
+      const requests = getRequests();
+      expect(requests.review.comments?.[0]?.body).toContain(buildIssueMarker(inDiffIssue));
+      expect(requests.review.body).toContain(buildIssueMarker(outOfDiffIssue));
+    });
+
+    it('should skip issues whose marker already exists in PR comments', async () => {
+      const getRequests = stubGithubApi([`old comment\n${buildIssueMarker(inDiffIssue)}`]);
+
+      const batchResult = await githubPrReporter.postInlineComments(
+        mockAuditResult,
+        mockToken,
+        '42',
+        undefined,
+        [inDiffIssue],
+      );
+
+      expect(batchResult.skippedAlreadyPosted).toBe(1);
+      expect(batchResult.postedInline).toBe(0);
+      expect(getRequests().reviewCallCount).toBe(0);
+    });
+
+    it('should post issues in a changed file but outside the diff as file-level comments', async () => {
+      const getRequests = stubGithubApi();
+      const outsideDiffLineIssue: AuditIssue = {
+        severity: 'low',
+        message: 'Magic number detected',
+        filePath: 'src/app.ts',
+        line: 250,
+        recommendation: 'Extract to a named constant.',
+      };
+
+      const batchResult = await githubPrReporter.postInlineComments(
+        mockAuditResult,
+        mockToken,
+        '42',
+        undefined,
+        [outsideDiffLineIssue],
+      );
+
+      expect(batchResult.postedFileLevel).toBe(1);
+      const fileLevelComment = getRequests().fileLevelComments[0];
+      expect(fileLevelComment?.path).toBe('src/app.ts');
+      expect(fileLevelComment?.subject_type).toBe('file');
+      expect(fileLevelComment?.body).toContain('Magic number detected');
+      expect(fileLevelComment?.body).toContain('src/app.ts:250');
+    });
+
+    it('should render a post plan without making any POST requests', async () => {
+      const getRequests = stubGithubApi([buildIssueMarker(outOfDiffIssue)]);
+      const outsideDiffLineIssue: AuditIssue = {
+        severity: 'low',
+        message: 'Magic number detected',
+        filePath: 'src/app.ts',
+        line: 250,
+      };
+
+      const poster = await githubPrReporter.createInlinePoster(mockToken, '42', undefined);
+      const plan = poster.renderPlan([inDiffIssue, outsideDiffLineIssue, outOfDiffIssue]);
+
+      expect(plan.skippedAlreadyPosted).toBe(1);
+      expect(plan.comments).toHaveLength(2);
+      expect(plan.comments[0]).toMatchObject({ placement: 'inline', target: 'src/app.ts:3' });
+      expect(plan.comments[1]).toMatchObject({ placement: 'file', target: 'src/app.ts' });
+      expect(plan.comments[0]?.body).toContain('Avoid using any');
+
+      const requests = getRequests();
+      expect(requests.reviewCallCount).toBe(0);
+      expect(requests.fileLevelComments).toHaveLength(0);
+    });
+
+    it('should compute placement and already-posted state via createInlinePoster', async () => {
+      stubGithubApi([buildIssueMarker(outOfDiffIssue)]);
+
+      const poster = await githubPrReporter.createInlinePoster(mockToken, '42', undefined);
+
+      expect(poster.getPlacement(inDiffIssue)).toBe('inline');
+      expect(poster.getPlacement({ ...inDiffIssue, line: 250 })).toBe('file');
+      expect(poster.getPlacement(outOfDiffIssue)).toBe('summary');
+      expect(poster.isAlreadyPosted(outOfDiffIssue)).toBe(true);
+      expect(poster.isAlreadyPosted(inDiffIssue)).toBe(false);
     });
   });
 });

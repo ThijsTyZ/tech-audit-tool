@@ -5,6 +5,7 @@ import {
   type AuditIssue,
   type AspectId,
 } from '../../types';
+import { findLineOfJsonKey } from '../../utils/lineFinder';
 
 interface VulnerabilitySummary {
   total: number;
@@ -238,11 +239,24 @@ export class DependenciesAspect implements AuditAspect {
           details += `\n\n...and ${(outdatedCount - 20).toString()} more.`;
         }
 
+        const firstOutdatedName = Object.keys(outdated)[0];
+        let line: number | undefined;
+        if (firstOutdatedName !== undefined) {
+          try {
+            const packageJsonContent = await context.readFile('package.json');
+            line = findLineOfJsonKey(packageJsonContent, firstOutdatedName);
+          } catch {
+            /* ignore */
+          }
+        }
+
         issues.push({
           severity: 'medium',
           message: `Found ${outdatedCount.toString()} outdated packages`,
           details,
           recommendation: 'Run `npm update` or check `npm outdated` for details.',
+          filePath: 'package.json',
+          ...(line === undefined ? {} : { line }),
         });
 
         return penalty;

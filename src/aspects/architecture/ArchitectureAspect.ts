@@ -9,11 +9,15 @@ import {
   type Severity,
   type AspectId,
 } from '../../types';
+import { buildPullRequestPromptContext } from '../../utils/promptContext';
 
 interface ArchitectureRecommendation {
   severity?: string;
   message?: string;
   details?: string;
+  filePath?: string;
+  line?: number;
+  recommendation?: string;
 }
 
 interface DetailedAnalysis {
@@ -68,14 +72,17 @@ export class ArchitectureAspect implements AuditAspect {
     const configContent = await this.gatherConfigContents(context);
 
     try {
-      const prompt = this.constructPrompt(fileTree, configContent);
+      const prompt = this.constructPrompt(fileTree, configContent, context);
       const response = await context.aiService.generate(
         prompt,
         'You are an automated code analysis tool. You must output ONLY RAW JSON. Do not use Markdown formatting. Do not explain your output.',
       );
 
       const result = this.parseAiResponse(response);
-      const issues = this.mapRecommendationsToIssues(result.recommendations || []);
+      const issues = this.mapRecommendationsToIssues(
+        result.recommendations || [],
+        new Set(filesToAnalyze),
+      );
       const detailedSection = this.formatDetailedAnalysis(result.detailedAnalysis);
 
       return {
@@ -200,8 +207,8 @@ export class ArchitectureAspect implements AuditAspect {
     return content;
   }
 
-  private constructPrompt(fileTree: string, configContent: string): string {
-    return `Analyze this project structure and evidence.
+  private constructPrompt(fileTree: string, configContent: string, context: AuditContext): string {
+    return `${buildPullRequestPromptContext(context)}Analyze this project structure and evidence.
 IMPORTANT: Output ONLY valid JSON. No markdown, no conversational text, no preambles.
 FILES:
 ${fileTree}
@@ -230,8 +237,14 @@ Expected JSON Structure:
     "architecturalLayers": [],
     "keyObservations": []
   },
-  "recommendations": [{ "severity": "medium", "message": "...", "details": "..." }]
+  "recommendations": [{ "severity": "medium", "message": "...", "details": "...", "filePath": "...", "line": 1, "recommendation": "..." }]
 }
+
+Rules for recommendations:
+- "filePath" MUST be one of the exact paths from FILES above (repo-relative). Omit it if the issue is not tied to a specific file.
+- "line" is the 1-based line number the issue applies to. Only include it when you are confident (e.g. a line you saw in CONFIGS). Omit it otherwise.
+- For project-wide issues, point at the most relevant config file (e.g. tsconfig.json for compiler settings, package.json for dependency issues).
+- "recommendation" is a concrete, actionable fix instruction (what to change and to what value), not a restatement of the problem.
 `;
   }
 
@@ -261,12 +274,30 @@ Expected JSON Structure:
     }
   }
 
-  private mapRecommendationsToIssues(recs: Array<ArchitectureRecommendation>): Array<AuditIssue> {
-    return recs.map((rec) => ({
-      severity: (rec.severity || 'medium') as Severity,
-      message: rec.message || 'Architectural Recommendation',
-      recommendation: rec.details || rec.message || 'Review architecture',
-    }));
+  private mapRecommendationsToIssues(
+    recs: Array<ArchitectureRecommendation>,
+    knownFiles: ReadonlySet<string>,
+  ): Array<AuditIssue> {
+    return recs.map((rec) => {
+      // Only accept file references the AI could actually have seen, to avoid posting bogus paths
+      let filePath: string | undefined;
+      if (rec.filePath !== undefined && knownFiles.has(rec.filePath)) {
+        filePath = rec.filePath;
+      }
+      let line: number | undefined;
+      if (filePath !== undefined && typeof rec.line === 'number' && rec.line > 0) {
+        line = Math.floor(rec.line);
+      }
+
+      return {
+        severity: (rec.severity || 'medium') as Severity,
+        message: rec.message || 'Architectural Recommendation',
+        ...(rec.details ? { details: rec.details } : {}),
+        recommendation: rec.recommendation || rec.details || rec.message || 'Review architecture',
+        ...(filePath === undefined ? {} : { filePath }),
+        ...(line === undefined ? {} : { line }),
+      };
+    });
   }
 
   private formatDetailedAnalysis(analysis?: DetailedAnalysis): string {

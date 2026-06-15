@@ -14,6 +14,7 @@ import {
   selectLevelFilter,
   selectProjectDirectory,
   selectProjectsToAudit,
+  setNonInteractiveMode,
 } from './shared';
 import { getAvailableAspects } from '../config/aspects';
 import { detectProjectProfile, formatProfileSummary } from '../core/ProjectProfileDetector';
@@ -23,6 +24,7 @@ import {
   fetchPrBranchesWithGhCli,
   fetchPullRequestInfo,
   parseGithubPrUrl,
+  resolveGithubToken,
 } from '../utils/githubApi';
 import { allSeverityLevels } from '../utils/levelFilter';
 import {
@@ -134,6 +136,13 @@ program
   )
   .option('--review', 'Run AI review of the audit report after completion')
   .option('--projects <names>', 'Comma-separated project names to audit (for monorepos)')
+  .option(
+    '--suggest-fixes',
+    'Generate AI-powered fix suggestions for issues posted as PR comments (skips the prompt)',
+  )
+  .option('--dry-run', 'Preview the PR comments in the terminal without posting to GitHub')
+  .option('--non-interactive', 'CI mode: skip all prompts and use defaults')
+  .option('--fail-under <score>', 'Exit with code 1 when the overall score is below this value')
   .addHelpText(
     'after',
     `
@@ -150,6 +159,16 @@ Examples:
   # Remote review (clones the repo, requires GITHUB_TOKEN)
   $ review-pr --pr-url https://github.com/owner/repo/pull/123 --github-token $GITHUB_TOKEN
 
+  # CI mode (e.g. GitHub Actions): no prompts, fail the job below a score of 70
+  $ review-pr --pr-url $PR_URL --non-interactive --fail-under 70
+
+  # Example GitHub Actions step:
+  #   - run: npx review-pr --pr-url \${{ github.event.pull_request.html_url }} \\
+  #       --non-interactive --fail-under 70
+  #     env:
+  #       GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+  #       ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
+
 When a GitHub PR URL is passed as the first argument, the tool:
   1. Looks for a local checkout of the repo (current directory or project history)
   2. Uses the gh CLI to resolve base/head branches and fetches remote refs
@@ -158,6 +177,10 @@ When a GitHub PR URL is passed as the first argument, the tool:
   )
   .action(async (directoryOrUrl: string | undefined, options: CliOptions): Promise<void> => {
     console.log(chalk.cyan.bold('\n🔍 PR Review Mode\n'));
+
+    if (options.nonInteractive === true) {
+      setNonInteractiveMode(true);
+    }
 
     // Detect if the positional argument is a GitHub PR URL
     const isPositionalUrl = Boolean(
@@ -196,6 +219,12 @@ When a GitHub PR URL is passed as the first argument, the tool:
 
         if (branches) {
           console.log(chalk.blue(`Branches: ${branches.headBranch} → ${branches.baseBranch}`));
+          if (branches.title !== undefined) {
+            options.pullRequestTitle = branches.title;
+          }
+          if (branches.description !== undefined) {
+            options.pullRequestDescription = branches.description;
+          }
 
           // Fetch remote refs so we have up-to-date origin/<branch>
           try {
@@ -213,7 +242,7 @@ When a GitHub PR URL is passed as the first argument, the tool:
           options.pullRequestHead = `origin/${branches.headBranch}`;
 
           // Set PR metadata for GitHub comment posting if token is available
-          const token = options.githubToken ?? process.env['GITHUB_TOKEN'];
+          const token = resolveGithubToken(options.githubToken);
           if (token) {
             options.githubToken = token;
           }
@@ -228,6 +257,15 @@ When a GitHub PR URL is passed as the first argument, the tool:
           rootDirectory = localPath;
 
           if (!options.pullRequestBase) {
+            if (options.nonInteractive === true) {
+              console.error(
+                chalk.red(
+                  'Error: could not determine PR branches via gh CLI; ' +
+                    '--non-interactive requires --pr-base in this case.',
+                ),
+              );
+              process.exit(1);
+            }
             options.pullRequestBase = await selectBaseBranch(rootDirectory);
           }
           saveLastBaseBranch(rootDirectory, options.pullRequestBase);
@@ -240,13 +278,13 @@ When a GitHub PR URL is passed as the first argument, the tool:
         }
       } else {
         // --- No local checkout: fall back to remote clone flow ---
-        const token = options.githubToken ?? process.env['GITHUB_TOKEN'];
+        const token = resolveGithubToken(options.githubToken);
         if (!token) {
           console.error(
             chalk.red(
               'Error: No local checkout found for ' +
-                `${owner}/${repo} and GITHUB_TOKEN is required to clone. ` +
-                'Provide via --github-token or GITHUB_TOKEN environment variable, ' +
+                `${owner}/${repo} and a GitHub token is required to clone. ` +
+                'Provide via --github-token, GITHUB_TOKEN, `gh auth login`, ' +
                 'or run from within the project directory.',
             ),
           );
@@ -274,17 +312,21 @@ When a GitHub PR URL is passed as the first argument, the tool:
         options.pullRequestHead = 'HEAD';
         options.githubToken = token;
         options.pullRequestNumber = String(prNumber);
+        options.pullRequestTitle = prInfo.title;
+        if (prInfo.description !== undefined) {
+          options.pullRequestDescription = prInfo.description;
+        }
 
         console.log(chalk.green('Repository cloned successfully'));
       }
     } else if (isFlagRemoteMode) {
       // --- Remote PR Review Mode (via flags) ---
-      const token = options.githubToken ?? process.env['GITHUB_TOKEN'];
+      const token = resolveGithubToken(options.githubToken);
       if (!token) {
         console.error(
           chalk.red(
-            'Error: GITHUB_TOKEN is required for remote PR review. ' +
-              'Provide via --github-token or GITHUB_TOKEN environment variable.',
+            'Error: a GitHub token is required for remote PR review. ' +
+              'Provide via --github-token, GITHUB_TOKEN, or `gh auth login`.',
           ),
         );
         process.exit(1);
@@ -342,17 +384,31 @@ When a GitHub PR URL is passed as the first argument, the tool:
       options.pullRequestHead = 'HEAD';
       options.githubToken = token;
       options.pullRequestNumber = String(prNumber);
+      options.pullRequestTitle = prInfo.title;
+      if (prInfo.description !== undefined) {
+        options.pullRequestDescription = prInfo.description;
+      }
 
       console.log(chalk.green('Repository cloned successfully'));
     } else {
       // --- Local PR Review Mode ---
-      rootDirectory = directoryOrUrl
-        ? path.resolve(process.cwd(), directoryOrUrl)
-        : await selectProjectDirectory();
+      if (directoryOrUrl) {
+        rootDirectory = path.resolve(process.cwd(), directoryOrUrl);
+      } else if (options.nonInteractive === true) {
+        rootDirectory = process.cwd();
+      } else {
+        rootDirectory = await selectProjectDirectory();
+      }
       console.log(chalk.blue(`Project: ${rootDirectory}`));
 
       // Base Branch Selection
       if (!options.pullRequestBase) {
+        if (options.nonInteractive === true) {
+          console.error(
+            chalk.red('Error: --non-interactive requires --pr-base (or --pr-url) to be set.'),
+          );
+          process.exit(1);
+        }
         options.pullRequestBase = await selectBaseBranch(rootDirectory);
       }
 
@@ -410,34 +466,57 @@ When a GitHub PR URL is passed as the first argument, the tool:
       );
       saveSelectedAspects(rootDirectory, selectedAspectIds);
 
-      // --- Report Format Selection ---
-      if (!options.report) {
-        const inquirerModule = await import('inquirer');
-        const inquirer = inquirerModule.default;
-        const { format } = (await inquirer.prompt([
-          {
-            type: 'list',
-            name: 'format',
-            message: 'Select report format:',
-            choices: [
-              { name: 'Markdown', value: 'markdown' },
-              { name: 'HTML', value: 'html' },
-              { name: 'AI Prompt', value: 'prompt' },
-            ],
-            default: 'markdown',
-          },
-        ])) as { format: string };
-        options.report = format;
-      }
-
       // --- GitHub Posting Info ---
-      const githubToken = options.githubToken ?? process.env['GITHUB_TOKEN'];
+      const githubToken = resolveGithubToken(options.githubToken);
       const pullRequestNumber = options.pullRequestNumber ?? process.env['PR_NUMBER'];
 
       if (githubToken && pullRequestNumber) {
         options.githubToken = githubToken;
         options.pullRequestNumber = pullRequestNumber;
         console.log(chalk.blue(`GitHub PR #${pullRequestNumber} — will post comment after audit`));
+      }
+
+      // --- Report Format Selection ---
+      if (!options.report && options.nonInteractive === true) {
+        options.report = githubToken && pullRequestNumber ? 'github-inline-all' : 'markdown';
+        console.log(chalk.blue(`Report format (non-interactive): ${options.report}`));
+      }
+      if (!options.report) {
+        const isGitHubPr = Boolean(pullRequestNumber);
+        const inquirerModule = await import('inquirer');
+        const inquirer = inquirerModule.default;
+        const choices: Array<{ name: string; value: string }> = [
+          { name: 'Markdown', value: 'markdown' },
+          { name: 'HTML', value: 'html' },
+          { name: 'AI Prompt', value: 'prompt' },
+        ];
+        if (isGitHubPr) {
+          choices.push(
+            { name: 'Create PR comment for all issues', value: 'github-inline-all' },
+            { name: 'Create PR comment for selected issues', value: 'github-inline-select' },
+          );
+        }
+        const { format } = (await inquirer.prompt([
+          {
+            type: 'list',
+            name: 'format',
+            message: 'Select report format:',
+            choices,
+            default: 'markdown',
+          },
+        ])) as { format: string };
+        options.report = format;
+
+        const isGitHubInlineFormat =
+          format === 'github-inline-all' || format === 'github-inline-select';
+        if (isGitHubInlineFormat && !githubToken) {
+          console.log(
+            chalk.yellow(
+              'Warning: No GitHub token found. Set GITHUB_TOKEN, pass --github-token, ' +
+                'or run `gh auth login` to post PR comments.',
+            ),
+          );
+        }
       }
 
       // --- Level Filter Selection ---

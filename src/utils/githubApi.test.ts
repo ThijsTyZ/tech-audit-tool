@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   detectRepoFromGitRemote,
   fetchPrBranchesWithGhCli,
   fetchPullRequestInfo,
   parseGithubPrUrl,
+  resolveGithubToken,
 } from './githubApi';
 
 vi.mock('node:child_process');
@@ -241,9 +242,37 @@ describe('githubApi', () => {
       expect(result).toEqual({ baseBranch: 'main', headBranch: 'feature/foo' });
       expect(mockExecFileSync).toHaveBeenCalledWith(
         'gh',
-        ['pr', 'view', '123', '--repo', 'owner/repo', '--json', 'baseRefName,headRefName'],
+        [
+          'pr',
+          'view',
+          '123',
+          '--repo',
+          'owner/repo',
+          '--json',
+          'baseRefName,headRefName,title,body',
+        ],
         expect.objectContaining({ cwd: '/some/path' }),
       );
+    });
+
+    it('should include the PR title and description when gh returns them', () => {
+      mockExecFileSync.mockReturnValue(
+        JSON.stringify({
+          baseRefName: 'main',
+          headRefName: 'feature/foo',
+          title: 'Add login form',
+          body: 'Implements OAuth login.',
+        }),
+      );
+
+      const result = fetchPrBranchesWithGhCli(123, 'owner', 'repo', '/some/path');
+
+      expect(result).toEqual({
+        baseBranch: 'main',
+        headBranch: 'feature/foo',
+        title: 'Add login form',
+        description: 'Implements OAuth login.',
+      });
     });
 
     it('should return undefined when gh CLI fails', () => {
@@ -272,6 +301,47 @@ describe('githubApi', () => {
       const result = fetchPrBranchesWithGhCli(101, 'owner', 'repo', '/some/path');
 
       expect(result).toBeUndefined();
+    });
+  });
+
+  describe('resolveGithubToken', () => {
+    beforeEach(() => {
+      delete process.env['GITHUB_TOKEN'];
+    });
+
+    afterEach(() => {
+      delete process.env['GITHUB_TOKEN'];
+    });
+
+    it('should prefer the explicit token', () => {
+      process.env['GITHUB_TOKEN'] = 'env-token';
+
+      expect(resolveGithubToken('flag-token')).toBe('flag-token');
+      expect(mockExecFileSync).not.toHaveBeenCalled();
+    });
+
+    it('should fall back to the GITHUB_TOKEN environment variable', () => {
+      process.env['GITHUB_TOKEN'] = 'env-token';
+
+      expect(resolveGithubToken()).toBe('env-token');
+      expect(mockExecFileSync).not.toHaveBeenCalled();
+    });
+
+    it('should fall back to the gh CLI when flag and env are missing', () => {
+      mockExecFileSync.mockReturnValue('gh-token\n');
+
+      expect(resolveGithubToken()).toBe('gh-token');
+      expect(mockExecFileSync).toHaveBeenCalledWith('gh', ['auth', 'token'], {
+        encoding: 'utf8',
+      });
+    });
+
+    it('should return undefined when no token source is available', () => {
+      mockExecFileSync.mockImplementation(() => {
+        throw new Error('gh: command not found');
+      });
+
+      expect(resolveGithubToken()).toBeUndefined();
     });
   });
 });
