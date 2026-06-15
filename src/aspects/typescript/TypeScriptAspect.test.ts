@@ -63,6 +63,40 @@ describe('TypeScriptAspect', () => {
     );
     expect(strictIssue).toBeDefined();
     expect(strictIssue?.details).toContain('recommended as a baseline');
+    expect(strictIssue?.filePath).toBe('tsconfig.json');
+  });
+
+  it('should point flag issues at the line in tsconfig.json where the flag is declared', async () => {
+    const tsconfigContent = `{
+  "compilerOptions": {
+    "strict": false,
+    "noImplicitAny": false
+  }
+}`;
+    const context = mockContext(['tsconfig.json'], {
+      'tsconfig.json': tsconfigContent,
+    });
+
+    const result = await aspect.run(context);
+    const issue = result.issues.find((index) => index.message === 'noImplicitAny is disabled');
+    expect(issue?.filePath).toBe('tsconfig.json');
+    expect(issue?.line).toBe(4);
+  });
+
+  it('should fall back to the compilerOptions line for flags missing from tsconfig.json', async () => {
+    const tsconfigContent = `{
+  "compilerOptions": {
+    "strict": false
+  }
+}`;
+    const context = mockContext(['tsconfig.json'], {
+      'tsconfig.json': tsconfigContent,
+    });
+
+    const result = await aspect.run(context);
+    const issue = result.issues.find((index) => index.message === 'noImplicitAny is disabled');
+    expect(issue?.filePath).toBe('tsconfig.json');
+    expect(issue?.line).toBe(2);
   });
 
   it('should deduct points for missing individual strict flags', async () => {

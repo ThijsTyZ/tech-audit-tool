@@ -9,6 +9,11 @@ import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
 import { type ProjectProfile } from '../core/ProjectProfileDetector';
 import { type ScoreComparison } from '../core/ScoreHistory';
+import {
+  type BatchPostResult,
+  type CommentPlacement,
+  type PostPlan,
+} from '../reporters/GithubPrReporter';
 import { type AiService } from '../services/AiService';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAiService } from '../services/OpenAiService';
@@ -16,7 +21,9 @@ import {
   type AspectId,
   type AuditCategory,
   type AuditConfig,
+  type AuditIssue,
   type AuditResult,
+  type FixSuggestion,
   type Severity,
 } from '../types';
 import { allSeverityLevels, filterResultsByLevel } from '../utils/levelFilter';
@@ -44,6 +51,8 @@ export interface CliOptions {
   githubToken?: string;
   pullRequestNumber?: string;
   pullRequestUrl?: string;
+  pullRequestTitle?: string;
+  pullRequestDescription?: string;
   repo?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --install-deps flag
   installDeps?: boolean;
@@ -55,7 +64,24 @@ export interface CliOptions {
   suggestFixes?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-history flag
   history?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --dry-run flag
+  dryRun?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --non-interactive flag
+  nonInteractive?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --fail-under flag
+  failUnder?: string;
   projects?: string;
+}
+
+let isNonInteractiveModeEnabled = false;
+
+/** Enables CI mode: all interactive prompts are skipped and defaults are used. */
+export function setNonInteractiveMode(isEnabled: boolean): void {
+  isNonInteractiveModeEnabled = isEnabled;
+}
+
+export function isNonInteractiveMode(): boolean {
+  return isNonInteractiveModeEnabled;
 }
 
 export function getOutputFilename(
@@ -177,6 +203,10 @@ export async function selectAspectIds(
     );
   }
 
+  if (isNonInteractiveModeEnabled) {
+    return availableAspects.map((aspect) => aspect.id);
+  }
+
   const previousSet = previouslySelectedAspects ? new Set(previouslySelectedAspects) : undefined;
 
   const inquirerModule = await import('inquirer');
@@ -250,6 +280,10 @@ export async function selectLevelFilter(): Promise<ReadonlyArray<Severity>> {
         'Warning: No valid levels found in LEVEL_FILTER. Falling back to interactive selection.',
       ),
     );
+  }
+
+  if (isNonInteractiveModeEnabled) {
+    return allSeverityLevels;
   }
 
   const inquirerModule = await import('inquirer');
@@ -574,6 +608,10 @@ export async function selectProjectsToAudit(
     );
   }
 
+  if (isNonInteractiveModeEnabled) {
+    return allProjects;
+  }
+
   // 3. Interactive prompt
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
@@ -670,6 +708,12 @@ async function buildAuditContext(
   );
 
   context.config = await loadConfig(project.path);
+  if (options.pullRequestTitle !== undefined) {
+    context.pullRequestTitle = options.pullRequestTitle;
+  }
+  if (options.pullRequestDescription !== undefined) {
+    context.pullRequestDescription = options.pullRequestDescription;
+  }
   return { context };
 }
 
@@ -731,6 +775,7 @@ async function promptOverwrite(outputFilename: string, outputPath: string): Prom
   const fs = await import('node:fs/promises');
   try {
     await fs.access(outputPath);
+    if (isNonInteractiveModeEnabled) return true;
     const inquirerModule = await import('inquirer');
     const inquirer = inquirerModule.default;
     const { overwrite } = (await inquirer.prompt([
@@ -750,7 +795,7 @@ async function promptOverwrite(outputFilename: string, outputPath: string): Prom
   }
 }
 
-async function openReportInBrowser(outputPath: string): Promise<void> {
+async function openInBrowser(target: string, description = 'report'): Promise<void> {
   const { execFile } = await import('node:child_process');
   let openCommand = 'xdg-open';
   if (process.platform === 'darwin') {
@@ -759,13 +804,30 @@ async function openReportInBrowser(outputPath: string): Promise<void> {
     openCommand = 'start';
   }
 
-  execFile(openCommand, [outputPath], (error) => {
+  execFile(openCommand, [target], (error) => {
     if (error) {
-      console.debug('Failed to open report automatically:', error);
+      console.debug(`Failed to open ${description} automatically:`, error);
     } else {
-      console.log(chalk.blue(`Opening report in browser...`));
+      console.log(chalk.blue(`Opening ${description} in browser...`));
     }
   });
+}
+
+async function openPullRequestPage(options: CliOptions, projectPath: string): Promise<void> {
+  if (!options.pullRequestNumber) return;
+
+  let url = options.pullRequestUrl;
+  if (!url) {
+    try {
+      const { githubPrReporter } = await import('../reporters/GithubPrReporter');
+      url = await githubPrReporter.getPullRequestUrl(options.pullRequestNumber, projectPath);
+    } catch (error) {
+      console.debug('Could not determine PR URL to open:', error);
+      return;
+    }
+  }
+
+  await openInBrowser(url, 'pull request');
 }
 
 async function runAiReview(
@@ -798,6 +860,7 @@ async function shouldRunAiReview(
 ): Promise<boolean> {
   if (!write || !aiService) return false;
   if (options.review === true) return true;
+  if (isNonInteractiveModeEnabled) return false;
 
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
@@ -812,12 +875,23 @@ async function shouldRunAiReview(
   return shouldReview;
 }
 
+function createProjectFileReader(projectRoot: string): (filePath: string) => Promise<string> {
+  return async (filePath: string): Promise<string> => {
+    const fs = await import('node:fs/promises');
+    const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(projectRoot, filePath);
+    return fs.readFile(absolutePath, 'utf8');
+  };
+}
+
 async function shouldRunFixSuggestions(
   aiService: AiService | undefined,
   options: CliOptions,
+  promptMessage = 'Would you like AI to generate fix suggestions for found issues?',
+  promptDefault = false,
 ): Promise<boolean> {
   if (!aiService) return false;
   if (options.suggestFixes === true) return true;
+  if (isNonInteractiveModeEnabled) return false;
 
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
@@ -825,8 +899,8 @@ async function shouldRunFixSuggestions(
     {
       type: 'confirm',
       name: 'shouldSuggest',
-      message: 'Would you like AI to generate fix suggestions for found issues?',
-      default: false,
+      message: promptMessage,
+      default: promptDefault,
     },
   ])) as { shouldSuggest: boolean };
   return shouldSuggest;
@@ -844,12 +918,12 @@ async function runFixSuggestions(
 
   console.log(chalk.cyan('\nGenerating AI fix suggestions for found issues...'));
 
-  const readFile = async (filePath: string): Promise<string> => {
-    const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(projectRoot, filePath);
-    return fs.readFile(absolutePath, 'utf8');
-  };
-
-  const fixResult = await generateFixSuggestions(result, aiService, readFile, projectRoot);
+  const fixResult = await generateFixSuggestions(
+    result,
+    aiService,
+    createProjectFileReader(projectRoot),
+    projectRoot,
+  );
   const fixMarkdown = formatFixSuggestionsAsMarkdown(fixResult, projectRoot);
 
   const fixPath = outputPath.replace(/\.\w+$/, '-fixes.md');
@@ -891,28 +965,429 @@ async function writeReportToFile(
 
   addProjectToHistory(project.path, project.name);
   if (options.report === 'html' || options.report === 'prompt') {
-    await openReportInBrowser(outputPath);
+    await openInBrowser(outputPath);
   }
 
   return outputPath;
+}
+
+async function generateFixesForIssues(
+  issues: ReadonlyArray<AuditIssue>,
+  aiService: AiService,
+  projectRoot: string,
+  projectName: string,
+): Promise<ReadonlyMap<AuditIssue, FixSuggestion>> {
+  const { generateFixSuggestionsForIssues } = await import('../core/FixSuggester');
+
+  const fixResult = await generateFixSuggestionsForIssues(
+    issues,
+    aiService,
+    createProjectFileReader(projectRoot),
+    projectRoot,
+    projectName,
+  );
+
+  // FixSuggester copies issue objects, so match suggestions back by content
+  const fixes = new Map<AuditIssue, FixSuggestion>();
+  for (const suggestion of fixResult.suggestions) {
+    const match = issues.find(
+      (issue) =>
+        !fixes.has(issue) &&
+        issue.message === suggestion.issue.message &&
+        issue.line === suggestion.issue.line &&
+        issue.severity === suggestion.issue.severity,
+    );
+    if (match) {
+      fixes.set(match, suggestion);
+    }
+  }
+  return fixes;
+}
+
+const severityColor: Readonly<Record<string, (s: string) => string>> = {
+  critical: chalk.red.bold,
+  high: chalk.red,
+  medium: chalk.yellow,
+  low: chalk.blue,
+  info: chalk.gray,
+};
+
+function formatIssueLocation(issue: AuditIssue): string | undefined {
+  if (issue.filePath === undefined) return undefined;
+  return issue.line === undefined ? issue.filePath : `${issue.filePath}:${String(issue.line)}`;
+}
+
+function printIssuePreview(issue: AuditIssue): void {
+  const colorFunction = severityColor[issue.severity] ?? chalk.white;
+  const location = formatIssueLocation(issue);
+
+  console.log('');
+  console.log(colorFunction(`● [${issue.severity.toUpperCase()}] ${issue.message}`));
+  if (location !== undefined) {
+    console.log(chalk.dim(`  ${location}`));
+  }
+  if (issue.details !== undefined) {
+    console.log(chalk.white(`  ${issue.details}`));
+  }
+  if (issue.recommendation !== undefined) {
+    console.log(chalk.cyan(`  → ${issue.recommendation}`));
+  }
+  if (issue.codeContext !== undefined && issue.codeContext.lines.length > 0) {
+    console.log('');
+    for (const contextLine of issue.codeContext.lines) {
+      const linePrefix = `  ${String(contextLine.lineNumber).padStart(4)} │ `;
+      if (contextLine.isIssueLine) {
+        console.log(chalk.red(`${linePrefix}${contextLine.content}`));
+      } else {
+        console.log(chalk.dim(`${linePrefix}${contextLine.content}`));
+      }
+    }
+  } else if (issue.snippet !== undefined) {
+    console.log('');
+    console.log(chalk.dim(`  ${String(issue.line ?? '').padStart(4)} │ `) + issue.snippet);
+  }
+  console.log('');
+}
+
+function printDryRunPlan(plan: PostPlan): void {
+  const placementLabel: Readonly<Record<CommentPlacement, string>> = {
+    inline: 'inline comment on',
+    file: 'file-level comment on',
+    summary: 'summary comment:',
+  };
+
+  console.log(chalk.bold.cyan('\n── Dry run: no comments will be posted ──'));
+  for (const comment of plan.comments) {
+    console.log('');
+    console.log(
+      chalk.cyan(`── would post ${placementLabel[comment.placement]} ${comment.target} ──`),
+    );
+    console.log(comment.body);
+  }
+  if (plan.skippedAlreadyPosted > 0) {
+    console.log('');
+    console.log(
+      chalk.dim(`⏭ Would skip ${String(plan.skippedAlreadyPosted)} already posted issue(s)`),
+    );
+  }
+  if (plan.comments.length === 0) {
+    console.log(chalk.dim('Nothing would be posted.'));
+  }
+  console.log('');
+}
+
+function logBatchResult(batchResult: BatchPostResult): void {
+  const parts: Array<string> = [];
+  if (batchResult.postedInline > 0) {
+    parts.push(`${String(batchResult.postedInline)} inline`);
+  }
+  if (batchResult.postedFileLevel > 0) {
+    parts.push(`${String(batchResult.postedFileLevel)} file-level`);
+  }
+  if (batchResult.postedSummary > 0) {
+    parts.push(`${String(batchResult.postedSummary)} in summary`);
+  }
+  if (parts.length > 0) {
+    console.log(chalk.green(`✓ Posted ${parts.join(', ')} comment(s)`));
+  }
+  if (batchResult.skippedAlreadyPosted > 0) {
+    console.log(
+      chalk.dim(`⏭ Skipped ${String(batchResult.skippedAlreadyPosted)} already posted issue(s)`),
+    );
+  }
+  if (parts.length === 0 && batchResult.skippedAlreadyPosted === 0) {
+    console.log(chalk.dim('Nothing to post.'));
+  }
+}
+
+async function selectAndPostIssues(
+  result: AuditResult,
+  token: string,
+  pullRequestNumber: string,
+  projectPath: string,
+  aiService: AiService | undefined,
+  options: CliOptions,
+): Promise<void> {
+  const { githubPrReporter } = await import('../reporters/GithubPrReporter');
+
+  console.log(chalk.cyan('Preparing PR diff context...'));
+  const poster = await githubPrReporter.createInlinePoster(token, pullRequestNumber, projectPath);
+
+  const allIssues = result.aspects.flatMap((aspect) => [...aspect.issues]);
+  if (allIssues.length === 0) {
+    console.log(chalk.green('No issues found — nothing to post.'));
+    return;
+  }
+
+  if (isNonInteractiveModeEnabled) {
+    // CI mode: post everything that is new, no prompts
+    let ciFixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
+    if (options.suggestFixes === true && aiService) {
+      const issuesWithFile = allIssues.filter((issue) => issue.filePath !== undefined);
+      ciFixes = await generateFixesForIssues(
+        issuesWithFile,
+        aiService,
+        projectPath,
+        result.projectName,
+      );
+    }
+    if (options.dryRun === true) {
+      printDryRunPlan(poster.renderPlan(allIssues, ciFixes));
+      return;
+    }
+    logBatchResult(await poster.postBatch(allIssues, ciFixes));
+    return;
+  }
+
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const { Separator } = inquirer;
+
+  const placementAnnotation: Readonly<Record<CommentPlacement, string>> = {
+    inline: '',
+    file: chalk.yellow(' (outside diff → file-level)'),
+    summary: chalk.yellow(' (not in PR → summary)'),
+  };
+
+  const severityRank = (severity: Severity): number => allSeverityLevels.indexOf(severity);
+  const sortedIssues = allIssues.toSorted(
+    (a, b) => severityRank(a.severity) - severityRank(b.severity),
+  );
+
+  const choices: Array<
+    { name: string; value: AuditIssue; checked: boolean } | InstanceType<typeof Separator>
+  > = [];
+  let currentSeverity: Severity | undefined;
+  for (const issue of sortedIssues) {
+    if (issue.severity !== currentSeverity) {
+      currentSeverity = issue.severity;
+      choices.push(new Separator(`── ${currentSeverity.toUpperCase()} ${'─'.repeat(50)}`));
+    }
+
+    const placement = poster.getPlacement(issue);
+    const isPosted = poster.isAlreadyPosted(issue);
+    const location = formatIssueLocation(issue);
+    const colorFunction = severityColor[issue.severity] ?? chalk.white;
+    const name =
+      colorFunction(issue.message) +
+      (location === undefined ? '' : chalk.dim(` — ${location}`)) +
+      placementAnnotation[placement] +
+      (isPosted ? chalk.dim(' (already posted)') : '');
+
+    choices.push({
+      name,
+      value: issue,
+      checked: placement === 'inline' && !isPosted,
+    });
+  }
+
+  const { selectedIssues } = (await inquirer.prompt([
+    {
+      type: 'checkbox',
+      name: 'selectedIssues',
+      message: 'Select issues to post to the PR',
+      choices,
+      pageSize: 20,
+    },
+  ])) as { selectedIssues: Array<AuditIssue> };
+
+  if (selectedIssues.length === 0) {
+    console.log(chalk.dim('No issues selected — nothing posted.'));
+    return;
+  }
+
+  const { shouldReviewIndividually } = (await inquirer.prompt([
+    {
+      type: 'confirm',
+      name: 'shouldReviewIndividually',
+      message: 'Review each selected issue individually before posting?',
+      default: false,
+    },
+  ])) as { shouldReviewIndividually: boolean };
+
+  let issuesToPost = selectedIssues;
+  if (shouldReviewIndividually) {
+    const confirmedIssues: Array<AuditIssue> = [];
+    for (const issue of selectedIssues) {
+      printIssuePreview(issue);
+      const { shouldInclude } = (await inquirer.prompt([
+        {
+          type: 'confirm',
+          name: 'shouldInclude',
+          message: 'Include this issue?',
+          default: true,
+        },
+      ])) as { shouldInclude: boolean };
+      if (shouldInclude) {
+        confirmedIssues.push(issue);
+      }
+    }
+    issuesToPost = confirmedIssues;
+  }
+
+  if (issuesToPost.length === 0) {
+    console.log(chalk.dim('No issues left after review — nothing posted.'));
+    return;
+  }
+
+  const shouldGenerateFixes = await shouldRunFixSuggestions(
+    aiService,
+    options,
+    'Generate AI fix suggestions for the issues you post?',
+    true,
+  );
+
+  let fixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
+  if (shouldGenerateFixes && aiService) {
+    console.log(chalk.cyan('Generating AI fix suggestions for selected issues...'));
+    const issuesWithFile = issuesToPost.filter((issue) => issue.filePath !== undefined);
+    fixes = await generateFixesForIssues(
+      issuesWithFile,
+      aiService,
+      projectPath,
+      result.projectName,
+    );
+    console.log(chalk.green(`Generated ${String(fixes.size)} fix suggestion(s).`));
+  }
+
+  if (options.dryRun === true) {
+    printDryRunPlan(poster.renderPlan(issuesToPost, fixes));
+    return;
+  }
+
+  console.log(chalk.cyan(`Posting ${String(issuesToPost.length)} issue(s) to the PR...`));
+  const batchResult = await poster.postBatch(issuesToPost, fixes);
+  logBatchResult(batchResult);
+}
+
+function applyFailUnderThreshold(result: AuditResult, options: CliOptions): void {
+  if (options.failUnder === undefined) return;
+
+  const threshold = Number(options.failUnder);
+  if (Number.isNaN(threshold)) {
+    console.warn(chalk.yellow(`Warning: invalid --fail-under value: ${options.failUnder}`));
+    return;
+  }
+
+  if (result.overallScore < threshold) {
+    process.exitCode = 1;
+    console.error(
+      chalk.red(
+        `✗ Overall score ${result.overallScore.toString()} is below the --fail-under threshold of ${threshold.toString()}`,
+      ),
+    );
+  }
 }
 
 async function postToGitHub(
   result: AuditResult,
   project: ProjectInfo,
   options: CliOptions,
+  aiService: AiService | undefined,
 ): Promise<void> {
-  if (!options.githubToken || !options.pullRequestNumber) return;
+  const isInlineMode =
+    options.report === 'github-inline-all' || options.report === 'github-inline-select';
+
+  if (!options.pullRequestNumber) return;
+
+  if (!options.githubToken) {
+    const { resolveGithubToken } = await import('../utils/githubApi');
+    const resolvedToken = resolveGithubToken();
+    if (resolvedToken !== undefined) {
+      options.githubToken = resolvedToken;
+    }
+  }
+
+  if (!options.githubToken) {
+    if (isInlineMode) {
+      console.error(
+        chalk.red(
+          'Cannot post PR comments: no GitHub token available. ' +
+            'Set GITHUB_TOKEN, pass --github-token, or run `gh auth login`.',
+        ),
+      );
+    }
+    return;
+  }
 
   try {
-    const { githubPrReporter } = await import('../reporters/GithubPrReporter');
-    await githubPrReporter.postComment(
-      result,
-      options.githubToken,
-      options.pullRequestNumber,
-      project.path,
-    );
-    console.log(chalk.green(`Successfully posted PR comment to GitHub for ${project.name}`));
+    if (options.report === 'github-inline-select') {
+      await selectAndPostIssues(
+        result,
+        options.githubToken,
+        options.pullRequestNumber,
+        project.path,
+        aiService,
+        options,
+      );
+      if (options.dryRun !== true) {
+        console.log(chalk.green(`Done posting selected inline PR comments for ${project.name}`));
+      }
+    } else if (options.report === 'github-inline-all') {
+      const { githubPrReporter } = await import('../reporters/GithubPrReporter');
+      const issuesToPost = result.aspects.flatMap((aspect) => [...aspect.issues]);
+
+      let fixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
+      const shouldGenerateFixes = await shouldRunFixSuggestions(
+        aiService,
+        options,
+        'Generate AI fix suggestions for the issues being posted?',
+        true,
+      );
+      if (shouldGenerateFixes && aiService) {
+        console.log(chalk.cyan('Generating AI fix suggestions for issues to post...'));
+        const issuesWithFile = issuesToPost.filter((issue) => issue.filePath !== undefined);
+        fixes = await generateFixesForIssues(
+          issuesWithFile,
+          aiService,
+          project.path,
+          result.projectName,
+        );
+        console.log(chalk.green(`Generated ${String(fixes.size)} fix suggestion(s).`));
+      }
+
+      if (options.dryRun === true) {
+        const poster = await githubPrReporter.createInlinePoster(
+          options.githubToken,
+          options.pullRequestNumber,
+          project.path,
+        );
+        printDryRunPlan(poster.renderPlan(issuesToPost, fixes));
+        return;
+      }
+
+      const batchResult = await githubPrReporter.postInlineComments(
+        result,
+        options.githubToken,
+        options.pullRequestNumber,
+        project.path,
+        issuesToPost,
+        fixes,
+      );
+      logBatchResult(batchResult);
+      console.log(
+        chalk.green(`Successfully posted inline PR comments to GitHub for ${project.name}`),
+      );
+    } else {
+      const { githubPrReporter } = await import('../reporters/GithubPrReporter');
+      if (options.dryRun === true) {
+        const { reportGenerator } = await import('../core/ReportGenerator');
+        console.log(chalk.bold.cyan('\n── Dry run: would post this summary comment ──\n'));
+        console.log(reportGenerator.generateMarkdown(result));
+        return;
+      }
+      await githubPrReporter.postComment(
+        result,
+        options.githubToken,
+        options.pullRequestNumber,
+        project.path,
+      );
+      console.log(chalk.green(`Successfully posted PR comment to GitHub for ${project.name}`));
+    }
+
+    if (options.dryRun !== true) {
+      await openPullRequestPage(options, project.path);
+    }
   } catch (error) {
     console.error(chalk.red(`Failed to post PR comment to GitHub for ${project.name}:`), error);
   }
@@ -1019,14 +1494,20 @@ export async function auditProject(
       ? filterResultsByLevel(baseResult, options.levelFilter)
       : baseResult;
 
-  // Enrich issues with surrounding code context for HTML reports
-  if (options.report === 'html') {
+  // Enrich issues with surrounding code context for HTML reports and GitHub PR comments
+  const isGitHubPostingMode =
+    options.report === 'github-inline-all' ||
+    options.report === 'github-inline-select' ||
+    options.pullRequestNumber !== undefined;
+  if (options.report === 'html' || isGitHubPostingMode) {
     const { enrichResultWithCodeContext } = await import('../utils/codeContextEnricher');
     result = await enrichResultWithCodeContext(result, (filePath) => context.readFile(filePath));
   }
 
   console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
+
+  applyFailUnderThreshold(result, options);
 
   // Score history: record and compare with previous run (skip in PR mode)
   let scoreComparison: ScoreComparison | undefined;
@@ -1060,6 +1541,14 @@ export async function auditProject(
     aspectCategoryMap.set(aspect.id, aspect.category);
   }
 
+  const isGitHubInlineMode =
+    options.report === 'github-inline-all' || options.report === 'github-inline-select';
+
+  if (isGitHubInlineMode) {
+    await postToGitHub(result, project, options, aiService);
+    return;
+  }
+
   const { content: reportContent, extension } = generateReport(
     result,
     options.report,
@@ -1088,7 +1577,7 @@ export async function auditProject(
     options,
   );
 
-  await postToGitHub(result, project, options);
+  await postToGitHub(result, project, options, aiService);
 
   if (outputPath && (await shouldRunAiReview(true, aiService, options)) && aiService) {
     try {
@@ -1153,6 +1642,7 @@ export async function selectProjectDirectory(): Promise<string> {
 }
 
 async function selectAiModel(aiService: AiService): Promise<void> {
+  if (isNonInteractiveModeEnabled) return;
   try {
     const availableModels = await aiService.getAvailableModels();
     if (availableModels.length === 0) return;
@@ -1197,6 +1687,10 @@ export async function selectAiProvider(options: CliOptions): Promise<AiService |
   }
 
   let selectedProvider = options.provider ?? process.env['AI_PROVIDER'];
+
+  if (!selectedProvider && isNonInteractiveModeEnabled) {
+    selectedProvider = anthropicKey ? 'anthropic' : 'openai';
+  }
 
   if (!selectedProvider) {
     if (anthropicKey && openaiKey) {

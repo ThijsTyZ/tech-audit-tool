@@ -8,6 +8,7 @@ import {
 } from '../types';
 import { parseAiResponse } from '../utils/aiResponseParser';
 import { toRelativePosixPath } from '../utils/fileFilters';
+import { getLanguageFromFilePath } from '../utils/languageDetection';
 
 const systemPrompt = `You are a senior developer providing concrete code fixes for issues found in a code audit.
 For each issue, provide the original problematic code and a corrected version with a clear explanation.
@@ -265,18 +266,31 @@ async function processFileBatch(
   }
 }
 
-export async function generateFixSuggestions(
-  auditResult: AuditResult,
+export async function generateFixSuggestionsForIssues(
+  issues: ReadonlyArray<AuditIssue>,
   aiService: AiService,
   readFile: (path: string) => Promise<string>,
   projectRoot: string,
+  projectName: string,
 ): Promise<FixSuggestionsResult> {
-  const allIssues = collectIssuesWithFiles(auditResult, projectRoot);
-  const groupedIssues = groupByFile(allIssues);
+  const issuesWithFiles: Array<IssueWithFile> = [];
+  for (const issue of issues) {
+    if (issue.filePath) {
+      issuesWithFiles.push({
+        issue,
+        filePath: normalizeIssueFilePath(issue.filePath, projectRoot),
+      });
+    }
+  }
+  const sortedIssues = issuesWithFiles.toSorted(
+    (a, b) => severityRank(a.issue.severity) - severityRank(b.issue.severity),
+  );
+
+  const groupedIssues = groupByFile(sortedIssues);
   const allSuggestions: Array<FixSuggestion> = [];
 
-  for (const [filePath, issues] of groupedIssues) {
-    const issueLines = issues
+  for (const [filePath, fileIssues] of groupedIssues) {
+    const issueLines = fileIssues
       .map((item) => item.issue.line)
       .filter((line): line is number => line !== undefined);
     const codeContext = await readFileContext(filePath, readFile, issueLines);
@@ -285,42 +299,33 @@ export async function generateFixSuggestions(
       continue;
     }
 
-    const suggestions = await processFileBatch(filePath, issues, codeContext, aiService);
+    const suggestions = await processFileBatch(filePath, fileIssues, codeContext, aiService);
     allSuggestions.push(...suggestions);
   }
 
   return {
-    projectName: auditResult.projectName,
+    projectName,
     timestamp: new Date().toISOString(),
     suggestions: allSuggestions,
-    totalIssuesProcessed: allIssues.length,
+    totalIssuesProcessed: sortedIssues.length,
     totalSuggestionsGenerated: allSuggestions.length,
   };
 }
 
-function getLanguageFromFilePath(filePath: string): string {
-  const extension = filePath.split('.').pop()?.toLowerCase() ?? '';
-  const extensionMap: Readonly<Record<string, string>> = {
-    ts: 'typescript',
-    tsx: 'typescript',
-    js: 'javascript',
-    jsx: 'javascript',
-    mjs: 'javascript',
-    cjs: 'javascript',
-    json: 'json',
-    css: 'css',
-    scss: 'scss',
-    html: 'html',
-    vue: 'vue',
-    py: 'python',
-    rb: 'ruby',
-    go: 'go',
-    rs: 'rust',
-    java: 'java',
-    yml: 'yaml',
-    yaml: 'yaml',
-  };
-  return extensionMap[extension] ?? '';
+export async function generateFixSuggestions(
+  auditResult: AuditResult,
+  aiService: AiService,
+  readFile: (path: string) => Promise<string>,
+  projectRoot: string,
+): Promise<FixSuggestionsResult> {
+  const allIssues = auditResult.aspects.flatMap((aspect) => [...aspect.issues]);
+  return generateFixSuggestionsForIssues(
+    allIssues,
+    aiService,
+    readFile,
+    projectRoot,
+    auditResult.projectName,
+  );
 }
 
 export function formatFixSuggestionsAsMarkdown(
@@ -391,6 +396,7 @@ export function formatFixSuggestionsAsMarkdown(
 
 export const fixSuggester = {
   generateFixSuggestions,
+  generateFixSuggestionsForIssues,
   formatFixSuggestionsAsMarkdown,
   /** Visible for testing */
   buildBatchPrompt,

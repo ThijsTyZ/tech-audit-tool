@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 export interface PullRequestInfo {
   readonly number: number;
   readonly title: string;
+  readonly description?: string;
   readonly baseBranch: string;
   readonly headBranch: string;
   readonly headSha: string;
@@ -16,6 +17,7 @@ export interface PullRequestInfo {
 interface GitHubPullResponse {
   readonly number: number;
   readonly title: string;
+  readonly body: string | null;
   readonly base: {
     readonly ref: string;
     readonly repo: {
@@ -92,6 +94,7 @@ export async function fetchPullRequestInfo(
   const result: PullRequestInfo = {
     number: data.number,
     title: data.title,
+    ...(data.body ? { description: data.body } : {}),
     baseBranch: data.base.ref,
     headBranch: data.head.ref,
     headSha: data.head.sha,
@@ -138,13 +141,47 @@ export function detectRepoFromGitRemote(cwd: string): {
   return { owner: match[1], repo: match[2] };
 }
 
+/**
+ * Resolves a GitHub token in order of preference:
+ * explicit flag value → GITHUB_TOKEN env var → `gh auth token` (gh CLI).
+ * Returns undefined when no token can be found.
+ */
+export function resolveGithubToken(explicitToken?: string): string | undefined {
+  if (explicitToken) return explicitToken;
+
+  const environmentToken = process.env['GITHUB_TOKEN'];
+  if (environmentToken) return environmentToken;
+
+  try {
+    // eslint-disable-next-line sonarjs/no-os-command-from-path
+    const ghToken = execFileSync('gh', ['auth', 'token'], { encoding: 'utf8' }).trim();
+    if (ghToken) {
+      console.log('Using GitHub token from gh CLI.');
+      return ghToken;
+    }
+  } catch {
+    // gh CLI not installed or not authenticated
+  }
+
+  return undefined;
+}
+
 interface GhPrViewResponse {
   readonly baseRefName: string;
   readonly headRefName: string;
+  readonly title?: string;
+  readonly body?: string;
+}
+
+export interface GhPrBranches {
+  readonly baseBranch: string;
+  readonly headBranch: string;
+  readonly title?: string;
+  readonly description?: string;
 }
 
 /**
- * Fetch PR base/head branch names using the `gh` CLI.
+ * Fetch PR base/head branch names (plus title and description) using the `gh` CLI.
  * Returns undefined if `gh` is not available or the command fails.
  */
 export function fetchPrBranchesWithGhCli(
@@ -152,7 +189,7 @@ export function fetchPrBranchesWithGhCli(
   owner: string,
   repo: string,
   cwd: string,
-): { readonly baseBranch: string; readonly headBranch: string } | undefined {
+): GhPrBranches | undefined {
   try {
     const stdout = execFileSync(
       // eslint-disable-next-line sonarjs/no-os-command-from-path
@@ -164,7 +201,7 @@ export function fetchPrBranchesWithGhCli(
         '--repo',
         `${owner}/${repo}`,
         '--json',
-        'baseRefName,headRefName',
+        'baseRefName,headRefName,title,body',
       ],
       { cwd, encoding: 'utf8' },
     );
@@ -172,7 +209,12 @@ export function fetchPrBranchesWithGhCli(
     if (!data.baseRefName || !data.headRefName) {
       return undefined;
     }
-    return { baseBranch: data.baseRefName, headBranch: data.headRefName };
+    return {
+      baseBranch: data.baseRefName,
+      headBranch: data.headRefName,
+      ...(data.title ? { title: data.title } : {}),
+      ...(data.body ? { description: data.body } : {}),
+    };
   } catch {
     return undefined;
   }

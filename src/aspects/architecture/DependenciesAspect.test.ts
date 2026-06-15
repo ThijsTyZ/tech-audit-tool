@@ -57,6 +57,33 @@ describe('DependenciesAspect', () => {
     const issue = result.issues.find((index) => index.message.includes('outdated packages'));
     expect(issue).toBeDefined();
     expect(issue?.details).toContain('react');
+    expect(issue?.filePath).toBe('package.json');
+  });
+
+  it('should point the outdated packages issue at the dependency line in package.json', async () => {
+    const packageJsonContent = `{
+  "dependencies": {
+    "react": "^17.0.0"
+  }
+}`;
+    const context = mockContext(
+      ['package.json', 'package-lock.json', 'node_modules'],
+      {
+        'package.json': packageJsonContent,
+        node_modules: 'dir',
+      },
+      {
+        'npm audit --json': '{}',
+        'npm outdated --json': `ERROR:${JSON.stringify({
+          react: { current: '17.0.0', latest: '18.0.0', wanted: '18.0.0' },
+        })}`,
+      },
+    );
+
+    const result = await aspect.run(context);
+    const issue = result.issues.find((index) => index.message.includes('outdated packages'));
+    expect(issue?.filePath).toBe('package.json');
+    expect(issue?.line).toBe(3);
   });
 
   it('should detect audit vulnerabilities (npm audit)', async () => {

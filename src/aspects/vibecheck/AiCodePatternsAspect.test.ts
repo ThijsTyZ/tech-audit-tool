@@ -113,8 +113,13 @@ describe('AiCodePatternsAspect', () => {
 
     const context = mockContext([...sourceFiles, testFile], fileContentMap);
     const result = await aspect.run(context);
-    expect(result.issues.some((issue) => issue.message.includes('test-to-source ratio'))).toBe(
-      true,
+    const ratioIssue = result.issues.find((issue) =>
+      issue.message.includes('test-to-source ratio'),
     );
+    expect(ratioIssue).toBeDefined();
+    expect(ratioIssue?.details).toContain('Source files without a matching test file');
+    expect(ratioIssue?.details).toContain('src/file1.ts');
+    // file0.ts has a matching test file and should not be listed as untested
+    expect(ratioIssue?.details).not.toContain('`src/file0.ts`');
   });
 });
