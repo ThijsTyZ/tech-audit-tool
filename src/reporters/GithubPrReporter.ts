@@ -50,6 +50,7 @@ function parseDiffValidLines(patch: string): ReadonlySet<number> {
       currentLine++;
       validLines.add(currentLine);
     }
+  }
 
   return validLines;
 }
