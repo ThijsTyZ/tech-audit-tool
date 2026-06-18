@@ -59,6 +59,29 @@ describe('OpenAiService', () => {
       expect(result).toBe('');
     });
 
+    it('sends the effort output budget and omits reasoning_effort for non-reasoning models', async () => {
+      mockCreate.mockResolvedValue({ choices: [{ message: { content: 'ok' } }] });
+
+      service.setModel('gpt-4o');
+      service.setEffort('high');
+      await service.generate('Hello');
+
+      const call = mockCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(call['max_completion_tokens']).toBe(16_384);
+      expect(call).not.toHaveProperty('reasoning_effort');
+    });
+
+    it('passes reasoning_effort for reasoning-capable models', async () => {
+      mockCreate.mockResolvedValue({ choices: [{ message: { content: 'ok' } }] });
+
+      service.setModel('o3-mini');
+      service.setEffort('medium');
+      await service.generate('Hello');
+
+      const call = mockCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(call['reasoning_effort']).toBe('medium');
+    });
+
     it('passes user prompt as user role message', async () => {
       mockCreate.mockResolvedValue({
         choices: [{ message: { content: 'ok' } }],

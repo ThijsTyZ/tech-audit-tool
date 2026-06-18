@@ -85,6 +85,27 @@ describe('AnthropicService', () => {
       );
     });
 
+    it('uses the base output budget and no thinking at default (low) effort', async () => {
+      mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });
+
+      await service.generate('test');
+
+      const call = mockCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(call['max_tokens']).toBe(4096);
+      expect(call).not.toHaveProperty('thinking');
+    });
+
+    it('enables thinking and a larger output budget for high effort', async () => {
+      mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });
+
+      service.setEffort('high');
+      await service.generate('test');
+
+      const call = mockCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(call['max_tokens']).toBe(16_384);
+      expect(call['thinking']).toEqual({ type: 'enabled', budget_tokens: 10_000 });
+    });
+
     it('uses ANTHROPIC_MODEL environment variable when set', async () => {
       process.env['ANTHROPIC_MODEL'] = 'claude-env-model';
       service = new AnthropicService('test-api-key');

@@ -14,7 +14,8 @@ import {
   type CommentPlacement,
   type PostPlan,
 } from '../reporters/GithubPrReporter';
-import { type AiService } from '../services/AiService';
+import { defaultEffort } from '../services/aiEffort';
+import { aiEffortLevels, type AiEffort, type AiService } from '../services/AiService';
 import { AnthropicService } from '../services/AnthropicService';
 import { OpenAiService } from '../services/OpenAiService';
 import {
@@ -1654,6 +1655,25 @@ async function selectAiModel(aiService: AiService): Promise<void> {
   }
 }
 
+async function selectAiEffort(aiService: AiService): Promise<void> {
+  if (isNonInteractiveModeEnabled) return;
+
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const { selectedEffort } = (await inquirer.prompt([
+    {
+      type: 'list',
+      name: 'selectedEffort',
+      message: 'Select AI effort (reasoning depth and response length):',
+      choices: aiEffortLevels,
+      default: defaultEffort,
+    },
+  ])) as { selectedEffort: AiEffort };
+
+  aiService.setEffort(selectedEffort);
+  console.log(chalk.blue(`AI effort set to: ${selectedEffort}`));
+}
+
 export async function selectAiProvider(options: CliOptions): Promise<AiService | undefined> {
   const anthropicKey = options.anthropicKey ?? process.env['ANTHROPIC_API_KEY'];
   const openaiKey = options.openaiKey ?? process.env['OPENAI_API_KEY'];
@@ -1713,5 +1733,6 @@ export async function selectAiProvider(options: CliOptions): Promise<AiService |
 
   console.log(chalk.blue(`Using AI Provider: ${selectedProvider}`));
   await selectAiModel(aiService);
+  await selectAiEffort(aiService);
   return aiService;
 }

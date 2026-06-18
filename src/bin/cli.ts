@@ -15,7 +15,8 @@ import {
 } from './shared';
 import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
 import { detectProjectProfile, formatProfileSummary } from '../core/ProjectProfileDetector';
-import { type AiService } from '../services/AiService';
+import { defaultEffort } from '../services/aiEffort';
+import { aiEffortLevels, type AiEffort, type AiService } from '../services/AiService';
 import { type AspectId, type Severity } from '../types';
 import { allSeverityLevels } from '../utils/levelFilter';
 import {
@@ -144,6 +145,23 @@ async function selectModel(aiService: AiService): Promise<void> {
   console.log(chalk.blue(`AI Model set to: ${selectedModel}`));
 }
 
+async function selectEffort(aiService: AiService): Promise<void> {
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const { selectedEffort } = (await inquirer.prompt([
+    {
+      type: 'list',
+      name: 'selectedEffort',
+      message: 'Select AI effort (reasoning depth and response length):',
+      choices: aiEffortLevels,
+      default: defaultEffort,
+    },
+  ])) as { selectedEffort: AiEffort };
+
+  aiService.setEffort(selectedEffort);
+  console.log(chalk.blue(`AI effort set to: ${selectedEffort}`));
+}
+
 async function initializeAiService(
   options: CliOptions,
   selectedAspectIds: ReadonlyArray<AspectId>,
@@ -182,6 +200,7 @@ async function initializeAiService(
 
   try {
     await selectModel(aiService);
+    await selectEffort(aiService);
   } catch (error) {
     console.warn(
       chalk.yellow(

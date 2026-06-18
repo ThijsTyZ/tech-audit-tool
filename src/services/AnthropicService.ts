@@ -1,11 +1,13 @@
 import Anthropic from '@anthropic-ai/sdk';
 
+import { defaultEffort, getEffortSettings } from './aiEffort';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
-import { type AiService } from './AiService';
+import { type AiEffort, type AiService } from './AiService';
 
 export class AnthropicService implements AiService {
   private readonly client: Anthropic;
   private model: string | undefined;
+  private effort: AiEffort = defaultEffort;
 
   public constructor(apiKey: string) {
     this.client = new Anthropic({
@@ -15,6 +17,10 @@ export class AnthropicService implements AiService {
 
   public setModel(model: string): void {
     this.model = model;
+  }
+
+  public setEffort(effort: AiEffort): void {
+    this.effort = effort;
   }
 
   public async getAvailableModels(): Promise<ReadonlyArray<string>> {
@@ -77,13 +83,18 @@ export class AnthropicService implements AiService {
     prompt: string,
     systemPrompt: string | undefined,
   ): Promise<string> {
+    const { maxTokens, thinkingBudgetTokens } = getEffortSettings(this.effort);
+
     for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
       try {
         const message = await this.client.messages.create({
           model,
-          max_tokens: 4096,
+          max_tokens: maxTokens,
           messages: [{ role: 'user', content: prompt }],
           ...(systemPrompt ? { system: systemPrompt } : {}),
+          ...(thinkingBudgetTokens === undefined
+            ? {}
+            : { thinking: { type: 'enabled', budget_tokens: thinkingBudgetTokens } }),
         });
 
         const textContent = message.content.find((block) => block.type === 'text');
