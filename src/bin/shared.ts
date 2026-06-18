@@ -1288,6 +1288,10 @@ async function postToGitHub(
   const isInlineMode =
     options.report === 'github-inline-all' || options.report === 'github-inline-select';
 
+  // Only post to the PR when the user explicitly chose an inline comment format.
+  // Other formats (markdown, html, prompt) must never post a comment.
+  if (!isInlineMode) return;
+
   if (!options.pullRequestNumber) return;
 
   if (!options.githubToken) {
@@ -1299,14 +1303,12 @@ async function postToGitHub(
   }
 
   if (!options.githubToken) {
-    if (isInlineMode) {
-      console.error(
-        chalk.red(
-          'Cannot post PR comments: no GitHub token available. ' +
-            'Set GITHUB_TOKEN, pass --github-token, or run `gh auth login`.',
-        ),
-      );
-    }
+    console.error(
+      chalk.red(
+        'Cannot post PR comments: no GitHub token available. ' +
+          'Set GITHUB_TOKEN, pass --github-token, or run `gh auth login`.',
+      ),
+    );
     return;
   }
 
@@ -1368,21 +1370,6 @@ async function postToGitHub(
       console.log(
         chalk.green(`Successfully posted inline PR comments to GitHub for ${project.name}`),
       );
-    } else {
-      const { githubPrReporter } = await import('../reporters/GithubPrReporter');
-      if (options.dryRun === true) {
-        const { reportGenerator } = await import('../core/ReportGenerator');
-        console.log(chalk.bold.cyan('\n── Dry run: would post this summary comment ──\n'));
-        console.log(reportGenerator.generateMarkdown(result));
-        return;
-      }
-      await githubPrReporter.postComment(
-        result,
-        options.githubToken,
-        options.pullRequestNumber,
-        project.path,
-      );
-      console.log(chalk.green(`Successfully posted PR comment to GitHub for ${project.name}`));
     }
 
     if (options.dryRun !== true) {
@@ -1496,9 +1483,7 @@ export async function auditProject(
 
   // Enrich issues with surrounding code context for HTML reports and GitHub PR comments
   const isGitHubPostingMode =
-    options.report === 'github-inline-all' ||
-    options.report === 'github-inline-select' ||
-    options.pullRequestNumber !== undefined;
+    options.report === 'github-inline-all' || options.report === 'github-inline-select';
   if (options.report === 'html' || isGitHubPostingMode) {
     const { enrichResultWithCodeContext } = await import('../utils/codeContextEnricher');
     result = await enrichResultWithCodeContext(result, (filePath) => context.readFile(filePath));
@@ -1576,8 +1561,6 @@ export async function auditProject(
     addProjectToHistory,
     options,
   );
-
-  await postToGitHub(result, project, options, aiService);
 
   if (outputPath && (await shouldRunAiReview(true, aiService, options)) && aiService) {
     try {
