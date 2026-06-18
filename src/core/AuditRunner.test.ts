@@ -653,6 +653,20 @@ describe('AuditRunner', () => {
       const result = await runner.run(makeContext());
       expect(result.filesScanned).toEqual([]);
     });
+
+    it('reports only changed files in pull request mode', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAspect('quality-1', 80), 'quality');
+
+      const context: AuditContext = {
+        ...makeContext({}, ['src/a.ts', 'src/b.ts', 'src/c.ts', 'README.md']),
+        isPullRequestMode: true,
+        getChangedFiles: vi.fn().mockResolvedValue(['/test/src/b.ts', 'src/a.ts']),
+      };
+
+      const result = await runner.run(context);
+      expect(result.filesScanned).toEqual(['src/a.ts', 'src/b.ts']);
+    });
   });
 
   afterEach((): void => {
