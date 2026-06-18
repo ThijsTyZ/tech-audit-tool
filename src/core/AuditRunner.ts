@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import {
   type AuditAspect,
   type AuditConfig,
@@ -83,6 +85,8 @@ export class AuditRunner {
 
     const productionReadiness = computeProductionReadiness(results, this.aspectCategories);
 
+    const filesScanned = await this.collectScannedFiles(context);
+
     return {
       projectName,
       timestamp: localIsoTime,
@@ -90,8 +94,22 @@ export class AuditRunner {
       overallScore,
       isPullRequestMode: context.isPullRequestMode,
       productionReadiness,
-      filesScanned: context.files.toSorted((a, b) => a.localeCompare(b)),
+      filesScanned,
     };
+  }
+
+  // In PR review mode, only the changed files are actually analyzed by the aspects,
+  // so report those rather than the full project file list.
+  // eslint-disable-next-line class-methods-use-this -- groups with run() for cohesion
+  private async collectScannedFiles(context: AuditContext): Promise<ReadonlyArray<string>> {
+    if (!context.isPullRequestMode) {
+      return context.files.toSorted((a, b) => a.localeCompare(b));
+    }
+
+    const changedFiles = await context.getChangedFiles();
+    return changedFiles
+      .map((file) => (path.isAbsolute(file) ? path.relative(context.projectRoot, file) : file))
+      .toSorted((a, b) => a.localeCompare(b));
   }
 
   private async runAspectsParallel(

@@ -220,6 +220,7 @@ When a GitHub PR URL is passed as the first argument, the tool:
         if (branches) {
           console.log(chalk.blue(`Branches: ${branches.headBranch} → ${branches.baseBranch}`));
           if (branches.title !== undefined) {
+            console.log(chalk.blue(`PR: ${branches.title}`));
             options.pullRequestTitle = branches.title;
           }
           if (branches.description !== undefined) {
