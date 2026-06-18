@@ -15,6 +15,7 @@ import { DataFlowAspect } from '../aspects/privacy/DataFlowAspect';
 import { PrivacyPatternsAspect } from '../aspects/privacy/PrivacyPatternsAspect';
 import { GitHooksAspect } from '../aspects/process/GitHooksAspect';
 import { PipelineAspect } from '../aspects/process/PipelineAspect';
+import { PrDescriptionAspect } from '../aspects/process/PrDescriptionAspect';
 import { TestCoverageAspect } from '../aspects/process/TestCoverageAspect';
 import { AccessibilityAspect } from '../aspects/quality/AccessibilityAspect';
 import { AiReadinessAspect } from '../aspects/quality/AiReadinessAspect';
@@ -292,6 +293,15 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'pipeline',
     category: 'process',
     create: () => new PipelineAspect(),
+  },
+  {
+    id: 'pr-description' as AspectId,
+    name: 'PR Title & Description (AI)',
+    description: 'Checks if the PR title and description are descriptive and match the changes',
+    value: 'pr-description',
+    category: 'process',
+    isPullRequestRelevant: true,
+    create: () => new PrDescriptionAspect(),
   },
   {
     id: 'ai-readiness' as AspectId,
