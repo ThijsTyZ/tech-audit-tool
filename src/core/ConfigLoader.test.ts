@@ -316,6 +316,59 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('prSize validation', () => {
+    it('loads a valid prSize config', async () => {
+      const configData = {
+        prSize: {
+          scale: 800,
+          deletionWeight: 0.5,
+          fileSpreadFactor: 5,
+          fileTypeWeights: { source: 1.2, test: 0.1, generated: 0 },
+        },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+
+      expect(config.prSize).toEqual({
+        scale: 800,
+        deletionWeight: 0.5,
+        fileSpreadFactor: 5,
+        fileTypeWeights: { source: 1.2, test: 0.1, generated: 0 },
+      });
+    });
+
+    it('warns and strips prSize when it is not an object', async () => {
+      const configData = { prSize: 'large' };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('prSize'));
+      expect(config.prSize).toBeUndefined();
+    });
+
+    it('drops invalid scale but keeps valid file type weights', async () => {
+      const configData = {
+        prSize: {
+          scale: -10,
+          fileTypeWeights: { source: 1, test: -1 },
+        },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(config.prSize?.scale).toBeUndefined();
+      expect(config.prSize?.fileTypeWeights).toEqual({ source: 1 });
+    });
+  });
+
   it('warns on invalid JSON in config file', async () => {
     mockFs.access.mockResolvedValue(undefined);
     mockFs.readFile.mockResolvedValue(Buffer.from('{ invalid json }'));
