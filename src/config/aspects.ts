@@ -16,6 +16,7 @@ import { PrivacyPatternsAspect } from '../aspects/privacy/PrivacyPatternsAspect'
 import { GitHooksAspect } from '../aspects/process/GitHooksAspect';
 import { PipelineAspect } from '../aspects/process/PipelineAspect';
 import { PrDescriptionAspect } from '../aspects/process/PrDescriptionAspect';
+import { PrSizeAspect } from '../aspects/process/PrSizeAspect';
 import { TestCoverageAspect } from '../aspects/process/TestCoverageAspect';
 import { AccessibilityAspect } from '../aspects/quality/AccessibilityAspect';
 import { AiReadinessAspect } from '../aspects/quality/AiReadinessAspect';
@@ -302,6 +303,15 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'process',
     isPullRequestRelevant: true,
     create: () => new PrDescriptionAspect(),
+  },
+  {
+    id: 'pr-size' as AspectId,
+    name: 'PR Size & Complexity',
+    description: 'Assesses the size/complexity of PR changes, weighted per file type',
+    value: 'pr-size',
+    category: 'process',
+    isPullRequestRelevant: true,
+    create: () => new PrSizeAspect(),
   },
   {
     id: 'ai-readiness' as AspectId,

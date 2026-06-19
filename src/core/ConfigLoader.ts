@@ -2,7 +2,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { mergeConfigWithProfile } from '../config/profiles';
-import { type AuditCategory, type AuditConfig, type AuditProfile } from '../types';
+import {
+  type AuditCategory,
+  type AuditConfig,
+  type AuditProfile,
+  type PrSizeConfig,
+  type PrSizeFileTypeWeights,
+} from '../types';
 
 const configFiles = ['.techauditrc.json'];
 
@@ -308,6 +314,112 @@ function validateThresholds(config: AuditConfig, configPath: string): AuditConfi
   };
 }
 
+function validatePositiveNumber(
+  value: unknown,
+  fieldName: string,
+  configPath: string,
+): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'number' || value <= 0 || !Number.isFinite(value)) {
+    console.warn(
+      `Warning: Invalid value for "${fieldName}" in ${configPath}: ${JSON.stringify(value)}. ` +
+        `Value must be a positive finite number. Using default.`,
+    );
+    return undefined;
+  }
+  return value;
+}
+
+const prSizeFileTypeKeys: ReadonlyArray<keyof PrSizeFileTypeWeights> = [
+  'test',
+  'storybook',
+  'generated',
+  'docs',
+  'config',
+  'source',
+  'other',
+];
+
+function validatePrSizeFileTypeWeights(
+  weights: unknown,
+  configPath: string,
+): PrSizeFileTypeWeights | undefined {
+  if (weights === undefined) {
+    return undefined;
+  }
+  if (typeof weights !== 'object' || weights === null || Array.isArray(weights)) {
+    console.warn(
+      `Warning: Invalid value for "prSize.fileTypeWeights" in ${configPath}. Expected an object.`,
+    );
+    return undefined;
+  }
+
+  const rawWeights = weights as Record<string, unknown>;
+  const validatedEntries: Array<[string, number]> = [];
+
+  for (const key of prSizeFileTypeKeys) {
+    const value = rawWeights[key];
+    if (value === undefined) {
+      continue;
+    }
+    // Weights may be 0 (e.g. ignore generated files entirely), so allow non-negative.
+    if (typeof value !== 'number' || value < 0 || !Number.isFinite(value)) {
+      console.warn(
+        `Warning: Invalid weight for "prSize.fileTypeWeights.${key}" in ${configPath}: ` +
+          `${JSON.stringify(value)}. Weight must be a non-negative finite number. Using default.`,
+      );
+      continue;
+    }
+    validatedEntries.push([key, value]);
+  }
+
+  if (validatedEntries.length === 0) {
+    return undefined;
+  }
+
+  return Object.fromEntries(validatedEntries) as PrSizeFileTypeWeights;
+}
+
+function validatePrSizeConfig(config: AuditConfig, configPath: string): PrSizeConfig | undefined {
+  const rawPrSize = config.prSize as unknown;
+  if (rawPrSize === undefined) {
+    return undefined;
+  }
+  if (typeof rawPrSize !== 'object' || rawPrSize === null || Array.isArray(rawPrSize)) {
+    console.warn(`Warning: Invalid value for "prSize" in ${configPath}. Expected an object.`);
+    return undefined;
+  }
+
+  const prSize = rawPrSize as PrSizeConfig;
+  const scale = validatePositiveNumber(prSize.scale, 'prSize.scale', configPath);
+  const deletionWeight = validatePositiveNumber(
+    prSize.deletionWeight,
+    'prSize.deletionWeight',
+    configPath,
+  );
+  const fileSpreadFactor = validatePositiveNumber(
+    prSize.fileSpreadFactor,
+    'prSize.fileSpreadFactor',
+    configPath,
+  );
+  const fileTypeWeights = validatePrSizeFileTypeWeights(prSize.fileTypeWeights, configPath);
+
+  const sanitized: PrSizeConfig = {
+    ...(scale === undefined ? {} : { scale }),
+    ...(deletionWeight === undefined ? {} : { deletionWeight }),
+    ...(fileSpreadFactor === undefined ? {} : { fileSpreadFactor }),
+    ...(fileTypeWeights === undefined ? {} : { fileTypeWeights }),
+  };
+
+  if (Object.keys(sanitized).length === 0) {
+    return undefined;
+  }
+
+  return sanitized;
+}
+
 function validateAndSanitizeConfig(config: AuditConfig, configPath: string): AuditConfig {
   const sanitizedWeights = validateCategoryWeights(config, configPath);
   const sanitizedAspectWeights = validateAspectWeights(config, configPath);
@@ -330,6 +442,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedAspects = validateAspectsConfig(config, configPath);
   const sanitizedIgnore = validateIgnorePatterns(config, configPath);
   const sanitizedThresholds = validateThresholds(config, configPath);
+  const sanitizedPrSize = validatePrSizeConfig(config, configPath);
 
   const hasWeightsChanged =
     sanitizedWeights !== config.weights || sanitizedAspectWeights !== config.aspectWeights;
@@ -341,7 +454,8 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const hasNewFieldsChanged =
     sanitizedAspects !== config.aspects ||
     sanitizedIgnore !== config.ignore ||
-    sanitizedThresholds !== config.thresholds;
+    sanitizedThresholds !== config.thresholds ||
+    sanitizedPrSize !== config.prSize;
 
   if (!hasWeightsChanged && !hasScalarsChanged && !hasTimeoutsChanged && !hasNewFieldsChanged) {
     return config;
@@ -360,6 +474,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedAiTimeoutMs === undefined ? {} : { aiAspectTimeoutMs: sanitizedAiTimeoutMs }),
     ...(sanitizedAspectTimeouts === undefined ? {} : { aspectTimeouts: sanitizedAspectTimeouts }),
     ...(config.securityScoreCap === undefined ? {} : { securityScoreCap: config.securityScoreCap }),
+    ...(sanitizedPrSize === undefined ? {} : { prSize: sanitizedPrSize }),
   };
 }
 
