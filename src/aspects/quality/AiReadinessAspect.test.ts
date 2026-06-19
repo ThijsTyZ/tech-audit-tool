@@ -493,6 +493,7 @@ describe('AiReadinessAspect', () => {
           return generateResponse;
         }),
         setModel: vi.fn(),
+        setEffort: vi.fn(),
         getAvailableModels: vi.fn().mockResolvedValue([]),
       };
     }

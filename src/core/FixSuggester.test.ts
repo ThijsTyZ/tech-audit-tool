@@ -17,6 +17,7 @@ function createMockAiService(responses: ReadonlyArray<string>): AiService {
       return response;
     }),
     setModel: vi.fn(),
+    setEffort: vi.fn(),
     getAvailableModels: vi.fn(async () => []),
   };
 }
@@ -308,6 +309,7 @@ describe('fixSuggester', () => {
           throw new Error('AI service unavailable');
         }),
         setModel: vi.fn(),
+        setEffort: vi.fn(),
         getAvailableModels: vi.fn(async () => []),
       };
 
@@ -353,6 +355,7 @@ describe('fixSuggester', () => {
           throw new Error('Rate limit exceeded (429)');
         }),
         setModel: vi.fn(),
+        setEffort: vi.fn(),
         getAvailableModels: vi.fn(async () => []),
       };
 

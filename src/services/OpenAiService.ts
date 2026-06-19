@@ -1,11 +1,21 @@
 import OpenAI from 'openai';
 
+import { defaultEffort, getEffortSettings } from './aiEffort';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
-import { type AiService } from './AiService';
+import { type AiEffort, type AiService } from './AiService';
+
+// Reasoning effort is only accepted by reasoning-capable models (o-series, gpt-5).
+function isReasoningModel(model: string): boolean {
+  const normalized = model.toLowerCase();
+  return (
+    normalized.startsWith('o1') || normalized.startsWith('o3') || normalized.startsWith('gpt-5')
+  );
+}
 
 export class OpenAiService implements AiService {
   private readonly client: OpenAI;
   private model: string;
+  private effort: AiEffort = defaultEffort;
 
   public constructor(apiKey: string) {
     this.client = new OpenAI({
@@ -16,6 +26,10 @@ export class OpenAiService implements AiService {
 
   public setModel(model: string): void {
     this.model = model;
+  }
+
+  public setEffort(effort: AiEffort): void {
+    this.effort = effort;
   }
 
   public async getAvailableModels(): Promise<ReadonlyArray<string>> {
@@ -35,14 +49,18 @@ export class OpenAiService implements AiService {
   }
 
   public async generate(prompt: string, systemPrompt?: string): Promise<string> {
+    const { maxTokens, reasoningEffort } = getEffortSettings(this.effort);
+
     for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
       try {
         const response = await this.client.chat.completions.create({
           model: this.model,
+          max_completion_tokens: maxTokens,
           messages: [
             { role: 'system', content: systemPrompt ?? 'You are a helpful assistant.' },
             { role: 'user', content: prompt },
           ],
+          ...(isReasoningModel(this.model) ? { reasoning_effort: reasoningEffort } : {}),
         });
 
         return response.choices[0]?.message.content ?? '';
