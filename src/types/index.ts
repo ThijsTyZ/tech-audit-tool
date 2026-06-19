@@ -127,6 +127,24 @@ export interface AuditConfig {
   readonly aiAspectTimeoutMs?: number;
   readonly aspectTimeouts?: Readonly<Record<string, number>>;
   readonly securityScoreCap?: number;
+  readonly prSize?: PrSizeConfig;
+}
+
+export interface PrSizeConfig {
+  readonly scale?: number;
+  readonly deletionWeight?: number;
+  readonly fileSpreadFactor?: number;
+  readonly fileTypeWeights?: PrSizeFileTypeWeights;
+}
+
+export interface PrSizeFileTypeWeights {
+  readonly test?: number;
+  readonly storybook?: number;
+  readonly generated?: number;
+  readonly docs?: number;
+  readonly config?: number;
+  readonly source?: number;
+  readonly other?: number;
 }
 
 export type ReviewVerdict = 'valid' | 'concern' | 'incorrect' | 'needs-revision';
