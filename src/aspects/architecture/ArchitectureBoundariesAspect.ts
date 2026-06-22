@@ -28,7 +28,7 @@ export class ArchitectureBoundariesAspect implements AuditAspect {
   public readonly id = 'architecture-boundaries' as AspectId;
   public readonly name = 'Layered Architecture Boundaries';
 
-  private readonly dockerImageName = 'eslint-audit:v1.4.24';
+  private readonly dockerImageName = 'eslint-audit:v1.5.0';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     try {

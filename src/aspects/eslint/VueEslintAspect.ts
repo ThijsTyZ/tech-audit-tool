@@ -33,7 +33,7 @@ export class VueEslintAspect implements AuditAspect {
   public readonly id = 'vue-eslint' as AspectId;
   public readonly name = 'Vue ESLint Analysis';
 
-  private readonly dockerImageName = 'eslint-audit:v1.4.17';
+  private readonly dockerImageName = 'eslint-audit:v1.5.0';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     try {

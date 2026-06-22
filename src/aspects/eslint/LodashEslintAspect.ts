@@ -33,7 +33,7 @@ export class LodashEslintAspect implements AuditAspect {
   public readonly id = 'lodash-eslint' as AspectId;
   public readonly name = 'Lodash ESLint Analysis';
 
-  private readonly dockerImageName = 'eslint-audit:v1.4.17';
+  private readonly dockerImageName = 'eslint-audit:v1.5.0';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     try {

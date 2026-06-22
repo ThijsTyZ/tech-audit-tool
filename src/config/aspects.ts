@@ -4,6 +4,7 @@ import { ConcernSeparationAspect } from '../aspects/architecture/ConcernSeparati
 import { DependenciesAspect } from '../aspects/architecture/DependenciesAspect';
 import { CostRiskAspect } from '../aspects/devops/CostRiskAspect';
 import { InfrastructureAspect } from '../aspects/devops/InfrastructureAspect';
+import { AngularEslintAspect } from '../aspects/eslint/AngularEslintAspect';
 import { EslintAspect } from '../aspects/eslint/EslintAspect';
 import { EslintOverridesAspect } from '../aspects/eslint/EslintOverridesAspect';
 import { LodashEslintAspect } from '../aspects/eslint/LodashEslintAspect';
@@ -20,6 +21,7 @@ import { PrSizeAspect } from '../aspects/process/PrSizeAspect';
 import { TestCoverageAspect } from '../aspects/process/TestCoverageAspect';
 import { AccessibilityAspect } from '../aspects/quality/AccessibilityAspect';
 import { AiReadinessAspect } from '../aspects/quality/AiReadinessAspect';
+import { AngularBestPracticesAspect } from '../aspects/quality/AngularBestPracticesAspect';
 import { AsyncPatternsAspect } from '../aspects/quality/AsyncPatternsAspect';
 import { BundleSizeAspect } from '../aspects/quality/BundleSizeAspect';
 import { CircularDependencyAspect } from '../aspects/quality/CircularDependencyAspect';
@@ -201,6 +203,17 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     create: () => new ReactEslintAspect(),
   },
   {
+    id: 'angular-eslint' as AspectId,
+    name: 'Angular ESLint Analysis',
+    description: 'Angular-specific linting rules (components + templates) via Docker',
+    value: 'angular-eslint',
+    category: 'eslint',
+    isPullRequestRelevant: true,
+    isLocalToolingRequired: true,
+    relevance: (profile) => profile.hasAngular,
+    create: () => new AngularEslintAspect(),
+  },
+  {
     id: 'lodash-eslint' as AspectId,
     name: 'Lodash ESLint Analysis',
     description: 'Detects inefficient Lodash usage patterns',
@@ -321,6 +334,17 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'ai-readiness',
     category: 'quality',
     create: () => new AiReadinessAspect(),
+  },
+  {
+    id: 'angular-best-practices' as AspectId,
+    name: 'Angular Best Practices',
+    description:
+      'Angular framework best practices: RxJS subscription leaks, change detection, standalone/signals, DI (AI-enhanced)',
+    value: 'angular-best-practices',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasAngular,
+    create: () => new AngularBestPracticesAspect(),
   },
   {
     id: 'code-security' as AspectId,

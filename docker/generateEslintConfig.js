@@ -6,10 +6,12 @@ const path = require('path');
 
 // Read configuration from environment variables
 const rulesJson = process.env.ESLINT_RULES || '{}';
+const templateRulesJson = process.env.ESLINT_TEMPLATE_RULES || '{}';
 const ignorePatternsJson = process.env.ESLINT_IGNORE_PATTERNS || '[]';
 const settingsJson = process.env.ESLINT_SETTINGS || '{}';
 
 let rules = {};
+let templateRules = {};
 let ignorePatterns = [];
 let settings = {};
 
@@ -21,6 +23,19 @@ try {
       error: true,
       message: `Failed to parse ESLINT_RULES: ${error.message}`,
       rulesJson: rulesJson,
+    }),
+  );
+  process.exit(1);
+}
+
+try {
+  templateRules = JSON.parse(templateRulesJson);
+} catch (error) {
+  console.error(
+    JSON.stringify({
+      error: true,
+      message: `Failed to parse ESLINT_TEMPLATE_RULES: ${error.message}`,
+      templateRulesJson: templateRulesJson,
     }),
   );
   process.exit(1);
@@ -149,6 +164,9 @@ import eslintComments from '/audit/node_modules/@eslint-community/eslint-plugin-
 import eslintPluginDeprecate from '/audit/node_modules/eslint-plugin-deprecate/dist/index.js';
 import eslintPluginVue from '/audit/node_modules/eslint-plugin-vue/lib/index.js';
 import vueParser from '/audit/node_modules/vue-eslint-parser/index.js';
+import angularEslint from '/audit/node_modules/@angular-eslint/eslint-plugin/dist/index.js';
+import angularEslintTemplate from '/audit/node_modules/@angular-eslint/eslint-plugin-template/dist/index.js';
+import * as angularTemplateParser from '/audit/node_modules/@angular-eslint/template-parser/dist/index.js';
 import eslintPluginVuejsAccessibility from '/audit/node_modules/eslint-plugin-vuejs-accessibility/dist/index.js';
 import eslintPluginVueScopedCss from '/audit/node_modules/eslint-plugin-vue-scoped-css/dist/index.js';
 import eslintPluginJsxA11y from '/audit/node_modules/eslint-plugin-jsx-a11y/lib/index.js';
@@ -206,6 +224,7 @@ export default tseslint.config(
       'eslint-comments': eslintComments,
       'deprecate': eslintPluginDeprecateFixed,
       'vue': eslintPluginVue,
+      '@angular-eslint': angularEslint,
       'vuejs-accessibility': eslintPluginVuejsAccessibility,
       'vue-scoped-css': eslintPluginVueScopedCss,
       'jsx-a11y': eslintPluginJsxA11y,
@@ -246,6 +265,21 @@ export default tseslint.config(
           jsx: true,
         },
       },
+    },
+  },
+  {
+    // Angular HTML template configuration.
+    // Templates use a dedicated parser/plugin and carry their own template rules
+    // (passed via ESLINT_TEMPLATE_RULES) so they never interfere with the .ts config.
+    files: ['**/*.html'],
+    languageOptions: {
+      parser: angularTemplateParser,
+    },
+    plugins: {
+      '@angular-eslint/template': angularEslintTemplate,
+    },
+    rules: {
+      ...${JSON.stringify(templateRules, null, 2)},
     },
   },
   {

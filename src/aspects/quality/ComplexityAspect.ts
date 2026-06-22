@@ -57,7 +57,7 @@ export class ComplexityAspect implements AuditAspect {
   public readonly id = 'complexity' as AspectId;
   public readonly name = 'Code Complexity';
 
-  private readonly dockerImageName = 'eslint-audit:v1.4.24';
+  private readonly dockerImageName = 'eslint-audit:v1.5.0';
 
   public async run(context: AuditContext): Promise<AspectResult> {
     try {

@@ -39,7 +39,7 @@ export class StrictEslintAspect implements AuditAspect {
   public readonly id = 'strict-eslint' as AspectId;
   public readonly name = 'Strict ESLint Audit';
 
-  private readonly dockerImageName = 'eslint-audit:v1.4.17';
+  private readonly dockerImageName = 'eslint-audit:v1.5.0';
 
   private static async getIgnorePatterns(context: AuditContext): Promise<Array<string>> {
     const { projectRoot } = context;
