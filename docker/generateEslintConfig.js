@@ -181,12 +181,17 @@ const eslintPluginReactHooksFixed = fixupPluginRules(eslintPluginReactHooks);
 const eslintPluginPromiseFixed = fixupPluginRules(eslintPluginPromise);
 const eslintPluginDeprecateFixed = fixupPluginRules(eslintPluginDeprecate);
 
+// Code-file globs. The base recommended configs (eslint/tseslint/sonarjs) ship
+// without a 'files' restriction, so without this they would also apply their
+// JS/TS rules to Angular .html templates and crash on the template AST.
+const codeFileGlobs = ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs', '**/*.vue'];
+
 export default tseslint.config(
-  // Base recommended configs
-  eslint.configs.recommended,
-  ...tseslint.configs.recommended,
-  sonarjs.configs.recommended,
-  
+  // Base recommended configs, scoped to code files only (never .html templates).
+  { files: codeFileGlobs, extends: [eslint.configs.recommended] },
+  { files: codeFileGlobs, extends: [...tseslint.configs.recommended] },
+  { files: codeFileGlobs, extends: [sonarjs.configs.recommended] },
+
   {
     ignores: ${JSON.stringify(resolvedIgnorePatterns, null, 2)},
   },
