@@ -420,6 +420,22 @@ function validatePrSizeConfig(config: AuditConfig, configPath: string): PrSizeCo
   return sanitized;
 }
 
+function validateBaselineConfig(config: AuditConfig, configPath: string): AuditConfig['baseline'] {
+  if (config.baseline === undefined) {
+    return undefined;
+  }
+
+  const { path: baselinePath } = config.baseline;
+  if (baselinePath !== undefined && typeof baselinePath !== 'string') {
+    console.warn(
+      `Warning: Invalid value for "baseline.path" in ${configPath}. Expected a string. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  return config.baseline;
+}
+
 function validateAndSanitizeConfig(config: AuditConfig, configPath: string): AuditConfig {
   const sanitizedWeights = validateCategoryWeights(config, configPath);
   const sanitizedAspectWeights = validateAspectWeights(config, configPath);
@@ -443,6 +459,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedIgnore = validateIgnorePatterns(config, configPath);
   const sanitizedThresholds = validateThresholds(config, configPath);
   const sanitizedPrSize = validatePrSizeConfig(config, configPath);
+  const sanitizedBaseline = validateBaselineConfig(config, configPath);
 
   const hasWeightsChanged =
     sanitizedWeights !== config.weights || sanitizedAspectWeights !== config.aspectWeights;
@@ -455,7 +472,8 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     sanitizedAspects !== config.aspects ||
     sanitizedIgnore !== config.ignore ||
     sanitizedThresholds !== config.thresholds ||
-    sanitizedPrSize !== config.prSize;
+    sanitizedPrSize !== config.prSize ||
+    sanitizedBaseline !== config.baseline;
 
   if (!hasWeightsChanged && !hasScalarsChanged && !hasTimeoutsChanged && !hasNewFieldsChanged) {
     return config;
@@ -475,6 +493,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedAspectTimeouts === undefined ? {} : { aspectTimeouts: sanitizedAspectTimeouts }),
     ...(config.securityScoreCap === undefined ? {} : { securityScoreCap: config.securityScoreCap }),
     ...(sanitizedPrSize === undefined ? {} : { prSize: sanitizedPrSize }),
+    ...(sanitizedBaseline === undefined ? {} : { baseline: sanitizedBaseline }),
   };
 }
 
