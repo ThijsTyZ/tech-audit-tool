@@ -1,7 +1,7 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type AspectId, type AuditIssue, type AuditResult } from '../types';
 import {
@@ -107,6 +107,30 @@ describe('baseline file round-trip', () => {
 
     expect(await loadBaselineFingerprints(directory, 'custom/baseline.json')).toBeDefined();
     expect(await loadBaselineFingerprints(directory)).toBeUndefined();
+  });
+
+  it('warns and returns an empty set when the baseline file is invalid JSON', async () => {
+    const filePath = path.join(directory, '.techauditrc.baseline.json');
+    await writeFile(filePath, '{ not valid json', 'utf8');
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const baselined = await loadBaselineFingerprints(directory);
+
+    expect(baselined?.size).toBe(0);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('not valid JSON'));
+    warnSpy.mockRestore();
+  });
+
+  it('warns and returns an empty set when the fingerprints field is missing', async () => {
+    const filePath = path.join(directory, '.techauditrc.baseline.json');
+    await writeFile(filePath, JSON.stringify({ version: 1 }), 'utf8');
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const baselined = await loadBaselineFingerprints(directory);
+
+    expect(baselined?.size).toBe(0);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('no "fingerprints" array'));
+    warnSpy.mockRestore();
   });
 
   it('treats a blank baseline path as unset and falls back to the default file', async () => {

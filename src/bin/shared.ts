@@ -1485,6 +1485,14 @@ export async function auditProject(
 
   if (options.updateBaseline === true) {
     const { writeBaseline } = await import('../core/Baseline');
+    const isMultiProjectRun = allProjects.length > 1;
+    if (isMultiProjectRun && baselinePath !== undefined && path.isAbsolute(baselinePath)) {
+      console.warn(
+        chalk.yellow(
+          `Warning: An absolute baseline path is shared across all ${allProjects.length.toString()} projects, so each project's baseline overwrites the previous one. Use a relative path (resolved per project) to keep separate baselines.`,
+        ),
+      );
+    }
     const { filePath, count } = await writeBaseline(project.path, baseResult, baselinePath);
     console.log(
       chalk.green(
