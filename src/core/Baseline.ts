@@ -77,12 +77,18 @@ export async function loadBaselineFingerprints(
   try {
     const parsed = JSON.parse(content) as Partial<BaselineFile>;
     if (!Array.isArray(parsed.fingerprints)) {
+      console.warn(
+        `Warning: Baseline file ${filePath} has no "fingerprints" array; treating it as empty (no issues will be suppressed).`,
+      );
       return new Set();
     }
     return new Set(
       parsed.fingerprints.filter((value): value is string => typeof value === 'string'),
     );
   } catch {
+    console.warn(
+      `Warning: Baseline file ${filePath} is not valid JSON; treating it as empty (no issues will be suppressed).`,
+    );
     return new Set();
   }
 }
