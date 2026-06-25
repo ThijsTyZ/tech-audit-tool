@@ -425,12 +425,28 @@ function validateBaselineConfig(config: AuditConfig, configPath: string): AuditC
     return undefined;
   }
 
+  // `config` originates from untyped JSON, so guard against non-object values at runtime.
+  const baseline: unknown = config.baseline;
+  if (typeof baseline !== 'object' || baseline === null) {
+    console.warn(
+      `Warning: Invalid value for "baseline" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
   const { path: baselinePath } = config.baseline;
   if (baselinePath !== undefined && typeof baselinePath !== 'string') {
     console.warn(
       `Warning: Invalid value for "baseline.path" in ${configPath}. Expected a string. Ignoring.`,
     );
     return undefined;
+  }
+
+  if (typeof baselinePath === 'string' && baselinePath.trim() === '') {
+    console.warn(
+      `Warning: Empty value for "baseline.path" in ${configPath}. Ignoring (using default).`,
+    );
+    return {};
   }
 
   return config.baseline;

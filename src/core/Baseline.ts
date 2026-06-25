@@ -18,7 +18,8 @@ export interface BaselineSuppressionResult {
 }
 
 function resolveBaselinePath(projectRoot: string, baselinePath?: string): string {
-  const target = baselinePath ?? defaultBaselineFileName;
+  const trimmed = baselinePath?.trim();
+  const target = trimmed === undefined || trimmed === '' ? defaultBaselineFileName : trimmed;
   return path.isAbsolute(target) ? target : path.join(projectRoot, target);
 }
 

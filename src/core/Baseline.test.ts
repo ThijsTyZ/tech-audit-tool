@@ -108,4 +108,13 @@ describe('baseline file round-trip', () => {
     expect(await loadBaselineFingerprints(directory, 'custom/baseline.json')).toBeDefined();
     expect(await loadBaselineFingerprints(directory)).toBeUndefined();
   });
+
+  it('treats a blank baseline path as unset and falls back to the default file', async () => {
+    const result = makeResult([makeIssue('a')]);
+    await writeBaseline(directory, result, '   ');
+
+    // Written to the default file, so both blank and undefined paths resolve there.
+    expect(await loadBaselineFingerprints(directory, '   ')).toBeDefined();
+    expect(await loadBaselineFingerprints(directory)).toBeDefined();
+  });
 });
