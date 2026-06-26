@@ -144,6 +144,10 @@ program
   .option('--non-interactive', 'CI mode: skip all prompts and use defaults')
   .option('--fail-under <score>', 'Exit with code 1 when the overall score is below this value')
   .option('--baseline <path>', 'Path to a baseline file; suppresses already-baselined issues')
+  .option(
+    '--min-confidence <level>',
+    'Hide issues below this confidence (low|medium|high); overrides config gate.minConfidence',
+  )
   .addHelpText(
     'after',
     `

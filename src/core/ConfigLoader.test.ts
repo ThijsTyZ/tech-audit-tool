@@ -369,6 +369,41 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('gate validation', () => {
+    it('accepts a valid gate.minConfidence value', async () => {
+      const configData = { gate: { minConfidence: 'high' } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+      expect(config.gate?.minConfidence).toBe('high');
+    });
+
+    it('drops an invalid gate.minConfidence value with a warning', async () => {
+      const configData = { gate: { minConfidence: 'super-high' } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('gate.minConfidence'));
+      expect(config.gate?.minConfidence).toBeUndefined();
+    });
+
+    it('ignores a non-object gate value with a warning', async () => {
+      const configData = { gate: 'high' };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"gate"'));
+      expect(config.gate).toBeUndefined();
+    });
+  });
+
   it('warns on invalid JSON in config file', async () => {
     mockFs.access.mockResolvedValue(undefined);
     mockFs.readFile.mockResolvedValue(Buffer.from('{ invalid json }'));
