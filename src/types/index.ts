@@ -128,6 +128,11 @@ export interface AuditConfig {
   readonly aspectTimeouts?: Readonly<Record<string, number>>;
   readonly securityScoreCap?: number;
   readonly prSize?: PrSizeConfig;
+  readonly baseline?: BaselineConfig;
+}
+
+export interface BaselineConfig {
+  readonly path?: string;
 }
 
 export interface PrSizeConfig {

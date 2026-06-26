@@ -236,6 +236,11 @@ program
   .option('--suggest-fixes', 'Generate AI-powered fix suggestions for found issues')
   .option('--no-history', 'Disable saving score history after audit')
   .option('--projects <names>', 'Comma-separated project names to audit (for monorepos)')
+  .option(
+    '--update-baseline',
+    'Record all current issues as the baseline and exit (suppresses them in future runs)',
+  )
+  .option('--baseline <path>', 'Path to the baseline file (overrides config)')
   .action(async (directory: string | undefined, options: CliOptions): Promise<void> => {
     const rootDirectory = await resolveProjectDirectory(directory);
     console.log(chalk.blue(`Initializing audit at: ${rootDirectory}`));

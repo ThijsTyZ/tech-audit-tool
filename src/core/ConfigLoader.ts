@@ -420,6 +420,38 @@ function validatePrSizeConfig(config: AuditConfig, configPath: string): PrSizeCo
   return sanitized;
 }
 
+function validateBaselineConfig(config: AuditConfig, configPath: string): AuditConfig['baseline'] {
+  if (config.baseline === undefined) {
+    return undefined;
+  }
+
+  // `config` originates from untyped JSON, so guard against non-object values at runtime.
+  const baseline: unknown = config.baseline;
+  if (typeof baseline !== 'object' || baseline === null) {
+    console.warn(
+      `Warning: Invalid value for "baseline" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  const { path: baselinePath } = config.baseline;
+  if (baselinePath !== undefined && typeof baselinePath !== 'string') {
+    console.warn(
+      `Warning: Invalid value for "baseline.path" in ${configPath}. Expected a string. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  if (typeof baselinePath === 'string' && baselinePath.trim() === '') {
+    console.warn(
+      `Warning: Empty value for "baseline.path" in ${configPath}. Ignoring (using default).`,
+    );
+    return {};
+  }
+
+  return config.baseline;
+}
+
 function validateAndSanitizeConfig(config: AuditConfig, configPath: string): AuditConfig {
   const sanitizedWeights = validateCategoryWeights(config, configPath);
   const sanitizedAspectWeights = validateAspectWeights(config, configPath);
@@ -443,6 +475,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedIgnore = validateIgnorePatterns(config, configPath);
   const sanitizedThresholds = validateThresholds(config, configPath);
   const sanitizedPrSize = validatePrSizeConfig(config, configPath);
+  const sanitizedBaseline = validateBaselineConfig(config, configPath);
 
   const hasWeightsChanged =
     sanitizedWeights !== config.weights || sanitizedAspectWeights !== config.aspectWeights;
@@ -455,7 +488,8 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     sanitizedAspects !== config.aspects ||
     sanitizedIgnore !== config.ignore ||
     sanitizedThresholds !== config.thresholds ||
-    sanitizedPrSize !== config.prSize;
+    sanitizedPrSize !== config.prSize ||
+    sanitizedBaseline !== config.baseline;
 
   if (!hasWeightsChanged && !hasScalarsChanged && !hasTimeoutsChanged && !hasNewFieldsChanged) {
     return config;
@@ -475,6 +509,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedAspectTimeouts === undefined ? {} : { aspectTimeouts: sanitizedAspectTimeouts }),
     ...(config.securityScoreCap === undefined ? {} : { securityScoreCap: config.securityScoreCap }),
     ...(sanitizedPrSize === undefined ? {} : { prSize: sanitizedPrSize }),
+    ...(sanitizedBaseline === undefined ? {} : { baseline: sanitizedBaseline }),
   };
 }
 
