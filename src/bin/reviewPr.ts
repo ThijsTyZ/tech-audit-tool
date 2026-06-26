@@ -143,6 +143,7 @@ program
   .option('--dry-run', 'Preview the PR comments in the terminal without posting to GitHub')
   .option('--non-interactive', 'CI mode: skip all prompts and use defaults')
   .option('--fail-under <score>', 'Exit with code 1 when the overall score is below this value')
+  .option('--baseline <path>', 'Path to a baseline file; suppresses already-baselined issues')
   .addHelpText(
     'after',
     `

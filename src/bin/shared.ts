@@ -69,9 +69,12 @@ export interface CliOptions {
   dryRun?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --non-interactive flag
   nonInteractive?: boolean;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --fail-under flag
+
   failUnder?: string;
   projects?: string;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --update-baseline flag
+  updateBaseline?: boolean;
+  baseline?: string;
 }
 
 let isNonInteractiveModeEnabled = false;
@@ -1477,10 +1480,45 @@ export async function auditProject(
 
   const initialResult = await runner.run(context);
   const baseResult = { ...initialResult, projectName: project.name };
-  let result =
-    options.levelFilter && options.levelFilter.length > 0
-      ? filterResultsByLevel(baseResult, options.levelFilter)
-      : baseResult;
+
+  const baselinePath = options.baseline ?? config.baseline?.path;
+
+  if (options.updateBaseline === true) {
+    const { writeBaseline } = await import('../core/Baseline');
+    const isMultiProjectRun = allProjects.length > 1;
+    if (isMultiProjectRun && baselinePath !== undefined && path.isAbsolute(baselinePath)) {
+      console.warn(
+        chalk.yellow(
+          `Warning: An absolute baseline path is shared across all ${allProjects.length.toString()} projects, so each project's baseline overwrites the previous one. Use a relative path (resolved per project) to keep separate baselines.`,
+        ),
+      );
+    }
+    const { filePath, count } = await writeBaseline(project.path, baseResult, baselinePath);
+    console.log(
+      chalk.green(
+        `Baseline written to ${filePath} (${count.toString()} issue${count === 1 ? '' : 's'} recorded).`,
+      ),
+    );
+    return;
+  }
+
+  let result = baseResult;
+
+  const { loadBaselineFingerprints, applyBaselineSuppression } = await import('../core/Baseline');
+  const baselinedFingerprints = await loadBaselineFingerprints(project.path, baselinePath);
+  if (baselinedFingerprints !== undefined && baselinedFingerprints.size > 0) {
+    const suppression = applyBaselineSuppression(result, baselinedFingerprints);
+    result = suppression.result;
+    if (suppression.suppressedCount > 0) {
+      console.log(
+        chalk.gray(`Suppressed by baseline: ${suppression.suppressedCount.toString()} issue(s)`),
+      );
+    }
+  }
+
+  if (options.levelFilter && options.levelFilter.length > 0) {
+    result = filterResultsByLevel(result, options.levelFilter);
+  }
 
   // Enrich issues with surrounding code context for HTML reports and GitHub PR comments
   const isGitHubPostingMode =
