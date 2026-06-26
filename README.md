@@ -88,7 +88,12 @@ npm run review-pr -- --pr-base main --pr-head my-feature-branch
 
 # Automatically post the results to a GitHub PR
 npm run review-pr -- --pr-base main --pr-number 123 --github-token $GITHUB_TOKEN
+
+# Suppress baselined issues and hide low-confidence findings
+npm run review-pr -- --pr-base main --baseline .techauditrc.baseline.json --min-confidence high
 ```
+
+See [Configuration](#configuration) for the `--baseline` and `--min-confidence` options.
 
 #### Remote PR review (clone-based)
 
@@ -157,6 +162,60 @@ Customize allowed and high-risk licenses:
   }
 }
 ```
+
+### Baseline / Suppression
+
+Record all currently-reported issues as a **baseline** so future runs only surface
+_new_ findings. This is the recommended way to adopt the tool on an existing codebase
+without being blocked by pre-existing debt.
+
+```bash
+# Record every current issue and exit; writes .techauditrc.baseline.json
+npm run audit -- . --update-baseline
+
+# Subsequent runs automatically suppress baselined issues
+npm run audit -- .
+```
+
+Configure a custom baseline path (relative paths are resolved per project, which keeps
+separate baselines in a monorepo):
+
+```json
+{
+  "baseline": {
+    "path": ".techauditrc.baseline.json"
+  }
+}
+```
+
+The `--baseline <path>` flag overrides the configured path. Scores are **not**
+recalculated when issues are suppressed — they reflect overall code quality, not the
+count of currently-visible issues.
+
+### Confidence Gate
+
+Each issue can carry a `confidence` of `low`, `medium`, or `high`. The gate can hide
+low-confidence findings so the PR gatekeeper fails only on confident ones, reducing
+false-positive friction. Issues without an explicit confidence are treated as `medium`.
+
+```json
+{
+  "gate": {
+    "minConfidence": "high"
+  }
+}
+```
+
+The `--min-confidence <level>` flag (available on both `audit` and `review-pr`) overrides
+the configured threshold:
+
+```bash
+# Only show high-confidence issues
+npm run review-pr -- --pr-base main --min-confidence high
+```
+
+A threshold of `low` (the default) filters nothing. As with baseline suppression, scores
+are not recalculated when issues are hidden.
 
 ## Development
 
