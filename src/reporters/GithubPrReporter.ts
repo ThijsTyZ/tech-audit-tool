@@ -3,7 +3,13 @@ import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
 import { reportGenerator } from '../core/ReportGenerator';
-import { type AuditIssue, type AuditResult, type FixSuggestion, type Severity } from '../types';
+import {
+  type AuditIssue,
+  type AuditResult,
+  type Confidence,
+  type FixSuggestion,
+  type Severity,
+} from '../types';
 import { getLanguageFromFilePath } from '../utils/languageDetection';
 
 const execAsync = promisify(exec);
@@ -254,6 +260,17 @@ const severityEmoji: Readonly<Record<Severity, string>> = {
   info: 'ℹ️',
 };
 
+/**
+ * Renders a confidence suffix, but only for explicit non-default values. Issues
+ * without a confidence (or with the assumed-default `medium`) render nothing.
+ */
+function formatConfidenceSuffix(confidence: Confidence | undefined): string {
+  if (confidence === undefined || confidence === 'medium') {
+    return '';
+  }
+  return ` _(confidence: ${confidence})_`;
+}
+
 interface RepoContext {
   readonly owner: string;
   readonly repo: string;
@@ -333,11 +350,12 @@ function formatInlineCommentBody(
   fix?: FixSuggestion,
 ): string {
   const emoji = severityEmoji[issue.severity];
+  const confidence = formatConfidenceSuffix(issue.confidence);
   const location = formatLocation(issue);
   const header =
     location === undefined
-      ? `${emoji} **[${issue.severity.toUpperCase()}]** ${issue.message}`
-      : `${emoji} **[${issue.severity.toUpperCase()}]** ${issue.message} — \`${location}\``;
+      ? `${emoji} **[${issue.severity.toUpperCase()}]**${confidence} ${issue.message}`
+      : `${emoji} **[${issue.severity.toUpperCase()}]**${confidence} ${issue.message} — \`${location}\``;
 
   const lines: Array<string> = [header];
 
@@ -368,7 +386,10 @@ function formatSummaryIssueBody(
   fix?: FixSuggestion,
 ): string {
   const emoji = severityEmoji[issue.severity];
-  const lines: Array<string> = [`### ${emoji} [${issue.severity.toUpperCase()}] ${issue.message}`];
+  const confidence = formatConfidenceSuffix(issue.confidence);
+  const lines: Array<string> = [
+    `### ${emoji} [${issue.severity.toUpperCase()}]${confidence} ${issue.message}`,
+  ];
 
   if (issue.filePath !== undefined) {
     // A bare permalink on its own line is auto-rendered by GitHub as an embedded code snippet

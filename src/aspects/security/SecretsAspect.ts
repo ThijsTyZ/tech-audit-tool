@@ -4,8 +4,20 @@ import {
   type AspectResult,
   type AuditIssue,
   type AspectId,
+  type Confidence,
 } from '../../types';
 import { createGitignoreFilter, toRelativePosixPath } from '../../utils/fileFilters';
+
+interface SecretPattern {
+  readonly name: string;
+  readonly regex: RegExp;
+  /**
+   * `high` for structural tokens with fixed prefixes and lengths (a match is
+   * almost certainly a real secret); `medium` for keyword-driven matches that
+   * can also hit placeholders, examples, or variable names.
+   */
+  readonly confidence: Confidence;
+}
 
 const environmentFileNames = [
   '.env',
@@ -15,20 +27,23 @@ const environmentFileNames = [
   '.env.production',
 ];
 
-const secretPatterns = [
+const secretPatterns: ReadonlyArray<SecretPattern> = [
   {
     name: 'AWS Access Key',
     regex: /(A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA)[A-Z0-9]{16}/,
+    confidence: 'high',
   },
   {
     name: 'AWS Secret Key',
     regex: /(aws_?secret_?access_?key|aws_?session_?token)[ \t=:"']+[a-zA-Z0-9/+]{40}/i,
+    confidence: 'medium',
   },
-  { name: 'GitHub Token', regex: /ghp_[a-zA-Z0-9]{36}/ },
-  { name: 'Slack Token', regex: /xox[baprs]-[a-zA-Z0-9-]{10,}/ },
+  { name: 'GitHub Token', regex: /ghp_[a-zA-Z0-9]{36}/, confidence: 'high' },
+  { name: 'Slack Token', regex: /xox[baprs]-[a-zA-Z0-9-]{10,}/, confidence: 'high' },
   {
     name: 'Generic API Key',
     regex: /(api_?key|auth_?token|secret_?key|access_?token)[ \t=:"']+[a-zA-Z0-9_-]{20,200}['"]/i,
+    confidence: 'medium',
   },
 ];
 
@@ -52,6 +67,9 @@ async function checkEnvironmentFiles(context: AuditContext): Promise<ReadonlyArr
       if (!isIgnored) {
         issues.push({
           severity: 'high',
+          // Heuristic: a substring match in .gitignore can miss negations and
+          // nested patterns, so this is not a certain finding.
+          confidence: 'medium',
           message: `Found ${environmentFile} which might not be ignored by git.`,
           filePath: environmentFile,
           recommendation: `Add ${environmentFile} to .gitignore to prevent committing secrets.`,
@@ -74,6 +92,7 @@ function scanFileContentForSecrets(content: string, file: string): ReadonlyArray
       if (pattern.regex.test(line)) {
         issues.push({
           severity: 'critical',
+          confidence: pattern.confidence,
           message: `Potential ${pattern.name} found.`,
           filePath: file,
           line: index + 1,

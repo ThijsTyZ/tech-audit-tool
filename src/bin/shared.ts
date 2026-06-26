@@ -24,9 +24,11 @@ import {
   type AuditConfig,
   type AuditIssue,
   type AuditResult,
+  type Confidence,
   type FixSuggestion,
   type Severity,
 } from '../types';
+import { allConfidenceLevels } from '../utils/confidenceFilter';
 import { allSeverityLevels, filterResultsByLevel } from '../utils/levelFilter';
 
 export interface ProjectInfo {
@@ -75,6 +77,8 @@ export interface CliOptions {
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --update-baseline flag
   updateBaseline?: boolean;
   baseline?: string;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --min-confidence flag
+  minConfidence?: string;
 }
 
 let isNonInteractiveModeEnabled = false;
@@ -1264,6 +1268,31 @@ async function selectAndPostIssues(
   logBatchResult(batchResult);
 }
 
+function isConfidence(value: string): value is Confidence {
+  return (allConfidenceLevels as ReadonlyArray<string>).includes(value);
+}
+
+/**
+ * Resolves the effective minimum-confidence gate from the CLI flag (which wins)
+ * or config. Returns undefined when no gate applies — either nothing was
+ * configured, the value was `low` (a no-op), or the CLI value was invalid.
+ */
+function resolveMinConfidence(options: CliOptions, config: AuditConfig): Confidence | undefined {
+  const raw = options.minConfidence?.trim() ?? config.gate?.minConfidence;
+  if (raw === undefined || raw === '') return undefined;
+
+  if (!isConfidence(raw)) {
+    console.warn(
+      chalk.yellow(
+        `Warning: invalid --min-confidence value "${raw}"; expected one of ${allConfidenceLevels.join(', ')}.`,
+      ),
+    );
+    return undefined;
+  }
+
+  return raw === 'low' ? undefined : raw;
+}
+
 function applyFailUnderThreshold(result: AuditResult, options: CliOptions): void {
   if (options.failUnder === undefined) return;
 
@@ -1512,6 +1541,20 @@ export async function auditProject(
     if (suppression.suppressedCount > 0) {
       console.log(
         chalk.gray(`Suppressed by baseline: ${suppression.suppressedCount.toString()} issue(s)`),
+      );
+    }
+  }
+
+  const minConfidence = resolveMinConfidence(options, config);
+  if (minConfidence !== undefined) {
+    const { filterResultsByConfidence } = await import('../utils/confidenceFilter');
+    const filtered = filterResultsByConfidence(result, minConfidence);
+    result = filtered.result;
+    if (filtered.suppressedCount > 0) {
+      console.log(
+        chalk.gray(
+          `Suppressed by confidence gate (< ${minConfidence}): ${filtered.suppressedCount.toString()} issue(s)`,
+        ),
       );
     }
   }

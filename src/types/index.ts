@@ -2,6 +2,14 @@ import { type AiService } from '../services/AiService';
 
 export type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 
+/**
+ * How confident an aspect is that a reported issue is a true positive. Used by
+ * the PR gatekeeper to fail only on high-confidence findings while still
+ * surfacing shakier ones as informational. Issues without an explicit value are
+ * treated as `medium` so existing aspects keep their current behaviour.
+ */
+export type Confidence = 'low' | 'medium' | 'high';
+
 export type Brand<K, T> = K & {
   // eslint-disable-next-line @typescript-eslint/naming-convention
   __brand: T;
@@ -22,6 +30,7 @@ export interface CodeContext {
 
 export interface AuditIssue {
   readonly severity: Severity;
+  readonly confidence?: Confidence;
   readonly message: string;
   readonly filePath?: string;
   readonly line?: number;
@@ -129,6 +138,17 @@ export interface AuditConfig {
   readonly securityScoreCap?: number;
   readonly prSize?: PrSizeConfig;
   readonly baseline?: BaselineConfig;
+  readonly gate?: GateConfig;
+}
+
+export interface GateConfig {
+  /**
+   * Minimum confidence an issue must have to remain visible. Issues below this
+   * threshold are dropped before reporting and gating. Defaults to `low` (i.e.
+   * nothing is filtered out). Issues without an explicit confidence are treated
+   * as `medium`.
+   */
+  readonly minConfidence?: Confidence;
 }
 
 export interface BaselineConfig {
