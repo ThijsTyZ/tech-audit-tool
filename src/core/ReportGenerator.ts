@@ -1,6 +1,7 @@
 import {
   type AuditConfig,
   type AuditResult,
+  type Confidence,
   type Severity,
   type AspectResult,
   type AspectId,
@@ -372,7 +373,8 @@ export const reportGenerator = {
 
   addIssueItem(lines: Array<string>, issue: AuditIssue): void {
     const icon = this.getSeverityIcon(issue.severity);
-    lines.push(`- ${icon} **[${issue.severity.toUpperCase()}]** ${issue.message}`);
+    const confidence = this.formatConfidenceBadge(issue.confidence);
+    lines.push(`- ${icon} **[${issue.severity.toUpperCase()}]**${confidence} ${issue.message}`);
 
     if (issue.filePath) {
       const lineSuffix = issue.line === undefined ? '' : `:${issue.line.toString()}`;
@@ -418,6 +420,18 @@ export const reportGenerator = {
 
   escapeMarkdownInlineCode(value: string): string {
     return value.replaceAll('`', String.raw`\``).replaceAll(/\r\n|\n|\r/gu, String.raw`\n`);
+  },
+
+  /**
+   * Renders a confidence badge, but only when an aspect explicitly set a
+   * non-default value. Issues without a confidence (or with the assumed-default
+   * `medium`) render nothing, so reports are not cluttered with redundant tags.
+   */
+  formatConfidenceBadge(confidence: Confidence | undefined): string {
+    if (confidence === undefined || confidence === 'medium') {
+      return '';
+    }
+    return ` _(confidence: ${confidence})_`;
   },
 
   getSeverityIcon(severity: Severity): string {

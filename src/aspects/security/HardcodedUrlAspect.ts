@@ -116,6 +116,9 @@ export class HardcodedUrlAspect implements AuditAspect {
 
         issues.push({
           severity: 'low',
+          // A bare URL regex match is a real URL, but whether it is a problem
+          // (vs. a legitimate constant) is heuristic — hence medium confidence.
+          confidence: 'medium',
           message: `Hardcoded URL found: ${match}`,
           filePath: file,
           line: lineNumber,

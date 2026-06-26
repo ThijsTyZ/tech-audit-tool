@@ -6,6 +6,7 @@ import {
   type AuditCategory,
   type AuditConfig,
   type AuditProfile,
+  type Confidence,
   type PrSizeConfig,
   type PrSizeFileTypeWeights,
 } from '../types';
@@ -452,6 +453,34 @@ function validateBaselineConfig(config: AuditConfig, configPath: string): AuditC
   return config.baseline;
 }
 
+const validConfidenceLevels = new Set<Confidence>(['low', 'medium', 'high']);
+
+function validateGateConfig(config: AuditConfig, configPath: string): AuditConfig['gate'] {
+  if (config.gate === undefined) {
+    return undefined;
+  }
+
+  // `config` originates from untyped JSON, so guard against non-object values at runtime.
+  const gate: unknown = config.gate;
+  if (typeof gate !== 'object' || gate === null) {
+    console.warn(
+      `Warning: Invalid value for "gate" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  const { minConfidence } = config.gate;
+  if (minConfidence !== undefined && !validConfidenceLevels.has(minConfidence)) {
+    console.warn(
+      `Warning: Invalid value for "gate.minConfidence" in ${configPath}. ` +
+        `Expected one of low, medium, high. Ignoring.`,
+    );
+    return {};
+  }
+
+  return config.gate;
+}
+
 function validateAndSanitizeConfig(config: AuditConfig, configPath: string): AuditConfig {
   const sanitizedWeights = validateCategoryWeights(config, configPath);
   const sanitizedAspectWeights = validateAspectWeights(config, configPath);
@@ -476,6 +505,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedThresholds = validateThresholds(config, configPath);
   const sanitizedPrSize = validatePrSizeConfig(config, configPath);
   const sanitizedBaseline = validateBaselineConfig(config, configPath);
+  const sanitizedGate = validateGateConfig(config, configPath);
 
   const hasWeightsChanged =
     sanitizedWeights !== config.weights || sanitizedAspectWeights !== config.aspectWeights;
@@ -489,7 +519,8 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     sanitizedIgnore !== config.ignore ||
     sanitizedThresholds !== config.thresholds ||
     sanitizedPrSize !== config.prSize ||
-    sanitizedBaseline !== config.baseline;
+    sanitizedBaseline !== config.baseline ||
+    sanitizedGate !== config.gate;
 
   if (!hasWeightsChanged && !hasScalarsChanged && !hasTimeoutsChanged && !hasNewFieldsChanged) {
     return config;
@@ -510,6 +541,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(config.securityScoreCap === undefined ? {} : { securityScoreCap: config.securityScoreCap }),
     ...(sanitizedPrSize === undefined ? {} : { prSize: sanitizedPrSize }),
     ...(sanitizedBaseline === undefined ? {} : { baseline: sanitizedBaseline }),
+    ...(sanitizedGate === undefined ? {} : { gate: sanitizedGate }),
   };
 }
 

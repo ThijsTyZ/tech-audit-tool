@@ -241,6 +241,10 @@ program
     'Record all current issues as the baseline and exit (suppresses them in future runs)',
   )
   .option('--baseline <path>', 'Path to the baseline file (overrides config)')
+  .option(
+    '--min-confidence <level>',
+    'Hide issues below this confidence (low|medium|high); overrides config gate.minConfidence',
+  )
   .action(async (directory: string | undefined, options: CliOptions): Promise<void> => {
     const rootDirectory = await resolveProjectDirectory(directory);
     console.log(chalk.blue(`Initializing audit at: ${rootDirectory}`));
