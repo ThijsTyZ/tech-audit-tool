@@ -75,6 +75,30 @@ If no local checkout is found, the tool falls back to cloning the repository (wh
 
 **Prerequisites for URL mode:** the [`gh` CLI](https://cli.github.com/) must be installed and authenticated (`gh auth login`).
 
+#### Review by Azure DevOps PR URL
+
+You can also review a pull request hosted on Azure DevOps by passing its URL:
+
+```bash
+npm run review-pr -- "https://dev.azure.com/<org>/<project>/_git/<repo>/pullrequest/123"
+```
+
+This will:
+
+1. Parse the URL to determine the organization, project, repo, and PR number (URL-encoded spaces such as `My%20Project` are decoded automatically)
+2. Look for a local checkout of the repository (current directory first, then project history)
+3. Use the `az` CLI (`az repos pr show`) to resolve the base and head branches, then `git fetch` the latest refs
+4. Run the audit locally over the changed files
+
+If the `az` CLI cannot resolve the branches, the tool falls back to interactive base-branch selection.
+
+**Prerequisites for Azure DevOps mode:**
+
+- A **local checkout** of the repository is required — cloning from Azure DevOps is not supported.
+- The [Azure CLI](https://learn.microsoft.com/cli/azure/) must be installed and authenticated (`az login`), with the DevOps extension installed (`az extension add --name azure-devops`).
+
+> **Note:** Azure DevOps support is **review-only** — results are not posted back to the PR. Posting comments is currently available for GitHub PRs only.
+
 #### Manual branch selection
 
 You can also pass options directly to skip the interactive prompts:
