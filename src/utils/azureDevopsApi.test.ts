@@ -43,6 +43,12 @@ describe('parseAzureDevOpsPrUrl', () => {
       /Invalid Azure DevOps PR URL/,
     );
   });
+
+  it('throws the validation error on malformed percent-encoding', () => {
+    expect(() =>
+      parseAzureDevOpsPrUrl('https://dev.azure.com/org/bad%ZZ/_git/repo/pullrequest/1'),
+    ).toThrow(/Invalid Azure DevOps PR URL/);
+  });
 });
 
 describe('stripRefsHeads', () => {
@@ -82,5 +88,11 @@ describe('parseAzureRepoFromRemote', () => {
 
   it('returns undefined for a GitHub remote', () => {
     expect(parseAzureRepoFromRemote('git@github.com:owner/repo.git')).toBeUndefined();
+  });
+
+  it('falls back to the raw repo name on malformed percent-encoding', () => {
+    expect(parseAzureRepoFromRemote('https://dev.azure.com/org/project/_git/bad%ZZname')).toBe(
+      'bad%ZZname',
+    );
   });
 });

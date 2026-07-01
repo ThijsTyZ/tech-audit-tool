@@ -33,6 +33,19 @@ const azureHttpsRemoteRegex = /dev\.azure\.com\/[^/]+\/[^/]+\/_git\/([^/]+?)(?:\
 const azureSshRemoteRegex = /ssh\.dev\.azure\.com[:/]v3\/[^/]+\/[^/]+\/([^/]+?)(?:\.git)?$/;
 
 /**
+ * Decode a URL-encoded segment, returning undefined when the value contains a
+ * malformed percent-escape sequence (which would make `decodeURIComponent` throw
+ * a `URIError`).
+ */
+function tryDecodeUriComponent(value: string): string | undefined {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Extract the repository name from an Azure DevOps git remote URL.
  * Returns undefined when the remote does not point to Azure DevOps.
  */
@@ -41,7 +54,9 @@ export function parseAzureRepoFromRemote(remoteUrl: string): string | undefined 
   if (!match?.[1]) {
     return undefined;
   }
-  return decodeURIComponent(match[1]);
+  // Fall back to the raw value when the segment is not decodable so project
+  // discovery never crashes on a malformed remote URL.
+  return tryDecodeUriComponent(match[1]) ?? match[1];
 }
 
 /**
@@ -60,21 +75,25 @@ export function stripRefsHeads(refName: string): string {
  */
 export function parseAzureDevOpsPrUrl(input: string): AzurePrInfo {
   const match = azureDevOpsPrUrlRegex.exec(input);
-  if (!match?.[1] || !match[2] || !match[3] || !match[4]) {
-    throw new Error(
-      `Invalid Azure DevOps PR URL: ${input}. Expected format: ` +
-        'https://dev.azure.com/<org>/<project>/_git/<repo>/pullrequest/<id>',
-    );
+  // Decode each captured segment; a malformed percent-escape yields undefined so
+  // it surfaces as the same "Invalid Azure DevOps PR URL" error below.
+  const organization = match?.[1] === undefined ? undefined : tryDecodeUriComponent(match[1]);
+  const project = match?.[2] === undefined ? undefined : tryDecodeUriComponent(match[2]);
+  const repo = match?.[3] === undefined ? undefined : tryDecodeUriComponent(match[3]);
+
+  if (organization && project && repo && match?.[4]) {
+    return {
+      organizationUrl: `https://dev.azure.com/${organization}`,
+      project,
+      repo,
+      prNumber: Number(match[4]),
+    };
   }
 
-  const organization = decodeURIComponent(match[1]);
-
-  return {
-    organizationUrl: `https://dev.azure.com/${organization}`,
-    project: decodeURIComponent(match[2]),
-    repo: decodeURIComponent(match[3]),
-    prNumber: Number(match[4]),
-  };
+  throw new Error(
+    `Invalid Azure DevOps PR URL: ${input}. Expected format: ` +
+      'https://dev.azure.com/<org>/<project>/_git/<repo>/pullrequest/<id>',
+  );
 }
 
 /**
