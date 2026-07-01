@@ -19,6 +19,7 @@ import {
 import { getAvailableAspects } from '../config/aspects';
 import { detectProjectProfile, formatProfileSummary } from '../core/ProjectProfileDetector';
 import { type Severity } from '../types';
+import { fetchAzurePrBranchesWithAzCli, parseAzureDevOpsPrUrl } from '../utils/azureDevopsApi';
 import {
   detectRepoFromGitRemote,
   fetchPrBranchesWithGhCli,
@@ -28,6 +29,7 @@ import {
 } from '../utils/githubApi';
 import { allSeverityLevels } from '../utils/levelFilter';
 import {
+  findLocalProjectByAzureRepo,
   findLocalProjectByRepo,
   getLastBaseBranch,
   getProjectHistoryEntry,
@@ -117,7 +119,7 @@ program
   .name('review-pr')
   .description('Interactive PR review tool — audit changes between two branches')
   .version('1.0.0')
-  .argument('[directory-or-url]', 'Directory to audit or GitHub PR URL')
+  .argument('[directory-or-url]', 'Directory to audit, or a GitHub / Azure DevOps PR URL')
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--provider <provider>', 'AI Provider (anthropic or openai)')
@@ -154,6 +156,9 @@ program
 Examples:
   # Review a PR by URL (uses local checkout if available, no token needed)
   $ review-pr https://github.com/owner/repo/pull/123
+
+  # Review an Azure DevOps PR by URL (requires a local checkout + az CLI)
+  $ review-pr "https://dev.azure.com/org/project/_git/repo/pullrequest/123"
 
   # Interactive mode: select project directory and branches
   $ review-pr
@@ -192,6 +197,12 @@ When a GitHub PR URL is passed as the first argument, the tool:
       directoryOrUrl && /^https?:\/\/github\.com\/.+\/pull\/\d+/.test(directoryOrUrl),
     );
 
+    // Detect if the positional argument is an Azure DevOps PR URL
+    const isAzurePositionalUrl = Boolean(
+      directoryOrUrl &&
+      /^https?:\/\/dev\.azure\.com\/.+\/_git\/.+\/pullrequest\/\d+/.test(directoryOrUrl),
+    );
+
     // Detect remote PR mode (via --pr-url or --repo/--pr-number flags):
     // - --pr-url provided, OR
     // - --repo + --pr-number provided, OR
@@ -206,7 +217,82 @@ When a GitHub PR URL is passed as the first argument, the tool:
     let cloneCleanup: (() => Promise<void>) | undefined;
     let isRemoteReview = false;
 
-    if (isPositionalUrl && directoryOrUrl) {
+    if (isAzurePositionalUrl && directoryOrUrl) {
+      // --- Azure DevOps PR URL Mode: local checkout required ---
+      const parsed = parseAzureDevOpsPrUrl(directoryOrUrl);
+      const { organizationUrl, project, repo, prNumber } = parsed;
+
+      console.log(chalk.blue(`PR #${String(prNumber)} from ${project}/${repo}`));
+
+      const localPath = findLocalProjectByAzureRepo(repo);
+
+      if (!localPath) {
+        console.error(
+          chalk.red(
+            `Error: No local checkout found for Azure DevOps repo "${repo}". ` +
+              'Azure DevOps PR review requires a local checkout of the repository; ' +
+              'cloning is not supported. Run from within the project directory or ' +
+              'audit it once so it is in the project history.',
+          ),
+        );
+        process.exit(1);
+      }
+
+      console.log(chalk.blue(`Found local checkout: ${localPath}`));
+      rootDirectory = localPath;
+
+      const branches = fetchAzurePrBranchesWithAzCli(prNumber, organizationUrl, localPath);
+
+      if (branches) {
+        console.log(chalk.blue(`Branches: ${branches.headBranch} → ${branches.baseBranch}`));
+        if (branches.title !== undefined) {
+          console.log(chalk.blue(`PR: ${branches.title}`));
+          options.pullRequestTitle = branches.title;
+        }
+        if (branches.description !== undefined) {
+          options.pullRequestDescription = branches.description;
+        }
+
+        // Fetch remote refs so we have up-to-date origin/<branch>
+        try {
+          execSync(`git fetch origin ${branches.headBranch} ${branches.baseBranch}`, {
+            cwd: localPath,
+            encoding: 'utf8',
+            stdio: 'pipe',
+          });
+        } catch {
+          console.log(chalk.yellow('Warning: git fetch failed, using existing local refs'));
+        }
+
+        options.pullRequestBase = `origin/${branches.baseBranch}`;
+        options.pullRequestHead = `origin/${branches.headBranch}`;
+
+        console.log(chalk.green('Using local checkout for PR review'));
+      } else {
+        // az CLI failed — fall back to interactive branch selection
+        console.log(
+          chalk.yellow('Could not fetch PR branch info via az CLI, using interactive selection'),
+        );
+
+        if (!options.pullRequestBase) {
+          if (options.nonInteractive === true) {
+            console.error(
+              chalk.red(
+                'Error: could not determine PR branches via az CLI; ' +
+                  '--non-interactive requires --pr-base in this case.',
+              ),
+            );
+            process.exit(1);
+          }
+          options.pullRequestBase = await selectBaseBranch(rootDirectory);
+        }
+        saveLastBaseBranch(rootDirectory, options.pullRequestBase);
+
+        if (!options.pullRequestHead) {
+          options.pullRequestHead = 'HEAD';
+        }
+      }
+    } else if (isPositionalUrl && directoryOrUrl) {
       // --- Smart PR URL Mode: local-first, fall back to clone ---
       const parsed = parseGithubPrUrl(directoryOrUrl);
       const { owner, repo, prNumber } = parsed;

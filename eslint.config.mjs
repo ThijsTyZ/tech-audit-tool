@@ -312,7 +312,9 @@ export default [
         replacements: {
           props: false,
           ref: false,
+          refs: false,
           params: false,
+          dev: false,
         }
       }],
       'unicorn/custom-error-definition': 'error',
