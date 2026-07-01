@@ -195,6 +195,59 @@ describe('htmlReporter', () => {
     });
   });
 
+  describe('generateHtml in issues-only mode', () => {
+    it('omits the score card, summary grid and executive summary', () => {
+      const output = htmlReporter.generateHtml(
+        mockAuditResult,
+        mockAspectCategories,
+        undefined,
+        true,
+      );
+      expect(output).not.toContain('class="score-card"');
+      expect(output).not.toContain('class="summary-grid"');
+      expect(output).not.toContain('Executive Summary');
+    });
+
+    it('keeps the detailed findings with issue messages', () => {
+      const output = htmlReporter.generateHtml(
+        mockAuditResult,
+        mockAspectCategories,
+        undefined,
+        true,
+      );
+      expect(output).toContain('Detailed Findings');
+      expect(output).toContain('Critical vulnerability in lodash');
+    });
+
+    it('only renders aspects that have issues', () => {
+      const output = htmlReporter.generateHtml(
+        mockAuditResult,
+        mockAspectCategories,
+        undefined,
+        true,
+      );
+      expect(output).toContain('NPM Audit');
+      expect(output).not.toContain('TypeScript Configuration');
+    });
+
+    it('omits the files scanned section', () => {
+      const result: AuditResult = { ...mockAuditResult, filesScanned: ['src/index.ts'] };
+      const output = htmlReporter.generateHtml(result, mockAspectCategories, undefined, true);
+      expect(output).not.toContain('Files Scanned');
+    });
+
+    it('renders the full report when issuesOnly is false', () => {
+      const output = htmlReporter.generateHtml(
+        mockAuditResult,
+        mockAspectCategories,
+        undefined,
+        false,
+      );
+      expect(output).toContain('class="score-card"');
+      expect(output).toContain('class="summary-grid"');
+    });
+  });
+
   describe('renderAspectSummary', () => {
     it('should include the aspect name', () => {
       const aspect = mockAuditResult.aspects[0];

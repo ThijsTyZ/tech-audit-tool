@@ -79,6 +79,8 @@ export interface CliOptions {
   baseline?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --min-confidence flag
   minConfidence?: string;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --issues-only flag
+  issuesOnly?: boolean;
 }
 
 let isNonInteractiveModeEnabled = false;
@@ -309,6 +311,32 @@ export async function selectLevelFilter(): Promise<ReadonlyArray<Severity>> {
     },
   ])) as { readonly levels: ReadonlyArray<string> };
   return answers.levels as ReadonlyArray<Severity>;
+}
+
+/**
+ * Interactively asks whether to produce an issues-only report. Only relevant for
+ * the `markdown` and `html` formats; other formats are already issue-focused or
+ * machine-readable. Returns `false` in non-interactive mode.
+ */
+export async function selectIssuesOnly(format: string | undefined): Promise<boolean> {
+  if (format !== 'markdown' && format !== 'html') {
+    return false;
+  }
+  if (isNonInteractiveModeEnabled) {
+    return false;
+  }
+
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const { shouldShowIssuesOnly } = (await inquirer.prompt([
+    {
+      type: 'confirm',
+      name: 'shouldShowIssuesOnly',
+      message: 'Show only issues (omit scores, summaries and passing info)?',
+      default: false,
+    },
+  ])) as { shouldShowIssuesOnly: boolean };
+  return shouldShowIssuesOnly;
 }
 
 interface NxProjectJson {
@@ -734,6 +762,7 @@ function generateReport(
         result: AuditResult,
         aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
         projectRoot?: string,
+        issuesOnly?: boolean,
       ) => string;
     };
     jsonReporter: { generateJson: (result: AuditResult) => string };
@@ -744,6 +773,7 @@ function generateReport(
         config?: AuditConfig,
         aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
         scoreComparison?: ScoreComparison,
+        issuesOnly?: boolean,
       ) => string;
     };
     sarifReporter: { generateSarif: (result: AuditResult) => string };
@@ -752,10 +782,16 @@ function generateReport(
   aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
   scoreComparison?: ScoreComparison,
   projectRoot?: string,
+  issuesOnly = false,
 ): { content: string; extension: string } {
   if (format === 'html') {
     return {
-      content: reporters.htmlReporter.generateHtml(result, aspectCategories, projectRoot),
+      content: reporters.htmlReporter.generateHtml(
+        result,
+        aspectCategories,
+        projectRoot,
+        issuesOnly,
+      ),
       extension: 'html',
     };
   }
@@ -774,6 +810,7 @@ function generateReport(
       config,
       aspectCategories,
       scoreComparison,
+      issuesOnly,
     ),
     extension: 'md',
   };
@@ -1630,6 +1667,7 @@ export async function auditProject(
     aspectCategoryMap,
     scoreComparison,
     project.path,
+    options.issuesOnly ?? false,
   );
 
   const outputFilename = getOutputFilename(options.output, project, allProjects.length, extension);

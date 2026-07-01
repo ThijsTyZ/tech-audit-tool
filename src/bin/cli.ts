@@ -10,6 +10,7 @@ import {
   discoverProjects,
   getAiService,
   selectAspectIds,
+  selectIssuesOnly,
   selectLevelFilter,
   selectProjectsToAudit,
 } from './shared';
@@ -245,6 +246,10 @@ program
     '--min-confidence <level>',
     'Hide issues below this confidence (low|medium|high); overrides config gate.minConfidence',
   )
+  .option(
+    '--issues-only',
+    'Only output issues; omit scores, summaries, roadmap and passing info (markdown & html)',
+  )
   .action(async (directory: string | undefined, options: CliOptions): Promise<void> => {
     const rootDirectory = await resolveProjectDirectory(directory);
     console.log(chalk.blue(`Initializing audit at: ${rootDirectory}`));
@@ -286,6 +291,10 @@ program
           .map((s) => s.trim().toLowerCase())
           .filter((s): s is Severity => allSeverityLevels.includes(s as Severity))
       : await selectLevelFilter();
+
+    if (options.issuesOnly !== true) {
+      options.issuesOnly = await selectIssuesOnly(options.report);
+    }
 
     for (const project of selectedProjects) {
       await auditProject(
