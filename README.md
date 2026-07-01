@@ -241,6 +241,34 @@ npm run review-pr -- --pr-base main --min-confidence high
 A threshold of `low` (the default) filters nothing. As with baseline suppression, scores
 are not recalculated when issues are hidden.
 
+### Aspect Timeouts
+
+Each aspect runs under a timeout; when it is exceeded the aspect is aborted, scored `0`,
+and reported with a `critical` "Aspect execution timed out" issue. On large codebases the
+ESLint-based aspects (e.g. `strict-eslint`, `sonarjs`, `vue-eslint`) or the AI aspects can
+exceed the defaults — raise the limits to give them more room.
+
+| Field               | Applies to                                        | Default         |
+| ------------------- | ------------------------------------------------- | --------------- |
+| `aspectTimeoutMs`   | Regular (non-AI) aspects                          | `180000` (180s) |
+| `aiAspectTimeoutMs` | AI-powered aspects (e.g. `architecture-analysis`) | `300000` (300s) |
+| `aspectTimeouts`    | Per-aspect overrides, keyed by aspect id          | —               |
+
+```json
+{
+  "aspectTimeoutMs": 600000,
+  "aiAspectTimeoutMs": 600000,
+  "aspectTimeouts": {
+    "strict-eslint": 900000,
+    "sonarjs": 900000
+  }
+}
+```
+
+Timeouts are resolved in order: a per-aspect `aspectTimeouts` override wins; otherwise AI
+aspects use `aiAspectTimeoutMs` and all other aspects use `aspectTimeoutMs`. All values are
+in milliseconds and must be positive integers (invalid values are ignored with a warning).
+
 ## Development
 
 ### Prerequisites
