@@ -21,6 +21,12 @@ export const reportGenerator = {
     const prBadge = result.isPullRequestMode ? ' **[PR Review Mode]**' : '';
     const lines: Array<string> = [`# Tech Audit Report: ${result.projectName}${prBadge}`];
 
+    // Issues-only mode: skip all non-issue sections and render just the issues.
+    if (issuesOnly) {
+      this.addIssuesOnlySection(lines, result);
+      return lines.join('\n');
+    }
+
     // Header
 
     // Date (Handling potential local ISO string without Z)
@@ -33,12 +39,6 @@ export const reportGenerator = {
       `**Overall Score:** ${result.overallScore.toString()}/100`,
       '',
     );
-
-    // Issues-only mode: skip all non-issue sections and render just the issues.
-    if (issuesOnly) {
-      this.addIssuesOnlySection(lines, result);
-      return lines.join('\n');
-    }
 
     // Trend comparison
     if (scoreComparison !== undefined) {
