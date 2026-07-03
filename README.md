@@ -243,8 +243,8 @@ are not recalculated when issues are hidden.
 
 ### Aspect Timeouts
 
-Each aspect runs under a timeout; when it is exceeded the aspect is aborted, scored `0`,
-and reported with a `critical` "Aspect execution timed out" issue. On large codebases the
+Each aspect runs under a timeout; when it is exceeded the audit stops waiting for that aspect, scores it `0`,
+and reports a `critical` "Aspect execution timed out" issue. On large codebases the
 ESLint-based aspects (e.g. `strict-eslint`, `sonarjs`, `vue-eslint`) or the AI aspects can
 exceed the defaults — raise the limits to give them more room.
 
