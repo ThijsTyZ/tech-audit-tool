@@ -274,4 +274,99 @@ describe('reportGenerator', () => {
       expect(markdown).not.toContain('Files Scanned');
     });
   });
+
+  describe('generateMarkdown in issues-only mode', () => {
+    function makeResultWithIssues(): AuditResult {
+      return makeResult({
+        filesScanned: ['src/index.ts'],
+        aspects: [
+          {
+            aspectId: makeAspectId('secrets'),
+            aspectName: 'Secrets & Security',
+            score: 40,
+            summary: 'Aspect summary that should be hidden',
+            details: 'Aspect details that should be hidden',
+            issues: [
+              {
+                severity: 'high',
+                message: 'Hardcoded API key detected',
+                filePath: 'src/index.ts',
+                line: 12,
+                recommendation: 'Move the key to an environment variable',
+              },
+            ],
+          },
+          {
+            aspectId: makeAspectId('prettier'),
+            aspectName: 'Prettier Configuration',
+            score: 100,
+            summary: 'Aspect summary that should be hidden',
+            details: '',
+            issues: [],
+          },
+        ],
+      });
+    }
+
+    it('omits non-issue sections but keeps issue messages', () => {
+      const result = makeResultWithIssues();
+      const markdown = reportGenerator.generateMarkdown(
+        result,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+
+      expect(markdown).toContain('Hardcoded API key detected');
+      expect(markdown).toContain('Move the key to an environment variable');
+      expect(markdown).not.toContain('## Summary');
+      expect(markdown).not.toContain('## Roadmap');
+      expect(markdown).not.toContain('Executive Summary');
+      expect(markdown).not.toContain('Files Scanned');
+      expect(markdown).not.toContain('should be hidden');
+    });
+
+    it('only lists aspects that have issues', () => {
+      const result = makeResultWithIssues();
+      const markdown = reportGenerator.generateMarkdown(
+        result,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+
+      expect(markdown).toContain('### Secrets & Security');
+      expect(markdown).not.toContain('### Prettier Configuration');
+    });
+
+    it('reports when there are no issues', () => {
+      const result = makeResult();
+      const markdown = reportGenerator.generateMarkdown(
+        result,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+
+      expect(markdown).toContain('No issues found.');
+    });
+
+    it('leaves the full report unchanged when issuesOnly is false', () => {
+      const result = makeResultWithIssues();
+      const full = reportGenerator.generateMarkdown(result);
+      const explicitFalse = reportGenerator.generateMarkdown(
+        result,
+        undefined,
+        undefined,
+        undefined,
+        false,
+      );
+
+      expect(explicitFalse).toBe(full);
+      expect(full).toContain('## Summary');
+    });
+  });
 });

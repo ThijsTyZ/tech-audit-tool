@@ -14,7 +14,9 @@ import {
   detectPnpmWorkspaces,
   discoverProjects,
   filterAspectsByConfig,
+  selectIssuesOnly,
   selectProjectsToAudit,
+  setNonInteractiveMode,
 } from './shared';
 
 vi.mock('../utils/docker', () => ({
@@ -492,5 +494,24 @@ describe('selectProjectsToAudit', () => {
     const result = await selectProjectsToAudit(allProjects, '@mono/app-b');
     expect(result).toHaveLength(1);
     expect(result[0]?.name).toBe('@mono/app-a');
+  });
+});
+
+describe('selectIssuesOnly', () => {
+  afterEach(() => {
+    setNonInteractiveMode(false);
+  });
+
+  it('returns false without prompting for non-markdown/html formats', async () => {
+    expect(await selectIssuesOnly('json')).toBe(false);
+    expect(await selectIssuesOnly('prompt')).toBe(false);
+    expect(await selectIssuesOnly('sarif')).toBe(false);
+    expect(await selectIssuesOnly(undefined)).toBe(false);
+  });
+
+  it('returns false in non-interactive mode even for supported formats', async () => {
+    setNonInteractiveMode(true);
+    expect(await selectIssuesOnly('markdown')).toBe(false);
+    expect(await selectIssuesOnly('html')).toBe(false);
   });
 });

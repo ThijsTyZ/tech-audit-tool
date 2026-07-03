@@ -16,9 +16,16 @@ export const reportGenerator = {
     config?: AuditConfig,
     aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
     scoreComparison?: ScoreComparison,
+    issuesOnly = false,
   ): string {
     const prBadge = result.isPullRequestMode ? ' **[PR Review Mode]**' : '';
     const lines: Array<string> = [`# Tech Audit Report: ${result.projectName}${prBadge}`];
+
+    // Issues-only mode: skip all non-issue sections and render just the issues.
+    if (issuesOnly) {
+      this.addIssuesOnlySection(lines, result);
+      return lines.join('\n');
+    }
 
     // Header
 
@@ -67,6 +74,24 @@ export const reportGenerator = {
     this.addFilesScannedSection(lines, result);
 
     return lines.join('\n');
+  },
+
+  addIssuesOnlySection(lines: Array<string>, result: AuditResult): void {
+    const aspectsWithIssues = result.aspects.filter((aspect) => aspect.issues.length > 0);
+
+    if (aspectsWithIssues.length === 0) {
+      lines.push('No issues found.', '');
+      return;
+    }
+
+    lines.push('## Issues', '');
+    for (const aspect of aspectsWithIssues) {
+      lines.push(`### ${aspect.aspectName}`);
+      for (const issue of aspect.issues) {
+        this.addIssueItem(lines, issue);
+      }
+      lines.push('');
+    }
   },
 
   addExecutiveSummary(lines: Array<string>, result: AuditResult): void {
