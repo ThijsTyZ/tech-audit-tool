@@ -1,3 +1,6 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { LockfileIntegrityAspect } from './LockfileIntegrityAspect';
@@ -14,12 +17,13 @@ describe('LockfileIntegrityAspect', () => {
       projectRoot: '/test',
       files: Object.keys(fileContentMap),
       isPullRequestMode: false,
-      readFile: async (path: string): Promise<string> => {
-        const content = fileContentMap[path];
-        if (content === undefined) throw new Error(`File not found: ${path}`);
+      readFile: async (filePath: string): Promise<string> => {
+        const content = fileContentMap[filePath];
+        if (content === undefined) throw new Error(`File not found: ${filePath}`);
         return content;
       },
-      fileExists: async (path: string): Promise<boolean> => fileContentMap[path] !== undefined,
+      fileExists: async (filePath: string): Promise<boolean> =>
+        fileContentMap[filePath] !== undefined,
       getChangedFiles: async (): Promise<ReadonlyArray<string>> => [],
       ...overrides,
     }) as unknown as AuditContext;
@@ -144,6 +148,27 @@ describe('LockfileIntegrityAspect', () => {
     expect(result.issues[0]?.details).not.toContain('react');
   });
 
+  it('should not treat a scoped package descriptor as a match for the plain package (yarn)', async () => {
+    const context = mockContext({
+      'package.json': packageJson({ react: '^18.2.0' }),
+      'yarn.lock': ['"@types/react@^18.2.0":', '  version "18.2.0"', ''].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues[0]?.message).toContain('out of sync');
+    expect(result.issues[0]?.details).toContain('react');
+  });
+
+  it('should match comma-grouped yarn descriptors', async () => {
+    const context = mockContext({
+      'package.json': packageJson({ lodash: '^4.17.21' }),
+      'yarn.lock': ['lodash@^4.17.20, lodash@^4.17.21:', '  version "4.17.21"', ''].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(0);
+  });
+
   it('should verify pnpm lockfile sync via specifiers', async () => {
     const context = mockContext({
       'package.json': packageJson({ react: '^18.2.0', lodash: '^4.17.21' }),
@@ -160,6 +185,60 @@ describe('LockfileIntegrityAspect', () => {
     const result = await aspect.run(context);
     expect(result.issues[0]?.message).toContain('out of sync');
     expect(result.issues[0]?.details).toContain('lodash');
+  });
+
+  it('should sync-check a workspace against the monorepo root npm lockfile', async () => {
+    const monorepoRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'lockfile-aspect-'));
+    try {
+      const projectRoot = path.join(monorepoRoot, 'packages', 'app');
+      await fs.mkdir(projectRoot, { recursive: true });
+      await fs.writeFile(
+        path.join(monorepoRoot, 'package-lock.json'),
+        JSON.stringify({
+          lockfileVersion: 3,
+          packages: {
+            '': {},
+            'packages/app': { dependencies: { react: '^18.2.0' } },
+          },
+        }),
+      );
+
+      const context = mockContext(
+        { 'package.json': packageJson({ react: '^18.2.0', lodash: '^4.17.21' }) },
+        { projectRoot, monorepoRoot },
+      );
+
+      const result = await aspect.run(context);
+      expect(result.issues[0]?.message).toContain('out of sync');
+      expect(result.issues[0]?.details).toContain('lodash');
+      expect(result.issues[0]?.details).not.toContain('react');
+    } finally {
+      await fs.rm(monorepoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('should not claim the lockfile is in sync when the sync check was skipped', async () => {
+    const monorepoRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'lockfile-aspect-'));
+    try {
+      const projectRoot = path.join(monorepoRoot, 'packages', 'app');
+      await fs.mkdir(projectRoot, { recursive: true });
+      await fs.writeFile(
+        path.join(monorepoRoot, 'package-lock.json'),
+        JSON.stringify({ lockfileVersion: 3, packages: { '': {} } }),
+      );
+
+      const context = mockContext(
+        { 'package.json': packageJson({ react: '^18.2.0' }) },
+        { projectRoot, monorepoRoot },
+      );
+
+      const result = await aspect.run(context);
+      expect(result.issues).toHaveLength(0);
+      expect(result.summary).not.toContain('in sync');
+      expect(result.details).toContain('Sync check skipped');
+    } finally {
+      await fs.rm(monorepoRoot, { recursive: true, force: true });
+    }
   });
 
   it('should skip the check in PR mode when no dependency files changed', async () => {
