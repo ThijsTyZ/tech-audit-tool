@@ -99,7 +99,33 @@ describe('ErrorMonitoringAspect', () => {
     expect(result.issues).toHaveLength(0);
   });
 
-  it('should treat the @sentry/react ErrorBoundary as a reporting boundary', async () => {
+  it('should treat a used @sentry/react ErrorBoundary as a reporting boundary', async () => {
+    const context = mockContext({
+      'package.json': packageJson({ react: '^18.2.0', '@sentry/react': '^8.0.0' }),
+      'src/main.tsx': "import * as Sentry from '@sentry/react';\nSentry.init({ dsn: 'x' });",
+      'src/App.tsx':
+        "import { ErrorBoundary } from '@sentry/react';\nexport const App = () => (\n  <ErrorBoundary fallback={<p>Something went wrong</p>}>\n    <Routes />\n  </ErrorBoundary>\n);",
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should treat withErrorBoundary as a reporting boundary', async () => {
+    const context = mockContext({
+      'package.json': packageJson({ react: '^18.2.0', '@sentry/react': '^8.0.0' }),
+      'src/main.tsx': "import * as Sentry from '@sentry/react';\nSentry.init({ dsn: 'x' });",
+      'src/App.tsx':
+        "import { withErrorBoundary } from '@sentry/react';\nexport const App = withErrorBoundary(AppComponent, { fallback: <p>Error</p> });",
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should not count a bare @sentry/react import as a reporting boundary', async () => {
     const context = mockContext({
       'package.json': packageJson({ react: '^18.2.0', '@sentry/react': '^8.0.0' }),
       'src/main.tsx':
@@ -107,8 +133,8 @@ describe('ErrorMonitoringAspect', () => {
     });
 
     const result = await aspect.run(context);
-    expect(result.score).toBe(100);
-    expect(result.issues).toHaveLength(0);
+    expect(result.score).toBe(90);
+    expect(result.issues[0]?.message).toBe('No React error boundary found');
   });
 
   it('should flag a React project without any error boundary', async () => {
@@ -131,6 +157,33 @@ describe('ErrorMonitoringAspect', () => {
     const result = await aspect.run(context);
     expect(result.score).toBe(100);
     expect(result.issues).toHaveLength(0);
+  });
+
+  it('should detect SDKs declared in peerDependencies', async () => {
+    const context = mockContext({
+      'package.json': JSON.stringify({
+        dependencies: { express: '^4.0.0' },
+        peerDependencies: { '@sentry/node': '^8.0.0' },
+      }),
+      'src/server.ts': "import * as Sentry from '@sentry/node';\nSentry.init({ dsn: 'x' });",
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.summary).toContain('Sentry');
+  });
+
+  it('should treat react in peerDependencies as a React project', async () => {
+    const context = mockContext({
+      'package.json': JSON.stringify({
+        dependencies: { '@sentry/react': '^8.0.0' },
+        peerDependencies: { react: '^18.2.0' },
+      }),
+      'src/main.tsx': "import * as Sentry from '@sentry/react';\nSentry.init({ dsn: 'x' });",
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues[0]?.message).toBe('No React error boundary found');
   });
 
   it('should report a critical issue when package.json is missing', async () => {
