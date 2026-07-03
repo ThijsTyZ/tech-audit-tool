@@ -23,12 +23,13 @@ const generatedDirectoryNames: ReadonlyArray<string> = [
   '__generated__',
 ];
 
-// Filename patterns that indicate generated content.
+// Filename patterns that indicate generated content. The extension part allows
+// dots so multi-extension outputs like `schema.generated.d.ts` also match.
 const generatedFileNamePatterns: ReadonlyArray<RegExp> = [
   /\.min\.(?:js|css)$/,
   /\.bundle\.(?:js|css)$/,
-  /\.generated\.\w+$/,
-  /\.gen\.\w+$/,
+  /\.generated\.[\w.]+$/,
+  /\.gen\.[\w.]+$/,
 ];
 
 // Header markers commonly emitted by code generators (checked case-insensitively
@@ -58,12 +59,20 @@ function normalizePath(filePath: string): string {
   return filePath.replaceAll('\\', '/');
 }
 
+// Returns the path up to and including the matched output directory
+// (e.g. 'packages/app/dist' for 'packages/app/dist/index.js'), so that
+// multiple output directories in a monorepo are reported separately.
 function findGeneratedDirectory(filePath: string): string | undefined {
   const segments = normalizePath(filePath).split('/');
   // The last segment is the filename; every other segment is a directory.
-  return segments
-    .slice(0, -1)
-    .find((segment) => generatedDirectoryNames.includes(segment.toLowerCase()));
+  const directorySegments = segments.slice(0, -1);
+  const matchIndex = directorySegments.findIndex((segment) =>
+    generatedDirectoryNames.includes(segment.toLowerCase()),
+  );
+  if (matchIndex === -1) {
+    return undefined;
+  }
+  return directorySegments.slice(0, matchIndex + 1).join('/');
 }
 
 function hasGeneratedFileName(filePath: string): boolean {
