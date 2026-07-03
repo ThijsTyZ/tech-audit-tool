@@ -11,6 +11,7 @@ import {
   discoverProjects,
   selectAiProvider,
   selectAspectIds,
+  selectIssuesOnly,
   selectLevelFilter,
   selectProjectDirectory,
   selectProjectsToAudit,
@@ -149,6 +150,10 @@ program
   .option(
     '--min-confidence <level>',
     'Hide issues below this confidence (low|medium|high); overrides config gate.minConfidence',
+  )
+  .option(
+    '--issues-only',
+    'Only output issues; omit scores, summaries, roadmap and passing info (markdown & html)',
   )
   .addHelpText(
     'after',
@@ -618,6 +623,10 @@ When a GitHub PR URL is passed as the first argument, the tool:
             .map((s) => s.trim().toLowerCase())
             .filter((s): s is Severity => allSeverityLevels.includes(s as Severity))
         : await selectLevelFilter();
+
+      if (options.issuesOnly !== true) {
+        options.issuesOnly = await selectIssuesOnly(options.report);
+      }
 
       // --- Discover & Run Audit ---
       console.log(chalk.cyan.bold('\nStarting PR review audit...\n'));
