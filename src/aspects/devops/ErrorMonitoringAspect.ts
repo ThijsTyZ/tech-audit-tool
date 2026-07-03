@@ -67,13 +67,25 @@ const captureCallPattern =
 // Signals that the project defines React error boundaries.
 const errorBoundaryPattern = /componentDidCatch|react-error-boundary|<ErrorBoundary\b/;
 
-// The Sentry React SDK ships an ErrorBoundary that reports automatically.
-const reportingBoundaryPattern =
-  /from\s+['"]@sentry\/(?:react|nextjs)['"]|Sentry\.ErrorBoundary|withErrorBoundary\s*\(/;
+// Actual usage of the auto-reporting ErrorBoundary shipped with the Sentry React SDK.
+const sentryBoundaryUsagePattern = /Sentry\.ErrorBoundary|withErrorBoundary\s*\(/;
+const sentryReactImportPattern = /from\s+['"]@sentry\/(?:react|nextjs)['"]/;
+const jsxErrorBoundaryPattern = /<ErrorBoundary\b/;
 
 interface PackageJson {
   readonly dependencies?: Record<string, string>;
   readonly devDependencies?: Record<string, string>;
+  readonly peerDependencies?: Record<string, string>;
+  readonly optionalDependencies?: Record<string, string>;
+}
+
+function allDependencyNames(packageJson: PackageJson): ReadonlyArray<string> {
+  return [
+    ...Object.keys(packageJson.dependencies ?? {}),
+    ...Object.keys(packageJson.devDependencies ?? {}),
+    ...Object.keys(packageJson.peerDependencies ?? {}),
+    ...Object.keys(packageJson.optionalDependencies ?? {}),
+  ];
 }
 
 interface SourceScanResult {
@@ -84,10 +96,7 @@ interface SourceScanResult {
 }
 
 function detectSdks(packageJson: PackageJson): ReadonlyArray<MonitoringSdk> {
-  const dependencyNames = [
-    ...Object.keys(packageJson.dependencies ?? {}),
-    ...Object.keys(packageJson.devDependencies ?? {}),
-  ];
+  const dependencyNames = allDependencyNames(packageJson);
   return monitoringSdks.filter((sdk) =>
     dependencyNames.some((dependencyName) =>
       sdk.dependencyPrefixes.some((prefix) => dependencyName.startsWith(prefix)),
@@ -96,10 +105,7 @@ function detectSdks(packageJson: PackageJson): ReadonlyArray<MonitoringSdk> {
 }
 
 function isReactProject(packageJson: PackageJson): boolean {
-  return (
-    packageJson.dependencies?.['react'] !== undefined ||
-    packageJson.devDependencies?.['react'] !== undefined
-  );
+  return allDependencyNames(packageJson).includes('react');
 }
 
 async function scanSourceFiles(
@@ -130,15 +136,20 @@ async function scanSourceFiles(
     if (captureCallPattern.test(content)) {
       hasCaptureCall = true;
     }
-    if (errorBoundaryPattern.test(content)) {
+    // A reporting boundary requires actual usage: Sentry.ErrorBoundary / withErrorBoundary,
+    // or an <ErrorBoundary> element in a file that imports the Sentry React SDK. A bare
+    // import of @sentry/react does not count.
+    const usesSentryBoundary =
+      sentryBoundaryUsagePattern.test(content) ||
+      (sentryReactImportPattern.test(content) && jsxErrorBoundaryPattern.test(content));
+    if (usesSentryBoundary) {
       hasErrorBoundary = true;
-      if (captureCallPattern.test(content) || reportingBoundaryPattern.test(content)) {
+      hasReportingBoundary = true;
+    } else if (errorBoundaryPattern.test(content)) {
+      hasErrorBoundary = true;
+      if (captureCallPattern.test(content)) {
         hasReportingBoundary = true;
       }
-    }
-    if (reportingBoundaryPattern.test(content)) {
-      hasReportingBoundary = true;
-      hasErrorBoundary = true;
     }
   }
 
