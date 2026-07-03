@@ -269,6 +269,29 @@ Timeouts are resolved in order: a per-aspect `aspectTimeouts` override wins; oth
 aspects use `aiAspectTimeoutMs` and all other aspects use `aspectTimeoutMs`. All values are
 in milliseconds and must be positive integers (invalid values are ignored with a warning).
 
+### Issues-only reports
+
+The `--issues-only` flag (available on both `audit` and `review-pr`) strips everything that
+is not an issue from the `markdown` and `html` reports: scores, executive summary, roadmap,
+before-production checklist, summary table, per-aspect summaries and the files-scanned list.
+Only aspects that have issues are shown. This is handy for PR reviews where you just want to
+see what needs fixing. It combines with `--level` and `--min-confidence`:
+
+```bash
+# Markdown report with only critical/high issues, nothing else
+npm run review-pr -- --pr-base main --issues-only --level critical,high
+
+# Interactive HTML report showing only the findings
+npm run audit -- --report html --issues-only
+```
+
+The `json`, `prompt` and `sarif` formats are unaffected — they are already issue-focused or
+machine-readable.
+
+When you run `audit` or `review-pr` interactively (without `--issues-only`) and pick the
+Markdown or HTML format, the CLI also asks whether to show only issues, so you can enable it
+straight from the menu.
+
 ## Development
 
 ### Prerequisites
