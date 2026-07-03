@@ -3,6 +3,7 @@ import { ArchitectureBoundariesAspect } from '../aspects/architecture/Architectu
 import { ConcernSeparationAspect } from '../aspects/architecture/ConcernSeparationAspect';
 import { DependenciesAspect } from '../aspects/architecture/DependenciesAspect';
 import { CostRiskAspect } from '../aspects/devops/CostRiskAspect';
+import { ErrorMonitoringAspect } from '../aspects/devops/ErrorMonitoringAspect';
 import { InfrastructureAspect } from '../aspects/devops/InfrastructureAspect';
 import { EslintAspect } from '../aspects/eslint/EslintAspect';
 import { EslintOverridesAspect } from '../aspects/eslint/EslintOverridesAspect';
@@ -601,6 +602,15 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'devops',
     relevance: (profile) => profile.hasDocker || profile.hasServer,
     create: () => new InfrastructureAspect(),
+  },
+  {
+    id: 'error-monitoring' as AspectId,
+    name: 'Error Monitoring Integration',
+    description: 'Checks for an error monitoring SDK, its initialization and error boundary wiring',
+    value: 'error-monitoring',
+    category: 'devops',
+    relevance: (profile) => profile.hasUi || profile.hasServer,
+    create: () => new ErrorMonitoringAspect(),
   },
   {
     id: 'cost-risk' as AspectId,
