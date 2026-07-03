@@ -13,6 +13,7 @@ export const htmlReporter = {
     result: AuditResult,
     aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
     projectRoot?: string,
+    issuesOnly = false,
   ): string {
     const title = `Tech Audit Report: ${this.escapeHtml(result.projectName)}`;
     const scoreColor = this.getScoreColor(result.overallScore);
@@ -451,7 +452,10 @@ export const htmlReporter = {
       <div class="meta">Audit Date: ${dateDisplay}</div>
     </header>
 
-    <div class="score-card">
+    ${
+      issuesOnly
+        ? ''
+        : `<div class="score-card">
       <div>
         <h2>Overall Score</h2>
         <div class="meta">Based on ${result.aspects.length} aspects</div>
@@ -464,7 +468,8 @@ export const htmlReporter = {
     <h2>Summary</h2>
     <div class="summary-grid">
       ${result.aspects.map((aspect) => this.renderAspectSummary(aspect, aspectCategories?.get(aspect.aspectId))).join('')}
-    </div>
+    </div>`
+    }
 
     <h2>Detailed Findings</h2>
     <div class="controls-bar" role="search" aria-label="Filter and sort findings">
@@ -518,11 +523,18 @@ export const htmlReporter = {
     </div>
     <div class="details-section">
       <div id="details-container">
-        ${result.aspects.map((aspect) => this.renderAspectDetail(aspect, aspectCategories?.get(aspect.aspectId), projectRoot)).join('')}
+        ${(issuesOnly
+          ? result.aspects.filter((aspect) => aspect.issues.length > 0)
+          : result.aspects
+        )
+          .map((aspect) =>
+            this.renderAspectDetail(aspect, aspectCategories?.get(aspect.aspectId), projectRoot),
+          )
+          .join('')}
       </div>
       <div class="no-results-message" id="no-results-message" style="display:none">No aspects match the current filters.</div>
     </div>
-    ${this.renderFilesScanned(result)}
+    ${issuesOnly ? '' : this.renderFilesScanned(result)}
   </div>
   <script>
     (function () {
