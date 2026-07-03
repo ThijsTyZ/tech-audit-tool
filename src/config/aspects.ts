@@ -13,6 +13,7 @@ import { VueEslintAspect } from '../aspects/eslint/VueEslintAspect';
 import { ComplianceAspect } from '../aspects/privacy/ComplianceAspect';
 import { DataFlowAspect } from '../aspects/privacy/DataFlowAspect';
 import { PrivacyPatternsAspect } from '../aspects/privacy/PrivacyPatternsAspect';
+import { GeneratedFileEditsAspect } from '../aspects/process/GeneratedFileEditsAspect';
 import { GitHooksAspect } from '../aspects/process/GitHooksAspect';
 import { PipelineAspect } from '../aspects/process/PipelineAspect';
 import { PrDescriptionAspect } from '../aspects/process/PrDescriptionAspect';
@@ -304,6 +305,15 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'process',
     isPullRequestRelevant: true,
     create: () => new PrDescriptionAspect(),
+  },
+  {
+    id: 'generated-file-edits' as AspectId,
+    name: 'Generated File Edit Detection',
+    description: 'Flags manual edits to generated files and tracked build output',
+    value: 'generated-file-edits',
+    category: 'process',
+    isPullRequestRelevant: true,
+    create: () => new GeneratedFileEditsAspect(),
   },
   {
     id: 'pr-size' as AspectId,
