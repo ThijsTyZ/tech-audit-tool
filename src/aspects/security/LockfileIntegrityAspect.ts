@@ -1,0 +1,351 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { parse as parseYaml } from 'yaml';
+
+import {
+  type AspectId,
+  type AspectResult,
+  type AuditAspect,
+  type AuditContext,
+  type AuditIssue,
+} from '../../types';
+
+type LockfileType = 'npm' | 'yarn' | 'pnpm';
+
+interface LockfileInfo {
+  readonly type: LockfileType;
+  readonly fileName: string;
+  readonly content: string;
+  readonly isInMonorepoRoot: boolean;
+}
+
+interface PackageJson {
+  readonly dependencies?: Record<string, string>;
+  readonly devDependencies?: Record<string, string>;
+}
+
+interface NpmLockfilePackage {
+  readonly dependencies?: Record<string, string>;
+  readonly devDependencies?: Record<string, string>;
+  readonly optionalDependencies?: Record<string, string>;
+}
+
+interface NpmLockfile {
+  readonly lockfileVersion?: number;
+  readonly packages?: Record<string, NpmLockfilePackage>;
+  readonly dependencies?: Record<string, unknown>;
+}
+
+interface PnpmLockfile {
+  readonly importers?: Record<
+    string,
+    {
+      readonly dependencies?: Record<string, { readonly specifier?: string } | string>;
+      readonly devDependencies?: Record<string, { readonly specifier?: string } | string>;
+    }
+  >;
+}
+
+const lockfileCandidates: ReadonlyArray<{
+  readonly fileName: string;
+  readonly type: LockfileType;
+}> = [
+  { fileName: 'package-lock.json', type: 'npm' },
+  { fileName: 'npm-shrinkwrap.json', type: 'npm' },
+  { fileName: 'yarn.lock', type: 'yarn' },
+  { fileName: 'pnpm-lock.yaml', type: 'pnpm' },
+];
+
+const nonRegistryRangePrefixes: ReadonlyArray<string> = [
+  'file:',
+  'link:',
+  'workspace:',
+  'portal:',
+  'git',
+  'github:',
+  'http:',
+  'https:',
+  'npm:',
+  'patch:',
+];
+
+function isRegistryRange(range: string): boolean {
+  return !nonRegistryRangePrefixes.some((prefix) => range.startsWith(prefix));
+}
+
+function isLooseRange(range: string): boolean {
+  const trimmed = range.trim();
+  if (!isRegistryRange(trimmed)) {
+    return false;
+  }
+  if (trimmed === '' || trimmed === '*' || trimmed === 'x' || trimmed === 'latest') {
+    return true;
+  }
+  return trimmed.startsWith('>=') || trimmed.startsWith('>');
+}
+
+async function findLockfile(context: AuditContext): Promise<LockfileInfo | undefined> {
+  for (const candidate of lockfileCandidates) {
+    if (await context.fileExists(candidate.fileName)) {
+      return {
+        type: candidate.type,
+        fileName: candidate.fileName,
+        content: await context.readFile(candidate.fileName),
+        isInMonorepoRoot: false,
+      };
+    }
+  }
+
+  if (context.monorepoRoot !== undefined && context.monorepoRoot !== context.projectRoot) {
+    for (const candidate of lockfileCandidates) {
+      const monorepoLockfilePath = path.join(context.monorepoRoot, candidate.fileName);
+      try {
+        const content = await fs.readFile(monorepoLockfilePath, 'utf8');
+        return {
+          type: candidate.type,
+          fileName: candidate.fileName,
+          content,
+          isInMonorepoRoot: true,
+        };
+      } catch {
+        // Not present in the monorepo root either; try the next candidate.
+      }
+    }
+  }
+
+  return undefined;
+}
+
+function findOutOfSyncInNpmLockfile(
+  declaredDependencies: ReadonlyArray<[string, string]>,
+  lockfileContent: string,
+): ReadonlyArray<string> {
+  let lockfile: NpmLockfile;
+  try {
+    lockfile = JSON.parse(lockfileContent) as NpmLockfile;
+  } catch {
+    return declaredDependencies.map(([name]) => name);
+  }
+
+  const rootPackage = lockfile.packages?.[''];
+  if (rootPackage !== undefined) {
+    // Lockfile v2/v3 mirrors the root package.json; compare recorded ranges directly.
+    const recordedRanges = new Map<string, string>();
+    for (const section of [
+      rootPackage.dependencies,
+      rootPackage.devDependencies,
+      rootPackage.optionalDependencies,
+    ]) {
+      for (const [name, range] of Object.entries(section ?? {})) {
+        recordedRanges.set(name, range);
+      }
+    }
+    return declaredDependencies
+      .filter(([name, range]) => recordedRanges.get(name) !== range)
+      .map(([name]) => name);
+  }
+
+  // Lockfile v1 only records resolved versions; verify presence of each dependency.
+  return declaredDependencies
+    .filter(([name]) => lockfile.dependencies?.[name] === undefined)
+    .map(([name]) => name);
+}
+
+function findOutOfSyncInYarnLockfile(
+  declaredDependencies: ReadonlyArray<[string, string]>,
+  lockfileContent: string,
+): ReadonlyArray<string> {
+  // Yarn lockfiles key entries by descriptor: `name@range` (Classic) or `name@npm:range` (Berry).
+  return declaredDependencies
+    .filter(([name, range]) => {
+      if (!isRegistryRange(range)) {
+        return false;
+      }
+      return (
+        !lockfileContent.includes(`${name}@${range}`) &&
+        !lockfileContent.includes(`${name}@npm:${range}`)
+      );
+    })
+    .map(([name]) => name);
+}
+
+function findOutOfSyncInPnpmLockfile(
+  declaredDependencies: ReadonlyArray<[string, string]>,
+  lockfileContent: string,
+): ReadonlyArray<string> {
+  let lockfile: PnpmLockfile;
+  try {
+    lockfile = parseYaml(lockfileContent) as PnpmLockfile;
+  } catch {
+    return declaredDependencies.map(([name]) => name);
+  }
+
+  const rootImporter = lockfile.importers?.['.'];
+  if (rootImporter === undefined) {
+    // Unknown or legacy lockfile layout; skip the sync check rather than report false positives.
+    return [];
+  }
+
+  const recordedSpecifiers = new Map<string, string>();
+  for (const section of [rootImporter.dependencies, rootImporter.devDependencies]) {
+    for (const [name, entry] of Object.entries(section ?? {})) {
+      const specifier = typeof entry === 'string' ? entry : entry.specifier;
+      if (specifier !== undefined) {
+        recordedSpecifiers.set(name, specifier);
+      }
+    }
+  }
+
+  return declaredDependencies
+    .filter(([name, range]) => recordedSpecifiers.get(name) !== range)
+    .map(([name]) => name);
+}
+
+function findOutOfSyncDependencies(
+  packageJson: PackageJson,
+  lockfile: LockfileInfo,
+): ReadonlyArray<string> {
+  const declaredDependencies: ReadonlyArray<[string, string]> = [
+    ...Object.entries(packageJson.dependencies ?? {}),
+    ...Object.entries(packageJson.devDependencies ?? {}),
+  ];
+
+  switch (lockfile.type) {
+    case 'npm': {
+      return findOutOfSyncInNpmLockfile(declaredDependencies, lockfile.content);
+    }
+    case 'yarn': {
+      return findOutOfSyncInYarnLockfile(declaredDependencies, lockfile.content);
+    }
+    case 'pnpm': {
+      return findOutOfSyncInPnpmLockfile(declaredDependencies, lockfile.content);
+    }
+    default: {
+      return [];
+    }
+  }
+}
+
+export class LockfileIntegrityAspect implements AuditAspect {
+  public readonly id = 'lockfile-integrity' as AspectId;
+  public readonly name = 'Lockfile Integrity & Dependency Pinning';
+
+  public async run(context: AuditContext): Promise<AspectResult> {
+    if (context.isPullRequestMode) {
+      const changedFiles = await context.getChangedFiles();
+      const hasDependencyChanges = changedFiles.some(
+        (file) =>
+          file.endsWith('package.json') ||
+          lockfileCandidates.some((candidate) => file.endsWith(candidate.fileName)),
+      );
+      if (!hasDependencyChanges) {
+        return {
+          aspectId: this.id,
+          aspectName: this.name,
+          score: 100,
+          summary: 'No dependency changes in this PR.',
+          details: 'Skipped lockfile check because package.json and lockfiles were not modified.',
+          issues: [],
+        };
+      }
+    }
+
+    let packageJson: PackageJson;
+    try {
+      packageJson = JSON.parse(await context.readFile('package.json')) as PackageJson;
+    } catch {
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 0,
+        summary: 'Could not read package.json.',
+        details: 'A valid package.json is required to verify lockfile integrity.',
+        issues: [
+          {
+            severity: 'critical',
+            message: 'Missing or invalid package.json',
+            recommendation: 'Ensure the project contains a valid package.json file.',
+          },
+        ],
+      };
+    }
+
+    const lockfile = await findLockfile(context);
+    const issues: Array<AuditIssue> = [];
+    const detailLines: Array<string> = [];
+    let score = 100;
+
+    if (lockfile === undefined) {
+      score -= 60;
+      detailLines.push(
+        'No lockfile found (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` or `pnpm-lock.yaml`).',
+      );
+      issues.push({
+        severity: 'high',
+        message: 'Missing lockfile',
+        recommendation:
+          'Commit a lockfile (package-lock.json, yarn.lock or pnpm-lock.yaml) to ensure reproducible builds.',
+      });
+    } else {
+      const monorepoSuffix = lockfile.isInMonorepoRoot ? ' (in monorepo root)' : '';
+      detailLines.push(`Detected **${lockfile.fileName}**${monorepoSuffix}.`);
+      if (lockfile.isInMonorepoRoot) {
+        detailLines.push('Sync check skipped: the lockfile belongs to the monorepo root.');
+      } else {
+        const outOfSyncDependencies = findOutOfSyncDependencies(packageJson, lockfile);
+        if (outOfSyncDependencies.length > 0) {
+          score -= Math.min(40, outOfSyncDependencies.length * 15);
+          const dependencyList = outOfSyncDependencies.map((name) => `\`${name}\``).join(', ');
+          detailLines.push(`Out of sync with package.json: ${dependencyList}.`);
+          issues.push({
+            severity: 'high',
+            message: `Lockfile is out of sync with package.json (${outOfSyncDependencies.length} dependencies)`,
+            details: `The following dependencies are declared in package.json but not (or differently) recorded in ${lockfile.fileName}: ${outOfSyncDependencies.join(', ')}`,
+            filePath: lockfile.fileName,
+            recommendation:
+              'Run your package manager install command and commit the updated lockfile.',
+          });
+        } else {
+          detailLines.push('Lockfile is in sync with package.json.');
+        }
+      }
+    }
+
+    const looseDependencies = Object.entries(packageJson.dependencies ?? {}).filter(([, range]) =>
+      isLooseRange(range),
+    );
+    if (looseDependencies.length > 0) {
+      score -= Math.min(30, looseDependencies.length * 10);
+      const looseList = looseDependencies
+        .map(([name, range]) => `\`${name}: ${range || "''"}\``)
+        .join(', ');
+      detailLines.push(`Loose version ranges in production dependencies: ${looseList}.`);
+      for (const [name, range] of looseDependencies) {
+        issues.push({
+          severity: 'medium',
+          message: `Production dependency '${name}' uses loose version range '${range}'`,
+          filePath: 'package.json',
+          recommendation: `Pin '${name}' to a specific version or a caret/tilde range instead of '${range}'.`,
+        });
+      }
+    } else {
+      detailLines.push('No `latest` or overly-loose version ranges in production dependencies.');
+    }
+
+    score = Math.max(0, score);
+    const issueCountSuffix = issues.length === 1 ? '' : 's';
+    const summary =
+      issues.length === 0
+        ? 'Lockfile present and in sync; production dependencies are properly pinned.'
+        : `Found ${issues.length} lockfile/pinning issue${issueCountSuffix}.`;
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score,
+      summary,
+      details: detailLines.map((line) => `- ${line}`).join('\n'),
+      issues,
+    };
+  }
+}
