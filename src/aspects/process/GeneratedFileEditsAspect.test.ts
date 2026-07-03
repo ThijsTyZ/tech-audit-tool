@@ -71,6 +71,20 @@ describe('GeneratedFileEditsAspect', () => {
       expect(result.issues).toHaveLength(2);
     });
 
+    it('should flag multi-extension generated filenames', async () => {
+      const context = mockContext({
+        isPullRequestMode: true,
+        changedFiles: ['src/schema.generated.d.ts', 'src/api.gen.d.ts'],
+        fileContentMap: {
+          'src/schema.generated.d.ts': 'export type Schema = unknown;',
+          'src/api.gen.d.ts': 'export type Api = unknown;',
+        },
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues).toHaveLength(2);
+    });
+
     it('should only inspect the first lines for header markers', async () => {
       const lines = Array.from({ length: 20 }, (_, index) => `const line${index} = ${index};`);
       lines.push('// do not edit this constant lightly');
@@ -142,6 +156,18 @@ describe('GeneratedFileEditsAspect', () => {
       expect(result.issues).toHaveLength(2);
       expect(result.issues.map((issue) => issue.message).join('\n')).toContain("'dist/'");
       expect(result.issues.map((issue) => issue.message).join('\n')).toContain("'coverage/'");
+    });
+
+    it('should report monorepo output directories separately with their full path', async () => {
+      const context = mockContext({
+        files: ['packages/app/dist/index.js', 'packages/web/dist/index.js'],
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues).toHaveLength(2);
+      const messages = result.issues.map((issue) => issue.message).join('\n');
+      expect(messages).toContain("'packages/app/dist/'");
+      expect(messages).toContain("'packages/web/dist/'");
     });
 
     it('should pass when no output directories are tracked', async () => {
