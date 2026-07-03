@@ -48,6 +48,7 @@ import { CodeSecurityAspect } from '../aspects/security/CodeSecurityAspect';
 import { HardcodedUrlAspect } from '../aspects/security/HardcodedUrlAspect';
 import { InputValidationAspect } from '../aspects/security/InputValidationAspect';
 import { LicenseAspect } from '../aspects/security/LicenseAspect';
+import { LockfileIntegrityAspect } from '../aspects/security/LockfileIntegrityAspect';
 import { NpmAuditAspect } from '../aspects/security/NpmAuditAspect';
 import { SecretsAspect } from '../aspects/security/SecretsAspect';
 import { PrimitiveObsessionAspect } from '../aspects/typescript/PrimitiveObsessionAspect';
@@ -357,6 +358,15 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isPullRequestRelevant: true,
     isLocalToolingRequired: true,
     create: () => new NpmAuditAspect(),
+  },
+  {
+    id: 'lockfile-integrity' as AspectId,
+    name: 'Lockfile Integrity & Dependency Pinning',
+    description: 'Verifies lockfile presence/sync and flags loose version ranges',
+    value: 'lockfile-integrity',
+    category: 'security',
+    isPullRequestRelevant: true,
+    create: () => new LockfileIntegrityAspect(),
   },
   {
     id: 'license-check' as AspectId,
