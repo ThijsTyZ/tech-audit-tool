@@ -461,7 +461,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     id: 'locale-pitfalls' as AspectId,
     name: 'Locale Pitfalls',
     description:
-      'Flags hardcoded date/number/currency formatting that should use Intl instead (currency concatenation, toFixed for money, manual date assembly)',
+      'Flags hardcoded date/number/currency formatting that should use Intl instead (currency concatenation, toFixed for money, manual date assembly, hardcoded date format strings, regex thousands separators)',
     value: 'locale-pitfalls',
     category: 'quality',
     isPullRequestRelevant: true,
