@@ -7,7 +7,7 @@ describe('LocalePitfallsAspect', () => {
   const aspect = new LocalePitfallsAspect();
 
   const mockContext = (
-    files: Array<string>,
+    files: ReadonlyArray<string>,
     fileContentMap: Record<string, string>,
   ): AuditContext =>
     ({
@@ -18,6 +18,20 @@ describe('LocalePitfallsAspect', () => {
       fileExists: async (path: string) => Boolean(fileContentMap[path]),
       getChangedFiles: async () => [],
       getDiff: async () => '',
+    }) as unknown as AuditContext;
+
+  const mockPullRequestContext = (
+    files: ReadonlyArray<string>,
+    diffContentMap: Record<string, string>,
+  ): AuditContext =>
+    ({
+      projectRoot: '/test',
+      files,
+      isPullRequestMode: true,
+      readFile: async () => '',
+      fileExists: async () => false,
+      getChangedFiles: async () => [...files],
+      getDiff: async (path: string) => diffContentMap[path] ?? '',
     }) as unknown as AuditContext;
 
   it('should detect a currency symbol concatenated to a value', async () => {
@@ -183,6 +197,117 @@ describe('LocalePitfallsAspect', () => {
     const result = await aspect.run(context);
     expect(result.score).toBe(100);
     expect(result.issues).toHaveLength(0);
+  });
+
+  it('should not flag toFixed() inside a template literal without a money identifier', async () => {
+    const context = mockContext(['src/stats.ts'], {
+      'src/stats.ts': [
+        // eslint-disable-next-line no-template-curly-in-string
+        'const label = `${ratio.toFixed(2)}x`;',
+        // eslint-disable-next-line no-template-curly-in-string
+        'const duration = `${latency.toFixed(1)}ms`;',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should not flag identifiers that merely start with a money word', async () => {
+    const context = mockContext(['src/survey.ts'], {
+      'src/survey.ts': 'const score = feedbackRating.toFixed(1);',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should flag toFixed() on a camelCase money identifier', async () => {
+    const context = mockContext(['src/cart.ts'], {
+      'src/cart.ts': 'const label = displayPrice.toFixed(2);',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.message).toContain('toFixed');
+  });
+
+  it('should not flag repeated identical date-part getters in comparisons', async () => {
+    const context = mockContext(['src/date.ts'], {
+      'src/date.ts': 'if (date.getDay() === 0 || date.getDay() === 6) {',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should not flag format() calls whose argument merely contains MM or DD', async () => {
+    const context = mockContext(['src/logger.ts'], {
+      'src/logger.ts': [
+        "logger.format(message, 'SUMMARY');",
+        "const text = widget.format('COMMENT_TEMPLATE');",
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should not flag a dollar sign used as a regex anchor', async () => {
+    const context = mockContext(['src/matcher.ts'], {
+      'src/matcher.ts': "const anchored = new RegExp(prefix + '$');",
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should flag currency concatenation even when the line uses toLocaleString', async () => {
+    const context = mockContext(['src/price.ts'], {
+      'src/price.ts': "const label = '$' + totalAmount.toLocaleString();",
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.message).toContain('Currency symbol');
+  });
+
+  it('should analyze only added lines with real file line numbers in PR mode', async () => {
+    const diff = [
+      'diff --git a/src/price.ts b/src/price.ts',
+      'index 0000000..1111111 100644',
+      '--- a/src/price.ts',
+      '+++ b/src/price.ts',
+      '@@ -10,4 +10,5 @@ export function renderPrice(): string {',
+      '   const amount = getAmount();',
+      '-  const label = formatPrice(amount);',
+      "+  const label = '$' + amount;",
+      "+  // const oldLabel = '$' + amount;",
+      '   return label;',
+    ].join('\n');
+    const context = mockPullRequestContext(['src/price.ts'], { 'src/price.ts': diff });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.line).toBe(11);
+    expect(result.issues[0]?.filePath).toBe('src/price.ts');
+  });
+
+  it('should not flag removed lines or plain dollar strings in PR mode', async () => {
+    const diff = [
+      'diff --git a/src/deals.ts b/src/deals.ts',
+      '--- a/src/deals.ts',
+      '+++ b/src/deals.ts',
+      '@@ -1,3 +1,3 @@',
+      "-const label = '$' + amount;",
+      '+const label = formatPrice(amount);',
+      "+const deal = '$99 deal';",
+    ].join('\n');
+    const context = mockPullRequestContext(['src/deals.ts'], { 'src/deals.ts': diff });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(0);
+    expect(result.score).toBe(100);
   });
 
   it('should report file path and line number on issues', async () => {
