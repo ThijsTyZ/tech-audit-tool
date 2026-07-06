@@ -32,7 +32,7 @@ The tool currently ships 64 audit aspects, organized by category. The canonical 
 - **Dead Code Detection** (`dead-code`) — Finds unused exports, functions, and variables
 - **Test Adequacy (PR)** (`test-adequacy`) — Checks if PR changes have adequate test coverage
 - **Performance Anti-Patterns** (`performance-anti-patterns`) — Detects N+1 queries, memory leaks, slow patterns
-- **Locale Pitfalls** (`locale-pitfalls`) — Flags hardcoded date/number/currency formatting that should use Intl instead (currency concatenation, toFixed for money, manual date assembly)
+- **Locale Pitfalls** (`locale-pitfalls`) — Flags hardcoded date/number/currency formatting that should use Intl instead (currency concatenation, toFixed for money, manual date assembly, hardcoded date format strings, regex thousands separators)
 - **Async/Await Anti-Patterns** (`async-patterns`) — Detects common async/await mistakes like await-in-loop, unnecessary async, mixed styles
 - **Bundle Size Analysis** (`bundle-size`) — Identifies large dependencies, missing tree-shaking support, and known heavy packages
 - **Accessibility (a11y)** (`accessibility`) — Detects missing alt attributes, clickable non-interactive elements, and other a11y issues

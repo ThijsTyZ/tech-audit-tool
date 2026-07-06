@@ -232,9 +232,32 @@ describe('LocalePitfallsAspect', () => {
     expect(result.issues[0]?.message).toContain('toFixed');
   });
 
+  it('should flag toFixed() on snake_case money identifiers', async () => {
+    const context = mockContext(['src/invoice.ts'], {
+      'src/invoice.ts': [
+        'const subtotal = total_cost.toFixed(2);',
+        'const shipping = shipping_fee.toFixed(2);',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(2);
+    expect(result.issues[0]?.message).toContain('toFixed');
+    expect(result.issues[1]?.message).toContain('toFixed');
+  });
+
   it('should not flag repeated identical date-part getters in comparisons', async () => {
     const context = mockContext(['src/date.ts'], {
       'src/date.ts': 'if (date.getDay() === 0 || date.getDay() === 6) {',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should not flag date-part getters in a numeric expression', async () => {
+    const context = mockContext(['src/duration.ts'], {
+      'src/duration.ts': 'const minutesSinceMidnight = date.getHours() * 60 + date.getMinutes();',
     });
 
     const result = await aspect.run(context);

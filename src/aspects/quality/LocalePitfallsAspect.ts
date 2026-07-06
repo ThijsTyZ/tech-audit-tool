@@ -20,8 +20,9 @@ const dollarTrailingConcatenationPattern = /\+\s*['"][^'"]{0,3}\$[^'"]{0,3}['"]/
 const dollarTemplatePattern = /`[^`]*\$\$\{/;
 
 // Identifiers that suggest a value represents money. Matched as whole identifier
-// segments ('price', 'totalPrice', 'fee_total') so that e.g. 'feedback' does not
-// match via 'fee'.
+// segments ('price', 'totalPrice', 'fee_total', 'shipping_fee') so that e.g.
+// 'feedback' does not match via 'fee'. A lookbehind is used instead of \b because
+// \b treats '_' as a word character and would miss trailing snake_case segments.
 const moneyWords: ReadonlyArray<string> = [
   'price',
   'amount',
@@ -39,7 +40,7 @@ const capitalizedMoneyWords = moneyWords.map(
   (word) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`,
 );
 const moneyIdentifierPattern = new RegExp(
-  String.raw`\b(?:${moneyWords.join('|')})(?![a-z])|(?:${capitalizedMoneyWords.join('|')})(?![a-z])`,
+  `(?<![A-Za-z])(?:${moneyWords.join('|')})(?![a-z])|(?:${capitalizedMoneyWords.join('|')})(?![a-z])`,
 );
 
 const toFixedPattern = /\.toFixed\s*\(/;
@@ -47,10 +48,11 @@ const toFixedPattern = /\.toFixed\s*\(/;
 // Currency symbols excluding the '${' of template interpolation.
 const currencySymbolPattern = /[€£¥]|\$(?!\{)/;
 
-// Two or more distinct date-part getters combined with concatenation or a template
-// literal indicate manual date assembly.
+// Two or more distinct date-part getters combined with a quoted separator or a
+// template literal indicate manual date *string* assembly. A bare '+' is not enough:
+// numeric expressions like getHours() * 60 + getMinutes() are not formatting.
 const datePartGetterPattern = /\.get(?:Date|Day|Month|FullYear|Hours|Minutes)\s*\(\)/g;
-const stringAssemblySignalPattern = /[+`'"]/;
+const stringAssemblySignalPattern = /[`'"]/;
 
 // Hardcoded date-format tokens passed to a format() call (moment/dayjs style or
 // date-fns style). Requires two tokens joined by a separator, so ordinary words
