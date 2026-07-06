@@ -5,6 +5,7 @@ import {
   type AuditContext,
   type AuditIssue,
 } from '../../types';
+import { calculateDensityScore } from '../../utils/aspectScoring';
 import { createGitignoreFilter, filterSourceFiles } from '../../utils/fileFilters';
 
 const jsonClonePattern = /JSON\.parse\s*\(\s*JSON\.stringify\s*\(/;
@@ -217,14 +218,7 @@ export class PerformanceAntiPatternAspect implements AuditAspect {
       }
     }
 
-    // Density-based scoring: deductions relative to file count
-    const fileCount = Math.max(1, sourceFiles.length);
-    const rawDeduction = allIssues.reduce((sum, issue) => {
-      if (issue.severity === 'medium') return sum + 5;
-      return sum + 2;
-    }, 0);
-    const densityFactor = Math.min(rawDeduction, rawDeduction / (fileCount / 10));
-    const score = Math.max(0, Math.round(100 - densityFactor));
+    const score = calculateDensityScore(allIssues, sourceFiles.length);
 
     return {
       aspectId: this.id,
