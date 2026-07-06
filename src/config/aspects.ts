@@ -34,6 +34,7 @@ import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
 import { DryAnalysisAspect } from '../aspects/quality/DryAnalysisAspect';
 import { DuplicationAspect } from '../aspects/quality/DuplicationAspect';
 import { ErrorHandlingAspect } from '../aspects/quality/ErrorHandlingAspect';
+import { LocalePitfallsAspect } from '../aspects/quality/LocalePitfallsAspect';
 import { MagicValuesAspect } from '../aspects/quality/MagicValuesAspect';
 import { NamingAnalysisAspect } from '../aspects/quality/NamingAnalysisAspect';
 import { PerformanceAntiPatternAspect } from '../aspects/quality/PerformanceAntiPatternAspect';
@@ -455,6 +456,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'quality',
     isPullRequestRelevant: true,
     create: () => new PerformanceAntiPatternAspect(),
+  },
+  {
+    id: 'locale-pitfalls' as AspectId,
+    name: 'Locale Pitfalls',
+    description:
+      'Flags hardcoded date/number/currency formatting that should use Intl instead (currency concatenation, toFixed for money, manual date assembly)',
+    value: 'locale-pitfalls',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    create: () => new LocalePitfallsAspect(),
   },
   {
     id: 'async-patterns' as AspectId,
