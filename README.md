@@ -2,14 +2,100 @@
 
 An AI-powered command-line tool to perform technical audits on frontend web projects. This tool analyzes your project's codebase, configuration, and dependencies to provide a comprehensive health report and actionable recommendations.
 
-## Features
+## Audit Aspects
 
-Currently, the tool checks the following aspects:
+The tool currently ships 64 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
-- **TypeScript Configuration**: Verifies the presence of `tsconfig.json` and ensures strict mode is enabled.
-- **ESLint Configuration**: Checks for proper ESLint setup to ensure code quality.
-- **Prettier Configuration**: Checks for Prettier configuration to ensure consistent code formatting.
-- **Dependencies & Security**: Analyzes `package.json` for outdated packages and known security vulnerabilities (using `npm audit` and `npm outdated`).
+### TypeScript
+
+- **TypeScript Configuration** (`typescript`) — Checks tsconfig.json strictness and compiler options
+- **TypeScript Overrides** (`typescript-overrides`) — Detects tsconfig overrides that weaken strict settings
+- **TypeScript Casting** (`typescript-casting`) — Finds type assertions (as X) and non-null assertions (!)
+- **TypeScript Types** (`typescript-types`) — Analyzes type coverage and any/unknown usage
+- **Primitive Obsession Analysis** (`primitive-obsession`) — Detects primitive types used where branded types fit
+- **ReadonlyArray Spread Detection** (`readonly-array-spread`) — Finds ReadonlyArray-to-mutable-Array conversions
+
+### Code Quality
+
+- **Error Handling Patterns** (`error-handling`) — Checks try/catch usage, error typing, and propagation
+- **Variable Declaration** (`variable-declaration`) — Checks const/let usage and immutability patterns
+- **Code Complete Analysis** (`code-complete`) — Checks for TODOs, stubs, and incomplete implementations
+- **Prettier Configuration** (`prettier`) — Checks Prettier setup and formatting consistency
+- **Code Complexity** (`complexity`) — Cyclomatic complexity, nesting depth, function size
+- **Commented Code** (`commented-code`) — Finds commented-out code blocks in source files
+- **TODO Comments** (`todo-comments`) — Finds TODO, FIXME, and HACK comments in code
+- **AI Readiness** (`ai-readiness`) — Comprehensive check of AI coding assistant configuration, content quality, safety, and project AI-friendliness
+- **Circular Dependency Check** (`circular-dependency`) — Detects circular import chains between modules
+- **Code Duplication Check** (`duplication`) — Finds duplicate code blocks across source files
+- **Cross-file Consistency** (`consistency`) — Checks naming and pattern consistency across files
+- **DRY Analysis** (`dry-analysis`) — Detects repeated logic that could be abstracted
+- **Dead Code Detection** (`dead-code`) — Finds unused exports, functions, and variables
+- **Test Adequacy (PR)** (`test-adequacy`) — Checks if PR changes have adequate test coverage
+- **Performance Anti-Patterns** (`performance-anti-patterns`) — Detects N+1 queries, memory leaks, slow patterns
+- **Locale Pitfalls** (`locale-pitfalls`) — Flags hardcoded date/number/currency formatting that should use Intl instead (currency concatenation, toFixed for money, manual date assembly)
+- **Async/Await Anti-Patterns** (`async-patterns`) — Detects common async/await mistakes like await-in-loop, unnecessary async, mixed styles
+- **Bundle Size Analysis** (`bundle-size`) — Identifies large dependencies, missing tree-shaking support, and known heavy packages
+- **Accessibility (a11y)** (`accessibility`) — Detects missing alt attributes, clickable non-interactive elements, and other a11y issues
+- **Magic Values Detection** (`magic-values`) — Finds magic numbers and repeated string literals
+- **Scalability Analysis** (`scalability`) — Checks caching strategy, AI API optimization, background job processing
+- **Render Performance** (`render-performance`) — Detects React re-render risks from inline objects, functions, and arrays
+- **Resilience & Error Recovery** (`resilience`) — Checks error boundaries, monitoring, and loading/error states
+- **Documentation** (`documentation`) — Documentation quality analysis (AI-enhanced when available)
+- **Naming Conventions (AI)** (`naming-analysis`) — AI-powered analysis of naming patterns and consistency
+
+### ESLint
+
+- **ESLint Configuration** (`eslint`) — Checks ESLint setup and rule configuration
+- **ESLint Overrides** (`eslint-overrides`) — Detects eslint-disable comments in source files
+- **Strict ESLint Audit** (`strict-eslint`) — Runs strict ESLint rules via Docker
+- **SonarJS Analysis** (`sonarjs`) — Bug detection and cognitive complexity (Docker)
+- **Vue ESLint Analysis** (`vue-eslint`) — Vue-specific linting rules via Docker
+- **React ESLint Analysis** (`react-eslint`) — React-specific linting rules via Docker
+- **Lodash ESLint Analysis** (`lodash-eslint`) — Detects inefficient Lodash usage patterns
+
+### Architecture
+
+- **Dependencies** (`dependencies`) — Analyzes dependency health, updates, and bloat
+- **Architecture Boundaries** (`architecture-boundaries`) — Checks module boundaries and import restrictions
+- **Architecture Analysis (AI)** (`architecture-analysis`) — AI-powered architecture and design review
+- **Concern Separation** (`concern-separation`) — Detects API calls in components, global state, mixed state management
+
+### Process
+
+- **Git Hooks** (`git-hooks`) — Checks for pre-commit and pre-push hook setup
+- **Test Coverage** (`test-coverage`) — Evaluates test file presence and coverage setup
+- **CI/CD Pipeline** (`pipeline`) — Checks for CI/CD configuration and automation
+- **PR Title & Description (AI)** (`pr-description`) — Checks if the PR title and description are descriptive and match the changes
+- **Generated File Edit Detection** (`generated-file-edits`) — Flags manual edits to generated files and tracked build output
+- **PR Size & Complexity** (`pr-size`) — Assesses the size/complexity of PR changes, weighted per file type
+
+### Security
+
+- **Code Security Patterns** (`code-security`) — Detects XSS, injection, and insecure patterns
+- **Secrets & Security** (`secrets`) — Scans for hardcoded API keys and credentials
+- **Hardcoded URLs** (`hardcoded-urls`) — Finds hardcoded URLs that should be configurable
+- **NPM Security Audit** (`npm-audit`) — Runs npm audit for known vulnerabilities
+- **Lockfile Integrity & Dependency Pinning** (`lockfile-integrity`) — Verifies lockfile presence/sync and flags loose version ranges
+- **License Compliance Check** (`license-check`) — Checks dependency licenses for compliance risks
+- **Authentication & Authorization Security** (`auth-security`) — Checks JWT handling, CORS, rate limiting, and security headers
+- **Input Validation** (`input-validation`) — Detects unvalidated request input and missing validation libraries
+
+### Privacy
+
+- **Privacy & Data Protection Patterns** (`privacy-patterns`) — Detects PII in logs, sensitive data storage, tracking consent issues
+- **Data Flow Analysis** (`data-flow`) — Analyzes data flow patterns, tenant scoping, and deletion endpoints
+- **Compliance & Legal** (`compliance`) — Checks privacy policy, cookie consent, tracking inventory, audit logging
+
+### DevOps
+
+- **Infrastructure & Deployment** (`infrastructure`) — Checks Dockerfile quality, health endpoints, monitoring, environment config
+- **Error Monitoring Integration** (`error-monitoring`) — Checks for an error monitoring SDK, its initialization and error boundary wiring
+- **Cost & Operational Risk** (`cost-risk`) — Detects paid APIs, vendor lock-in, missing usage limits
+
+### Vibe Check
+
+- **AI Code Patterns (Vibe Check)** (`ai-code-patterns`) — Detects hallucinated imports, placeholders, fake auth, low test ratio
+- **AI Code Quality (Vibe Check)** (`ai-code-quality`) — Detects prompt injection, unsanitized AI output, copy-paste patterns
 
 ## Installation
 
