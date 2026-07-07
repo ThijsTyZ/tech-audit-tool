@@ -6,6 +6,10 @@ import {
   type AuditIssue,
 } from '../../types';
 import { createGitignoreFilter, filterSourceFiles } from '../../utils/fileFilters';
+import {
+  getAllDependencyNames,
+  type PackageJsonWithDependencies,
+} from '../../utils/packageDependencies';
 
 interface MonitoringSdk {
   readonly name: string;
@@ -72,22 +76,6 @@ const sentryBoundaryUsagePattern = /Sentry\.ErrorBoundary|withErrorBoundary\s*\(
 const sentryReactImportPattern = /from\s+['"]@sentry\/(?:react|nextjs)['"]/;
 const jsxErrorBoundaryPattern = /<ErrorBoundary\b/;
 
-interface PackageJson {
-  readonly dependencies?: Record<string, string>;
-  readonly devDependencies?: Record<string, string>;
-  readonly peerDependencies?: Record<string, string>;
-  readonly optionalDependencies?: Record<string, string>;
-}
-
-function allDependencyNames(packageJson: PackageJson): ReadonlyArray<string> {
-  return [
-    ...Object.keys(packageJson.dependencies ?? {}),
-    ...Object.keys(packageJson.devDependencies ?? {}),
-    ...Object.keys(packageJson.peerDependencies ?? {}),
-    ...Object.keys(packageJson.optionalDependencies ?? {}),
-  ];
-}
-
 interface SourceScanResult {
   readonly hasInitialization: boolean;
   readonly hasCaptureCall: boolean;
@@ -95,8 +83,8 @@ interface SourceScanResult {
   readonly hasReportingBoundary: boolean;
 }
 
-function detectSdks(packageJson: PackageJson): ReadonlyArray<MonitoringSdk> {
-  const dependencyNames = allDependencyNames(packageJson);
+function detectSdks(packageJson: PackageJsonWithDependencies): ReadonlyArray<MonitoringSdk> {
+  const dependencyNames = getAllDependencyNames(packageJson);
   return monitoringSdks.filter((sdk) =>
     dependencyNames.some((dependencyName) =>
       sdk.dependencyPrefixes.some((prefix) => dependencyName.startsWith(prefix)),
@@ -104,8 +92,8 @@ function detectSdks(packageJson: PackageJson): ReadonlyArray<MonitoringSdk> {
   );
 }
 
-function isReactProject(packageJson: PackageJson): boolean {
-  return allDependencyNames(packageJson).includes('react');
+function isReactProject(packageJson: PackageJsonWithDependencies): boolean {
+  return getAllDependencyNames(packageJson).includes('react');
 }
 
 async function scanSourceFiles(
@@ -161,9 +149,11 @@ export class ErrorMonitoringAspect implements AuditAspect {
   public readonly name = 'Error Monitoring Integration';
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    let packageJson: PackageJson;
+    let packageJson: PackageJsonWithDependencies;
     try {
-      packageJson = JSON.parse(await context.readFile('package.json')) as PackageJson;
+      packageJson = JSON.parse(
+        await context.readFile('package.json'),
+      ) as PackageJsonWithDependencies;
     } catch {
       return {
         aspectId: this.id,
