@@ -5,6 +5,7 @@ import { DependenciesAspect } from '../aspects/architecture/DependenciesAspect';
 import { CostRiskAspect } from '../aspects/devops/CostRiskAspect';
 import { ErrorMonitoringAspect } from '../aspects/devops/ErrorMonitoringAspect';
 import { InfrastructureAspect } from '../aspects/devops/InfrastructureAspect';
+import { WebVitalsAspect } from '../aspects/devops/WebVitalsAspect';
 import { EslintAspect } from '../aspects/eslint/EslintAspect';
 import { EslintOverridesAspect } from '../aspects/eslint/EslintOverridesAspect';
 import { LodashEslintAspect } from '../aspects/eslint/LodashEslintAspect';
@@ -622,6 +623,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'devops',
     relevance: (profile) => profile.hasUi || profile.hasServer,
     create: () => new ErrorMonitoringAspect(),
+  },
+  {
+    id: 'web-vitals' as AspectId,
+    name: 'Web Vitals / RUM Instrumentation',
+    description:
+      'Checks for web-vitals or RUM instrumentation and that collected metrics are reported to an endpoint or analytics',
+    value: 'web-vitals',
+    category: 'devops',
+    relevance: (profile) => profile.hasUi,
+    create: () => new WebVitalsAspect(),
   },
   {
     id: 'cost-risk' as AspectId,
