@@ -105,12 +105,14 @@ export const fileFilters = {
     // 4. Exclude vendor, public, and third-party directories
     const pathParts = file.split(path.sep);
 
+    const includedDirectories = new Set(
+      includedIgnoredDirectories.map((directory) => directory.toLowerCase()),
+    );
     if (
       pathParts.some((part) => {
         const lowerCasePart = part.toLowerCase();
         return (
-          ignoredDirectories.includes(lowerCasePart) &&
-          !includedIgnoredDirectories.includes(lowerCasePart)
+          ignoredDirectories.includes(lowerCasePart) && !includedDirectories.has(lowerCasePart)
         );
       })
     ) {

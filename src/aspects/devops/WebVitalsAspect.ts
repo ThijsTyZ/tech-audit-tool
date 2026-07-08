@@ -101,8 +101,10 @@ const webVitalsHandlerPattern = /\b(?:on|get)(?:CLS|FID|INP|LCP|FCP|TTFB)\s*\(/;
 // useReportWebVitals hook call or the pages-router reportWebVitals export), so a
 // comment or leftover import mentioning the word does not count.
 const useReportWebVitalsPattern = /\buseReportWebVitals\s*\(/;
+// Next.js only picks up a *named* reportWebVitals export from pages/_app; a
+// default export would not be called, so it deliberately does not match.
 const reportWebVitalsFunctionExportPattern =
-  /export\s+(?:default\s+)?(?:async\s+)?function\s+reportWebVitals\s*\(/;
+  /export\s+(?:async\s+)?function\s+reportWebVitals\s*\(/;
 const reportWebVitalsConstExportPattern = /export\s+const\s+reportWebVitals\s*=/;
 
 function hasNextReportingApi(content: string): boolean {
@@ -142,16 +144,34 @@ const uiFrameworkDependencies: ReadonlyArray<string> = [
   'jquery',
 ];
 
+// Directories whose index.html is generated output (coverage reports, built
+// docs) rather than a hand-written browser entry point.
+const generatedHtmlDirectories: ReadonlySet<string> = new Set([
+  'node_modules',
+  'coverage',
+  'dist',
+  'build',
+  'out',
+  'docs',
+  'reports',
+  '.next',
+]);
+
+function isUiEntryPointHtml(file: string): boolean {
+  const segments = file.split(/[/\\]/);
+  return (
+    segments.at(-1) === 'index.html' &&
+    !segments.some((segment) => generatedHtmlDirectories.has(segment.toLowerCase()))
+  );
+}
+
 function isBrowserUiProject(
   dependencyNames: ReadonlyArray<string>,
   files: ReadonlyArray<string>,
 ): boolean {
   return (
     uiFrameworkDependencies.some((dependency) => dependencyNames.includes(dependency)) ||
-    files.some(
-      (file) =>
-        (file === 'index.html' || file.endsWith('/index.html')) && !file.includes('node_modules'),
-    )
+    files.some((file) => isUiEntryPointHtml(file))
   );
 }
 
