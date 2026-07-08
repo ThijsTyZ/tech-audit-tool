@@ -13,6 +13,7 @@ import {
   filterSourceFiles,
   toRelativePosixPath,
 } from '../../utils/fileFilters';
+import { getAllDependencyNames, readPackageJson } from '../../utils/packageDependencies';
 
 interface PatternCheck {
   readonly name: string;
@@ -296,23 +297,6 @@ function scanFileForAiPatterns(
   return findings;
 }
 
-function getInstalledPackages(packageJson: Record<string, unknown>): ReadonlySet<string> {
-  const packages = new Set<string>();
-  const dependencies = packageJson['dependencies'] as Record<string, string> | undefined;
-  const devDependencies = packageJson['devDependencies'] as Record<string, string> | undefined;
-  const peerDependencies = packageJson['peerDependencies'] as Record<string, string> | undefined;
-
-  for (const deps of [dependencies, devDependencies, peerDependencies]) {
-    if (deps !== undefined) {
-      for (const name of Object.keys(deps)) {
-        packages.add(name);
-      }
-    }
-  }
-
-  return packages;
-}
-
 function checkTestToSourceRatio(
   allFiles: ReadonlyArray<string>,
 ): { readonly issue: AuditIssue; readonly deduction: number } | undefined {
@@ -362,12 +346,9 @@ export class AiCodePatternsAspect implements AuditAspect {
 
     // Load installed packages
     let installedPackages: ReadonlySet<string> = new Set();
-    try {
-      const packageJsonContent = await context.readFile('package.json');
-      const packageJson = JSON.parse(packageJsonContent) as Record<string, unknown>;
-      installedPackages = getInstalledPackages(packageJson);
-    } catch {
-      // No package.json
+    const packageJson = await readPackageJson(context);
+    if (packageJson !== undefined) {
+      installedPackages = new Set(getAllDependencyNames(packageJson));
     }
 
     // Scan source files

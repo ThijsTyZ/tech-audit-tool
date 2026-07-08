@@ -7,8 +7,10 @@ import {
 } from '../../types';
 import { createGitignoreFilter, filterSourceFiles } from '../../utils/fileFilters';
 import {
+  createMissingPackageJsonResult,
+  filterByDependencyPrefixes,
   getAllDependencyNames,
-  type PackageJsonWithDependencies,
+  readPackageJson,
 } from '../../utils/packageDependencies';
 
 interface MonitoringSdk {
@@ -83,26 +85,18 @@ interface SourceScanResult {
   readonly hasReportingBoundary: boolean;
 }
 
-function detectSdks(packageJson: PackageJsonWithDependencies): ReadonlyArray<MonitoringSdk> {
-  const dependencyNames = getAllDependencyNames(packageJson);
-  return monitoringSdks.filter((sdk) =>
-    dependencyNames.some((dependencyName) =>
-      sdk.dependencyPrefixes.some((prefix) => dependencyName.startsWith(prefix)),
-    ),
-  );
-}
-
-function isReactProject(packageJson: PackageJsonWithDependencies): boolean {
-  return getAllDependencyNames(packageJson).includes('react');
-}
-
 async function scanSourceFiles(
   context: AuditContext,
   detectedSdks: ReadonlyArray<MonitoringSdk>,
 ): Promise<SourceScanResult> {
   const gitignoreFilter = await createGitignoreFilter(context);
   const sourceExtensions = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'];
-  const sourceFiles = await filterSourceFiles(context, gitignoreFilter, sourceExtensions);
+  // SDK initialization commonly lives in src/config/, which the default source
+  // filter excludes.
+  const sourceFiles = await filterSourceFiles(context, gitignoreFilter, sourceExtensions, [
+    'config',
+    'configs',
+  ]);
 
   let hasInitialization = false;
   let hasCaptureCall = false;
@@ -149,29 +143,17 @@ export class ErrorMonitoringAspect implements AuditAspect {
   public readonly name = 'Error Monitoring Integration';
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    let packageJson: PackageJsonWithDependencies;
-    try {
-      packageJson = JSON.parse(
-        await context.readFile('package.json'),
-      ) as PackageJsonWithDependencies;
-    } catch {
-      return {
-        aspectId: this.id,
-        aspectName: this.name,
-        score: 0,
-        summary: 'Could not read package.json.',
-        details: 'A valid package.json is required to detect error monitoring SDKs.',
-        issues: [
-          {
-            severity: 'critical',
-            message: 'Missing or invalid package.json',
-            recommendation: 'Ensure the project contains a valid package.json file.',
-          },
-        ],
-      };
+    const packageJson = await readPackageJson(context);
+    if (packageJson === undefined) {
+      return createMissingPackageJsonResult(
+        this.id,
+        this.name,
+        'A valid package.json is required to detect error monitoring SDKs.',
+      );
     }
 
-    const detectedSdks = detectSdks(packageJson);
+    const dependencyNames = getAllDependencyNames(packageJson);
+    const detectedSdks = filterByDependencyPrefixes(monitoringSdks, dependencyNames);
 
     if (detectedSdks.length === 0) {
       return {
@@ -215,7 +197,7 @@ export class ErrorMonitoringAspect implements AuditAspect {
       });
     }
 
-    if (isReactProject(packageJson) && scan.hasInitialization) {
+    if (dependencyNames.includes('react') && scan.hasInitialization) {
       if (scan.hasReportingBoundary) {
         detailLines.push('Error boundaries appear to report to the monitoring SDK.');
       } else if (scan.hasErrorBoundary) {
