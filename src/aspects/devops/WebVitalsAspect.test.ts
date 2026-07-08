@@ -61,6 +61,19 @@ describe('WebVitalsAspect', () => {
     expect(result.issues[0]?.message).toBe('No Web Vitals / RUM instrumentation configured');
   });
 
+  it('should not treat generated index.html output as a browser UI signal', async () => {
+    const context = mockContext({
+      'package.json': packageJson({ express: '^4.19.0' }),
+      'coverage/lcov-report/index.html': '<!doctype html>',
+      'docs/index.html': '<!doctype html>',
+      'src/server.ts': 'export const app = createServer();',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.summary).toContain('not applicable');
+  });
+
   it('should flag an installed web-vitals library without metric handlers', async () => {
     const context = mockContext({
       'package.json': packageJson({ react: '^18.2.0', 'web-vitals': '^4.0.0' }),
@@ -337,6 +350,36 @@ describe('WebVitalsAspect', () => {
     const context = mockContext({
       'package.json': packageJson({ next: '^14.0.0', react: '^18.2.0' }),
       'src/app/page.tsx': 'export default function Page() { return null; }',
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(25);
+    expect(result.issues[0]?.message).toBe('No Web Vitals / RUM instrumentation configured');
+  });
+
+  it('should detect the named pages-router reportWebVitals export', async () => {
+    const context = mockContext({
+      'package.json': packageJson({ next: '^14.0.0', react: '^18.2.0' }),
+      'src/pages/_app.tsx': [
+        'export function reportWebVitals(metric) {',
+        "  navigator.sendBeacon('/vitals', JSON.stringify(metric));",
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.score).toBe(100);
+    expect(result.summary).toContain('Next.js reportWebVitals');
+  });
+
+  it('should not count a default reportWebVitals export that Next.js would never call', async () => {
+    const context = mockContext({
+      'package.json': packageJson({ next: '^14.0.0', react: '^18.2.0' }),
+      'src/pages/_app.tsx': [
+        'export default function reportWebVitals(metric) {',
+        "  navigator.sendBeacon('/vitals', JSON.stringify(metric));",
+        '}',
+      ].join('\n'),
     });
 
     const result = await aspect.run(context);

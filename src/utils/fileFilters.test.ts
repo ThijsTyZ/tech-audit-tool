@@ -44,6 +44,24 @@ describe('fileFilters', () => {
       expect(fileFilters.isSourceFile('.next/server/pages/index.js')).toBe(false);
     });
 
+    it('should re-include directories listed in includedIgnoredDirectories', () => {
+      expect(fileFilters.isSourceFile('src/config/datadog.ts')).toBe(false);
+      expect(fileFilters.isSourceFile('src/config/datadog.ts', ['config'])).toBe(true);
+      expect(fileFilters.isSourceFile('src/configs/monitoring.ts', ['config', 'configs'])).toBe(
+        true,
+      );
+    });
+
+    it('should match includedIgnoredDirectories case-insensitively', () => {
+      expect(fileFilters.isSourceFile('src/Config/datadog.ts', ['config'])).toBe(true);
+      expect(fileFilters.isSourceFile('src/config/datadog.ts', ['Config'])).toBe(true);
+    });
+
+    it('should keep other ignored directories excluded when re-including one', () => {
+      expect(fileFilters.isSourceFile('node_modules/package/index.js', ['config'])).toBe(false);
+      expect(fileFilters.isSourceFile('dist/config/settings.js', ['config'])).toBe(false);
+    });
+
     it('should return false for mock files', () => {
       expect(fileFilters.isSourceFile('src/services/api.mock.ts')).toBe(false);
     });
