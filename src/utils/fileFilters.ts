@@ -75,7 +75,7 @@ export const fileFilters = {
    * Returns true if a file should be considered "Source Code" for quality audits.
    * Excludes minified files, test files, mocks, stories, and vendor directories.
    */
-  isSourceFile(file: string): boolean {
+  isSourceFile(file: string, includedIgnoredDirectories: ReadonlyArray<string> = []): boolean {
     const filename = path.basename(file).toLowerCase();
     const dirname = path.dirname(file).toLowerCase();
 
@@ -105,7 +105,17 @@ export const fileFilters = {
     // 4. Exclude vendor, public, and third-party directories
     const pathParts = file.split(path.sep);
 
-    if (pathParts.some((part) => ignoredDirectories.includes(part.toLowerCase()))) {
+    const includedDirectories = new Set(
+      includedIgnoredDirectories.map((directory) => directory.toLowerCase()),
+    );
+    if (
+      pathParts.some((part) => {
+        const lowerCasePart = part.toLowerCase();
+        return (
+          ignoredDirectories.includes(lowerCasePart) && !includedDirectories.has(lowerCasePart)
+        );
+      })
+    ) {
       return false;
     }
 
@@ -143,11 +153,14 @@ export function toRelativePosixPath(filePath: string, projectRoot: string): stri
 /**
  * Returns source files from the context, filtered by gitignore rules, file extensions,
  * and standard source-file checks (excludes test files, vendor dirs, minified files, etc.).
+ * Aspects that must look inside normally ignored directories (e.g. SDK initialization in
+ * `src/config/`) can re-include those via `includedIgnoredDirectories`.
  */
 export async function filterSourceFiles(
   context: AuditContext,
   gitignoreFilter: GitignoreFilter,
   extensions: ReadonlyArray<string>,
+  includedIgnoredDirectories: ReadonlyArray<string> = [],
 ): Promise<ReadonlyArray<string>> {
   const baseFiles = context.isPullRequestMode ? await context.getChangedFiles() : context.files;
   return baseFiles.filter((file) => {
@@ -155,7 +168,7 @@ export async function filterSourceFiles(
     return (
       !gitignoreFilter.ignores(relativePosixPath) &&
       extensions.some((extension) => file.endsWith(extension)) &&
-      fileFilters.isSourceFile(file)
+      fileFilters.isSourceFile(file, includedIgnoredDirectories)
     );
   });
 }

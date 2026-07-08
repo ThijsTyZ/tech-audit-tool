@@ -9,6 +9,11 @@ import {
   type AuditContext,
   type AuditIssue,
 } from '../../types';
+import {
+  createMissingPackageJsonResult,
+  readPackageJson,
+  type PackageJsonWithDependencies,
+} from '../../utils/packageDependencies';
 
 type LockfileType = 'npm' | 'yarn' | 'pnpm';
 
@@ -19,11 +24,6 @@ interface LockfileInfo {
   readonly isInMonorepoRoot: boolean;
   // Path of the project relative to the lockfile location ('' when the lockfile is local).
   readonly projectRelativePath: string;
-}
-
-interface PackageJson {
-  readonly dependencies?: Record<string, string>;
-  readonly devDependencies?: Record<string, string>;
 }
 
 interface NpmLockfilePackage {
@@ -227,7 +227,7 @@ function findOutOfSyncInPnpmLockfile(
 }
 
 function findOutOfSyncDependencies(
-  packageJson: PackageJson,
+  packageJson: PackageJsonWithDependencies,
   lockfile: LockfileInfo,
 ): ReadonlyArray<string> | undefined {
   const declaredDependencies: ReadonlyArray<[string, string]> = [
@@ -283,24 +283,13 @@ export class LockfileIntegrityAspect implements AuditAspect {
       }
     }
 
-    let packageJson: PackageJson;
-    try {
-      packageJson = JSON.parse(await context.readFile('package.json')) as PackageJson;
-    } catch {
-      return {
-        aspectId: this.id,
-        aspectName: this.name,
-        score: 0,
-        summary: 'Could not read package.json.',
-        details: 'A valid package.json is required to verify lockfile integrity.',
-        issues: [
-          {
-            severity: 'critical',
-            message: 'Missing or invalid package.json',
-            recommendation: 'Ensure the project contains a valid package.json file.',
-          },
-        ],
-      };
+    const packageJson = await readPackageJson(context);
+    if (packageJson === undefined) {
+      return createMissingPackageJsonResult(
+        this.id,
+        this.name,
+        'A valid package.json is required to verify lockfile integrity.',
+      );
     }
 
     const lockfile = await findLockfile(context);
