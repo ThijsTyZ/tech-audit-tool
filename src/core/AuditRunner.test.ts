@@ -79,6 +79,7 @@ function makeContext(
     getDiff: vi.fn().mockResolvedValue(''),
     readFile: vi.fn().mockRejectedValue(new Error('not found')),
     fileExists: vi.fn().mockResolvedValue(false),
+    getFileSize: vi.fn().mockRejectedValue(new Error('not found')),
     execCommand: vi.fn().mockResolvedValue(''),
     execCommandWithArgs: vi.fn().mockResolvedValue(''),
   };
