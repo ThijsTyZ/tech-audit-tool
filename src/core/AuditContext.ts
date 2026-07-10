@@ -99,6 +99,12 @@ export class FileSystemAuditContext implements AuditContext {
     return fs.readFile(fullPath, 'utf8');
   }
 
+  public async getFileSize(filePath: string): Promise<number> {
+    const fullPath = path.resolve(this.projectRoot, filePath);
+    const stats = await fs.stat(fullPath);
+    return stats.size;
+  }
+
   public async fileExists(filePath: string): Promise<boolean> {
     const fullPath = path.resolve(this.projectRoot, filePath);
     try {
