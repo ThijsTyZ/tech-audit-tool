@@ -65,6 +65,8 @@ export interface CliOptions {
   review?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --suggest-fixes flag
   suggestFixes?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --explain-score flag
+  explainScore?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-history flag
   history?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --dry-run flag
@@ -981,6 +983,46 @@ async function runFixSuggestions(
   );
 }
 
+async function shouldRunStakeholderSummary(
+  aiService: AiService | undefined,
+  options: CliOptions,
+): Promise<boolean> {
+  if (!aiService) return false;
+  if (options.explainScore === true) return true;
+  if (isNonInteractiveModeEnabled) return false;
+
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const { shouldExplain } = (await inquirer.prompt([
+    {
+      type: 'confirm',
+      name: 'shouldExplain',
+      message: 'Would you like AI to write a non-technical summary for stakeholders?',
+      default: false,
+    },
+  ])) as { shouldExplain: boolean };
+  return shouldExplain;
+}
+
+async function runStakeholderSummary(
+  result: AuditResult,
+  aiService: AiService,
+  outputPath: string,
+): Promise<void> {
+  const fs = await import('node:fs/promises');
+  const { generateStakeholderSummary, formatStakeholderSummaryAsMarkdown } =
+    await import('../core/StakeholderSummary');
+
+  console.log(chalk.cyan('\nGenerating stakeholder summary of the audit...'));
+
+  const summaryResult = await generateStakeholderSummary(result, aiService);
+  const summaryMarkdown = formatStakeholderSummaryAsMarkdown(summaryResult);
+
+  const summaryPath = outputPath.replace(/\.\w+$/, '-summary.md');
+  await fs.writeFile(summaryPath, summaryMarkdown);
+  console.log(chalk.green(`Stakeholder summary saved to: ${summaryPath}`));
+}
+
 async function writeReportToFile(
   reportsDirectory: string,
   outputFilename: string,
@@ -1695,6 +1737,14 @@ export async function auditProject(
       await runFixSuggestions(result, aiService, project.path, outputPath);
     } catch (error) {
       console.error(chalk.red('Failed to generate fix suggestions:'), error);
+    }
+  }
+
+  if (outputPath && (await shouldRunStakeholderSummary(aiService, options)) && aiService) {
+    try {
+      await runStakeholderSummary(result, aiService, outputPath);
+    } catch (error) {
+      console.error(chalk.red('Failed to generate stakeholder summary:'), error);
     }
   }
 }
