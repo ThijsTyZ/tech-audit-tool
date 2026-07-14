@@ -8,6 +8,7 @@ import {
 import { calculateDensityScore } from '../../utils/aspectScoring';
 import {
   createGitignoreFilter,
+  fileFilters,
   filterSourceFiles,
   type GitignoreFilter,
   ignoredDirectories,
@@ -56,7 +57,9 @@ const assetIgnoredDirectories = new Set(
 const imageTagPattern = /<img\b([^>]*?)\/?>/gis;
 const loadingAttributePattern = /(?:^|\s)loading\s*=/i;
 const fetchPriorityAttributePattern = /(?:^|\s)fetchpriority\s*=/i;
-const dataUriSourcePattern = /\bsrc\s*=\s*["']data:/i;
+// Matches data: URIs in quoted HTML attributes as well as JSX expression
+// values, where the quote or backtick is wrapped in braces.
+const dataUriSourcePattern = /\bsrc\s*=\s*(?:\{\s*)?["'`]data:/i;
 
 // Signals that the project already offers modern formats: explicit webp/avif
 // references in markup such as picture sources or Nuxt image components, or a
@@ -164,25 +167,82 @@ function analyzeMarkupSource(content: string, filePath: string): ReadonlyArray<A
 }
 
 /**
- * Analyzes the added lines of a diff joined into one text, so multi-line
- * `<img>` tags are still detected, and maps each finding back to its real
- * line number in the new version of the file.
+ * Groups added diff lines into blocks that are contiguous in the new version
+ * of the file, so multi-line analysis cannot match across unrelated hunks.
+ */
+function groupContiguousAddedLines(
+  addedLines: ReadonlyArray<AddedDiffLine>,
+): ReadonlyArray<ReadonlyArray<AddedDiffLine>> {
+  const blocks: Array<Array<AddedDiffLine>> = [];
+  let currentBlock: Array<AddedDiffLine> = [];
+  let previousLineNumber: number | undefined;
+  for (const addedLine of addedLines) {
+    if (previousLineNumber !== undefined && addedLine.lineNumber !== previousLineNumber + 1) {
+      blocks.push(currentBlock);
+      currentBlock = [];
+    }
+    currentBlock.push(addedLine);
+    previousLineNumber = addedLine.lineNumber;
+  }
+  if (currentBlock.length > 0) {
+    blocks.push(currentBlock);
+  }
+  return blocks;
+}
+
+/**
+ * Analyzes each contiguous block of added diff lines joined into one text, so
+ * multi-line `<img>` tags are still detected without matching across
+ * unrelated hunks, and maps each finding back to its real line number in the
+ * new version of the file.
  */
 function analyzeMarkupAddedLines(
   addedLines: ReadonlyArray<AddedDiffLine>,
-  addedContent: string,
   filePath: string,
 ): ReadonlyArray<AuditIssue> {
-  const addedLineIndex = buildLineIndex(addedContent);
-  return findImageTagsWithoutLoadingAttribute(addedContent).map((finding) => {
-    const addedLineOffset = getLineNumber(addedLineIndex, finding.matchIndex);
-    const fileLineNumber = addedLines[addedLineOffset - 1]?.lineNumber ?? addedLineOffset;
-    return createLazyLoadingIssue(finding, filePath, fileLineNumber);
+  return groupContiguousAddedLines(addedLines).flatMap((block) => {
+    const blockContent = block.map((addedLine) => addedLine.content).join('\n');
+    const blockLineIndex = buildLineIndex(blockContent);
+    return findImageTagsWithoutLoadingAttribute(blockContent).map((finding) => {
+      const blockLineOffset = getLineNumber(blockLineIndex, finding.matchIndex);
+      const fileLineNumber = block[blockLineOffset - 1]?.lineNumber ?? blockLineOffset;
+      return createLazyLoadingIssue(finding, filePath, fileLineNumber);
+    });
   });
 }
 
 function hasModernFormatSignal(content: string): boolean {
   return modernFormatReferencePattern.test(content) || nuxtImageComponentPattern.test(content);
+}
+
+/**
+ * The modern-format signal is a project-level property, so it is evaluated
+ * against the full contents of all project markup files — also in PR mode,
+ * where issue detection is limited to added lines but existing markup may
+ * already offer WebP/AVIF.
+ */
+async function hasModernFormatReferenceInProjectMarkup(
+  context: AuditContext,
+  gitignoreFilter: GitignoreFilter,
+): Promise<boolean> {
+  const projectMarkupFiles = context.files.filter((file) => {
+    const relativePosixPath = toRelativePosixPath(file, context.projectRoot);
+    return (
+      !gitignoreFilter.ignores(relativePosixPath) &&
+      hasAnyExtension(file, markupExtensions) &&
+      fileFilters.isSourceFile(file, ['public'])
+    );
+  });
+  for (const file of projectMarkupFiles) {
+    try {
+      if (hasModernFormatSignal(await context.readFile(file))) {
+        return true;
+      }
+    } catch {
+      // Ignore read errors
+    }
+  }
+  return false;
 }
 
 async function hasImageOptimizerDependency(context: AuditContext): Promise<boolean> {
@@ -209,19 +269,15 @@ export class ImageOptimizationAspect implements AuditAspect {
       'public',
     ]);
 
-    let hasModernFormatReference = false;
     for (const file of markupFiles) {
       try {
         const relativePath = toRelativePosixPath(file, context.projectRoot);
         if (context.isPullRequestMode) {
           const addedLines = extractAddedLines(await context.getDiff(file));
-          const addedContent = addedLines.map((addedLine) => addedLine.content).join('\n');
-          allIssues.push(...analyzeMarkupAddedLines(addedLines, addedContent, relativePath));
-          hasModernFormatReference ||= hasModernFormatSignal(addedContent);
+          allIssues.push(...analyzeMarkupAddedLines(addedLines, relativePath));
         } else {
           const content = await context.readFile(file);
           allIssues.push(...analyzeMarkupSource(content, relativePath));
-          hasModernFormatReference ||= hasModernFormatSignal(content);
         }
       } catch {
         // Ignore read errors
@@ -257,8 +313,8 @@ export class ImageOptimizationAspect implements AuditAspect {
     const isModernFormatMissing =
       rasterImages.length >= minimumRasterImagesForFormatCheck &&
       repoModernImages.length === 0 &&
-      !hasModernFormatReference &&
-      !(await hasImageOptimizerDependency(context));
+      !(await hasImageOptimizerDependency(context)) &&
+      !(await hasModernFormatReferenceInProjectMarkup(context, gitignoreFilter));
     if (isModernFormatMissing) {
       allIssues.push({
         severity: 'low',
