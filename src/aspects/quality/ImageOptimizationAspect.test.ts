@@ -39,15 +39,20 @@ describe('ImageOptimizationAspect', () => {
     changedFiles: ReadonlyArray<string>,
     diffContentMap: Record<string, string> = {},
     fileSizeMap: Record<string, number> = {},
+    fileContentMap: Record<string, string> = {},
   ): AuditContext =>
     ({
       projectRoot: '/test',
       files,
       isPullRequestMode: true,
-      readFile: async () => {
-        throw new Error('File not found');
+      readFile: async (path: string) => {
+        const content = fileContentMap[path];
+        if (content === undefined) {
+          throw new Error(`File not found: ${path}`);
+        }
+        return content;
       },
-      fileExists: async () => false,
+      fileExists: async (path: string) => fileContentMap[path] !== undefined,
       getFileSize: async (path: string) => {
         const size = fileSizeMap[path];
         if (size === undefined) {
@@ -188,6 +193,24 @@ describe('ImageOptimizationAspect', () => {
       expect(result.issues).toHaveLength(0);
     });
 
+    it('should not flag a data: URI image in a JSX string expression', async () => {
+      const context = mockContext(['src/Icon.tsx'], {
+        'src/Icon.tsx': `<img src={'data:image/png;base64,iVBORw0KGgo='} alt="" />`,
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues).toHaveLength(0);
+    });
+
+    it('should not flag a data: URI image in a JSX template literal', async () => {
+      const context = mockContext(['src/Icon.tsx'], {
+        'src/Icon.tsx': '<img src={`data:image/png;base64,iVBORw0KGgo=`} alt="" />',
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues).toHaveLength(0);
+    });
+
     it('should detect a multi-line <img> tag and report its starting line', async () => {
       const context = mockContext(['src/Card.tsx'], {
         'src/Card.tsx': [
@@ -289,6 +312,46 @@ describe('ImageOptimizationAspect', () => {
       expect(result.issues[0]?.line).toBe(11);
     });
 
+    it('should detect a multi-line <img> tag added as one contiguous block', async () => {
+      const diff = [
+        'diff --git a/src/Card.tsx b/src/Card.tsx',
+        '@@ -5,2 +5,6 @@',
+        ' const existing = true;',
+        '+<img',
+        '+  src="/card.png"',
+        '+  alt="Card"',
+        '+/>',
+        ' const other = false;',
+      ].join('\n');
+      const context = mockPullRequestContext(['src/Card.tsx'], ['src/Card.tsx'], {
+        'src/Card.tsx': diff,
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues).toHaveLength(1);
+      expect(result.issues[0]?.line).toBe(6);
+    });
+
+    it('should not match an <img> across added lines from unrelated hunks', async () => {
+      const diff = [
+        'diff --git a/src/Strings.tsx b/src/Strings.tsx',
+        '@@ -1,2 +1,3 @@',
+        ' const first = 1;',
+        "+const openTag = '<img';",
+        ' const second = 2;',
+        '@@ -20,2 +21,3 @@',
+        ' const third = 3;',
+        '+const closeTag = \'src="/x.jpg" />\';',
+        ' const fourth = 4;',
+      ].join('\n');
+      const context = mockPullRequestContext(['src/Strings.tsx'], ['src/Strings.tsx'], {
+        'src/Strings.tsx': diff,
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues).toHaveLength(0);
+    });
+
     it('should not flag an <img> that only appears in removed lines', async () => {
       const diff = [
         'diff --git a/src/Gallery.tsx b/src/Gallery.tsx',
@@ -323,6 +386,45 @@ describe('ImageOptimizationAspect', () => {
         ['src/assets/a.png', 'src/assets/b.png', 'src/assets/c.png', 'src/Button.tsx'],
         ['src/Button.tsx'],
         { 'src/Button.tsx': 'diff --git a/src/Button.tsx b/src/Button.tsx' },
+      );
+
+      const result = await aspect.run(context);
+      expect(result.issues).toHaveLength(0);
+    });
+
+    it('should flag missing modern formats for raster images added in the pull request', async () => {
+      const rasterFiles = ['src/assets/a.png', 'src/assets/b.png', 'src/assets/c.png'];
+      const context = mockPullRequestContext(
+        rasterFiles,
+        rasterFiles,
+        {},
+        {
+          'src/assets/a.png': kilobytes(10),
+          'src/assets/b.png': kilobytes(10),
+          'src/assets/c.png': kilobytes(10),
+        },
+      );
+
+      const result = await aspect.run(context);
+      expect(result.issues).toHaveLength(1);
+      expect(result.issues[0]?.message).toContain('No modern image formats');
+    });
+
+    it('should not flag missing modern formats when unchanged markup already offers them', async () => {
+      const rasterFiles = ['src/assets/a.png', 'src/assets/b.png', 'src/assets/c.png'];
+      const context = mockPullRequestContext(
+        [...rasterFiles, 'src/Hero.tsx'],
+        rasterFiles,
+        {},
+        {
+          'src/assets/a.png': kilobytes(10),
+          'src/assets/b.png': kilobytes(10),
+          'src/assets/c.png': kilobytes(10),
+        },
+        {
+          'src/Hero.tsx':
+            '<picture><source type="image/webp" srcSet="/hero.webp" /><img src="/hero.jpg" alt="" loading="lazy" /></picture>',
+        },
       );
 
       const result = await aspect.run(context);
