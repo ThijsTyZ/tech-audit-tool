@@ -9,11 +9,12 @@ Output ONLY valid JSON with no trailing commas.`;
 const maxTopIssues = 10;
 const severityOrder: ReadonlyArray<Severity> = ['critical', 'high', 'medium', 'low', 'info'];
 
+// The AI response is unvalidated JSON, so every field is unknown until checked.
 interface AiStakeholderSummaryResponse {
-  readonly headline?: string;
-  readonly summary?: string;
-  readonly keyRisks?: ReadonlyArray<unknown>;
-  readonly recommendedActions?: ReadonlyArray<unknown>;
+  readonly headline?: unknown;
+  readonly summary?: unknown;
+  readonly keyRisks?: unknown;
+  readonly recommendedActions?: unknown;
 }
 
 function severityRank(severity: Severity): number {
@@ -76,8 +77,15 @@ Output a JSON object with this format:
 }`;
 }
 
-function toCleanStringArray(values: ReadonlyArray<unknown> | undefined): ReadonlyArray<string> {
-  return (values ?? [])
+function toTrimmedString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function toCleanStringArray(values: unknown): ReadonlyArray<string> {
+  if (!Array.isArray(values)) {
+    return [];
+  }
+  return values
     .filter((value): value is string => typeof value === 'string')
     .map((value) => value.trim())
     .filter((value) => value.length > 0);
@@ -91,8 +99,8 @@ export async function generateStakeholderSummary(
   const response = await aiService.generate(prompt, systemPrompt);
   const parsed = parseAiResponse<AiStakeholderSummaryResponse>(response);
 
-  const headline = parsed.headline?.trim() ?? '';
-  const summary = parsed.summary?.trim() ?? '';
+  const headline = toTrimmedString(parsed.headline);
+  const summary = toTrimmedString(parsed.summary);
   if (headline === '' && summary === '') {
     throw new Error('AI response did not contain a stakeholder summary.');
   }
