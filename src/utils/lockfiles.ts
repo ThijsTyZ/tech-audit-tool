@@ -35,6 +35,33 @@ export const lockfileCandidates: ReadonlyArray<{
   { fileName: 'pnpm-lock.yaml', type: 'pnpm' },
 ];
 
+export function isDependencyFilePath(filePath: string): boolean {
+  return (
+    filePath.endsWith('package.json') ||
+    lockfileCandidates.some((candidate) => filePath.endsWith(candidate.fileName))
+  );
+}
+
+/**
+ * Checks whether the current PR touches package.json or a lockfile. getChangedFiles()
+ * is scoped to the project root, so in a monorepo workspace a change to the
+ * monorepo-root lockfile (which findLockfile falls back to) is filtered out of it;
+ * for that case the full PR diff headers are scanned as well.
+ */
+export async function hasPullRequestDependencyChanges(context: AuditContext): Promise<boolean> {
+  const changedFiles = await context.getChangedFiles();
+  if (changedFiles.some((file) => isDependencyFilePath(file))) {
+    return true;
+  }
+  if (context.monorepoRoot === undefined || context.monorepoRoot === context.projectRoot) {
+    return false;
+  }
+  const fullDiff = await context.getDiff();
+  return [...fullDiff.matchAll(/^\+\+\+ b\/(.+)$/gm)].some(
+    (match) => match[1] !== undefined && isDependencyFilePath(match[1]),
+  );
+}
+
 export async function findLockfile(context: AuditContext): Promise<LockfileInfo | undefined> {
   for (const candidate of lockfileCandidates) {
     if (await context.fileExists(candidate.fileName)) {

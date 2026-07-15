@@ -7,7 +7,11 @@ import {
   type AuditContext,
   type AuditIssue,
 } from '../../types';
-import { findLockfile, lockfileCandidates, type LockfileInfo } from '../../utils/lockfiles';
+import {
+  findLockfile,
+  hasPullRequestDependencyChanges,
+  type LockfileInfo,
+} from '../../utils/lockfiles';
 import {
   createMissingPackageJsonResult,
   readPackageJson,
@@ -205,23 +209,15 @@ export class LockfileIntegrityAspect implements AuditAspect {
   public readonly name = 'Lockfile Integrity & Dependency Pinning';
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    if (context.isPullRequestMode) {
-      const changedFiles = await context.getChangedFiles();
-      const hasDependencyChanges = changedFiles.some(
-        (file) =>
-          file.endsWith('package.json') ||
-          lockfileCandidates.some((candidate) => file.endsWith(candidate.fileName)),
-      );
-      if (!hasDependencyChanges) {
-        return {
-          aspectId: this.id,
-          aspectName: this.name,
-          score: 100,
-          summary: 'No dependency changes in this PR.',
-          details: 'Skipped lockfile check because package.json and lockfiles were not modified.',
-          issues: [],
-        };
-      }
+    if (context.isPullRequestMode && !(await hasPullRequestDependencyChanges(context))) {
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 100,
+        summary: 'No dependency changes in this PR.',
+        details: 'Skipped lockfile check because package.json and lockfiles were not modified.',
+        issues: [],
+      };
     }
 
     const packageJson = await readPackageJson(context);
