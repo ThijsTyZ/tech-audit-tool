@@ -248,6 +248,19 @@ npm run review-report -- report.md --provider anthropic --output my-review.md
 
 The review analyzes each aspect's score, validates issue severity, checks for false positives, and produces a `*-review.md` report with suggested improvements.
 
+### Stakeholder Summary
+
+The `--explain-score` flag (available on both `audit` and `review-pr`) lets AI write a concise,
+non-technical explanation of the audit result for managers and product owners. It explains why
+the project scored the way it did, the key risks in business terms, and recommended actions in
+order of priority. The summary is saved as a `*-summary.md` file alongside the report:
+
+```bash
+npm run audit -- . --explain-score
+```
+
+Without the flag, interactive runs ask whether to generate the summary after the report is written.
+
 ## Environment Variables
 
 | Variable            | Description                                          |

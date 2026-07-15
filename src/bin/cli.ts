@@ -235,6 +235,10 @@ program
   )
   .option('--review', 'Run AI review of the audit report after completion')
   .option('--suggest-fixes', 'Generate AI-powered fix suggestions for found issues')
+  .option(
+    '--explain-score',
+    'Generate an AI-written non-technical summary of the audit for stakeholders',
+  )
   .option('--no-history', 'Disable saving score history after audit')
   .option('--projects <names>', 'Comma-separated project names to audit (for monorepos)')
   .option(
