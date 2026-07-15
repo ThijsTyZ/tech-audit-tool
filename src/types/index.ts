@@ -85,6 +85,7 @@ export interface AuditContext {
   // Helper methods can be added here
   readonly readFile: (path: string) => Promise<string>;
   readonly fileExists: (path: string) => Promise<boolean>;
+  readonly getFileSize: (path: string) => Promise<number>;
   readonly execCommand: (command: string) => Promise<string>;
   readonly execCommandWithArgs: (
     command: string,

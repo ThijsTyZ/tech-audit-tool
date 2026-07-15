@@ -35,6 +35,7 @@ import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
 import { DryAnalysisAspect } from '../aspects/quality/DryAnalysisAspect';
 import { DuplicationAspect } from '../aspects/quality/DuplicationAspect';
 import { ErrorHandlingAspect } from '../aspects/quality/ErrorHandlingAspect';
+import { ImageOptimizationAspect } from '../aspects/quality/ImageOptimizationAspect';
 import { LocalePitfallsAspect } from '../aspects/quality/LocalePitfallsAspect';
 import { MagicValuesAspect } from '../aspects/quality/MagicValuesAspect';
 import { NamingAnalysisAspect } from '../aspects/quality/NamingAnalysisAspect';
@@ -500,6 +501,17 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isPullRequestRelevant: true,
     relevance: (profile) => profile.hasUi,
     create: () => new AccessibilityAspect(),
+  },
+  {
+    id: 'image-optimization' as AspectId,
+    name: 'Image / Asset Optimization',
+    description:
+      'Flags large raster image assets, <img> tags without a loading attribute, and projects that offer no modern image formats (WebP/AVIF)',
+    value: 'image-optimization',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasUi,
+    create: () => new ImageOptimizationAspect(),
   },
   {
     id: 'readonly-array-spread' as AspectId,
