@@ -235,6 +235,65 @@ describe('DependencyHygieneAspect', () => {
     expect(result.issues.some((issue) => issue.message.includes('lodash'))).toBe(true);
   });
 
+  it('should not skip in PR mode when only the monorepo-root lockfile changed', async () => {
+    const monorepoRoot = await createProject({
+      'package-lock.json': JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          '': {},
+          'node_modules/tiny-lib': { version: '1.0.0' },
+          'node_modules/other-lib': { version: '3.0.0' },
+          'node_modules/other-lib/node_modules/tiny-lib': { version: '2.0.0' },
+        },
+      }),
+      'packages/app/package.json': packageJson({}),
+    });
+    const projectRoot = path.join(monorepoRoot, 'packages', 'app');
+
+    const result = await aspect.run(
+      contextFor(projectRoot, {
+        monorepoRoot,
+        isPullRequestMode: true,
+        getChangedFiles: async (): Promise<ReadonlyArray<string>> => [],
+        getDiff: async (): Promise<string> =>
+          [
+            'diff --git a/package-lock.json b/package-lock.json',
+            '--- a/package-lock.json',
+            '+++ b/package-lock.json',
+            '@@ -1 +1 @@',
+          ].join('\n'),
+      }),
+    );
+
+    expect(result.summary).not.toContain('No dependency changes');
+    expect(result.issues.some((issue) => issue.message.includes('tiny-lib'))).toBe(true);
+  });
+
+  it('should skip in PR mode in a monorepo when the diff has no dependency files', async () => {
+    const monorepoRoot = await createProject({
+      'packages/app/package.json': packageJson({ lodash: '^4.17.21' }),
+    });
+    const projectRoot = path.join(monorepoRoot, 'packages', 'app');
+
+    const result = await aspect.run(
+      contextFor(projectRoot, {
+        monorepoRoot,
+        isPullRequestMode: true,
+        getChangedFiles: async (): Promise<ReadonlyArray<string>> => [],
+        getDiff: async (): Promise<string> =>
+          [
+            'diff --git a/packages/app/src/index.ts b/packages/app/src/index.ts',
+            '--- a/packages/app/src/index.ts',
+            '+++ b/packages/app/src/index.ts',
+            '@@ -1 +1 @@',
+          ].join('\n'),
+      }),
+    );
+
+    expect(result.score).toBe(100);
+    expect(result.summary).toContain('No dependency changes');
+  });
+
   it('should report a critical issue when package.json is missing', async () => {
     const projectRoot = await createProject({});
 

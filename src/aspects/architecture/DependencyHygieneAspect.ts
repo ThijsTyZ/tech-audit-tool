@@ -11,7 +11,7 @@ import {
 import { findLineOfJsonKey } from '../../utils/lineFinder';
 import {
   findLockfile,
-  lockfileCandidates,
+  hasPullRequestDependencyChanges,
   type LockfileInfo,
   type LockfileType,
 } from '../../utils/lockfiles';
@@ -367,24 +367,16 @@ export class DependencyHygieneAspect implements AuditAspect {
   public readonly name = 'Dependency Hygiene';
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    if (context.isPullRequestMode) {
-      const changedFiles = await context.getChangedFiles();
-      const hasDependencyChanges = changedFiles.some(
-        (file) =>
-          file.endsWith('package.json') ||
-          lockfileCandidates.some((candidate) => file.endsWith(candidate.fileName)),
-      );
-      if (!hasDependencyChanges) {
-        return {
-          aspectId: this.id,
-          aspectName: this.name,
-          score: 100,
-          summary: 'No dependency changes in this PR.',
-          details:
-            'Skipped dependency hygiene check because package.json and lockfiles were not modified.',
-          issues: [],
-        };
-      }
+    if (context.isPullRequestMode && !(await hasPullRequestDependencyChanges(context))) {
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 100,
+        summary: 'No dependency changes in this PR.',
+        details:
+          'Skipped dependency hygiene check because package.json and lockfiles were not modified.',
+        issues: [],
+      };
     }
 
     if ((await readPackageJson(context)) === undefined) {
