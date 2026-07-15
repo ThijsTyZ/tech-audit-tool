@@ -143,6 +143,10 @@ program
     '--suggest-fixes',
     'Generate AI-powered fix suggestions for issues posted as PR comments (skips the prompt)',
   )
+  .option(
+    '--explain-score',
+    'Generate an AI-written non-technical summary of the audit for stakeholders',
+  )
   .option('--dry-run', 'Preview the PR comments in the terminal without posting to GitHub')
   .option('--non-interactive', 'CI mode: skip all prompts and use defaults')
   .option('--fail-under <score>', 'Exit with code 1 when the overall score is below this value')

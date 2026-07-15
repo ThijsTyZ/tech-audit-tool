@@ -228,4 +228,14 @@ export interface FixSuggestionsResult {
   readonly totalSuggestionsGenerated: number;
 }
 
+export interface StakeholderSummaryResult {
+  readonly projectName: string;
+  readonly timestamp: string;
+  readonly overallScore: number;
+  readonly headline: string;
+  readonly summary: string;
+  readonly keyRisks: ReadonlyArray<string>;
+  readonly recommendedActions: ReadonlyArray<string>;
+}
+
 export { type AiService } from '../services/AiService';
