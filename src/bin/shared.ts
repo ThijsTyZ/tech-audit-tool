@@ -1502,9 +1502,17 @@ export async function assertDockerIsRunning(
     .map((aspect) => aspect.name);
 
   if (dockerAspectNames.length > 0) {
-    const { isDockerRunning } = await import('../utils/docker');
+    const { isDockerAvailable, isDockerRunning } = await import('../utils/docker');
+    const aspectList = dockerAspectNames.join(', ');
+
+    if (!isDockerAvailable()) {
+      throw new Error(
+        `Docker is required but not installed. The following selected aspects need Docker: ${aspectList}. ` +
+          'Please install Docker from https://www.docker.com/get-started, or deselect these aspects.',
+      );
+    }
+
     if (!isDockerRunning()) {
-      const aspectList = dockerAspectNames.join(', ');
       throw new Error(
         `Docker is required but not running. The following selected aspects need Docker: ${aspectList}. ` +
           'Please start Docker and try again, or deselect these aspects.',
