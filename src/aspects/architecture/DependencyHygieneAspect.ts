@@ -387,8 +387,7 @@ export class DependencyHygieneAspect implements AuditAspect {
       }
     }
 
-    const packageJson = await readPackageJson(context);
-    if (packageJson === undefined) {
+    if ((await readPackageJson(context)) === undefined) {
       return createMissingPackageJsonResult(
         this.id,
         this.name,
