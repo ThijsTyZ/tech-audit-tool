@@ -5,6 +5,17 @@ import { type AuditContext } from '../types';
 
 export type LockfileType = 'npm' | 'yarn' | 'pnpm';
 
+const missingFileErrorCodes: ReadonlySet<string> = new Set(['ENOENT', 'ENOTDIR', 'EISDIR']);
+
+function isMissingFileError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    'code' in error &&
+    typeof error.code === 'string' &&
+    missingFileErrorCodes.has(error.code)
+  );
+}
+
 export interface LockfileInfo {
   readonly type: LockfileType;
   readonly fileName: string;
@@ -52,8 +63,12 @@ export async function findLockfile(context: AuditContext): Promise<LockfileInfo 
             .split(path.sep)
             .join('/'),
         };
-      } catch {
-        // Not present in the monorepo root either; try the next candidate.
+      } catch (error) {
+        // Not present in the monorepo root either; try the next candidate. Other
+        // errors (permissions, IO) are real failures and should surface.
+        if (!isMissingFileError(error)) {
+          throw error;
+        }
       }
     }
   }
