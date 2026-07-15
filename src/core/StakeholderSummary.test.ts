@@ -110,6 +110,35 @@ describe('generateStakeholderSummary', () => {
     expect(result.recommendedActions).toEqual([]);
   });
 
+  it('should treat non-string and non-array fields as missing', async () => {
+    const response = JSON.stringify({
+      headline: 42,
+      summary: 'Still fine.',
+      keyRisks: 'not an array',
+      recommendedActions: { first: 'wrapped in an object' },
+    });
+
+    const result = await generateStakeholderSummary(auditResult, createMockAiService(response));
+
+    expect(result.headline).toBe('');
+    expect(result.summary).toBe('Still fine.');
+    expect(result.keyRisks).toEqual([]);
+    expect(result.recommendedActions).toEqual([]);
+  });
+
+  it('should drop non-string entries from risks and actions', async () => {
+    const response = JSON.stringify({
+      summary: 'Mixed content.',
+      keyRisks: ['Real risk', 42, null, { nested: true }],
+      recommendedActions: [true, 'Real action'],
+    });
+
+    const result = await generateStakeholderSummary(auditResult, createMockAiService(response));
+
+    expect(result.keyRisks).toEqual(['Real risk']);
+    expect(result.recommendedActions).toEqual(['Real action']);
+  });
+
   it('should throw when the response contains neither a headline nor a summary', async () => {
     const response = JSON.stringify({ keyRisks: ['Risk without any summary'] });
 
