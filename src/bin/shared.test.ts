@@ -20,6 +20,7 @@ import {
 } from './shared';
 
 vi.mock('../utils/docker', () => ({
+  isDockerAvailable: vi.fn(),
   isDockerRunning: vi.fn(),
 }));
 
@@ -377,7 +378,8 @@ describe('assertDockerIsRunning', () => {
   });
 
   it('throws when Docker aspects are selected but Docker is not running', async () => {
-    const { isDockerRunning } = await import('../utils/docker');
+    const { isDockerAvailable, isDockerRunning } = await import('../utils/docker');
+    vi.mocked(isDockerAvailable).mockReturnValue(true);
     vi.mocked(isDockerRunning).mockReturnValue(false);
 
     await expect(
@@ -385,8 +387,18 @@ describe('assertDockerIsRunning', () => {
     ).rejects.toThrow('Docker is required but not running');
   });
 
+  it('throws when Docker aspects are selected but Docker is not installed', async () => {
+    const { isDockerAvailable } = await import('../utils/docker');
+    vi.mocked(isDockerAvailable).mockReturnValue(false);
+
+    await expect(
+      assertDockerIsRunning(['strict-eslint' as AspectId], [dockerAspect, nonDockerAspect]),
+    ).rejects.toThrow('Docker is required but not installed');
+  });
+
   it('includes aspect names in the error message', async () => {
-    const { isDockerRunning } = await import('../utils/docker');
+    const { isDockerAvailable, isDockerRunning } = await import('../utils/docker');
+    vi.mocked(isDockerAvailable).mockReturnValue(true);
     vi.mocked(isDockerRunning).mockReturnValue(false);
 
     await expect(
@@ -395,7 +407,8 @@ describe('assertDockerIsRunning', () => {
   });
 
   it('does not throw when Docker is running', async () => {
-    const { isDockerRunning } = await import('../utils/docker');
+    const { isDockerAvailable, isDockerRunning } = await import('../utils/docker');
+    vi.mocked(isDockerAvailable).mockReturnValue(true);
     vi.mocked(isDockerRunning).mockReturnValue(true);
 
     await expect(
@@ -409,13 +422,16 @@ describe('assertDockerIsRunning', () => {
     ).resolves.toBeUndefined();
   });
 
-  it('does not call isDockerRunning when no Docker aspects are selected', async () => {
-    const { isDockerRunning } = await import('../utils/docker');
+  it('does not call Docker checks when no Docker aspects are selected', async () => {
+    const { isDockerAvailable, isDockerRunning } = await import('../utils/docker');
+    vi.mocked(isDockerAvailable).mockClear();
+    vi.mocked(isDockerAvailable).mockReturnValue(false);
     vi.mocked(isDockerRunning).mockClear();
     vi.mocked(isDockerRunning).mockReturnValue(false);
 
     await assertDockerIsRunning(['typescript' as AspectId], [dockerAspect, nonDockerAspect]);
 
+    expect(isDockerAvailable).not.toHaveBeenCalled();
     expect(isDockerRunning).not.toHaveBeenCalled();
   });
 });
