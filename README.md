@@ -52,7 +52,7 @@ The tool currently ships 66 audit aspects, organized by category. The canonical 
 - **SonarJS Analysis** (`sonarjs`) — Bug detection and cognitive complexity (Docker)
 - **Vue ESLint Analysis** (`vue-eslint`) — Vue-specific linting rules via Docker
 - **React ESLint Analysis** (`react-eslint`) — React-specific linting rules via Docker
-- **Lodash ESLint Analysis** (`lodash-eslint`) — Detects inefficient Lodash usage patterns
+- **Lodash ESLint Analysis** (`lodash-eslint`) — Detects inefficient Lodash usage patterns via Docker
 
 ### Architecture
 
