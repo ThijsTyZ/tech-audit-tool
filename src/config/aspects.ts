@@ -2,6 +2,7 @@ import { ArchitectureAspect } from '../aspects/architecture/ArchitectureAspect';
 import { ArchitectureBoundariesAspect } from '../aspects/architecture/ArchitectureBoundariesAspect';
 import { ConcernSeparationAspect } from '../aspects/architecture/ConcernSeparationAspect';
 import { DependenciesAspect } from '../aspects/architecture/DependenciesAspect';
+import { DependencyHygieneAspect } from '../aspects/architecture/DependencyHygieneAspect';
 import { CostRiskAspect } from '../aspects/devops/CostRiskAspect';
 import { ErrorMonitoringAspect } from '../aspects/devops/ErrorMonitoringAspect';
 import { InfrastructureAspect } from '../aspects/devops/InfrastructureAspect';
@@ -245,6 +246,15 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isPullRequestRelevant: true,
     isLocalToolingRequired: true,
     create: () => new DependenciesAspect(),
+  },
+  {
+    id: 'dependency-hygiene' as AspectId,
+    name: 'Dependency Hygiene',
+    description: 'Detects unused dependencies (depcheck) and duplicate resolved package versions',
+    value: 'dependency-hygiene',
+    category: 'architecture',
+    isPullRequestRelevant: true,
+    create: () => new DependencyHygieneAspect(),
   },
   {
     id: 'architecture-boundaries' as AspectId,

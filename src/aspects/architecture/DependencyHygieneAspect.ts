@@ -1,0 +1,422 @@
+import depcheck from 'depcheck';
+import { parse as parseYaml } from 'yaml';
+
+import {
+  type AspectId,
+  type AspectResult,
+  type AuditAspect,
+  type AuditContext,
+  type AuditIssue,
+} from '../../types';
+import { findLineOfJsonKey } from '../../utils/lineFinder';
+import {
+  findLockfile,
+  lockfileCandidates,
+  type LockfileInfo,
+  type LockfileType,
+} from '../../utils/lockfiles';
+import { createMissingPackageJsonResult, readPackageJson } from '../../utils/packageDependencies';
+
+interface DuplicatePackage {
+  readonly name: string;
+  readonly versions: ReadonlyArray<string>;
+}
+
+interface NpmLockfilePackageEntry {
+  readonly version?: string;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- mirrors the npm lockfile schema
+  readonly link?: boolean;
+}
+
+interface NpmLegacyDependencyEntry {
+  readonly version?: string;
+  readonly dependencies?: Record<string, NpmLegacyDependencyEntry>;
+}
+
+interface NpmLockfileWithVersions {
+  readonly packages?: Record<string, NpmLockfilePackageEntry>;
+  readonly dependencies?: Record<string, NpmLegacyDependencyEntry>;
+}
+
+interface PnpmLockfileWithPackages {
+  readonly packages?: Record<string, unknown>;
+}
+
+// Packages that are commonly consumed implicitly (by the compiler or at runtime of
+// compiled output) and therefore trigger depcheck false positives.
+const implicitlyUsedPackages: ReadonlyArray<string> = ['tslib'];
+
+const ignoredDirectoryPatterns: ReadonlyArray<string> = [
+  'dist',
+  'build',
+  'out',
+  'coverage',
+  '.next',
+  '.nuxt',
+];
+
+const maxReportedDuplicates = 10;
+
+const dedupeCommands: Readonly<Record<LockfileType, string>> = {
+  npm: 'npm dedupe',
+  yarn: 'yarn dedupe',
+  pnpm: 'pnpm dedupe',
+};
+
+const nodeModulesSegment = 'node_modules/';
+
+function addVersion(
+  versionsByPackage: Map<string, Set<string>>,
+  packageName: string,
+  version: string,
+): void {
+  const versions = versionsByPackage.get(packageName) ?? new Set<string>();
+  versions.add(version);
+  versionsByPackage.set(packageName, versions);
+}
+
+function collectLegacyNpmVersions(
+  dependencies: Record<string, NpmLegacyDependencyEntry>,
+  versionsByPackage: Map<string, Set<string>>,
+): void {
+  for (const [packageName, entry] of Object.entries(dependencies)) {
+    if (entry.version !== undefined) {
+      addVersion(versionsByPackage, packageName, entry.version);
+    }
+    if (entry.dependencies !== undefined) {
+      collectLegacyNpmVersions(entry.dependencies, versionsByPackage);
+    }
+  }
+}
+
+function collectNpmVersions(
+  lockfileContent: string,
+): ReadonlyMap<string, ReadonlySet<string>> | undefined {
+  let lockfile: NpmLockfileWithVersions;
+  try {
+    lockfile = JSON.parse(lockfileContent) as NpmLockfileWithVersions;
+  } catch {
+    return undefined;
+  }
+
+  const versionsByPackage = new Map<string, Set<string>>();
+  if (lockfile.packages !== undefined) {
+    // Lockfile v2/v3 keys installed packages by their node_modules path; nested paths
+    // indicate a second copy. Keys without node_modules are workspace entries.
+    for (const [packagePath, entry] of Object.entries(lockfile.packages)) {
+      const separatorIndex = packagePath.lastIndexOf(nodeModulesSegment);
+      if (separatorIndex === -1 || entry.version === undefined || entry.link === true) {
+        continue;
+      }
+      const packageName = packagePath.slice(separatorIndex + nodeModulesSegment.length);
+      addVersion(versionsByPackage, packageName, entry.version);
+    }
+    return versionsByPackage;
+  }
+
+  if (lockfile.dependencies !== undefined) {
+    // Lockfile v1 nests duplicated packages under the dependency that requires them.
+    collectLegacyNpmVersions(lockfile.dependencies, versionsByPackage);
+  }
+  return versionsByPackage;
+}
+
+function parseYarnDescriptorName(descriptor: string): string | undefined {
+  const unquoted = descriptor.replaceAll('"', '');
+  if (unquoted.startsWith('__metadata')) {
+    return undefined;
+  }
+  const atIndex = unquoted.indexOf('@', 1);
+  if (atIndex <= 0) {
+    return undefined;
+  }
+  const range = unquoted.slice(atIndex + 1);
+  // Skip non-registry resolutions (Berry workspaces, patches, links) whose versions
+  // are placeholders rather than real registry versions.
+  if (/^(?:npm:)?(?:workspace|patch|link|portal|file):/.test(range)) {
+    return undefined;
+  }
+  return unquoted.slice(0, atIndex);
+}
+
+function collectYarnVersions(lockfileContent: string): ReadonlyMap<string, ReadonlySet<string>> {
+  const versionsByPackage = new Map<string, Set<string>>();
+  let currentBlockNames: ReadonlySet<string> = new Set<string>();
+
+  for (const line of lockfileContent.split('\n')) {
+    if (line.startsWith('#') || line.trim() === '') {
+      continue;
+    }
+    if (!line.startsWith(' ') && line.trimEnd().endsWith(':')) {
+      // Descriptor line, e.g. `lodash@^4.17.20, lodash@^4.17.21:` or `"@babel/core@npm:^7.0.0":`.
+      const descriptors = line.trimEnd().slice(0, -1).split(',');
+      currentBlockNames = new Set(
+        descriptors
+          .map((descriptor) => parseYarnDescriptorName(descriptor.trim()))
+          .filter((packageName): packageName is string => packageName !== undefined),
+      );
+      continue;
+    }
+    const versionMatch = /^ {2}version:? "?([^"\s]+)"?\s*$/.exec(line);
+    if (versionMatch?.[1] !== undefined) {
+      for (const packageName of currentBlockNames) {
+        addVersion(versionsByPackage, packageName, versionMatch[1]);
+      }
+      currentBlockNames = new Set<string>();
+    }
+  }
+
+  return versionsByPackage;
+}
+
+function parsePnpmPackageKey(
+  packageKey: string,
+): { readonly name: string; readonly version: string } | undefined {
+  // Supported layouts: `/name/1.2.3` (v5), `/name@1.2.3(peer)` (v6) and `name@1.2.3` (v9),
+  // each optionally scoped and optionally suffixed with a peer-dependency hash.
+  const normalizedKey = packageKey.startsWith('/') ? packageKey.slice(1) : packageKey;
+  const match = /^((?:@[^/@]+\/)?[^/@]+)[/@]([^(_]+)/.exec(normalizedKey);
+  const packageName = match?.[1];
+  const version = match?.[2];
+  if (packageName === undefined || version === undefined) {
+    return undefined;
+  }
+  return { name: packageName, version };
+}
+
+function collectPnpmVersions(
+  lockfileContent: string,
+): ReadonlyMap<string, ReadonlySet<string>> | undefined {
+  let lockfile: PnpmLockfileWithPackages | null;
+  try {
+    lockfile = parseYaml(lockfileContent) as PnpmLockfileWithPackages | null;
+  } catch {
+    return undefined;
+  }
+
+  const versionsByPackage = new Map<string, Set<string>>();
+  for (const packageKey of Object.keys(lockfile?.packages ?? {})) {
+    const parsedKey = parsePnpmPackageKey(packageKey);
+    if (parsedKey !== undefined) {
+      addVersion(versionsByPackage, parsedKey.name, parsedKey.version);
+    }
+  }
+  return versionsByPackage;
+}
+
+function findDuplicatePackages(
+  lockfile: LockfileInfo,
+): ReadonlyArray<DuplicatePackage> | undefined {
+  let versionsByPackage: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+  switch (lockfile.type) {
+    case 'npm': {
+      versionsByPackage = collectNpmVersions(lockfile.content);
+      break;
+    }
+    case 'yarn': {
+      versionsByPackage = collectYarnVersions(lockfile.content);
+      break;
+    }
+    case 'pnpm': {
+      versionsByPackage = collectPnpmVersions(lockfile.content);
+      break;
+    }
+    default: {
+      versionsByPackage = undefined;
+    }
+  }
+
+  if (versionsByPackage === undefined) {
+    return undefined;
+  }
+
+  return [...versionsByPackage.entries()]
+    .filter(([, versions]) => versions.size > 1)
+    .map(([packageName, versions]) => ({
+      name: packageName,
+      versions: [...versions].toSorted((first, second) => first.localeCompare(second)),
+    }))
+    .toSorted((first, second) => first.name.localeCompare(second.name));
+}
+
+async function checkUnusedDependencies(
+  context: AuditContext,
+  issues: Array<AuditIssue>,
+  detailLines: Array<string>,
+): Promise<number> {
+  let depcheckResults: depcheck.Results;
+  try {
+    depcheckResults = await depcheck(context.projectRoot, {
+      ignoreMatches: implicitlyUsedPackages,
+      ignorePatterns: ignoredDirectoryPatterns,
+    });
+  } catch (error) {
+    detailLines.push(
+      `Unused dependency check skipped: ${error instanceof Error ? error.message : String(error)}.`,
+    );
+    return 0;
+  }
+
+  const unusedProduction = depcheckResults.dependencies.toSorted((first, second) =>
+    first.localeCompare(second),
+  );
+  const unusedDevelopment = depcheckResults.devDependencies.toSorted((first, second) =>
+    first.localeCompare(second),
+  );
+  if (unusedProduction.length === 0 && unusedDevelopment.length === 0) {
+    detailLines.push('No unused dependencies detected (depcheck).');
+    return 0;
+  }
+
+  let packageJsonContent: string | undefined;
+  try {
+    packageJsonContent = await context.readFile('package.json');
+  } catch {
+    // Line numbers are a nice-to-have; issues are still reported without them.
+  }
+
+  const createIssue = (packageName: string, isProduction: boolean): AuditIssue => {
+    const line =
+      packageJsonContent === undefined
+        ? undefined
+        : findLineOfJsonKey(packageJsonContent, packageName);
+    const section = isProduction ? 'dependencies' : 'devDependencies';
+    return {
+      severity: isProduction ? 'medium' : 'low',
+      message: `Unused ${isProduction ? 'production dependency' : 'devDependency'} '${packageName}'`,
+      filePath: 'package.json',
+      ...(line === undefined ? {} : { line }),
+      recommendation: `Remove '${packageName}' from ${section} if it is truly unused; if it is consumed implicitly (e.g. by a build tool), configure depcheck or the audit ignore list accordingly.`,
+    };
+  };
+
+  if (unusedProduction.length > 0) {
+    const formattedNames = unusedProduction.map((name) => `\`${name}\``).join(', ');
+    detailLines.push(`Unused production dependencies: ${formattedNames}.`);
+    for (const packageName of unusedProduction) {
+      issues.push(createIssue(packageName, true));
+    }
+  }
+  if (unusedDevelopment.length > 0) {
+    const formattedNames = unusedDevelopment.map((name) => `\`${name}\``).join(', ');
+    detailLines.push(`Unused devDependencies: ${formattedNames}.`);
+    for (const packageName of unusedDevelopment) {
+      issues.push(createIssue(packageName, false));
+    }
+  }
+
+  return Math.min(40, unusedProduction.length * 8) + Math.min(15, unusedDevelopment.length * 3);
+}
+
+async function checkDuplicateVersions(
+  context: AuditContext,
+  issues: Array<AuditIssue>,
+  detailLines: Array<string>,
+): Promise<number> {
+  const lockfile = await findLockfile(context);
+  if (lockfile === undefined) {
+    detailLines.push('Duplicate version check skipped: no lockfile found.');
+    return 0;
+  }
+
+  const duplicates = findDuplicatePackages(lockfile);
+  if (duplicates === undefined) {
+    detailLines.push(`Duplicate version check skipped: could not parse ${lockfile.fileName}.`);
+    return 0;
+  }
+  if (duplicates.length === 0) {
+    detailLines.push(`No duplicate package versions in ${lockfile.fileName}.`);
+    return 0;
+  }
+
+  const duplicateCountSuffix = duplicates.length === 1 ? '' : 's';
+  const formattedDuplicates = duplicates
+    .slice(0, maxReportedDuplicates)
+    .map((duplicate) => `\`${duplicate.name}\` (${duplicate.versions.join(', ')})`)
+    .join(', ');
+  const truncationSuffix = duplicates.length > maxReportedDuplicates ? ', …' : '';
+  detailLines.push(
+    `${duplicates.length} package${duplicateCountSuffix} resolved to multiple versions in ` +
+      `${lockfile.fileName}: ${formattedDuplicates}${truncationSuffix}.`,
+  );
+
+  const dedupeCommand = dedupeCommands[lockfile.type];
+  for (const duplicate of duplicates.slice(0, maxReportedDuplicates)) {
+    issues.push({
+      severity: 'low',
+      message: `Package '${duplicate.name}' is resolved to ${duplicate.versions.length} different versions`,
+      details: `Resolved versions in ${lockfile.fileName}: ${duplicate.versions.join(', ')}`,
+      filePath: lockfile.fileName,
+      recommendation: `Align the version ranges that pull in '${duplicate.name}' or run \`${dedupeCommand}\` to collapse duplicates.`,
+    });
+  }
+  if (duplicates.length > maxReportedDuplicates) {
+    issues.push({
+      severity: 'info',
+      message: `${duplicates.length - maxReportedDuplicates} more packages are resolved to multiple versions`,
+      filePath: lockfile.fileName,
+      recommendation: `Run \`${dedupeCommand}\` to collapse duplicated packages.`,
+    });
+  }
+
+  return Math.min(20, duplicates.length * 3);
+}
+
+export class DependencyHygieneAspect implements AuditAspect {
+  public readonly id = 'dependency-hygiene' as AspectId;
+  public readonly name = 'Dependency Hygiene';
+
+  public async run(context: AuditContext): Promise<AspectResult> {
+    if (context.isPullRequestMode) {
+      const changedFiles = await context.getChangedFiles();
+      const hasDependencyChanges = changedFiles.some(
+        (file) =>
+          file.endsWith('package.json') ||
+          lockfileCandidates.some((candidate) => file.endsWith(candidate.fileName)),
+      );
+      if (!hasDependencyChanges) {
+        return {
+          aspectId: this.id,
+          aspectName: this.name,
+          score: 100,
+          summary: 'No dependency changes in this PR.',
+          details:
+            'Skipped dependency hygiene check because package.json and lockfiles were not modified.',
+          issues: [],
+        };
+      }
+    }
+
+    const packageJson = await readPackageJson(context);
+    if (packageJson === undefined) {
+      return createMissingPackageJsonResult(
+        this.id,
+        this.name,
+        'A valid package.json is required to analyze dependency hygiene.',
+      );
+    }
+
+    const issues: Array<AuditIssue> = [];
+    const detailLines: Array<string> = [];
+    let score = 100;
+
+    score -= await checkUnusedDependencies(context, issues, detailLines);
+    score -= await checkDuplicateVersions(context, issues, detailLines);
+    score = Math.max(0, score);
+
+    const issueCountSuffix = issues.length === 1 ? '' : 's';
+    const summary =
+      issues.length === 0
+        ? 'No unused dependencies or duplicate package versions detected.'
+        : `Found ${issues.length} dependency hygiene issue${issueCountSuffix}.`;
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score,
+      summary,
+      details: detailLines.map((line) => `- ${line}`).join('\n'),
+      issues,
+    };
+  }
+}
