@@ -57,6 +57,7 @@ The tool currently ships 66 audit aspects, organized by category. The canonical 
 ### Architecture
 
 - **Dependencies** (`dependencies`) — Analyzes dependency health, updates, and bloat
+- **Dependency Hygiene** (`dependency-hygiene`) — Detects unused dependencies (depcheck) and duplicate resolved package versions
 - **Architecture Boundaries** (`architecture-boundaries`) — Checks module boundaries and import restrictions
 - **Architecture Analysis (AI)** (`architecture-analysis`) — AI-powered architecture and design review
 - **Concern Separation** (`concern-separation`) — Detects API calls in components, global state, mixed state management
