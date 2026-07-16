@@ -343,6 +343,36 @@ npm run review-pr -- --pr-base main --min-confidence high
 A threshold of `low` (the default) filters nothing. As with baseline suppression, scores
 are not recalculated when issues are hidden.
 
+### Diff-Aware Severity Weighting (PR mode)
+
+In PR review mode, issues on lines the PR actually changed keep their full severity,
+while issues on untouched (pre-existing) code are **demoted one severity step** by
+default (`critical` → `high` → `medium` → `low` → `info`). This keeps the gatekeeper
+focused on what the PR introduces — "you did not break this" — and dramatically reduces
+noise on large legacy files that are only touched slightly.
+
+```json
+{
+  "diffAware": {
+    "mode": "demote"
+  }
+}
+```
+
+Modes:
+
+- `demote` (default) — pre-existing issues are kept but lowered one severity step; the
+  issue and aspect details note the demotion.
+- `suppress` — pre-existing issues are removed from the results entirely (a cheaper
+  alternative to a baseline for PR runs).
+- `off` — disable diff-aware weighting; all issues keep their reported severity.
+
+Classification is line-based: an issue is _pre-existing_ when its file is not part of
+the PR diff, or its line falls outside the changed line ranges. Issues without a file
+path (project-level findings) and file-level issues on changed files keep their full
+severity. Demotion never modifies the issue message, so baseline fingerprints keep
+matching across runs.
+
 ### Aspect Timeouts
 
 Each aspect runs under a timeout; when it is exceeded the audit stops waiting for that aspect, scores it `0`,

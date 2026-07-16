@@ -7,6 +7,7 @@ import {
   type AuditConfig,
   type AuditProfile,
   type Confidence,
+  type DiffAwareMode,
   type PrSizeConfig,
   type PrSizeFileTypeWeights,
 } from '../types';
@@ -481,6 +482,37 @@ function validateGateConfig(config: AuditConfig, configPath: string): AuditConfi
   return config.gate;
 }
 
+const validDiffAwareModes = new Set<DiffAwareMode>(['demote', 'suppress', 'off']);
+
+function validateDiffAwareConfig(
+  config: AuditConfig,
+  configPath: string,
+): AuditConfig['diffAware'] {
+  if (config.diffAware === undefined) {
+    return undefined;
+  }
+
+  // `config` originates from untyped JSON, so guard against non-object values at runtime.
+  const diffAware: unknown = config.diffAware;
+  if (typeof diffAware !== 'object' || diffAware === null) {
+    console.warn(
+      `Warning: Invalid value for "diffAware" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  const { mode } = config.diffAware;
+  if (mode !== undefined && !validDiffAwareModes.has(mode)) {
+    console.warn(
+      `Warning: Invalid value for "diffAware.mode" in ${configPath}. ` +
+        `Expected one of demote, suppress, off. Ignoring.`,
+    );
+    return {};
+  }
+
+  return config.diffAware;
+}
+
 function validateAndSanitizeConfig(config: AuditConfig, configPath: string): AuditConfig {
   const sanitizedWeights = validateCategoryWeights(config, configPath);
   const sanitizedAspectWeights = validateAspectWeights(config, configPath);
@@ -506,6 +538,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedPrSize = validatePrSizeConfig(config, configPath);
   const sanitizedBaseline = validateBaselineConfig(config, configPath);
   const sanitizedGate = validateGateConfig(config, configPath);
+  const sanitizedDiffAware = validateDiffAwareConfig(config, configPath);
 
   const hasWeightsChanged =
     sanitizedWeights !== config.weights || sanitizedAspectWeights !== config.aspectWeights;
@@ -520,7 +553,8 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     sanitizedThresholds !== config.thresholds ||
     sanitizedPrSize !== config.prSize ||
     sanitizedBaseline !== config.baseline ||
-    sanitizedGate !== config.gate;
+    sanitizedGate !== config.gate ||
+    sanitizedDiffAware !== config.diffAware;
 
   if (!hasWeightsChanged && !hasScalarsChanged && !hasTimeoutsChanged && !hasNewFieldsChanged) {
     return config;
@@ -542,6 +576,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedPrSize === undefined ? {} : { prSize: sanitizedPrSize }),
     ...(sanitizedBaseline === undefined ? {} : { baseline: sanitizedBaseline }),
     ...(sanitizedGate === undefined ? {} : { gate: sanitizedGate }),
+    ...(sanitizedDiffAware === undefined ? {} : { diffAware: sanitizedDiffAware }),
   };
 }
 
