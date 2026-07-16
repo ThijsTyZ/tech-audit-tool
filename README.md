@@ -396,6 +396,10 @@ straight from the menu.
 
 ## Development
 
+### Roadmap
+
+The canonical, ordered todo list lives in [meta-issue #136](https://github.com/ThijsTyZ/tech-audit-tool/issues/136) — see [ROADMAP.md](ROADMAP.md) for how the ordering works and how to pick up the next issue (`/next-issue` skill).
+
 ### Prerequisites
 
 - Node.js (v14 or higher)
