@@ -4,7 +4,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 66 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 67 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -57,6 +57,7 @@ The tool currently ships 66 audit aspects, organized by category. The canonical 
 ### Architecture
 
 - **Dependencies** (`dependencies`) — Analyzes dependency health, updates, and bloat
+- **Dependency Hygiene** (`dependency-hygiene`) — Detects unused dependencies (depcheck) and duplicate resolved package versions
 - **Architecture Boundaries** (`architecture-boundaries`) — Checks module boundaries and import restrictions
 - **Architecture Analysis (AI)** (`architecture-analysis`) — AI-powered architecture and design review
 - **Concern Separation** (`concern-separation`) — Detects API calls in components, global state, mixed state management
