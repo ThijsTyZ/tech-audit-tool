@@ -9,6 +9,7 @@ import {
   type AuditCategory,
   type AspectId,
 } from '../types';
+import { applyDiffAwareness } from './DiffAwareness';
 import { computeProductionReadiness } from './ProductionReadinessCalculator';
 
 class AspectTimeoutError extends Error {
@@ -63,7 +64,12 @@ export class AuditRunner {
       `Starting audit with ${total.toString()} aspects (concurrency: ${concurrency.toString()}, timeout: ${regularTimeoutS}s, AI timeout: ${aiTimeoutS}s${perAspectNote})...`,
     );
 
-    const results = await this.runAspectsParallel(context, concurrency);
+    let results = await this.runAspectsParallel(context, concurrency);
+    if (context.isPullRequestMode) {
+      // Weigh issues on code this PR actually changed heavier than issues on
+      // untouched code, before readiness/score post-processing sees them.
+      results = await applyDiffAwareness(results, context);
+    }
 
     let overallScore = this.computeWeightedScore(results, context);
     overallScore = this.applySecurityScoreCap(overallScore, results, context);
