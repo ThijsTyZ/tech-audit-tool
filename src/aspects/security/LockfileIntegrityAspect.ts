@@ -1,5 +1,3 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 
 import {
@@ -10,21 +8,15 @@ import {
   type AuditIssue,
 } from '../../types';
 import {
+  findLockfile,
+  hasPullRequestDependencyChanges,
+  type LockfileInfo,
+} from '../../utils/lockfiles';
+import {
   createMissingPackageJsonResult,
   readPackageJson,
   type PackageJsonWithDependencies,
 } from '../../utils/packageDependencies';
-
-type LockfileType = 'npm' | 'yarn' | 'pnpm';
-
-interface LockfileInfo {
-  readonly type: LockfileType;
-  readonly fileName: string;
-  readonly content: string;
-  readonly isInMonorepoRoot: boolean;
-  // Path of the project relative to the lockfile location ('' when the lockfile is local).
-  readonly projectRelativePath: string;
-}
 
 interface NpmLockfilePackage {
   readonly dependencies?: Record<string, string>;
@@ -47,16 +39,6 @@ interface PnpmLockfile {
     }
   >;
 }
-
-const lockfileCandidates: ReadonlyArray<{
-  readonly fileName: string;
-  readonly type: LockfileType;
-}> = [
-  { fileName: 'package-lock.json', type: 'npm' },
-  { fileName: 'npm-shrinkwrap.json', type: 'npm' },
-  { fileName: 'yarn.lock', type: 'yarn' },
-  { fileName: 'pnpm-lock.yaml', type: 'pnpm' },
-];
 
 const nonRegistryRangePrefixes: ReadonlyArray<string> = [
   'file:',
@@ -88,43 +70,6 @@ function isLooseRange(range: string): boolean {
     return true;
   }
   return trimmed.startsWith('>=') || trimmed.startsWith('>');
-}
-
-async function findLockfile(context: AuditContext): Promise<LockfileInfo | undefined> {
-  for (const candidate of lockfileCandidates) {
-    if (await context.fileExists(candidate.fileName)) {
-      return {
-        type: candidate.type,
-        fileName: candidate.fileName,
-        content: await context.readFile(candidate.fileName),
-        isInMonorepoRoot: false,
-        projectRelativePath: '',
-      };
-    }
-  }
-
-  if (context.monorepoRoot !== undefined && context.monorepoRoot !== context.projectRoot) {
-    for (const candidate of lockfileCandidates) {
-      const monorepoLockfilePath = path.join(context.monorepoRoot, candidate.fileName);
-      try {
-        const content = await fs.readFile(monorepoLockfilePath, 'utf8');
-        return {
-          type: candidate.type,
-          fileName: candidate.fileName,
-          content,
-          isInMonorepoRoot: true,
-          projectRelativePath: path
-            .relative(context.monorepoRoot, context.projectRoot)
-            .split(path.sep)
-            .join('/'),
-        };
-      } catch {
-        // Not present in the monorepo root either; try the next candidate.
-      }
-    }
-  }
-
-  return undefined;
 }
 
 function findOutOfSyncInNpmLockfile(
@@ -264,23 +209,15 @@ export class LockfileIntegrityAspect implements AuditAspect {
   public readonly name = 'Lockfile Integrity & Dependency Pinning';
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    if (context.isPullRequestMode) {
-      const changedFiles = await context.getChangedFiles();
-      const hasDependencyChanges = changedFiles.some(
-        (file) =>
-          file.endsWith('package.json') ||
-          lockfileCandidates.some((candidate) => file.endsWith(candidate.fileName)),
-      );
-      if (!hasDependencyChanges) {
-        return {
-          aspectId: this.id,
-          aspectName: this.name,
-          score: 100,
-          summary: 'No dependency changes in this PR.',
-          details: 'Skipped lockfile check because package.json and lockfiles were not modified.',
-          issues: [],
-        };
-      }
+    if (context.isPullRequestMode && !(await hasPullRequestDependencyChanges(context))) {
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 100,
+        summary: 'No dependency changes in this PR.',
+        details: 'Skipped lockfile check because package.json and lockfiles were not modified.',
+        issues: [],
+      };
     }
 
     const packageJson = await readPackageJson(context);
