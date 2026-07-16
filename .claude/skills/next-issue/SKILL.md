@@ -60,9 +60,9 @@ npm run build
    `Co-Authored-By` footer.
 3. Push and open a PR with `gh pr create`; the body must contain `Closes #<n>` and
    tick off the issue's acceptance criteria.
-4. Afterwards, watch for Copilot review comments
-   (`gh api repos/{owner}/{repo}/pulls/<pr>/comments`) and address them with
-   follow-up commits on the same branch.
+4. Afterwards, watch for Copilot review comments and handle them via the
+   `/copilot-comments` skill (verify each comment, fix valid ones, and always
+   reply in-thread explaining what was done or why the comment is incorrect).
 
 ## 5. Wrap up
 
