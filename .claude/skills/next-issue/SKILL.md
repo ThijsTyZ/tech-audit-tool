@@ -16,8 +16,10 @@ before writing code.
    that is:
    - unchecked (`- [ ]`) in the list;
    - still open — verify with `gh issue view <n> --json state`;
-   - not already claimed — no open PR references it:
-     `gh pr list --state open --search "<n> in:body"`;
+   - not already claimed — no open PR closes it:
+     `gh pr list --state open --search '"Closes #<n>" in:body'`
+     (PRs from this workflow always contain `Closes #<n>`; scan the result list
+     for false matches before skipping an item);
    - not blocked — if the list annotation says "after #x", "depends on #x", or
      "requires #x" and issue/PR #x is not done yet, skip it.
 3. If an item is skipped, briefly say why and move to the next one.
