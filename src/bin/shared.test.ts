@@ -14,6 +14,7 @@ import {
   detectPnpmWorkspaces,
   discoverProjects,
   filterAspectsByConfig,
+  selectAspectIds,
   selectIssuesOnly,
   selectProjectsToAudit,
   setNonInteractiveMode,
@@ -529,5 +530,46 @@ describe('selectIssuesOnly', () => {
     setNonInteractiveMode(true);
     expect(await selectIssuesOnly('markdown')).toBe(false);
     expect(await selectIssuesOnly('html')).toBe(false);
+  });
+});
+
+describe('selectAspectIds', () => {
+  function makeAspect(id: string): AspectMetadata {
+    return {
+      id: makeAspectId(id),
+      name: id,
+      description: id,
+      value: id,
+      category: 'quality',
+      create: () => ({ id: makeAspectId(id), name: id, run: vi.fn() }),
+    };
+  }
+
+  const aspects: ReadonlyArray<AspectMetadata> = [
+    makeAspect('typescript'),
+    makeAspect('eslint'),
+    makeAspect('secrets'),
+  ];
+
+  afterEach(() => {
+    delete process.env['ENABLED_ASPECTS'];
+    setNonInteractiveMode(false);
+  });
+
+  it('returns all aspects when --all-aspects is set and ENABLED_ASPECTS is unset', async () => {
+    const result = await selectAspectIds(aspects, undefined, undefined, true);
+    expect(result).toEqual(['typescript', 'eslint', 'secrets']);
+  });
+
+  it('ENABLED_ASPECTS takes precedence over --all-aspects', async () => {
+    process.env['ENABLED_ASPECTS'] = 'typescript';
+    const result = await selectAspectIds(aspects, undefined, undefined, true);
+    expect(result).toEqual(['typescript']);
+  });
+
+  it('returns all aspects in non-interactive mode without --all-aspects', async () => {
+    setNonInteractiveMode(true);
+    const result = await selectAspectIds(aspects, undefined, undefined, false);
+    expect(result).toEqual(['typescript', 'eslint', 'secrets']);
   });
 });

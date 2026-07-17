@@ -216,10 +216,12 @@ Examples:
     const historyEntry = getProjectHistoryEntry(rootDirectory);
     const previouslySelectedAspects = historyEntry?.lastSelectedAspects;
 
-    const selectedAspectIds =
-      options.allAspects === true
-        ? availableAspects.map((aspect) => aspect.id)
-        : await selectAspectIds(availableAspects, projectProfile, previouslySelectedAspects);
+    const selectedAspectIds = await selectAspectIds(
+      availableAspects,
+      projectProfile,
+      previouslySelectedAspects,
+      options.allAspects === true,
+    );
     saveSelectedAspects(rootDirectory, selectedAspectIds);
 
     const aiService = await initializeAiService(options, selectedAspectIds, availableAspects);
