@@ -140,6 +140,18 @@ export interface AuditConfig {
   readonly prSize?: PrSizeConfig;
   readonly baseline?: BaselineConfig;
   readonly gate?: GateConfig;
+  readonly diffAware?: DiffAwareConfig;
+}
+
+export type DiffAwareMode = 'demote' | 'suppress' | 'off';
+
+export interface DiffAwareConfig {
+  /**
+   * How to treat issues that fall outside the PR diff (pre-existing code) in PR
+   * mode. `demote` (default) lowers their severity one step, `suppress` removes
+   * them from the results entirely, `off` disables diff-aware weighting.
+   */
+  readonly mode?: DiffAwareMode;
 }
 
 export interface GateConfig {

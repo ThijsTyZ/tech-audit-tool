@@ -9,6 +9,7 @@ import {
   type AuditCategory,
   type AspectId,
 } from '../types';
+import { applyDiffAwareness } from './DiffAwareness';
 import { computeProductionReadiness } from './ProductionReadinessCalculator';
 
 class AspectTimeoutError extends Error {
@@ -63,10 +64,19 @@ export class AuditRunner {
       `Starting audit with ${total.toString()} aspects (concurrency: ${concurrency.toString()}, timeout: ${regularTimeoutS}s, AI timeout: ${aiTimeoutS}s${perAspectNote})...`,
     );
 
-    const results = await this.runAspectsParallel(context, concurrency);
+    const rawResults = await this.runAspectsParallel(context, concurrency);
+    // The security score cap must see original severities: diff-aware demotion is a
+    // PR-mode reporting concern and must not let a critical security issue escape the
+    // cap just because it sits outside the diff.
+    let overallScore = this.computeWeightedScore(rawResults, context);
+    overallScore = this.applySecurityScoreCap(overallScore, rawResults, context);
 
-    let overallScore = this.computeWeightedScore(results, context);
-    overallScore = this.applySecurityScoreCap(overallScore, results, context);
+    let results = rawResults;
+    if (context.isPullRequestMode) {
+      // Weigh issues on code this PR actually changed heavier than issues on
+      // untouched code, after scoring so pre-existing criticals still cap the score.
+      results = await applyDiffAwareness(results, context);
+    }
 
     let projectName = 'Unknown Project';
     try {
