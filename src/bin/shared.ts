@@ -203,6 +203,7 @@ export async function selectAspectIds(
   availableAspects: ReadonlyArray<AspectMetadata>,
   projectProfile?: ProjectProfile,
   previouslySelectedAspects?: ReadonlyArray<string>,
+  isAllAspectsFlagSet = false,
 ): Promise<ReadonlyArray<AspectId>> {
   const enabledAspectsEnvironment = process.env['ENABLED_ASPECTS'];
   if (enabledAspectsEnvironment) {
@@ -219,7 +220,7 @@ export async function selectAspectIds(
     );
   }
 
-  if (isNonInteractiveModeEnabled) {
+  if (isAllAspectsFlagSet || isNonInteractiveModeEnabled) {
     return availableAspects.map((aspect) => aspect.id);
   }
 
