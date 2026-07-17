@@ -73,6 +73,10 @@ export interface CliOptions {
   dryRun?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --non-interactive flag
   nonInteractive?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --ci flag
+  ci?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --all-aspects flag
+  allAspects?: boolean;
 
   failUnder?: string;
   projects?: string;
@@ -199,6 +203,7 @@ export async function selectAspectIds(
   availableAspects: ReadonlyArray<AspectMetadata>,
   projectProfile?: ProjectProfile,
   previouslySelectedAspects?: ReadonlyArray<string>,
+  isAllAspectsFlagSet = false,
 ): Promise<ReadonlyArray<AspectId>> {
   const enabledAspectsEnvironment = process.env['ENABLED_ASPECTS'];
   if (enabledAspectsEnvironment) {
@@ -215,7 +220,7 @@ export async function selectAspectIds(
     );
   }
 
-  if (isNonInteractiveModeEnabled) {
+  if (isAllAspectsFlagSet || isNonInteractiveModeEnabled) {
     return availableAspects.map((aspect) => aspect.id);
   }
 
