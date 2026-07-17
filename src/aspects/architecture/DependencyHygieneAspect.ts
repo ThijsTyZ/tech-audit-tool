@@ -346,7 +346,7 @@ async function checkDuplicateVersions(
       severity: 'low',
       message: `Package '${duplicate.name}' is resolved to ${duplicate.versions.length} different versions`,
       details: `Resolved versions in ${lockfile.fileName}: ${duplicate.versions.join(', ')}`,
-      filePath: lockfile.fileName,
+      filePath: lockfile.filePathFromProjectRoot,
       recommendation: `Align the version ranges that pull in '${duplicate.name}' or run \`${dedupeCommand}\` to collapse duplicates.`,
     });
   }
@@ -354,7 +354,7 @@ async function checkDuplicateVersions(
     issues.push({
       severity: 'info',
       message: `${duplicates.length - maxReportedDuplicates} more packages are resolved to multiple versions`,
-      filePath: lockfile.fileName,
+      filePath: lockfile.filePathFromProjectRoot,
       recommendation: `Run \`${dedupeCommand}\` to collapse duplicated packages.`,
     });
   }

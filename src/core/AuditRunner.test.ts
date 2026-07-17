@@ -670,6 +670,85 @@ describe('AuditRunner', () => {
     });
   });
 
+  describe('diff-aware severity weighting in PR mode', () => {
+    const diff = [
+      'diff --git a/src/changed.ts b/src/changed.ts',
+      '--- a/src/changed.ts',
+      '+++ b/src/changed.ts',
+      '@@ -10,1 +10,2 @@',
+      '+const added = 1;',
+      '+const alsoAdded = 2;',
+    ].join('\n');
+
+    function makeAspectWithIssues(issues: ReadonlyArray<AspectResult['issues'][number]>): {
+      readonly aspect: AuditAspect;
+    } {
+      return {
+        aspect: {
+          id: makeAspectId('diff-aware-test'),
+          name: 'diff-aware-test',
+          run: vi.fn().mockResolvedValue({ ...makeAspectResult('diff-aware-test', 80), issues }),
+        },
+      };
+    }
+
+    it('demotes issues outside the diff and keeps issues inside it in PR mode', async () => {
+      const runner = new AuditRunner();
+      const { aspect } = makeAspectWithIssues([
+        { severity: 'high', message: 'In diff', filePath: 'src/changed.ts', line: 11 },
+        { severity: 'high', message: 'Pre-existing', filePath: 'src/changed.ts', line: 99 },
+      ]);
+      runner.registerAspect(aspect);
+
+      const context: AuditContext = {
+        ...makeContext(),
+        isPullRequestMode: true,
+        getDiff: vi.fn().mockResolvedValue(diff),
+      };
+
+      const result = await runner.run(context);
+      const issues = result.aspects[0]?.issues ?? [];
+      expect(issues.find((issue) => issue.message === 'In diff')?.severity).toBe('high');
+      expect(issues.find((issue) => issue.message === 'Pre-existing')?.severity).toBe('medium');
+    });
+
+    it('does not apply diff-aware weighting outside PR mode', async () => {
+      const runner = new AuditRunner();
+      const { aspect } = makeAspectWithIssues([
+        { severity: 'high', message: 'Pre-existing', filePath: 'src/changed.ts', line: 99 },
+      ]);
+      runner.registerAspect(aspect);
+
+      const context: AuditContext = {
+        ...makeContext(),
+        getDiff: vi.fn().mockResolvedValue(diff),
+      };
+
+      const result = await runner.run(context);
+      expect(result.aspects[0]?.issues[0]?.severity).toBe('high');
+    });
+
+    it('still applies the security score cap for a critical issue outside the diff', async () => {
+      const runner = new AuditRunner();
+      const { aspect } = makeAspectWithIssues([
+        { severity: 'critical', message: 'Pre-existing critical', filePath: 'src/other.ts' },
+      ]);
+      runner.registerAspect(aspect, 'security');
+
+      const context: AuditContext = {
+        ...makeContext({ securityScoreCap: 50 }),
+        isPullRequestMode: true,
+        getDiff: vi.fn().mockResolvedValue(diff),
+      };
+
+      const result = await runner.run(context);
+      // The issue is demoted to 'high' in the report, but the cap must still have
+      // fired based on the original 'critical' severity.
+      expect(result.overallScore).toBeLessThanOrEqual(50);
+      expect(result.aspects[0]?.issues[0]?.severity).toBe('high');
+    });
+  });
+
   afterEach((): void => {
     vi.restoreAllMocks();
   });
