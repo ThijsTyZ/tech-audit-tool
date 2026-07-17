@@ -1,0 +1,111 @@
+name: 'Tech Audit Tool'
+description: 'AI-powered code quality audit for pull requests, with a real commit status check and score badge.'
+author: 'ThijsTyZ'
+branding:
+  icon: 'check-circle'
+  color: 'purple'
+
+inputs:
+  pr-url:
+    description: >
+      Full GitHub PR URL to review (e.g. ${{ github.event.pull_request.html_url }}).
+      Leave unset to let review-pr auto-detect the PR from the GITHUB_TOKEN + repo context
+      when running inside a pull_request-triggered workflow.
+    required: false
+  fail-under:
+    description: 'Exit with a non-zero status (and a failing commit status) when the overall score is below this value.'
+    required: false
+  github-token:
+    description: 'Token used to fetch PR info, post the commit status, and (optionally) post a PR comment.'
+    required: false
+    default: ${{ github.token }}
+  anthropic-api-key:
+    description: 'Anthropic API key, for AI-powered aspects. Leave unset to run without AI aspects.'
+    required: false
+  openai-api-key:
+    description: 'OpenAI API key, used instead of Anthropic when set.'
+    required: false
+  report:
+    description: 'Report format: markdown, html, prompt, json, sarif, github-inline-all, github-inline-select.'
+    required: false
+    default: 'markdown'
+  set-commit-status:
+    description: 'Whether to post a real GitHub commit status check for the audit result.'
+    required: false
+    default: 'true'
+  badge-output:
+    description: 'Path to write a shields.io endpoint JSON badge reflecting the score. Leave unset to skip.'
+    required: false
+  extra-args:
+    description: 'Additional raw arguments appended to the review-pr invocation.'
+    required: false
+
+outputs:
+  overall-score:
+    description: 'The overall audit score (0-100).'
+    value: ${{ steps.audit.outputs.overall-score }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Checkout tech-audit-tool
+      uses: actions/checkout@v4
+      with:
+        repository: ThijsTyZ/tech-audit-tool
+        path: .tech-audit-tool
+        ref: main
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+
+    - name: Install and build tech-audit-tool
+      shell: bash
+      working-directory: .tech-audit-tool
+      run: |
+        npm ci
+        npm run build
+
+    - name: Run audit
+      id: audit
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        OPENAI_API_KEY: ${{ inputs.openai-api-key }}
+      run: |
+        set -e
+        # Always request a badge JSON, even if the caller didn't ask for one, so
+        # the overall-score output can be read back from it reliably regardless
+        # of the human-facing --report format.
+        BADGE_PATH="${{ inputs.badge-output || 'tech-audit-badge.json' }}"
+
+        ARGS=(--non-interactive --report "${{ inputs.report }}" --badge-output "$BADGE_PATH")
+        if [ -n "${{ inputs.pr-url }}" ]; then
+          ARGS+=(--pr-url "${{ inputs.pr-url }}")
+        fi
+        if [ -n "${{ inputs.fail-under }}" ]; then
+          ARGS+=(--fail-under "${{ inputs.fail-under }}")
+        fi
+        if [ "${{ inputs.set-commit-status }}" = "true" ]; then
+          ARGS+=(--set-commit-status)
+        fi
+        if [ -n "${{ inputs.extra-args }}" ]; then
+          ARGS+=(${{ inputs.extra-args }})
+        fi
+
+        set +e
+        node "${{ github.workspace }}/.tech-audit-tool/dist/bin/reviewPr.js" "${ARGS[@]}"
+        AUDIT_EXIT_CODE=$?
+        set -e
+
+        SCORE=$(node -e "
+          try {
+            const data = JSON.parse(require('fs').readFileSync('$BADGE_PATH', 'utf8'));
+            console.log(data.message.split('/')[0]);
+          } catch { console.log('unknown'); }
+        ")
+        echo "overall-score=$SCORE" >> "$GITHUB_OUTPUT"
+        exit $AUDIT_EXIT_CODE

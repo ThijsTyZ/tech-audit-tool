@@ -166,6 +166,14 @@ program
   .option('--ci', 'Alias for --non-interactive')
   .option('--all-aspects', 'Run all available aspects without prompting for a selection')
   .option('--fail-under <score>', 'Exit with code 1 when the overall score is below this value')
+  .option(
+    '--set-commit-status',
+    'Post a real GitHub commit status check for the audit result (usable as a required check)',
+  )
+  .option(
+    '--badge-output <path>',
+    'Write a shields.io endpoint JSON badge reflecting the score to this path',
+  )
   .addHelpText(
     'after',
     `

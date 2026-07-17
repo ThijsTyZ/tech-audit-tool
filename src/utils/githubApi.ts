@@ -180,6 +180,53 @@ export interface GhPrBranches {
   readonly description?: string;
 }
 
+export type CommitStatusState = 'error' | 'failure' | 'pending' | 'success';
+
+export interface CommitStatusOptions {
+  readonly owner: string;
+  readonly repo: string;
+  readonly sha: string;
+  readonly token: string;
+  readonly state: CommitStatusState;
+  readonly description: string;
+  readonly context?: string;
+  readonly targetUrl?: string;
+}
+
+/**
+ * Sets a commit status on a given SHA via the GitHub Commit Status API, so the
+ * audit result can be surfaced as a real status check (usable as a required
+ * check in branch protection), not just the process exit code.
+ */
+export async function createCommitStatus(options: CommitStatusOptions): Promise<void> {
+  const { owner, repo, sha, token, state, description, context, targetUrl } = options;
+  const apiUrl = `https://api.github.com/repos/${owner}/${repo}/statuses/${sha}`;
+
+  const response = await fetch(apiUrl, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/vnd.github.v3+json',
+      Authorization: `token ${token}`,
+      'Content-Type': 'application/json',
+      'User-Agent': 'tech-audit-tool',
+    },
+    body: JSON.stringify({
+      state,
+      description,
+      context: context ?? 'tech-audit',
+      // eslint-disable-next-line @typescript-eslint/naming-convention -- GitHub API field
+      ...(targetUrl ? { target_url: targetUrl } : {}),
+    }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(
+      `GitHub API error setting commit status: ${String(response.status)} ${response.statusText} - ${errorText}`,
+    );
+  }
+}
+
 /**
  * Fetch PR base/head branch names (plus title and description) using the `gh` CLI.
  * Returns undefined if `gh` is not available or the command fails.
