@@ -130,6 +130,39 @@ npm link
 tech-audit .
 ```
 
+### Non-interactive / CI Mode
+
+For CI/CD pipelines, skip every interactive prompt with `--ci` (alias `--non-interactive`):
+
+```bash
+tech-audit --ci --all-aspects --report json --fail-under 70 .
+```
+
+- `--ci` / `--non-interactive` — skips project directory, report format, aspect selection, AI provider/model, and level-filter prompts, using defaults for anything not passed as a flag
+- `--all-aspects` — runs every available aspect without prompting for a selection (useful outside `--ci` too)
+- `--fail-under <score>` — exits with code `1` when the overall score is below the given threshold, so the pipeline step fails
+- `ENABLED_ASPECTS` (env var) and `LEVEL_FILTER` (env var) still take precedence over `--all-aspects`/defaults if set — see [Environment Variables](#environment-variables)
+
+**Example GitHub Actions step:**
+
+```yaml
+- run: npx tech-audit --ci --all-aspects --report json --fail-under 70 .
+  env:
+    ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+**Example GitLab CI job:**
+
+```yaml
+audit:
+  script:
+    - npx tech-audit --ci --all-aspects --report json --fail-under 70 .
+  variables:
+    ANTHROPIC_API_KEY: $ANTHROPIC_API_KEY
+```
+
+_(`review-pr` has equivalent `--non-interactive` and `--fail-under` support for PR-mode CI runs — see [PR Review Mode](#pr-review-mode).)_
+
 ### PR Review Mode
 
 The tool includes a **dedicated interactive PR review command** that provides a tailored experience for reviewing pull requests:
