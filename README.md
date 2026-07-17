@@ -237,6 +237,10 @@ npm run review-pr -- --pr-base main --pr-number 123 --github-token $GITHUB_TOKEN
 
 # Suppress baselined issues and hide low-confidence findings
 npm run review-pr -- --pr-base main --baseline .techauditrc.baseline.json --min-confidence high
+
+# Post a real GitHub commit status check and write a score badge
+npm run review-pr -- --pr-url https://github.com/owner/repo/pull/123 --github-token $GITHUB_TOKEN \
+  --set-commit-status --badge-output tech-audit-badge.json
 ```
 
 See [Configuration](#configuration) for the `--baseline` and `--min-confidence` options.
@@ -257,6 +261,54 @@ npm run audit -- . --pr-base main
 ```
 
 _(Note: If you have globally linked the package via `npm link`, you can use `tech-audit` instead of `npm run audit --`)_
+
+#### GitHub Action
+
+Run PR review as a GitHub Action, with a real commit status check and a score badge, without hand-writing a workflow that invokes the CLI:
+
+```yaml
+name: Tech Audit
+on:
+  pull_request:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ThijsTyZ/tech-audit-tool@main
+        with:
+          pr-url: ${{ github.event.pull_request.html_url }}
+          fail-under: '70'
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          badge-output: 'tech-audit-badge.json'
+```
+
+Inputs (all optional except none — everything has a sensible default):
+
+| Input               | Description                                                                                      | Default                    |
+| ------------------- | ------------------------------------------------------------------------------------------------ | -------------------------- |
+| `pr-url`            | Full PR URL to review                                                                            | auto-detected              |
+| `fail-under`        | Fail the job (and the commit status) below this score                                            | unset (never fails)        |
+| `github-token`      | Token for API calls, commit status, and PR comments                                              | `${{ github.token }}`      |
+| `anthropic-api-key` | Enables AI-powered aspects (Anthropic)                                                           | unset (AI aspects skipped) |
+| `openai-api-key`    | Enables AI-powered aspects (OpenAI), used instead of Anthropic when set                          | unset                      |
+| `report`            | Report format (`markdown`, `html`, `json`, `sarif`, `github-inline-all`, `github-inline-select`) | `markdown`                 |
+| `set-commit-status` | Post a real commit status check for the audit result                                             | `true`                     |
+| `badge-output`      | Path to write a shields.io endpoint JSON badge                                                   | unset (skipped)            |
+| `extra-args`        | Additional raw CLI arguments                                                                     | unset                      |
+
+**Setting up a required status check:** the action posts a commit status under the `tech-audit` context (via `--set-commit-status`). In the repo's branch protection settings (Settings → Branches → your branch ruleset), add `tech-audit` to "Require status checks to pass before merging" so PRs below the `fail-under` threshold cannot be merged.
+
+**Score badge:** point a [shields.io endpoint badge](https://shields.io/badges/endpoint-badge) at the `badge-output` JSON once it's published somewhere public (e.g. committed to a `gh-pages` branch, or uploaded as a release asset):
+
+```markdown
+![Tech Audit Score](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/<owner>/<repo>/<branch>/tech-audit-badge.json)
+```
 
 ### AI Report Review
 

@@ -87,6 +87,9 @@ export interface CliOptions {
   minConfidence?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --issues-only flag
   issuesOnly?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --set-commit-status flag
+  setCommitStatus?: boolean;
+  badgeOutput?: string;
 }
 
 let isNonInteractiveModeEnabled = false;
@@ -1396,6 +1399,91 @@ function applyFailUnderThreshold(result: AuditResult, options: CliOptions): void
   }
 }
 
+async function resolveHeadCommitSha(projectPath: string): Promise<string | undefined> {
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const execFileAsync = promisify(execFile);
+  try {
+    const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: projectPath });
+    return stdout.trim();
+  } catch (error) {
+    console.debug('Could not resolve HEAD commit SHA:', error);
+    return undefined;
+  }
+}
+
+/**
+ * Sets a real GitHub commit status check for the audit result (usable as a
+ * required check in branch protection), independent of the chosen --report
+ * format. Requires a resolvable GitHub token, owner/repo (via git remote or
+ * GITHUB_REPOSITORY), and the current HEAD commit SHA.
+ */
+async function setPullRequestCommitStatus(
+  result: AuditResult,
+  project: ProjectInfo,
+  options: CliOptions,
+): Promise<void> {
+  if (options.setCommitStatus !== true) return;
+
+  const { resolveGithubToken, detectRepoFromGitRemote, createCommitStatus } =
+    await import('../utils/githubApi');
+
+  const token = resolveGithubToken(options.githubToken);
+  if (!token) {
+    console.warn(
+      chalk.yellow(
+        'Warning: --set-commit-status requires a GitHub token (--github-token, GITHUB_TOKEN, or `gh auth login`). Skipping.',
+      ),
+    );
+    return;
+  }
+
+  let owner: string;
+  let repo: string;
+  try {
+    ({ owner, repo } = detectRepoFromGitRemote(project.path));
+  } catch (error) {
+    console.warn(chalk.yellow('Warning: Could not determine GitHub owner/repo. Skipping.'), error);
+    return;
+  }
+
+  const sha = await resolveHeadCommitSha(project.path);
+  if (!sha) {
+    console.warn(chalk.yellow('Warning: Could not resolve HEAD commit SHA. Skipping.'));
+    return;
+  }
+
+  const threshold = options.failUnder === undefined ? undefined : Number(options.failUnder);
+  const isBelowThreshold =
+    threshold !== undefined && !Number.isNaN(threshold) && result.overallScore < threshold;
+
+  try {
+    await createCommitStatus({
+      owner,
+      repo,
+      sha,
+      token,
+      state: isBelowThreshold ? 'failure' : 'success',
+      description: `Score: ${result.overallScore.toString()}/100`.slice(0, 140),
+      context: 'tech-audit',
+    });
+    console.log(chalk.green('Commit status posted.'));
+  } catch (error) {
+    console.error(chalk.red('Failed to set commit status:'), error);
+  }
+}
+
+async function writeBadgeFile(result: AuditResult, options: CliOptions): Promise<void> {
+  if (options.badgeOutput === undefined) return;
+
+  const fs = await import('node:fs/promises');
+  const { badgeReporter } = await import('../reporters/BadgeReporter');
+
+  const badgeJson = badgeReporter.generateBadge(result);
+  await fs.writeFile(options.badgeOutput, badgeJson);
+  console.log(chalk.green(`Badge JSON written to: ${options.badgeOutput}`));
+}
+
 async function postToGitHub(
   result: AuditResult,
   project: ProjectInfo,
@@ -1667,6 +1755,8 @@ export async function auditProject(
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
 
   applyFailUnderThreshold(result, options);
+  await setPullRequestCommitStatus(result, project, options);
+  await writeBadgeFile(result, options);
 
   // Score history: record and compare with previous run (skip in PR mode)
   let scoreComparison: ScoreComparison | undefined;

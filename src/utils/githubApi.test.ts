@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  createCommitStatus,
   detectRepoFromGitRemote,
   fetchPrBranchesWithGhCli,
   fetchPullRequestInfo,
@@ -12,6 +13,16 @@ import {
 vi.mock('node:child_process');
 
 const mockExecFileSync = execFileSync as unknown as ReturnType<typeof vi.fn>;
+
+function parseRequestBody(mockedFetch: typeof fetch): Record<string, unknown> {
+  const call = vi.mocked(mockedFetch).mock.calls[0];
+  const requestInit = call?.[1];
+  const body = requestInit?.body;
+  if (typeof body !== 'string') {
+    throw new TypeError('Expected fetch to have been called with a string body');
+  }
+  return JSON.parse(body) as Record<string, unknown>;
+}
 
 describe('githubApi', () => {
   beforeEach(() => {
@@ -179,6 +190,94 @@ describe('githubApi', () => {
       await expect(fetchPullRequestInfo('owner', 'repo', 999, 'test-token')).rejects.toThrow(
         'GitHub API error: 404 Not Found',
       );
+    });
+  });
+
+  describe('createCommitStatus', () => {
+    beforeEach(() => {
+      vi.stubGlobal('fetch', vi.fn());
+    });
+
+    it('should POST a status to the commit statuses endpoint', async () => {
+      vi.mocked(fetch).mockResolvedValue({ ok: true } as Response);
+
+      await createCommitStatus({
+        owner: 'owner',
+        repo: 'repo',
+        sha: 'abc123',
+        token: 'test-token',
+        state: 'success',
+        description: 'Score: 90/100',
+      });
+
+      expect(fetch).toHaveBeenCalledWith(
+        'https://api.github.com/repos/owner/repo/statuses/abc123',
+        expect.objectContaining({
+          method: 'POST',
+          headers: expect.objectContaining({
+            Authorization: 'token test-token',
+          }) as Record<string, string>,
+        }),
+      );
+      const body = parseRequestBody(fetch);
+      expect(body).toEqual({
+        state: 'success',
+        description: 'Score: 90/100',
+        context: 'tech-audit',
+      });
+    });
+
+    it('should default context to "tech-audit" when not provided', async () => {
+      vi.mocked(fetch).mockResolvedValue({ ok: true } as Response);
+
+      await createCommitStatus({
+        owner: 'owner',
+        repo: 'repo',
+        sha: 'abc123',
+        token: 'test-token',
+        state: 'failure',
+        description: 'Below threshold',
+      });
+
+      const body = parseRequestBody(fetch);
+      expect(body['context']).toBe('tech-audit');
+    });
+
+    it('should include target_url when provided', async () => {
+      vi.mocked(fetch).mockResolvedValue({ ok: true } as Response);
+
+      await createCommitStatus({
+        owner: 'owner',
+        repo: 'repo',
+        sha: 'abc123',
+        token: 'test-token',
+        state: 'success',
+        description: 'Score: 90/100',
+        targetUrl: 'https://example.com/report',
+      });
+
+      const body = parseRequestBody(fetch);
+      expect(body['target_url']).toBe('https://example.com/report');
+    });
+
+    it('should throw on API error', async () => {
+      vi.mocked(fetch).mockResolvedValue({
+        ok: false,
+        status: 422,
+        statusText: 'Unprocessable Entity',
+        text: vi.fn().mockResolvedValue('{"message":"Invalid state"}'),
+      } as unknown as Response);
+
+      await expect(
+        createCommitStatus({
+          owner: 'owner',
+          repo: 'repo',
+          sha: 'abc123',
+          token: 'test-token',
+          state: 'success',
+          description: 'Score: 90/100',
+        }),
+      ).rejects.toThrow('GitHub API error setting commit status: 422 Unprocessable Entity');
     });
   });
 
