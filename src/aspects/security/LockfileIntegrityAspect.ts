@@ -262,7 +262,7 @@ export class LockfileIntegrityAspect implements AuditAspect {
           severity: 'high',
           message: `Lockfile is out of sync with package.json (${outOfSyncDependencies.length} dependencies)`,
           details: `The following dependencies are declared in package.json but not (or differently) recorded in ${lockfile.fileName}: ${outOfSyncDependencies.join(', ')}`,
-          filePath: lockfile.fileName,
+          filePath: lockfile.filePathFromProjectRoot,
           recommendation:
             'Run your package manager install command and commit the updated lockfile.',
         });

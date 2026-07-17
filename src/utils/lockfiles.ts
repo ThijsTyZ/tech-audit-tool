@@ -23,6 +23,10 @@ export interface LockfileInfo {
   readonly isInMonorepoRoot: boolean;
   // Path of the project relative to the lockfile location ('' when the lockfile is local).
   readonly projectRelativePath: string;
+  // Path to the lockfile relative to context.projectRoot, e.g. '../package-lock.json' when
+  // isInMonorepoRoot is true. Use this (not fileName) when reporting an AuditIssue.filePath,
+  // so it resolves correctly against projectRoot regardless of where the lockfile lives.
+  readonly filePathFromProjectRoot: string;
 }
 
 export const lockfileCandidates: ReadonlyArray<{
@@ -71,6 +75,7 @@ export async function findLockfile(context: AuditContext): Promise<LockfileInfo 
         content: await context.readFile(candidate.fileName),
         isInMonorepoRoot: false,
         projectRelativePath: '',
+        filePathFromProjectRoot: candidate.fileName,
       };
     }
   }
@@ -87,6 +92,10 @@ export async function findLockfile(context: AuditContext): Promise<LockfileInfo 
           isInMonorepoRoot: true,
           projectRelativePath: path
             .relative(context.monorepoRoot, context.projectRoot)
+            .split(path.sep)
+            .join('/'),
+          filePathFromProjectRoot: path
+            .relative(context.projectRoot, monorepoLockfilePath)
             .split(path.sep)
             .join('/'),
         };
