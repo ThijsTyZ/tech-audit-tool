@@ -212,6 +212,9 @@ describe('LockfileIntegrityAspect', () => {
       expect(result.issues[0]?.message).toContain('out of sync');
       expect(result.issues[0]?.details).toContain('lodash');
       expect(result.issues[0]?.details).not.toContain('react');
+      // filePath must resolve against projectRoot (not the bare lockfile name), so
+      // diff-aware PR-mode classification can match it to the changed monorepo-root file.
+      expect(result.issues[0]?.filePath).toBe('../../package-lock.json');
     } finally {
       await fs.rm(monorepoRoot, { recursive: true, force: true });
     }

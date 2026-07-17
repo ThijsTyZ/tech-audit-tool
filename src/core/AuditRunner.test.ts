@@ -727,6 +727,26 @@ describe('AuditRunner', () => {
       const result = await runner.run(context);
       expect(result.aspects[0]?.issues[0]?.severity).toBe('high');
     });
+
+    it('still applies the security score cap for a critical issue outside the diff', async () => {
+      const runner = new AuditRunner();
+      const { aspect } = makeAspectWithIssues([
+        { severity: 'critical', message: 'Pre-existing critical', filePath: 'src/other.ts' },
+      ]);
+      runner.registerAspect(aspect, 'security');
+
+      const context: AuditContext = {
+        ...makeContext({ securityScoreCap: 50 }),
+        isPullRequestMode: true,
+        getDiff: vi.fn().mockResolvedValue(diff),
+      };
+
+      const result = await runner.run(context);
+      // The issue is demoted to 'high' in the report, but the cap must still have
+      // fired based on the original 'critical' severity.
+      expect(result.overallScore).toBeLessThanOrEqual(50);
+      expect(result.aspects[0]?.issues[0]?.severity).toBe('high');
+    });
   });
 
   afterEach((): void => {
