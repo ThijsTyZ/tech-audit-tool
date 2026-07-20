@@ -321,12 +321,64 @@ describe('githubApi', () => {
       );
     });
 
-    it('should throw when remote does not point to GitHub', () => {
+    it('should throw when remote does not point to GitHub and GITHUB_REPOSITORY is unset', () => {
       mockExecFileSync.mockReturnValue('https://gitlab.com/owner/repo.git\n');
 
       expect(() => detectRepoFromGitRemote('/some/path')).toThrow(
         'Git remote origin does not point to GitHub',
       );
+    });
+
+    describe('GITHUB_REPOSITORY fallback', () => {
+      const originalGithubRepository = process.env['GITHUB_REPOSITORY'];
+
+      afterEach(() => {
+        if (originalGithubRepository === undefined) {
+          delete process.env['GITHUB_REPOSITORY'];
+        } else {
+          process.env['GITHUB_REPOSITORY'] = originalGithubRepository;
+        }
+      });
+
+      it('should fall back to GITHUB_REPOSITORY when the git remote lookup fails', () => {
+        mockExecFileSync.mockImplementation(() => {
+          throw new Error('fatal: not a git repository');
+        });
+        process.env['GITHUB_REPOSITORY'] = 'env-owner/env-repo';
+
+        const result = detectRepoFromGitRemote('/some/path');
+
+        expect(result).toEqual({ owner: 'env-owner', repo: 'env-repo' });
+      });
+
+      it('should fall back to GITHUB_REPOSITORY when the remote does not point to GitHub', () => {
+        mockExecFileSync.mockReturnValue('https://gitlab.com/owner/repo.git\n');
+        process.env['GITHUB_REPOSITORY'] = 'env-owner/env-repo';
+
+        const result = detectRepoFromGitRemote('/some/path');
+
+        expect(result).toEqual({ owner: 'env-owner', repo: 'env-repo' });
+      });
+
+      it('should prefer the git remote over GITHUB_REPOSITORY when both resolve', () => {
+        mockExecFileSync.mockReturnValue('https://github.com/remote-owner/remote-repo.git\n');
+        process.env['GITHUB_REPOSITORY'] = 'env-owner/env-repo';
+
+        const result = detectRepoFromGitRemote('/some/path');
+
+        expect(result).toEqual({ owner: 'remote-owner', repo: 'remote-repo' });
+      });
+
+      it('should throw when neither the git remote nor GITHUB_REPOSITORY resolve', () => {
+        mockExecFileSync.mockImplementation(() => {
+          throw new Error('fatal: not a git repository');
+        });
+        delete process.env['GITHUB_REPOSITORY'];
+
+        expect(() => detectRepoFromGitRemote('/some/path')).toThrow(
+          'Could not detect GitHub repository from git remote',
+        );
+      });
     });
   });
 

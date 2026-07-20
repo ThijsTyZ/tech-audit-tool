@@ -75,35 +75,43 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
         OPENAI_API_KEY: ${{ inputs.openai-api-key }}
+        INPUT_PR_URL: ${{ inputs.pr-url }}
+        INPUT_FAIL_UNDER: ${{ inputs.fail-under }}
+        INPUT_REPORT: ${{ inputs.report }}
+        INPUT_SET_COMMIT_STATUS: ${{ inputs.set-commit-status }}
+        INPUT_BADGE_OUTPUT: ${{ inputs.badge-output }}
+        INPUT_EXTRA_ARGS: ${{ inputs.extra-args }}
+        TECH_AUDIT_TOOL_DIR: ${{ github.workspace }}/.tech-audit-tool
       run: |
         set -e
         # Always request a badge JSON, even if the caller didn't ask for one, so
         # the overall-score output can be read back from it reliably regardless
         # of the human-facing --report format.
-        BADGE_PATH="${{ inputs.badge-output || 'tech-audit-badge.json' }}"
+        BADGE_PATH="${INPUT_BADGE_OUTPUT:-tech-audit-badge.json}"
 
-        ARGS=(--non-interactive --report "${{ inputs.report }}" --badge-output "$BADGE_PATH")
-        if [ -n "${{ inputs.pr-url }}" ]; then
-          ARGS+=(--pr-url "${{ inputs.pr-url }}")
+        ARGS=(--non-interactive --report "$INPUT_REPORT" --badge-output "$BADGE_PATH")
+        if [ -n "$INPUT_PR_URL" ]; then
+          ARGS+=(--pr-url "$INPUT_PR_URL")
         fi
-        if [ -n "${{ inputs.fail-under }}" ]; then
-          ARGS+=(--fail-under "${{ inputs.fail-under }}")
+        if [ -n "$INPUT_FAIL_UNDER" ]; then
+          ARGS+=(--fail-under "$INPUT_FAIL_UNDER")
         fi
-        if [ "${{ inputs.set-commit-status }}" = "true" ]; then
+        if [ "$INPUT_SET_COMMIT_STATUS" = "true" ]; then
           ARGS+=(--set-commit-status)
         fi
-        if [ -n "${{ inputs.extra-args }}" ]; then
-          ARGS+=(${{ inputs.extra-args }})
+        if [ -n "$INPUT_EXTRA_ARGS" ]; then
+          # shellcheck disable=SC2206
+          ARGS+=($INPUT_EXTRA_ARGS)
         fi
 
         set +e
-        node "${{ github.workspace }}/.tech-audit-tool/dist/bin/reviewPr.js" "${ARGS[@]}"
+        node "$TECH_AUDIT_TOOL_DIR/dist/bin/reviewPr.js" "${ARGS[@]}"
         AUDIT_EXIT_CODE=$?
         set -e
 
-        SCORE=$(node -e "
+        SCORE=$(BADGE_PATH="$BADGE_PATH" node -e "
           try {
-            const data = JSON.parse(require('fs').readFileSync('$BADGE_PATH', 'utf8'));
+            const data = JSON.parse(require('fs').readFileSync(process.env.BADGE_PATH, 'utf8'));
             console.log(data.message.split('/')[0]);
           } catch { console.log('unknown'); }
         ")
