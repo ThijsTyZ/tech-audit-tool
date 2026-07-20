@@ -111,11 +111,17 @@ export async function fetchPullRequestInfo(
   return result;
 }
 
+/**
+ * Detects owner/repo from the git remote at `cwd`, falling back to the
+ * GITHUB_REPOSITORY env var (set automatically on GitHub Actions runners) when
+ * the git remote can't be resolved — e.g. non-default checkouts, submodule-only
+ * checkouts, or self-hosted runners with stripped remotes.
+ */
 export function detectRepoFromGitRemote(cwd: string): {
   readonly owner: string;
   readonly repo: string;
 } {
-  let remoteUrl: string;
+  let remoteUrl: string | undefined;
   try {
     // eslint-disable-next-line sonarjs/no-os-command-from-path
     remoteUrl = execFileSync('git', ['config', '--get', 'remote.origin.url'], {
@@ -123,6 +129,23 @@ export function detectRepoFromGitRemote(cwd: string): {
       encoding: 'utf8',
     }).trim();
   } catch {
+    remoteUrl = undefined;
+  }
+
+  const match = remoteUrl === undefined ? null : gitRemoteRegex.exec(remoteUrl);
+  if (match?.[1] && match[2]) {
+    return { owner: match[1], repo: match[2] };
+  }
+
+  const githubRepository = process.env['GITHUB_REPOSITORY'];
+  if (githubRepository) {
+    const parts = githubRepository.split('/');
+    if (parts.length === 2 && parts[0] && parts[1]) {
+      return { owner: parts[0], repo: parts[1] };
+    }
+  }
+
+  if (remoteUrl === undefined) {
     throw new Error(
       'Could not detect GitHub repository from git remote. ' +
         'Make sure you are in a git repository with a GitHub remote, ' +
@@ -130,15 +153,10 @@ export function detectRepoFromGitRemote(cwd: string): {
     );
   }
 
-  const match = gitRemoteRegex.exec(remoteUrl);
-  if (!match?.[1] || !match[2]) {
-    throw new Error(
-      `Git remote origin does not point to GitHub: ${remoteUrl}. ` +
-        'Use --repo owner/repo or --pr-url instead.',
-    );
-  }
-
-  return { owner: match[1], repo: match[2] };
+  throw new Error(
+    `Git remote origin does not point to GitHub: ${remoteUrl}. ` +
+      'Use --repo owner/repo or --pr-url instead.',
+  );
 }
 
 /**
@@ -178,6 +196,53 @@ export interface GhPrBranches {
   readonly headBranch: string;
   readonly title?: string;
   readonly description?: string;
+}
+
+export type CommitStatusState = 'error' | 'failure' | 'pending' | 'success';
+
+export interface CommitStatusOptions {
+  readonly owner: string;
+  readonly repo: string;
+  readonly sha: string;
+  readonly token: string;
+  readonly state: CommitStatusState;
+  readonly description: string;
+  readonly context?: string;
+  readonly targetUrl?: string;
+}
+
+/**
+ * Sets a commit status on a given SHA via the GitHub Commit Status API, so the
+ * audit result can be surfaced as a real status check (usable as a required
+ * check in branch protection), not just the process exit code.
+ */
+export async function createCommitStatus(options: CommitStatusOptions): Promise<void> {
+  const { owner, repo, sha, token, state, description, context, targetUrl } = options;
+  const apiUrl = `https://api.github.com/repos/${owner}/${repo}/statuses/${sha}`;
+
+  const response = await fetch(apiUrl, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/vnd.github.v3+json',
+      Authorization: `token ${token}`,
+      'Content-Type': 'application/json',
+      'User-Agent': 'tech-audit-tool',
+    },
+    body: JSON.stringify({
+      state,
+      description,
+      context: context ?? 'tech-audit',
+      // eslint-disable-next-line @typescript-eslint/naming-convention -- GitHub API field
+      ...(targetUrl ? { target_url: targetUrl } : {}),
+    }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(
+      `GitHub API error setting commit status: ${String(response.status)} ${response.statusText} - ${errorText}`,
+    );
+  }
 }
 
 /**

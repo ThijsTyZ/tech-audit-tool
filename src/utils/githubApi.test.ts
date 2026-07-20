@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  createCommitStatus,
   detectRepoFromGitRemote,
   fetchPrBranchesWithGhCli,
   fetchPullRequestInfo,
@@ -12,6 +13,16 @@ import {
 vi.mock('node:child_process');
 
 const mockExecFileSync = execFileSync as unknown as ReturnType<typeof vi.fn>;
+
+function parseRequestBody(mockedFetch: typeof fetch): Record<string, unknown> {
+  const call = vi.mocked(mockedFetch).mock.calls[0];
+  const requestInit = call?.[1];
+  const body = requestInit?.body;
+  if (typeof body !== 'string') {
+    throw new TypeError('Expected fetch to have been called with a string body');
+  }
+  return JSON.parse(body) as Record<string, unknown>;
+}
 
 describe('githubApi', () => {
   beforeEach(() => {
@@ -182,6 +193,94 @@ describe('githubApi', () => {
     });
   });
 
+  describe('createCommitStatus', () => {
+    beforeEach(() => {
+      vi.stubGlobal('fetch', vi.fn());
+    });
+
+    it('should POST a status to the commit statuses endpoint', async () => {
+      vi.mocked(fetch).mockResolvedValue({ ok: true } as Response);
+
+      await createCommitStatus({
+        owner: 'owner',
+        repo: 'repo',
+        sha: 'abc123',
+        token: 'test-token',
+        state: 'success',
+        description: 'Score: 90/100',
+      });
+
+      expect(fetch).toHaveBeenCalledWith(
+        'https://api.github.com/repos/owner/repo/statuses/abc123',
+        expect.objectContaining({
+          method: 'POST',
+          headers: expect.objectContaining({
+            Authorization: 'token test-token',
+          }) as Record<string, string>,
+        }),
+      );
+      const body = parseRequestBody(fetch);
+      expect(body).toEqual({
+        state: 'success',
+        description: 'Score: 90/100',
+        context: 'tech-audit',
+      });
+    });
+
+    it('should default context to "tech-audit" when not provided', async () => {
+      vi.mocked(fetch).mockResolvedValue({ ok: true } as Response);
+
+      await createCommitStatus({
+        owner: 'owner',
+        repo: 'repo',
+        sha: 'abc123',
+        token: 'test-token',
+        state: 'failure',
+        description: 'Below threshold',
+      });
+
+      const body = parseRequestBody(fetch);
+      expect(body['context']).toBe('tech-audit');
+    });
+
+    it('should include target_url when provided', async () => {
+      vi.mocked(fetch).mockResolvedValue({ ok: true } as Response);
+
+      await createCommitStatus({
+        owner: 'owner',
+        repo: 'repo',
+        sha: 'abc123',
+        token: 'test-token',
+        state: 'success',
+        description: 'Score: 90/100',
+        targetUrl: 'https://example.com/report',
+      });
+
+      const body = parseRequestBody(fetch);
+      expect(body['target_url']).toBe('https://example.com/report');
+    });
+
+    it('should throw on API error', async () => {
+      vi.mocked(fetch).mockResolvedValue({
+        ok: false,
+        status: 422,
+        statusText: 'Unprocessable Entity',
+        text: vi.fn().mockResolvedValue('{"message":"Invalid state"}'),
+      } as unknown as Response);
+
+      await expect(
+        createCommitStatus({
+          owner: 'owner',
+          repo: 'repo',
+          sha: 'abc123',
+          token: 'test-token',
+          state: 'success',
+          description: 'Score: 90/100',
+        }),
+      ).rejects.toThrow('GitHub API error setting commit status: 422 Unprocessable Entity');
+    });
+  });
+
   describe('detectRepoFromGitRemote', () => {
     it('should detect owner/repo from an HTTPS remote URL', () => {
       mockExecFileSync.mockReturnValue('https://github.com/my-owner/my-repo.git\n');
@@ -213,21 +312,93 @@ describe('githubApi', () => {
     });
 
     it('should throw when not in a git repository', () => {
+      const originalGithubRepository = process.env['GITHUB_REPOSITORY'];
+      delete process.env['GITHUB_REPOSITORY'];
       mockExecFileSync.mockImplementation(() => {
         throw new Error('fatal: not a git repository');
       });
 
-      expect(() => detectRepoFromGitRemote('/some/path')).toThrow(
-        'Could not detect GitHub repository from git remote',
-      );
+      try {
+        expect(() => detectRepoFromGitRemote('/some/path')).toThrow(
+          'Could not detect GitHub repository from git remote',
+        );
+      } finally {
+        if (originalGithubRepository === undefined) {
+          delete process.env['GITHUB_REPOSITORY'];
+        } else {
+          process.env['GITHUB_REPOSITORY'] = originalGithubRepository;
+        }
+      }
     });
 
-    it('should throw when remote does not point to GitHub', () => {
+    it('should throw when remote does not point to GitHub and GITHUB_REPOSITORY is unset', () => {
+      const originalGithubRepository = process.env['GITHUB_REPOSITORY'];
+      delete process.env['GITHUB_REPOSITORY'];
       mockExecFileSync.mockReturnValue('https://gitlab.com/owner/repo.git\n');
 
-      expect(() => detectRepoFromGitRemote('/some/path')).toThrow(
-        'Git remote origin does not point to GitHub',
-      );
+      try {
+        expect(() => detectRepoFromGitRemote('/some/path')).toThrow(
+          'Git remote origin does not point to GitHub',
+        );
+      } finally {
+        if (originalGithubRepository === undefined) {
+          delete process.env['GITHUB_REPOSITORY'];
+        } else {
+          process.env['GITHUB_REPOSITORY'] = originalGithubRepository;
+        }
+      }
+    });
+
+    describe('GITHUB_REPOSITORY fallback', () => {
+      const originalGithubRepository = process.env['GITHUB_REPOSITORY'];
+
+      afterEach(() => {
+        if (originalGithubRepository === undefined) {
+          delete process.env['GITHUB_REPOSITORY'];
+        } else {
+          process.env['GITHUB_REPOSITORY'] = originalGithubRepository;
+        }
+      });
+
+      it('should fall back to GITHUB_REPOSITORY when the git remote lookup fails', () => {
+        mockExecFileSync.mockImplementation(() => {
+          throw new Error('fatal: not a git repository');
+        });
+        process.env['GITHUB_REPOSITORY'] = 'env-owner/env-repo';
+
+        const result = detectRepoFromGitRemote('/some/path');
+
+        expect(result).toEqual({ owner: 'env-owner', repo: 'env-repo' });
+      });
+
+      it('should fall back to GITHUB_REPOSITORY when the remote does not point to GitHub', () => {
+        mockExecFileSync.mockReturnValue('https://gitlab.com/owner/repo.git\n');
+        process.env['GITHUB_REPOSITORY'] = 'env-owner/env-repo';
+
+        const result = detectRepoFromGitRemote('/some/path');
+
+        expect(result).toEqual({ owner: 'env-owner', repo: 'env-repo' });
+      });
+
+      it('should prefer the git remote over GITHUB_REPOSITORY when both resolve', () => {
+        mockExecFileSync.mockReturnValue('https://github.com/remote-owner/remote-repo.git\n');
+        process.env['GITHUB_REPOSITORY'] = 'env-owner/env-repo';
+
+        const result = detectRepoFromGitRemote('/some/path');
+
+        expect(result).toEqual({ owner: 'remote-owner', repo: 'remote-repo' });
+      });
+
+      it('should throw when neither the git remote nor GITHUB_REPOSITORY resolve', () => {
+        mockExecFileSync.mockImplementation(() => {
+          throw new Error('fatal: not a git repository');
+        });
+        delete process.env['GITHUB_REPOSITORY'];
+
+        expect(() => detectRepoFromGitRemote('/some/path')).toThrow(
+          'Could not detect GitHub repository from git remote',
+        );
+      });
     });
   });
 

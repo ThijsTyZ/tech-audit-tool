@@ -1,0 +1,119 @@
+name: 'Tech Audit Tool'
+description: 'AI-powered code quality audit for pull requests, with a real commit status check and score badge.'
+author: 'ThijsTyZ'
+branding:
+  icon: 'check-circle'
+  color: 'purple'
+
+inputs:
+  pr-url:
+    description: >
+      Full GitHub PR URL to review (e.g. ${{ github.event.pull_request.html_url }}).
+      Leave unset to let review-pr auto-detect the PR from the GITHUB_TOKEN + repo context
+      when running inside a pull_request-triggered workflow.
+    required: false
+  fail-under:
+    description: 'Exit with a non-zero status (and a failing commit status) when the overall score is below this value.'
+    required: false
+  github-token:
+    description: 'Token used to fetch PR info, post the commit status, and (optionally) post a PR comment.'
+    required: false
+    default: ${{ github.token }}
+  anthropic-api-key:
+    description: 'Anthropic API key, for AI-powered aspects. Leave unset to run without AI aspects.'
+    required: false
+  openai-api-key:
+    description: 'OpenAI API key, used instead of Anthropic when set.'
+    required: false
+  report:
+    description: 'Report format: markdown, html, prompt, json, sarif, github-inline-all, github-inline-select.'
+    required: false
+    default: 'markdown'
+  set-commit-status:
+    description: 'Whether to post a real GitHub commit status check for the audit result.'
+    required: false
+    default: 'true'
+  badge-output:
+    description: 'Path to write a shields.io endpoint JSON badge reflecting the score. Leave unset to skip.'
+    required: false
+  extra-args:
+    description: 'Additional raw arguments appended to the review-pr invocation.'
+    required: false
+
+outputs:
+  overall-score:
+    description: 'The overall audit score (0-100).'
+    value: ${{ steps.audit.outputs.overall-score }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Checkout tech-audit-tool
+      uses: actions/checkout@v4
+      with:
+        repository: ThijsTyZ/tech-audit-tool
+        path: .tech-audit-tool
+        ref: main
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+
+    - name: Install and build tech-audit-tool
+      shell: bash
+      working-directory: .tech-audit-tool
+      run: |
+        npm ci
+        npm run build
+
+    - name: Run audit
+      id: audit
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        OPENAI_API_KEY: ${{ inputs.openai-api-key }}
+        INPUT_PR_URL: ${{ inputs.pr-url }}
+        INPUT_FAIL_UNDER: ${{ inputs.fail-under }}
+        INPUT_REPORT: ${{ inputs.report }}
+        INPUT_SET_COMMIT_STATUS: ${{ inputs.set-commit-status }}
+        INPUT_BADGE_OUTPUT: ${{ inputs.badge-output }}
+        INPUT_EXTRA_ARGS: ${{ inputs.extra-args }}
+        TECH_AUDIT_TOOL_DIR: ${{ github.workspace }}/.tech-audit-tool
+      run: |
+        set -e
+        # Always request a badge JSON, even if the caller didn't ask for one, so
+        # the overall-score output can be read back from it reliably regardless
+        # of the human-facing --report format.
+        BADGE_PATH="${INPUT_BADGE_OUTPUT:-tech-audit-badge.json}"
+
+        ARGS=(--non-interactive --report "$INPUT_REPORT" --badge-output "$BADGE_PATH")
+        if [ -n "$INPUT_PR_URL" ]; then
+          ARGS+=(--pr-url "$INPUT_PR_URL")
+        fi
+        if [ -n "$INPUT_FAIL_UNDER" ]; then
+          ARGS+=(--fail-under "$INPUT_FAIL_UNDER")
+        fi
+        if [ "$INPUT_SET_COMMIT_STATUS" = "true" ]; then
+          ARGS+=(--set-commit-status)
+        fi
+        if [ -n "$INPUT_EXTRA_ARGS" ]; then
+          # shellcheck disable=SC2206
+          ARGS+=($INPUT_EXTRA_ARGS)
+        fi
+
+        set +e
+        node "$TECH_AUDIT_TOOL_DIR/dist/bin/reviewPr.js" "${ARGS[@]}"
+        AUDIT_EXIT_CODE=$?
+        set -e
+
+        SCORE=$(BADGE_PATH="$BADGE_PATH" node -e "
+          try {
+            const data = JSON.parse(require('fs').readFileSync(process.env.BADGE_PATH, 'utf8'));
+            console.log(data.message.split('/')[0]);
+          } catch { console.log('unknown'); }
+        ")
+        echo "overall-score=$SCORE" >> "$GITHUB_OUTPUT"
+        exit $AUDIT_EXIT_CODE
