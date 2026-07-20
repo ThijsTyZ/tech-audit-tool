@@ -159,6 +159,14 @@ program
     '--issues-only',
     'Only output issues; omit scores, summaries, roadmap and passing info (markdown & html)',
   )
+  .option(
+    '--set-commit-status',
+    'Post a real GitHub commit status check for the audit result (usable as a required check)',
+  )
+  .option(
+    '--badge-output <path>',
+    'Write a shields.io endpoint JSON badge reflecting the score to this path',
+  )
   .addHelpText(
     'after',
     `
@@ -181,9 +189,13 @@ Examples:
   # CI mode (e.g. GitHub Actions): no prompts, fail the job below a score of 70
   $ review-pr --pr-url $PR_URL --non-interactive --fail-under 70
 
+  # Also post a commit status check and write a score badge
+  $ review-pr --pr-url $PR_URL --non-interactive --fail-under 70 \\
+      --set-commit-status --badge-output badge.json
+
   # Example GitHub Actions step:
   #   - run: npx review-pr --pr-url \${{ github.event.pull_request.html_url }} \\
-  #       --non-interactive --fail-under 70
+  #       --non-interactive --fail-under 70 --set-commit-status
   #     env:
   #       GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
   #       ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
