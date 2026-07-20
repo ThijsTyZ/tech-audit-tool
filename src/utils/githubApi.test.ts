@@ -312,21 +312,41 @@ describe('githubApi', () => {
     });
 
     it('should throw when not in a git repository', () => {
+      const originalGithubRepository = process.env['GITHUB_REPOSITORY'];
+      delete process.env['GITHUB_REPOSITORY'];
       mockExecFileSync.mockImplementation(() => {
         throw new Error('fatal: not a git repository');
       });
 
-      expect(() => detectRepoFromGitRemote('/some/path')).toThrow(
-        'Could not detect GitHub repository from git remote',
-      );
+      try {
+        expect(() => detectRepoFromGitRemote('/some/path')).toThrow(
+          'Could not detect GitHub repository from git remote',
+        );
+      } finally {
+        if (originalGithubRepository === undefined) {
+          delete process.env['GITHUB_REPOSITORY'];
+        } else {
+          process.env['GITHUB_REPOSITORY'] = originalGithubRepository;
+        }
+      }
     });
 
     it('should throw when remote does not point to GitHub and GITHUB_REPOSITORY is unset', () => {
+      const originalGithubRepository = process.env['GITHUB_REPOSITORY'];
+      delete process.env['GITHUB_REPOSITORY'];
       mockExecFileSync.mockReturnValue('https://gitlab.com/owner/repo.git\n');
 
-      expect(() => detectRepoFromGitRemote('/some/path')).toThrow(
-        'Git remote origin does not point to GitHub',
-      );
+      try {
+        expect(() => detectRepoFromGitRemote('/some/path')).toThrow(
+          'Git remote origin does not point to GitHub',
+        );
+      } finally {
+        if (originalGithubRepository === undefined) {
+          delete process.env['GITHUB_REPOSITORY'];
+        } else {
+          process.env['GITHUB_REPOSITORY'] = originalGithubRepository;
+        }
+      }
     });
 
     describe('GITHUB_REPOSITORY fallback', () => {
