@@ -1399,7 +1399,7 @@ function applyFailUnderThreshold(result: AuditResult, options: CliOptions): void
   }
 }
 
-async function resolveHeadCommitSha(projectPath: string): Promise<string | undefined> {
+async function resolveLocalHeadCommitSha(projectPath: string): Promise<string | undefined> {
   const { execFile } = await import('node:child_process');
   const { promisify } = await import('node:util');
   const execFileAsync = promisify(execFile);
@@ -1413,14 +1413,54 @@ async function resolveHeadCommitSha(projectPath: string): Promise<string | undef
 }
 
 /**
+ * Resolves the commit SHA to attach a status to. When a PR number is known,
+ * asks GitHub for the PR's actual head SHA — the local working tree's HEAD is
+ * not a reliable stand-in in PR-review flows that fetch a ref without checking
+ * it out (only `git rev-parse HEAD` in the audited directory), so it would
+ * post the status to the wrong commit. Falls back to the local HEAD for
+ * non-PR runs (e.g. the main audit CLI) where no PR context exists.
+ */
+async function resolveHeadCommitSha(
+  projectPath: string,
+  owner: string,
+  repo: string,
+  token: string,
+  pullRequestNumber: string | undefined,
+): Promise<string | undefined> {
+  if (pullRequestNumber !== undefined) {
+    try {
+      const { fetchPullRequestInfo } = await import('../utils/githubApi');
+      const prInfo = await fetchPullRequestInfo(owner, repo, Number(pullRequestNumber), token);
+      return prInfo.headSha;
+    } catch (error) {
+      console.warn(
+        chalk.yellow(
+          'Warning: Could not fetch PR head SHA from GitHub, falling back to local HEAD.',
+        ),
+        error,
+      );
+    }
+  }
+
+  return resolveLocalHeadCommitSha(projectPath);
+}
+
+/**
  * Sets a real GitHub commit status check for the audit result (usable as a
  * required check in branch protection), independent of the chosen --report
  * format. Requires a resolvable GitHub token, owner/repo (via git remote or
  * GITHUB_REPOSITORY), and the current HEAD commit SHA.
+ *
+ * In a multi-project (monorepo) run, each project posts its own status under a
+ * project-suffixed context (e.g. `tech-audit/api`), since all sub-projects
+ * share the same HEAD SHA and GitHub's Commit Status API keeps only the latest
+ * status per (sha, context) pair — a shared context would let the last project
+ * audited silently overwrite an earlier project's failing status.
  */
 async function setPullRequestCommitStatus(
   result: AuditResult,
   project: ProjectInfo,
+  totalProjects: number,
   options: CliOptions,
 ): Promise<void> {
   if (options.setCommitStatus !== true) return;
@@ -1447,7 +1487,13 @@ async function setPullRequestCommitStatus(
     return;
   }
 
-  const sha = await resolveHeadCommitSha(project.path);
+  const sha = await resolveHeadCommitSha(
+    project.path,
+    owner,
+    repo,
+    token,
+    options.pullRequestNumber,
+  );
   if (!sha) {
     console.warn(chalk.yellow('Warning: Could not resolve HEAD commit SHA. Skipping.'));
     return;
@@ -1457,6 +1503,9 @@ async function setPullRequestCommitStatus(
   const isBelowThreshold =
     threshold !== undefined && !Number.isNaN(threshold) && result.overallScore < threshold;
 
+  const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
+  const context = totalProjects > 1 ? `tech-audit/${safeProjectName}` : 'tech-audit';
+
   try {
     await createCommitStatus({
       owner,
@@ -1465,7 +1514,7 @@ async function setPullRequestCommitStatus(
       token,
       state: isBelowThreshold ? 'failure' : 'success',
       description: `Score: ${result.overallScore.toString()}/100`.slice(0, 140),
-      context: 'tech-audit',
+      context,
     });
     console.log(chalk.green('Commit status posted.'));
   } catch (error) {
@@ -1473,15 +1522,47 @@ async function setPullRequestCommitStatus(
   }
 }
 
-async function writeBadgeFile(result: AuditResult, options: CliOptions): Promise<void> {
+function getBadgeOutputPath(
+  badgeOutput: string,
+  project: ProjectInfo,
+  totalProjects: number,
+): string {
+  if (totalProjects <= 1) {
+    return badgeOutput;
+  }
+  const extension = path.extname(badgeOutput);
+  const base = path.basename(badgeOutput, extension);
+  const directory = path.dirname(badgeOutput);
+  const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
+  return path.join(directory, `${base}-${safeProjectName}${extension}`);
+}
+
+/**
+ * Writes a shields.io badge JSON reflecting the score. In a multi-project
+ * (monorepo) run, the path is suffixed with the project name (matching
+ * `getOutputFilename`'s convention) so each project gets its own badge instead
+ * of the last project audited silently overwriting the others.
+ */
+async function writeBadgeFile(
+  result: AuditResult,
+  project: ProjectInfo,
+  totalProjects: number,
+  options: CliOptions,
+): Promise<void> {
   if (options.badgeOutput === undefined) return;
 
   const fs = await import('node:fs/promises');
   const { badgeReporter } = await import('../reporters/BadgeReporter');
 
-  const badgeJson = badgeReporter.generateBadge(result);
-  await fs.writeFile(options.badgeOutput, badgeJson);
-  console.log(chalk.green(`Badge JSON written to: ${options.badgeOutput}`));
+  const badgeOutputPath = getBadgeOutputPath(options.badgeOutput, project, totalProjects);
+
+  try {
+    const badgeJson = badgeReporter.generateBadge(result);
+    await fs.writeFile(badgeOutputPath, badgeJson);
+    console.log(chalk.green(`Badge JSON written to: ${badgeOutputPath}`));
+  } catch (error) {
+    console.error(chalk.red(`Failed to write badge JSON to ${badgeOutputPath}:`), error);
+  }
 }
 
 async function postToGitHub(
@@ -1755,8 +1836,8 @@ export async function auditProject(
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
 
   applyFailUnderThreshold(result, options);
-  await setPullRequestCommitStatus(result, project, options);
-  await writeBadgeFile(result, options);
+  await setPullRequestCommitStatus(result, project, allProjects.length, options);
+  await writeBadgeFile(result, project, allProjects.length, options);
 
   // Score history: record and compare with previous run (skip in PR mode)
   let scoreComparison: ScoreComparison | undefined;

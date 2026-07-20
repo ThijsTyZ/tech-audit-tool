@@ -111,11 +111,17 @@ export async function fetchPullRequestInfo(
   return result;
 }
 
+/**
+ * Detects owner/repo from the git remote at `cwd`, falling back to the
+ * GITHUB_REPOSITORY env var (set automatically on GitHub Actions runners) when
+ * the git remote can't be resolved — e.g. non-default checkouts, submodule-only
+ * checkouts, or self-hosted runners with stripped remotes.
+ */
 export function detectRepoFromGitRemote(cwd: string): {
   readonly owner: string;
   readonly repo: string;
 } {
-  let remoteUrl: string;
+  let remoteUrl: string | undefined;
   try {
     // eslint-disable-next-line sonarjs/no-os-command-from-path
     remoteUrl = execFileSync('git', ['config', '--get', 'remote.origin.url'], {
@@ -123,6 +129,23 @@ export function detectRepoFromGitRemote(cwd: string): {
       encoding: 'utf8',
     }).trim();
   } catch {
+    remoteUrl = undefined;
+  }
+
+  const match = remoteUrl === undefined ? null : gitRemoteRegex.exec(remoteUrl);
+  if (match?.[1] && match[2]) {
+    return { owner: match[1], repo: match[2] };
+  }
+
+  const githubRepository = process.env['GITHUB_REPOSITORY'];
+  if (githubRepository) {
+    const parts = githubRepository.split('/');
+    if (parts.length === 2 && parts[0] && parts[1]) {
+      return { owner: parts[0], repo: parts[1] };
+    }
+  }
+
+  if (remoteUrl === undefined) {
     throw new Error(
       'Could not detect GitHub repository from git remote. ' +
         'Make sure you are in a git repository with a GitHub remote, ' +
@@ -130,15 +153,10 @@ export function detectRepoFromGitRemote(cwd: string): {
     );
   }
 
-  const match = gitRemoteRegex.exec(remoteUrl);
-  if (!match?.[1] || !match[2]) {
-    throw new Error(
-      `Git remote origin does not point to GitHub: ${remoteUrl}. ` +
-        'Use --repo owner/repo or --pr-url instead.',
-    );
-  }
-
-  return { owner: match[1], repo: match[2] };
+  throw new Error(
+    `Git remote origin does not point to GitHub: ${remoteUrl}. ` +
+      'Use --repo owner/repo or --pr-url instead.',
+  );
 }
 
 /**
