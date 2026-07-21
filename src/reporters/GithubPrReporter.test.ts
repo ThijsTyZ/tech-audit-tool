@@ -14,9 +14,13 @@ vi.mock('node:child_process', () => {
   return { exec: execMock };
 });
 
+const { mockGenerateMarkdown } = vi.hoisted(() => ({
+  mockGenerateMarkdown: vi.fn().mockReturnValue('# Mock Report'),
+}));
+
 vi.mock('../core/ReportGenerator', () => ({
   reportGenerator: {
-    generateMarkdown: vi.fn().mockReturnValue('# Mock Report'),
+    generateMarkdown: mockGenerateMarkdown,
   },
 }));
 
@@ -141,6 +145,35 @@ describe('GithubPrReporter', () => {
         expect(mockExecAsync).toHaveBeenCalledWith('git config --get remote.origin.url', {
           cwd: undefined,
         });
+      });
+
+      it('should forward config to generateMarkdown so the report can include the quality budget section', async () => {
+        mockExecAsync.mockResolvedValue({
+          stdout: 'https://github.com/owner/repo.git\n',
+          stderr: '',
+        });
+        const config = { gate: { budget: { overall: 20 } } };
+
+        await githubPrReporter.postComment(
+          mockAuditResult,
+          mockToken,
+          mockPrNumber,
+          undefined,
+          config,
+        );
+
+        expect(mockGenerateMarkdown).toHaveBeenCalledWith(mockAuditResult, config);
+      });
+
+      it('should call generateMarkdown with undefined config when none is provided', async () => {
+        mockExecAsync.mockResolvedValue({
+          stdout: 'https://github.com/owner/repo.git\n',
+          stderr: '',
+        });
+
+        await githubPrReporter.postComment(mockAuditResult, mockToken, mockPrNumber);
+
+        expect(mockGenerateMarkdown).toHaveBeenCalledWith(mockAuditResult, undefined);
       });
     });
 

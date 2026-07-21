@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 
 import { reportGenerator } from '../core/ReportGenerator';
 import {
+  type AuditConfig,
   type AuditIssue,
   type AuditResult,
   type Confidence,
@@ -584,8 +585,9 @@ export const githubPrReporter = {
     token: string,
     pullRequestNumber: string,
     projectRoot?: string,
+    config?: AuditConfig,
   ): Promise<void> {
-    const markdownReport = reportGenerator.generateMarkdown(result);
+    const markdownReport = reportGenerator.generateMarkdown(result, config);
     const { owner, repo } = await detectOwnerAndRepo(projectRoot);
     await sendRequest(owner, repo, markdownReport, token, pullRequestNumber, result.projectName);
   },
