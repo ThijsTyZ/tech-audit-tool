@@ -248,6 +248,46 @@ describe('htmlReporter', () => {
     });
   });
 
+  describe('generateHtml with quality budget', () => {
+    it('does not include a quality budget section when qualityDebt is absent', () => {
+      const output = htmlReporter.generateHtml(mockAuditResult);
+      expect(output).not.toContain('Quality Budget');
+    });
+
+    it('shows overall debt without a budget when none is configured', () => {
+      const result: AuditResult = {
+        ...mockAuditResult,
+        qualityDebt: { overall: 12, byCategory: { security: 12 } },
+      };
+      const output = htmlReporter.generateHtml(result);
+      expect(output).toContain('Quality Budget');
+      expect(output).toContain('Overall debt: 12 (no budget configured)');
+    });
+
+    it('flags overall debt exceeding the configured budget', () => {
+      const result: AuditResult = {
+        ...mockAuditResult,
+        qualityDebt: { overall: 25, byCategory: { security: 25 } },
+      };
+      const output = htmlReporter.generateHtml(result, undefined, undefined, false, {
+        gate: { budget: { overall: 20 } },
+      });
+      expect(output).toContain('Overall debt: 25 / 20 ⚠️ over budget');
+    });
+
+    it('renders a per-category breakdown table', () => {
+      const result: AuditResult = {
+        ...mockAuditResult,
+        qualityDebt: { overall: 15, byCategory: { security: 10, quality: 5 } },
+      };
+      const output = htmlReporter.generateHtml(result, undefined, undefined, false, {
+        gate: { budget: { categories: { security: 8 } } },
+      });
+      expect(output).toContain('<td>security</td><td>10 ⚠️</td><td>8</td>');
+      expect(output).toContain('<td>quality</td><td>5</td><td>—</td>');
+    });
+  });
+
   describe('renderAspectSummary', () => {
     it('should include the aspect name', () => {
       const aspect = mockAuditResult.aspects[0];

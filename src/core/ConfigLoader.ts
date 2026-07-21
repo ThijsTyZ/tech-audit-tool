@@ -26,27 +26,40 @@ const validCategories = new Set<AuditCategory>([
   'vibecheck',
 ]);
 
-function validateCategoryWeights(config: AuditConfig, configPath: string): AuditConfig['weights'] {
-  if (config.weights === undefined) {
-    return undefined;
-  }
+interface CategoryNumberMapResult {
+  readonly result: Partial<Readonly<Record<AuditCategory, number>>> | undefined;
+  readonly hasInvalid: boolean;
+}
 
+/**
+ * Validates an object mapping `AuditCategory` keys to numbers (used for
+ * category weights, per-category thresholds, and per-category budgets):
+ * rejects unknown categories and values that fail `isValueValid`, warning and
+ * dropping each invalid entry rather than failing the whole map.
+ */
+function validateCategoryNumberMap(
+  map: Readonly<Record<string, number>>,
+  fieldName: string,
+  configPath: string,
+  isValueValid: (value: number) => boolean,
+  invalidValueLabel: string,
+  invalidValueMessage: string,
+): CategoryNumberMapResult {
   const validatedEntries: Array<[string, number]> = [];
   let hasInvalid = false;
 
-  for (const [key, value] of Object.entries(config.weights)) {
+  for (const [key, value] of Object.entries(map)) {
     if (!validCategories.has(key as AuditCategory)) {
       console.warn(
-        `Warning: Unknown category weight "${key}" in ${configPath}. ` +
+        `Warning: Unknown category "${key}" in "${fieldName}" in ${configPath}. ` +
           `Valid categories are: ${[...validCategories].join(', ')}.`,
       );
       hasInvalid = true;
       continue;
     }
-    if (typeof value !== 'number' || value <= 0 || !Number.isFinite(value)) {
+    if (typeof value !== 'number' || !isValueValid(value)) {
       console.warn(
-        `Warning: Invalid weight for category "${key}" in ${configPath}: ${String(value)}. ` +
-          `Weight must be a positive finite number. Using default.`,
+        `Warning: Invalid ${invalidValueLabel} "${key}" in ${configPath}: ${String(value)}. ${invalidValueMessage}`,
       );
       hasInvalid = true;
       continue;
@@ -54,11 +67,29 @@ function validateCategoryWeights(config: AuditConfig, configPath: string): Audit
     validatedEntries.push([key, value]);
   }
 
-  if (!hasInvalid) {
-    return config.weights;
+  const result =
+    validatedEntries.length > 0
+      ? (Object.fromEntries(validatedEntries) as Partial<Readonly<Record<AuditCategory, number>>>)
+      : undefined;
+
+  return { result, hasInvalid };
+}
+
+function validateCategoryWeights(config: AuditConfig, configPath: string): AuditConfig['weights'] {
+  if (config.weights === undefined) {
+    return undefined;
   }
 
-  return Object.fromEntries(validatedEntries) as AuditConfig['weights'];
+  const { result, hasInvalid } = validateCategoryNumberMap(
+    config.weights,
+    'weights',
+    configPath,
+    (value) => value > 0 && Number.isFinite(value),
+    'weight for category',
+    'Weight must be a positive finite number. Using default.',
+  );
+
+  return hasInvalid ? (result as AuditConfig['weights']) : config.weights;
 }
 
 function validateAspectWeights(
@@ -271,34 +302,18 @@ function validateThresholds(config: AuditConfig, configPath: string): AuditConfi
       );
       isInvalid = true;
     } else {
-      const validatedEntries: Array<[string, number]> = [];
-
-      for (const [key, value] of Object.entries(rawCritical)) {
-        if (!validCategories.has(key as AuditCategory)) {
-          console.warn(
-            `Warning: Unknown category "${key}" in "thresholds.critical" in ${configPath}. ` +
-              `Valid categories are: ${[...validCategories].join(', ')}.`,
-          );
-          isInvalid = true;
-          continue;
-        }
-        if (typeof value !== 'number' || value < 0 || value > 100) {
-          console.warn(
-            `Warning: Invalid threshold for category "${key}" in ${configPath}: ${String(value)}. ` +
-              `Must be a number between 0 and 100.`,
-          );
-          isInvalid = true;
-          continue;
-        }
-        validatedEntries.push([key, value]);
+      const { result, hasInvalid } = validateCategoryNumberMap(
+        rawCritical as Readonly<Record<string, number>>,
+        'thresholds.critical',
+        configPath,
+        (value) => value >= 0 && value <= 100,
+        'threshold for category',
+        'Must be a number between 0 and 100.',
+      );
+      critical = result;
+      if (hasInvalid) {
+        isInvalid = true;
       }
-
-      critical =
-        validatedEntries.length > 0
-          ? (Object.fromEntries(validatedEntries) as Partial<
-              Readonly<Record<AuditCategory, number>>
-            >)
-          : undefined;
     }
   }
 
@@ -456,6 +471,72 @@ function validateBaselineConfig(config: AuditConfig, configPath: string): AuditC
 
 const validConfidenceLevels = new Set<Confidence>(['low', 'medium', 'high']);
 
+function validateBudgetCategories(
+  categories: unknown,
+  configPath: string,
+): Partial<Readonly<Record<AuditCategory, number>>> | undefined {
+  if (typeof categories !== 'object' || categories === null || Array.isArray(categories)) {
+    console.warn(
+      `Warning: Invalid value for "gate.budget.categories" in ${configPath}. Expected an object.`,
+    );
+    return undefined;
+  }
+
+  const { result } = validateCategoryNumberMap(
+    categories as Readonly<Record<string, number>>,
+    'gate.budget.categories',
+    configPath,
+    (value) => value >= 0 && Number.isFinite(value),
+    'budget for category',
+    'Must be a non-negative finite number.',
+  );
+
+  return result;
+}
+
+function validateBudgetConfig(
+  gate: NonNullable<AuditConfig['gate']>,
+  configPath: string,
+): NonNullable<AuditConfig['gate']>['budget'] {
+  if (gate.budget === undefined) {
+    return undefined;
+  }
+
+  const rawBudget: unknown = gate.budget;
+  if (typeof rawBudget !== 'object' || rawBudget === null || Array.isArray(rawBudget)) {
+    console.warn(
+      `Warning: Invalid value for "gate.budget" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  const { overall, categories } = gate.budget;
+
+  let sanitizedOverall: number | undefined;
+  if (overall !== undefined) {
+    if (typeof overall !== 'number' || overall < 0 || !Number.isFinite(overall)) {
+      console.warn(
+        `Warning: Invalid value for "gate.budget.overall" in ${configPath}: ${JSON.stringify(overall)}. ` +
+          `Must be a non-negative finite number. Ignoring.`,
+      );
+    } else {
+      sanitizedOverall = overall;
+    }
+  }
+
+  const sanitizedCategories =
+    categories === undefined ? undefined : validateBudgetCategories(categories, configPath);
+
+  if (sanitizedOverall === undefined && sanitizedCategories === undefined) {
+    return undefined;
+  }
+
+  return {
+    ...(sanitizedOverall === undefined ? {} : { overall: sanitizedOverall }),
+    ...(sanitizedCategories === undefined ? {} : { categories: sanitizedCategories }),
+  };
+}
+
 function validateGateConfig(config: AuditConfig, configPath: string): AuditConfig['gate'] {
   if (config.gate === undefined) {
     return undefined;
@@ -470,16 +551,25 @@ function validateGateConfig(config: AuditConfig, configPath: string): AuditConfi
     return undefined;
   }
 
+  const sanitizedBudget = validateBudgetConfig(config.gate, configPath);
+
   const { minConfidence } = config.gate;
   if (minConfidence !== undefined && !validConfidenceLevels.has(minConfidence)) {
     console.warn(
       `Warning: Invalid value for "gate.minConfidence" in ${configPath}. ` +
         `Expected one of low, medium, high. Ignoring.`,
     );
-    return {};
+    return sanitizedBudget === undefined ? {} : { budget: sanitizedBudget };
   }
 
-  return config.gate;
+  if (sanitizedBudget === config.gate.budget) {
+    return config.gate;
+  }
+
+  return {
+    ...(minConfidence === undefined ? {} : { minConfidence }),
+    ...(sanitizedBudget === undefined ? {} : { budget: sanitizedBudget }),
+  };
 }
 
 const validDiffAwareModes = new Set<DiffAwareMode>(['demote', 'suppress', 'off']);

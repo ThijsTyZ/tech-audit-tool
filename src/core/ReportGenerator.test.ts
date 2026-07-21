@@ -124,6 +124,48 @@ describe('reportGenerator', () => {
     });
   });
 
+  describe('generateMarkdown with quality budget', () => {
+    it('does not include a quality budget section when qualityDebt is absent', () => {
+      const result = makeResult();
+      const markdown = reportGenerator.generateMarkdown(result);
+      expect(markdown).not.toContain('Quality Budget');
+    });
+
+    it('shows overall debt without a budget when none is configured', () => {
+      const result = makeResult({ qualityDebt: { overall: 12, byCategory: { security: 12 } } });
+      const markdown = reportGenerator.generateMarkdown(result);
+      expect(markdown).toContain('Quality Budget');
+      expect(markdown).toContain('**Overall debt:** 12 (no budget configured)');
+    });
+
+    it('shows overall debt against the configured budget, within budget', () => {
+      const result = makeResult({ qualityDebt: { overall: 8, byCategory: { security: 8 } } });
+      const config: AuditConfig = { gate: { budget: { overall: 20 } } };
+      const markdown = reportGenerator.generateMarkdown(result, config);
+      expect(markdown).toContain('**Overall debt:** 8 / 20');
+      expect(markdown).not.toContain('over budget');
+    });
+
+    it('flags overall debt exceeding the configured budget', () => {
+      const result = makeResult({ qualityDebt: { overall: 25, byCategory: { security: 25 } } });
+      const config: AuditConfig = { gate: { budget: { overall: 20 } } };
+      const markdown = reportGenerator.generateMarkdown(result, config);
+      expect(markdown).toContain('**Overall debt:** 25 / 20 ⚠️ over budget');
+    });
+
+    it('renders a per-category breakdown table', () => {
+      const result = makeResult({
+        qualityDebt: { overall: 15, byCategory: { security: 10, quality: 5 } },
+      });
+      const config: AuditConfig = {
+        gate: { budget: { categories: { security: 8 } } },
+      };
+      const markdown = reportGenerator.generateMarkdown(result, config);
+      expect(markdown).toContain('| security | 10 ⚠️ | 8 |');
+      expect(markdown).toContain('| quality | 5 | — |');
+    });
+  });
+
   describe('generateMarkdown with score comparison (trend section)', () => {
     it('does not include trend section when no comparison is provided', () => {
       const result = makeResult();

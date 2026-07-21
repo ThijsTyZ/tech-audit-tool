@@ -11,6 +11,7 @@ import {
 } from '../types';
 import { applyDiffAwareness } from './DiffAwareness';
 import { computeProductionReadiness } from './ProductionReadinessCalculator';
+import { computeQualityDebt } from './QualityDebt';
 
 class AspectTimeoutError extends Error {
   public constructor(aspectName: string, timeoutSeconds: number) {
@@ -72,10 +73,14 @@ export class AuditRunner {
     overallScore = this.applySecurityScoreCap(overallScore, rawResults, context);
 
     let results = rawResults;
+    let qualityDebt: AuditResult['qualityDebt'];
     if (context.isPullRequestMode) {
       // Weigh issues on code this PR actually changed heavier than issues on
       // untouched code, after scoring so pre-existing criticals still cap the score.
       results = await applyDiffAwareness(results, context);
+      // Budget-based gating only makes sense against what the PR itself
+      // introduced, so debt is computed from the diff-aware results.
+      qualityDebt = computeQualityDebt(results, this.aspectCategories);
     }
 
     let projectName = 'Unknown Project';
@@ -105,6 +110,7 @@ export class AuditRunner {
       isPullRequestMode: context.isPullRequestMode,
       productionReadiness,
       filesScanned,
+      ...(qualityDebt === undefined ? {} : { qualityDebt }),
     };
   }
 
