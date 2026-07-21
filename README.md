@@ -403,6 +403,48 @@ The `--baseline <path>` flag overrides the configured path. Scores are **not**
 recalculated when issues are suppressed — they reflect overall code quality, not the
 count of currently-visible issues.
 
+### False-Positive Feedback Loop
+
+Unlike the baseline (a one-time snapshot), false positives are marked **one issue at a
+time** and recorded in `.techauditrc.falsepositives.json` — an auditable list of
+`{ fingerprint, reason, markedBy, markedAt }` entries, intended to be committed so the
+history is visible via `git log`/`git blame`.
+
+In PR review mode (`review-pr`, when posting inline comments), reply to a posted issue
+comment with:
+
+```
+/tech-audit false-positive: <reason>
+```
+
+On the next run, the tool scans the PR's comments for this convention, resolves the
+reply back to the exact issue via a fingerprint embedded (invisibly) in the original
+comment, and records a new entry — the issue is suppressed starting with that run. This
+only works for inline/file-level comments (each tied to one specific issue); summary
+comments covering multiple out-of-diff issues are not repliable to a single issue on
+GitHub's API and are out of scope.
+
+Alternatively, react to a posted issue comment with 👎 (thumbs down) — a lower-friction
+way to mark the same issue as a false positive without typing a reply. Since a reaction
+carries no free text, the recorded reason is a fixed placeholder
+(`"Marked via 👎 reaction"`) instead of an explicit one; use the reply convention above
+if you want to record _why_. Both mechanisms can be used interchangeably or together —
+if the same issue gets both a reply and a 👎, the reply's explicit reason wins. Like
+replies, reactions only work on inline/file-level comments, not summary comments.
+
+Entries can also be added directly to the config file:
+
+```json
+{
+  "falsePositives": {
+    "path": ".techauditrc.falsepositives.json"
+  }
+}
+```
+
+The `--false-positives <path>` flag overrides the configured path. As with the baseline,
+scores are not recalculated when issues are suppressed this way.
+
 ### Confidence Gate
 
 Each issue can carry a `confidence` of `low`, `medium`, or `high`. The gate can hide

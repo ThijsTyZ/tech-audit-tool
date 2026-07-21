@@ -30,6 +30,7 @@ import {
   type Severity,
 } from '../types';
 import { allConfidenceLevels } from '../utils/confidenceFilter';
+import { computeIssueFingerprint } from '../utils/issueFingerprint';
 import { allSeverityLevels, filterResultsByLevel } from '../utils/levelFilter';
 
 export interface ProjectInfo {
@@ -84,6 +85,8 @@ export interface CliOptions {
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --update-baseline flag
   updateBaseline?: boolean;
   baseline?: string;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --false-positives flag
+  falsePositives?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --min-confidence flag
   minConfidence?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --issues-only flag
@@ -1198,6 +1201,24 @@ function logBatchResult(batchResult: BatchPostResult): void {
   }
 }
 
+/**
+ * Computes each issue's suppression fingerprint (see `computeIssueFingerprint`)
+ * keyed by the issue object itself, so it can be threaded through the GitHub
+ * posting pipeline the same way per-issue fix suggestions are — the aspect
+ * association (`aspectId`) needed to compute it is only available here, at
+ * `result.aspects`, and is otherwise lost once issues are flattened for
+ * posting.
+ */
+function computeFingerprintsByIssue(result: AuditResult): ReadonlyMap<AuditIssue, string> {
+  const fingerprints = new Map<AuditIssue, string>();
+  for (const aspect of result.aspects) {
+    for (const issue of aspect.issues) {
+      fingerprints.set(issue, computeIssueFingerprint(aspect.aspectId, issue));
+    }
+  }
+  return fingerprints;
+}
+
 async function selectAndPostIssues(
   result: AuditResult,
   token: string,
@@ -1216,6 +1237,7 @@ async function selectAndPostIssues(
     console.log(chalk.green('No issues found — nothing to post.'));
     return;
   }
+  const fingerprints = computeFingerprintsByIssue(result);
 
   if (isNonInteractiveModeEnabled) {
     // CI mode: post everything that is new, no prompts
@@ -1230,10 +1252,10 @@ async function selectAndPostIssues(
       );
     }
     if (options.dryRun === true) {
-      printDryRunPlan(poster.renderPlan(allIssues, ciFixes));
+      printDryRunPlan(poster.renderPlan(allIssues, ciFixes, fingerprints));
       return;
     }
-    logBatchResult(await poster.postBatch(allIssues, ciFixes));
+    logBatchResult(await poster.postBatch(allIssues, ciFixes, fingerprints));
     return;
   }
 
@@ -1349,12 +1371,12 @@ async function selectAndPostIssues(
   }
 
   if (options.dryRun === true) {
-    printDryRunPlan(poster.renderPlan(issuesToPost, fixes));
+    printDryRunPlan(poster.renderPlan(issuesToPost, fixes, fingerprints));
     return;
   }
 
   console.log(chalk.cyan(`Posting ${String(issuesToPost.length)} issue(s) to the PR...`));
-  const batchResult = await poster.postBatch(issuesToPost, fixes);
+  const batchResult = await poster.postBatch(issuesToPost, fixes, fingerprints);
   logBatchResult(batchResult);
 }
 
@@ -1500,6 +1522,57 @@ async function resolveHeadCommitSha(
   }
 
   return resolveLocalHeadCommitSha(projectPath);
+}
+
+/**
+ * Ingests false-positive marks left on PR comments — either a reply matching
+ * the `/tech-audit false-positive: <reason>` convention or a 👎 reaction (see
+ * `collectFalsePositiveMarks`, which fetches the PR's comments once and
+ * resolves reply-vs-reaction precedence) — and records them to the
+ * false-positives file, so the issue is suppressed starting with this run.
+ * Best-effort: silently does nothing without a resolvable token/owner/repo,
+ * since this is a convenience on top of the primary config-file suppression
+ * mechanism.
+ */
+async function ingestFalsePositiveMarksFromPr(
+  project: ProjectInfo,
+  options: CliOptions,
+  falsePositivesPath: string | undefined,
+): Promise<void> {
+  if (options.pullRequestNumber === undefined) return;
+
+  const { resolveGithubToken, detectRepoFromGitRemote } = await import('../utils/githubApi');
+  const token = resolveGithubToken(options.githubToken);
+  if (!token) return;
+
+  let owner: string;
+  let repo: string;
+  try {
+    ({ owner, repo } = detectRepoFromGitRemote(project.path));
+  } catch {
+    return;
+  }
+
+  const { collectFalsePositiveMarks } = await import('../reporters/GithubPrReporter');
+  const marks = await collectFalsePositiveMarks(owner, repo, options.pullRequestNumber, token);
+  if (marks.length === 0) return;
+
+  const { addFalsePositive } = await import('../core/FalsePositives');
+  for (const mark of marks) {
+    await addFalsePositive(
+      project.path,
+      {
+        fingerprint: mark.fingerprint,
+        reason: mark.reason,
+        markedBy: mark.markedBy,
+        markedAt: new Date().toISOString(),
+      },
+      falsePositivesPath,
+    );
+  }
+  console.log(
+    chalk.gray(`Recorded ${marks.length.toString()} new false-positive mark(s) from PR comments.`),
+  );
 }
 
 /**
@@ -1688,6 +1761,7 @@ async function postToGitHub(
     } else if (options.report === 'github-inline-all') {
       const { githubPrReporter } = await import('../reporters/GithubPrReporter');
       const issuesToPost = result.aspects.flatMap((aspect) => [...aspect.issues]);
+      const fingerprints = computeFingerprintsByIssue(result);
 
       let fixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
       const shouldGenerateFixes = await shouldRunFixSuggestions(
@@ -1714,7 +1788,7 @@ async function postToGitHub(
           options.pullRequestNumber,
           project.path,
         );
-        printDryRunPlan(poster.renderPlan(issuesToPost, fixes));
+        printDryRunPlan(poster.renderPlan(issuesToPost, fixes, fingerprints));
         return;
       }
 
@@ -1725,6 +1799,7 @@ async function postToGitHub(
         project.path,
         issuesToPost,
         fixes,
+        fingerprints,
       );
       logBatchResult(batchResult);
       console.log(
@@ -1876,6 +1951,25 @@ export async function auditProject(
     if (suppression.suppressedCount > 0) {
       console.log(
         chalk.gray(`Suppressed by baseline: ${suppression.suppressedCount.toString()} issue(s)`),
+      );
+    }
+  }
+
+  const falsePositivesPath = options.falsePositives ?? config.falsePositives?.path;
+  if (result.isPullRequestMode && options.pullRequestNumber !== undefined) {
+    await ingestFalsePositiveMarksFromPr(project, options, falsePositivesPath);
+  }
+  const { loadFalsePositives, applyFalsePositiveSuppression } =
+    await import('../core/FalsePositives');
+  const falsePositiveEntries = await loadFalsePositives(project.path, falsePositivesPath);
+  if (falsePositiveEntries !== undefined && falsePositiveEntries.length > 0) {
+    const suppression = applyFalsePositiveSuppression(result, falsePositiveEntries);
+    result = suppression.result;
+    if (suppression.suppressedCount > 0) {
+      console.log(
+        chalk.gray(
+          `Suppressed by false-positive marks: ${suppression.suppressedCount.toString()} issue(s)`,
+        ),
       );
     }
   }

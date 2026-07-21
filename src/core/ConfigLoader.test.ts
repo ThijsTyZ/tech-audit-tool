@@ -474,6 +474,53 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('falsePositives validation', () => {
+    it('accepts a valid falsePositives.path value', async () => {
+      const configData = { falsePositives: { path: '.techauditrc.falsepositives.json' } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+      expect(config.falsePositives?.path).toBe('.techauditrc.falsepositives.json');
+    });
+
+    it('drops an invalid falsePositives.path value with a warning', async () => {
+      const configData = { falsePositives: { path: 123 } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('falsePositives.path'));
+      expect(config.falsePositives).toBeUndefined();
+    });
+
+    it('ignores a non-object falsePositives value with a warning', async () => {
+      const configData = { falsePositives: 'yes' };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"falsePositives"'));
+      expect(config.falsePositives).toBeUndefined();
+    });
+
+    it('treats a blank falsePositives.path as unset', async () => {
+      const configData = { falsePositives: { path: '   ' } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('falsePositives.path'));
+      expect(config.falsePositives).toEqual({});
+    });
+  });
+
   it('warns on invalid JSON in config file', async () => {
     mockFs.access.mockResolvedValue(undefined);
     mockFs.readFile.mockResolvedValue(Buffer.from('{ invalid json }'));
