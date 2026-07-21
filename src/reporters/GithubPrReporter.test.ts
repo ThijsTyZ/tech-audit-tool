@@ -4,11 +4,10 @@ import { type AuditIssue, type AuditResult, type FixSuggestion } from '../types'
 import {
   buildFalsePositiveMarker,
   buildIssueMarker,
+  collectFalsePositiveMarks,
   type FalsePositiveMark,
   githubPrReporter,
-  mergeFalsePositiveMarks,
-  scanForFalsePositiveMarks,
-  scanForFalsePositiveReactions,
+  resolveFalsePositiveMarks,
 } from './GithubPrReporter';
 
 const { mockExecAsync } = vi.hoisted(() => ({
@@ -607,134 +606,8 @@ describe('GithubPrReporter', () => {
     });
   });
 
-  describe('scanForFalsePositiveMarks', () => {
+  describe('collectFalsePositiveMarks', () => {
     const parentComment = {
-      id: 1,
-      body: `Some issue found.\n\n${buildFalsePositiveMarker('abc123def4567890')}`,
-      user: { login: 'tech-audit-bot' },
-    };
-
-    function stubComments(comments: ReadonlyArray<Record<string, unknown>>): void {
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (url: string) => {
-          if (url.includes('/pulls/42/comments')) {
-            return { ok: true, json: async () => comments } as unknown as Response;
-          }
-          return { ok: true, json: async () => [] } as unknown as Response;
-        }),
-      );
-    }
-
-    it('resolves a reply to the fingerprint embedded in its parent comment', async () => {
-      const reply = {
-        id: 2,
-        body: '/tech-audit false-positive: this is intentional test-only code',
-        user: { login: 'octocat' },
-        in_reply_to_id: 1,
-      };
-      stubComments([parentComment, reply]);
-
-      const marks = await scanForFalsePositiveMarks('owner', 'repo', '42', mockToken);
-
-      expect(marks).toEqual([
-        {
-          fingerprint: 'abc123def4567890',
-          reason: 'this is intentional test-only code',
-          markedBy: 'octocat',
-        },
-      ]);
-    });
-
-    it('is case-insensitive and trims the reason', async () => {
-      const reply = {
-        id: 2,
-        body: '/TECH-AUDIT FALSE-POSITIVE:   trailing spaces reason   ',
-        user: { login: 'octocat' },
-        in_reply_to_id: 1,
-      };
-      stubComments([parentComment, reply]);
-
-      const marks = await scanForFalsePositiveMarks('owner', 'repo', '42', mockToken);
-
-      expect(marks).toHaveLength(1);
-      expect(marks[0]?.reason).toBe('trailing spaces reason');
-    });
-
-    it('ignores replies that do not match the convention', async () => {
-      const reply = {
-        id: 2,
-        body: 'thanks for flagging this, will fix',
-        user: { login: 'octocat' },
-        in_reply_to_id: 1,
-      };
-      stubComments([parentComment, reply]);
-
-      const marks = await scanForFalsePositiveMarks('owner', 'repo', '42', mockToken);
-
-      expect(marks).toEqual([]);
-    });
-
-    it('ignores replies whose parent comment has no fingerprint marker', async () => {
-      const parentWithoutMarker = { id: 1, body: 'Some issue found.', user: { login: 'bot' } };
-      const reply = {
-        id: 2,
-        body: '/tech-audit false-positive: nope',
-        user: { login: 'octocat' },
-        in_reply_to_id: 1,
-      };
-      stubComments([parentWithoutMarker, reply]);
-
-      const marks = await scanForFalsePositiveMarks('owner', 'repo', '42', mockToken);
-
-      expect(marks).toEqual([]);
-    });
-
-    it('ignores top-level comments that are not replies', async () => {
-      const topLevel = {
-        id: 2,
-        body: '/tech-audit false-positive: reason',
-        user: { login: 'octocat' },
-      };
-      stubComments([parentComment, topLevel]);
-
-      const marks = await scanForFalsePositiveMarks('owner', 'repo', '42', mockToken);
-
-      expect(marks).toEqual([]);
-    });
-
-    it('falls back to "unknown" when the reply has no user', async () => {
-      const reply = {
-        id: 2,
-        body: '/tech-audit false-positive: reason',
-        in_reply_to_id: 1,
-      };
-      stubComments([parentComment, reply]);
-
-      const marks = await scanForFalsePositiveMarks('owner', 'repo', '42', mockToken);
-
-      expect(marks[0]?.markedBy).toBe('unknown');
-    });
-
-    it('returns an empty array when the API request fails', async () => {
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false } as unknown as Response));
-
-      const marks = await scanForFalsePositiveMarks('owner', 'repo', '42', mockToken);
-
-      expect(marks).toEqual([]);
-    });
-
-    it('returns an empty array when fetch throws', async () => {
-      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network error')));
-
-      const marks = await scanForFalsePositiveMarks('owner', 'repo', '42', mockToken);
-
-      expect(marks).toEqual([]);
-    });
-  });
-
-  describe('scanForFalsePositiveReactions', () => {
-    const markedComment = {
       id: 1,
       body: `Some issue found.\n\n${buildFalsePositiveMarker('abc123def4567890')}`,
       user: { login: 'tech-audit-bot' },
@@ -747,7 +620,7 @@ describe('GithubPrReporter', () => {
 
     function stubCommentsAndReactions(
       comments: ReadonlyArray<Record<string, unknown>>,
-      reactionsByCommentId: Readonly<Record<number, ReadonlyArray<Record<string, unknown>>>>,
+      reactionsByCommentId: Readonly<Record<number, ReadonlyArray<Record<string, unknown>>>> = {},
     ): ReturnType<typeof vi.fn> {
       const fetchMock = vi.fn(async (url: string) => {
         if (url.includes('/pulls/42/comments')) {
@@ -767,12 +640,119 @@ describe('GithubPrReporter', () => {
       return fetchMock;
     }
 
+    it('fetches the comment list only once for both the reply and reaction scans', async () => {
+      const reply = {
+        id: 2,
+        body: '/tech-audit false-positive: this is intentional test-only code',
+        user: { login: 'octocat' },
+        in_reply_to_id: 1,
+      };
+      const fetchMock = stubCommentsAndReactions([parentComment, reply]);
+
+      await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
+
+      const commentListCalls = fetchMock.mock.calls.filter(([url]) =>
+        (url as string).includes('/pulls/42/comments?'),
+      );
+      expect(commentListCalls).toHaveLength(1);
+    });
+
+    it('resolves a reply to the fingerprint embedded in its parent comment', async () => {
+      const reply = {
+        id: 2,
+        body: '/tech-audit false-positive: this is intentional test-only code',
+        user: { login: 'octocat' },
+        in_reply_to_id: 1,
+      };
+      stubCommentsAndReactions([parentComment, reply]);
+
+      const marks = await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
+
+      expect(marks).toEqual([
+        {
+          fingerprint: 'abc123def4567890',
+          reason: 'this is intentional test-only code',
+          markedBy: 'octocat',
+        },
+      ]);
+    });
+
+    it('is case-insensitive and trims the reason', async () => {
+      const reply = {
+        id: 2,
+        body: '/TECH-AUDIT FALSE-POSITIVE:   trailing spaces reason   ',
+        user: { login: 'octocat' },
+        in_reply_to_id: 1,
+      };
+      stubCommentsAndReactions([parentComment, reply]);
+
+      const marks = await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
+
+      expect(marks).toHaveLength(1);
+      expect(marks[0]?.reason).toBe('trailing spaces reason');
+    });
+
+    it('ignores replies that do not match the convention', async () => {
+      const reply = {
+        id: 2,
+        body: 'thanks for flagging this, will fix',
+        user: { login: 'octocat' },
+        in_reply_to_id: 1,
+      };
+      stubCommentsAndReactions([parentComment, reply]);
+
+      const marks = await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
+
+      expect(marks).toEqual([]);
+    });
+
+    it('ignores replies whose parent comment has no fingerprint marker', async () => {
+      const parentWithoutMarker = { id: 1, body: 'Some issue found.', user: { login: 'bot' } };
+      const reply = {
+        id: 2,
+        body: '/tech-audit false-positive: nope',
+        user: { login: 'octocat' },
+        in_reply_to_id: 1,
+      };
+      stubCommentsAndReactions([parentWithoutMarker, reply]);
+
+      const marks = await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
+
+      expect(marks).toEqual([]);
+    });
+
+    it('ignores top-level comments that are not replies', async () => {
+      const topLevel = {
+        id: 2,
+        body: '/tech-audit false-positive: reason',
+        user: { login: 'octocat' },
+      };
+      stubCommentsAndReactions([parentComment, topLevel]);
+
+      const marks = await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
+
+      expect(marks).toEqual([]);
+    });
+
+    it('falls back to "unknown" when the reply has no user', async () => {
+      const reply = {
+        id: 2,
+        body: '/tech-audit false-positive: reason',
+        in_reply_to_id: 1,
+      };
+      stubCommentsAndReactions([parentComment, reply]);
+
+      const marks = await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
+
+      expect(marks[0]?.markedBy).toBe('unknown');
+    });
+
     it('resolves a 👎 reaction to the fingerprint embedded in the comment', async () => {
-      stubCommentsAndReactions([markedComment], {
+      stubCommentsAndReactions([parentComment], {
         1: [{ id: 10, content: '-1', user: { login: 'octocat' } }],
       });
 
-      const marks = await scanForFalsePositiveReactions('owner', 'repo', '42', mockToken);
+      const marks = await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
 
       expect(marks).toEqual([
         {
@@ -784,22 +764,22 @@ describe('GithubPrReporter', () => {
     });
 
     it('ignores non-thumbs-down reactions', async () => {
-      stubCommentsAndReactions([markedComment], {
+      stubCommentsAndReactions([parentComment], {
         1: [
           { id: 10, content: '+1', user: { login: 'octocat' } },
           { id: 11, content: 'heart', user: { login: 'octocat' } },
         ],
       });
 
-      const marks = await scanForFalsePositiveReactions('owner', 'repo', '42', mockToken);
+      const marks = await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
 
       expect(marks).toEqual([]);
     });
 
     it('does not fetch reactions for comments without a fingerprint marker', async () => {
-      const fetchMock = stubCommentsAndReactions([unmarkedComment], {});
+      const fetchMock = stubCommentsAndReactions([unmarkedComment]);
 
-      const marks = await scanForFalsePositiveReactions('owner', 'repo', '42', mockToken);
+      const marks = await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
 
       expect(marks).toEqual([]);
       const reactionCalls = fetchMock.mock.calls.filter(([url]) =>
@@ -808,29 +788,36 @@ describe('GithubPrReporter', () => {
       expect(reactionCalls).toHaveLength(0);
     });
 
-    it('returns a separate mark for each user who reacted with 👎', async () => {
-      stubCommentsAndReactions([markedComment], {
-        1: [
-          { id: 10, content: '-1', user: { login: 'octocat' } },
-          { id: 11, content: '-1', user: { login: 'hubot' } },
-        ],
-      });
-
-      const marks = await scanForFalsePositiveReactions('owner', 'repo', '42', mockToken);
-
-      expect(marks).toHaveLength(2);
-      expect(marks.map((mark) => mark.markedBy)).toEqual(['octocat', 'hubot']);
-      expect(marks.every((mark) => mark.fingerprint === 'abc123def4567890')).toBe(true);
-    });
-
     it('falls back to "unknown" when the reaction has no user', async () => {
-      stubCommentsAndReactions([markedComment], {
+      stubCommentsAndReactions([parentComment], {
         1: [{ id: 10, content: '-1' }],
       });
 
-      const marks = await scanForFalsePositiveReactions('owner', 'repo', '42', mockToken);
+      const marks = await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
 
       expect(marks[0]?.markedBy).toBe('unknown');
+    });
+
+    it('prefers the explicit reply reason over the reaction placeholder for the same issue', async () => {
+      const reply = {
+        id: 2,
+        body: '/tech-audit false-positive: this is intentional test-only code',
+        user: { login: 'octocat' },
+        in_reply_to_id: 1,
+      };
+      stubCommentsAndReactions([parentComment, reply], {
+        1: [{ id: 10, content: '-1', user: { login: 'hubot' } }],
+      });
+
+      const marks = await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
+
+      expect(marks).toEqual([
+        {
+          fingerprint: 'abc123def4567890',
+          reason: 'this is intentional test-only code',
+          markedBy: 'octocat',
+        },
+      ]);
     });
 
     it('skips a comment whose reactions request fails, but still processes others', async () => {
@@ -845,7 +832,7 @@ describe('GithubPrReporter', () => {
           if (url.includes('/pulls/42/comments')) {
             return {
               ok: true,
-              json: async () => [markedComment, secondMarkedComment],
+              json: async () => [parentComment, secondMarkedComment],
             } as unknown as Response;
           }
           if (url.includes('/pulls/comments/1/reactions')) {
@@ -861,7 +848,7 @@ describe('GithubPrReporter', () => {
         }),
       );
 
-      const marks = await scanForFalsePositiveReactions('owner', 'repo', '42', mockToken);
+      const marks = await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
 
       expect(marks).toEqual([
         {
@@ -875,7 +862,7 @@ describe('GithubPrReporter', () => {
     it('returns an empty array when listing comments fails', async () => {
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false } as unknown as Response));
 
-      const marks = await scanForFalsePositiveReactions('owner', 'repo', '42', mockToken);
+      const marks = await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
 
       expect(marks).toEqual([]);
     });
@@ -883,40 +870,58 @@ describe('GithubPrReporter', () => {
     it('returns an empty array when listing comments throws', async () => {
       vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network error')));
 
-      const marks = await scanForFalsePositiveReactions('owner', 'repo', '42', mockToken);
+      const marks = await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
 
       expect(marks).toEqual([]);
     });
   });
 
-  describe('mergeFalsePositiveMarks', () => {
-    it('combines multiple arrays while preserving order', () => {
-      const a: FalsePositiveMark = { fingerprint: 'aaa', reason: 'reason a', markedBy: 'alice' };
-      const b: FalsePositiveMark = { fingerprint: 'bbb', reason: 'reason b', markedBy: 'bob' };
+  describe('resolveFalsePositiveMarks', () => {
+    it('keeps marks for different fingerprints from both sources', () => {
+      const replyMark: FalsePositiveMark = {
+        fingerprint: 'aaa',
+        reason: 'reason a',
+        markedBy: 'alice',
+      };
+      const reactionMark: FalsePositiveMark = {
+        fingerprint: 'bbb',
+        reason: 'reason b',
+        markedBy: 'bob',
+      };
 
-      expect(mergeFalsePositiveMarks([a], [b])).toEqual([a, b]);
+      expect(resolveFalsePositiveMarks([replyMark], [reactionMark])).toEqual([
+        replyMark,
+        reactionMark,
+      ]);
     });
 
-    it('does not deduplicate marks with the same fingerprint', () => {
-      const reactionMark: FalsePositiveMark = {
-        fingerprint: 'abc123',
-        reason: 'Marked via 👎 reaction',
-        markedBy: 'octocat',
-      };
+    it('prefers the reply mark over the reaction mark for the same fingerprint', () => {
       const replyMark: FalsePositiveMark = {
         fingerprint: 'abc123',
         reason: 'this is intentional',
         markedBy: 'hubot',
       };
+      const reactionMark: FalsePositiveMark = {
+        fingerprint: 'abc123',
+        reason: 'Marked via 👎 reaction',
+        markedBy: 'octocat',
+      };
 
-      expect(mergeFalsePositiveMarks([reactionMark], [replyMark])).toEqual([
-        reactionMark,
-        replyMark,
-      ]);
+      expect(resolveFalsePositiveMarks([replyMark], [reactionMark])).toEqual([replyMark]);
+    });
+
+    it('keeps the reaction mark when there is no reply for that fingerprint', () => {
+      const reactionMark: FalsePositiveMark = {
+        fingerprint: 'abc123',
+        reason: 'Marked via 👎 reaction',
+        markedBy: 'octocat',
+      };
+
+      expect(resolveFalsePositiveMarks([], [reactionMark])).toEqual([reactionMark]);
     });
 
     it('handles empty arrays', () => {
-      expect(mergeFalsePositiveMarks([], [])).toEqual([]);
+      expect(resolveFalsePositiveMarks([], [])).toEqual([]);
     });
   });
 });
