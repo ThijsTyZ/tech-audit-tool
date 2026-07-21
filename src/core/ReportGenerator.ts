@@ -50,6 +50,11 @@ export const reportGenerator = {
       this.addExecutiveSummary(lines, result);
     }
 
+    // Quality budget
+    if (result.qualityDebt !== undefined) {
+      this.addQualityBudgetSection(lines, result.qualityDebt, config?.gate?.budget);
+    }
+
     // Threshold warnings
     if (config?.thresholds !== undefined) {
       this.addThresholdWarnings(lines, result, config.thresholds, aspectCategories);
@@ -256,6 +261,38 @@ export const reportGenerator = {
       }
       if (longTerm.length > 10) {
         lines.push(`- _... and ${(longTerm.length - 10).toString()} more_`);
+      }
+      lines.push('');
+    }
+  },
+
+  addQualityBudgetSection(
+    lines: Array<string>,
+    qualityDebt: NonNullable<AuditResult['qualityDebt']>,
+    budget: NonNullable<AuditConfig['gate']>['budget'],
+  ): void {
+    lines.push('## 💰 Quality Budget', '');
+
+    let overallLine: string;
+    if (budget?.overall === undefined) {
+      overallLine = `**Overall debt:** ${qualityDebt.overall.toString()} (no budget configured)`;
+    } else {
+      const overSuffix = qualityDebt.overall > budget.overall ? ' ⚠️ over budget' : '';
+      overallLine = `**Overall debt:** ${qualityDebt.overall.toString()} / ${budget.overall.toString()}${overSuffix}`;
+    }
+    lines.push(overallLine, '');
+
+    const categories = Object.keys(qualityDebt.byCategory).toSorted((a, b) => a.localeCompare(b));
+    if (categories.length > 0) {
+      lines.push('| Category | Debt | Budget |', '|---|---|---|');
+      for (const category of categories) {
+        const debt = qualityDebt.byCategory[category as AuditCategory] ?? 0;
+        const categoryBudget = budget?.categories?.[category as AuditCategory];
+        const budgetDisplay = categoryBudget === undefined ? '—' : categoryBudget.toString();
+        const isOverBudget = categoryBudget !== undefined && debt > categoryBudget;
+        lines.push(
+          `| ${category} | ${debt.toString()}${isOverBudget ? ' ⚠️' : ''} | ${budgetDisplay} |`,
+        );
       }
       lines.push('');
     }

@@ -8,6 +8,7 @@ import { type AspectMetadata } from '../config/aspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
 import { type ProjectProfile } from '../core/ProjectProfileDetector';
+import { computeQualityDebt } from '../core/QualityDebt';
 import { type ScoreComparison } from '../core/ScoreHistory';
 import {
   type BatchPostResult,
@@ -773,6 +774,7 @@ function generateReport(
         aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
         projectRoot?: string,
         issuesOnly?: boolean,
+        config?: AuditConfig,
       ) => string;
     };
     jsonReporter: { generateJson: (result: AuditResult) => string };
@@ -801,6 +803,7 @@ function generateReport(
         aspectCategories,
         projectRoot,
         issuesOnly,
+        config,
       ),
       extension: 'html',
     };
@@ -1399,6 +1402,60 @@ function applyFailUnderThreshold(result: AuditResult, options: CliOptions): void
   }
 }
 
+export interface BudgetOverrun {
+  readonly label: string;
+  readonly debt: number;
+  readonly budget: number;
+}
+
+/**
+ * Reports which parts of the configured `gate.budget` a PR's quality debt has
+ * exceeded, if any. Empty when there is no budget configured, no debt was
+ * computed (i.e. not PR mode), or the PR is within budget.
+ */
+function findBudgetOverruns(
+  result: AuditResult,
+  config: AuditConfig,
+): ReadonlyArray<BudgetOverrun> {
+  const budget = config.gate?.budget;
+  const debt = result.qualityDebt;
+  if (budget === undefined || debt === undefined) return [];
+
+  const overruns: Array<BudgetOverrun> = [];
+
+  if (budget.overall !== undefined && debt.overall > budget.overall) {
+    overruns.push({ label: 'overall', debt: debt.overall, budget: budget.overall });
+  }
+
+  if (budget.categories !== undefined) {
+    for (const [category, categoryBudget] of Object.entries(budget.categories)) {
+      const categoryDebt = debt.byCategory[category as AuditCategory] ?? 0;
+      if (categoryDebt > categoryBudget) {
+        overruns.push({ label: category, debt: categoryDebt, budget: categoryBudget });
+      }
+    }
+  }
+
+  return overruns;
+}
+
+/**
+ * Gates a PR on accumulated quality debt instead of (or alongside) a hard
+ * score threshold: the PR may add up to `gate.budget.overall`/`.categories`
+ * worth of weighted debt from in-diff issues before failing. A no-op outside
+ * PR mode, since `result.qualityDebt` is only computed there.
+ */
+function applyBudgetGate(budgetOverruns: ReadonlyArray<BudgetOverrun>): void {
+  for (const overrun of budgetOverruns) {
+    process.exitCode = 1;
+    console.error(
+      chalk.red(
+        `✗ Quality debt for ${overrun.label} (${overrun.debt.toString()}) exceeds its budget of ${overrun.budget.toString()}`,
+      ),
+    );
+  }
+}
+
 async function resolveLocalHeadCommitSha(projectPath: string): Promise<string | undefined> {
   const { execFile } = await import('node:child_process');
   const { promisify } = await import('node:util');
@@ -1462,6 +1519,7 @@ async function setPullRequestCommitStatus(
   project: ProjectInfo,
   totalProjects: number,
   options: CliOptions,
+  budgetOverruns: ReadonlyArray<BudgetOverrun>,
 ): Promise<void> {
   if (options.setCommitStatus !== true) return;
 
@@ -1499,12 +1557,28 @@ async function setPullRequestCommitStatus(
     return;
   }
 
-  const threshold = options.failUnder === undefined ? undefined : Number(options.failUnder);
-  const isBelowThreshold =
-    threshold !== undefined && !Number.isNaN(threshold) && result.overallScore < threshold;
+  const rawThreshold = options.failUnder === undefined ? undefined : Number(options.failUnder);
+  const threshold =
+    rawThreshold !== undefined && !Number.isNaN(rawThreshold) ? rawThreshold : undefined;
+  const isBelowThreshold = threshold !== undefined && result.overallScore < threshold;
+  const isOverBudget = budgetOverruns.length > 0;
 
   const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
   const context = totalProjects > 1 ? `tech-audit/${safeProjectName}` : 'tech-audit';
+
+  const failureReasons: Array<string> = [];
+  if (threshold !== undefined && isBelowThreshold) {
+    failureReasons.push(`below threshold ${threshold.toString()}`);
+  }
+  if (isOverBudget) {
+    failureReasons.push(
+      `over budget: ${budgetOverruns.map((overrun) => overrun.label).join(', ')}`,
+    );
+  }
+  const description =
+    failureReasons.length > 0
+      ? `Score: ${result.overallScore.toString()}/100 (${failureReasons.join('; ')})`
+      : `Score: ${result.overallScore.toString()}/100`;
 
   try {
     await createCommitStatus({
@@ -1512,8 +1586,8 @@ async function setPullRequestCommitStatus(
       repo,
       sha,
       token,
-      state: isBelowThreshold ? 'failure' : 'success',
-      description: `Score: ${result.overallScore.toString()}/100`.slice(0, 140),
+      state: isBelowThreshold || isOverBudget ? 'failure' : 'success',
+      description: description.slice(0, 140),
       context,
     });
     console.log(chalk.green('Commit status posted.'));
@@ -1835,8 +1909,24 @@ export async function auditProject(
   console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
 
+  const aspectCategoryMap = new Map<AspectId, AuditCategory>();
+  for (const aspect of availableAspects) {
+    aspectCategoryMap.set(aspect.id, aspect.category);
+  }
+
+  // Baseline suppression, the confidence gate, and level filtering all ran
+  // after AuditRunner computed qualityDebt, so it must be recomputed here to
+  // reflect only the issues the user still sees — otherwise the budget gate
+  // could fail on debt from an issue simultaneously reported as suppressed.
+  if (result.qualityDebt !== undefined) {
+    result = { ...result, qualityDebt: computeQualityDebt(result.aspects, aspectCategoryMap) };
+  }
+
+  const budgetOverruns = findBudgetOverruns(result, config);
+
   applyFailUnderThreshold(result, options);
-  await setPullRequestCommitStatus(result, project, allProjects.length, options);
+  applyBudgetGate(budgetOverruns);
+  await setPullRequestCommitStatus(result, project, allProjects.length, options, budgetOverruns);
   await writeBadgeFile(result, project, allProjects.length, options);
 
   // Score history: record and compare with previous run (skip in PR mode)
@@ -1864,11 +1954,6 @@ export async function auditProject(
     } catch (error) {
       console.warn(chalk.yellow('Warning: Failed to record score history:'), error);
     }
-  }
-
-  const aspectCategoryMap = new Map<AspectId, AuditCategory>();
-  for (const aspect of availableAspects) {
-    aspectCategoryMap.set(aspect.id, aspect.category);
   }
 
   const isGitHubInlineMode =

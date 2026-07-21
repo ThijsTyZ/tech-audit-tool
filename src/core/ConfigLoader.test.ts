@@ -402,6 +402,76 @@ describe('loadConfig', () => {
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"gate"'));
       expect(config.gate).toBeUndefined();
     });
+
+    it('accepts a valid gate.budget with overall and per-category values', async () => {
+      const configData = {
+        gate: { budget: { overall: 20, categories: { security: 5, quality: 10 } } },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+      expect(config.gate?.budget).toEqual({
+        overall: 20,
+        categories: { security: 5, quality: 10 },
+      });
+    });
+
+    it('drops an invalid gate.budget.overall value with a warning', async () => {
+      const configData = { gate: { budget: { overall: -5 } } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('gate.budget.overall'));
+      expect(config.gate?.budget?.overall).toBeUndefined();
+    });
+
+    it('drops unknown categories in gate.budget.categories with a warning', async () => {
+      const configData = { gate: { budget: { categories: { bogus: 5, security: 3 } } } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('gate.budget.categories'));
+      expect(config.gate?.budget?.categories).toEqual({ security: 3 });
+    });
+
+    it('ignores a non-object gate.budget value with a warning', async () => {
+      const configData = { gate: { budget: 'lots' } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"gate.budget"'));
+      expect(config.gate?.budget).toBeUndefined();
+    });
+
+    it('keeps minConfidence when budget is invalid', async () => {
+      const configData = { gate: { minConfidence: 'high', budget: { overall: -1 } } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+      expect(config.gate?.minConfidence).toBe('high');
+      expect(config.gate?.budget).toBeUndefined();
+    });
+
+    it('keeps a valid budget when minConfidence is invalid', async () => {
+      const configData = { gate: { minConfidence: 'super-high', budget: { overall: 20 } } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+      expect(config.gate?.minConfidence).toBeUndefined();
+      expect(config.gate?.budget).toEqual({ overall: 20 });
+    });
   });
 
   it('warns on invalid JSON in config file', async () => {
