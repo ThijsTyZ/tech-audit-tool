@@ -1402,6 +1402,12 @@ function applyFailUnderThreshold(result: AuditResult, options: CliOptions): void
   }
 }
 
+export interface BudgetOverrun {
+  readonly label: string;
+  readonly debt: number;
+  readonly budget: number;
+}
+
 /**
  * Reports which parts of the configured `gate.budget` a PR's quality debt has
  * exceeded, if any. Empty when there is no budget configured, no debt was
@@ -1410,16 +1416,12 @@ function applyFailUnderThreshold(result: AuditResult, options: CliOptions): void
 function findBudgetOverruns(
   result: AuditResult,
   config: AuditConfig,
-): ReadonlyArray<{ readonly label: string; readonly debt: number; readonly budget: number }> {
+): ReadonlyArray<BudgetOverrun> {
   const budget = config.gate?.budget;
   const debt = result.qualityDebt;
   if (budget === undefined || debt === undefined) return [];
 
-  const overruns: Array<{
-    readonly label: string;
-    readonly debt: number;
-    readonly budget: number;
-  }> = [];
+  const overruns: Array<BudgetOverrun> = [];
 
   if (budget.overall !== undefined && debt.overall > budget.overall) {
     overruns.push({ label: 'overall', debt: debt.overall, budget: budget.overall });
@@ -1443,8 +1445,8 @@ function findBudgetOverruns(
  * worth of weighted debt from in-diff issues before failing. A no-op outside
  * PR mode, since `result.qualityDebt` is only computed there.
  */
-function applyBudgetGate(result: AuditResult, config: AuditConfig): void {
-  for (const overrun of findBudgetOverruns(result, config)) {
+function applyBudgetGate(budgetOverruns: ReadonlyArray<BudgetOverrun>): void {
+  for (const overrun of budgetOverruns) {
     process.exitCode = 1;
     console.error(
       chalk.red(
@@ -1517,7 +1519,7 @@ async function setPullRequestCommitStatus(
   project: ProjectInfo,
   totalProjects: number,
   options: CliOptions,
-  config: AuditConfig,
+  budgetOverruns: ReadonlyArray<BudgetOverrun>,
 ): Promise<void> {
   if (options.setCommitStatus !== true) return;
 
@@ -1559,7 +1561,6 @@ async function setPullRequestCommitStatus(
   const threshold =
     rawThreshold !== undefined && !Number.isNaN(rawThreshold) ? rawThreshold : undefined;
   const isBelowThreshold = threshold !== undefined && result.overallScore < threshold;
-  const budgetOverruns = findBudgetOverruns(result, config);
   const isOverBudget = budgetOverruns.length > 0;
 
   const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
@@ -1921,9 +1922,11 @@ export async function auditProject(
     result = { ...result, qualityDebt: computeQualityDebt(result.aspects, aspectCategoryMap) };
   }
 
+  const budgetOverruns = findBudgetOverruns(result, config);
+
   applyFailUnderThreshold(result, options);
-  applyBudgetGate(result, config);
-  await setPullRequestCommitStatus(result, project, allProjects.length, options, config);
+  applyBudgetGate(budgetOverruns);
+  await setPullRequestCommitStatus(result, project, allProjects.length, options, budgetOverruns);
   await writeBadgeFile(result, project, allProjects.length, options);
 
   // Score history: record and compare with previous run (skip in PR mode)
