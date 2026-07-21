@@ -1555,18 +1555,29 @@ async function setPullRequestCommitStatus(
     return;
   }
 
-  const threshold = options.failUnder === undefined ? undefined : Number(options.failUnder);
-  const isBelowThreshold =
-    threshold !== undefined && !Number.isNaN(threshold) && result.overallScore < threshold;
+  const rawThreshold = options.failUnder === undefined ? undefined : Number(options.failUnder);
+  const threshold =
+    rawThreshold !== undefined && !Number.isNaN(rawThreshold) ? rawThreshold : undefined;
+  const isBelowThreshold = threshold !== undefined && result.overallScore < threshold;
   const budgetOverruns = findBudgetOverruns(result, config);
   const isOverBudget = budgetOverruns.length > 0;
 
   const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
   const context = totalProjects > 1 ? `tech-audit/${safeProjectName}` : 'tech-audit';
 
-  const description = isOverBudget
-    ? `Score: ${result.overallScore.toString()}/100 (over budget: ${budgetOverruns.map((overrun) => overrun.label).join(', ')})`
-    : `Score: ${result.overallScore.toString()}/100`;
+  const failureReasons: Array<string> = [];
+  if (threshold !== undefined && isBelowThreshold) {
+    failureReasons.push(`below threshold ${threshold.toString()}`);
+  }
+  if (isOverBudget) {
+    failureReasons.push(
+      `over budget: ${budgetOverruns.map((overrun) => overrun.label).join(', ')}`,
+    );
+  }
+  const description =
+    failureReasons.length > 0
+      ? `Score: ${result.overallScore.toString()}/100 (${failureReasons.join('; ')})`
+      : `Score: ${result.overallScore.toString()}/100`;
 
   try {
     await createCommitStatus({
