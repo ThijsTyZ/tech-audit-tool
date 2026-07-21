@@ -774,6 +774,7 @@ function generateReport(
         aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
         projectRoot?: string,
         issuesOnly?: boolean,
+        config?: AuditConfig,
       ) => string;
     };
     jsonReporter: { generateJson: (result: AuditResult) => string };
@@ -802,6 +803,7 @@ function generateReport(
         aspectCategories,
         projectRoot,
         issuesOnly,
+        config,
       ),
       extension: 'html',
     };
