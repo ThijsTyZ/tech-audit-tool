@@ -140,4 +140,66 @@ describe('PrDescriptionAspect', () => {
 
     consoleSpy.mockRestore();
   });
+
+  describe('large diffs (chunking)', () => {
+    function makeFileDiff(filePath: string, bodyLines: number): string {
+      const lines = Array.from({ length: bodyLines }, (_, index) => `+line ${index.toString()}`);
+      return [
+        `diff --git a/${filePath} b/${filePath}`,
+        `--- a/${filePath}`,
+        `+++ b/${filePath}`,
+        `@@ -1,1 +1,${(bodyLines + 1).toString()} @@`,
+        ...lines,
+      ].join('\n');
+    }
+
+    it('calls the AI service once per diff chunk and averages the scores', async () => {
+      const bigDiff = [makeFileDiff('src/a.ts', 2000), makeFileDiff('src/b.ts', 2000)].join('\n');
+      const context = mockContext({ getDiff: async () => bigDiff });
+
+      (mockAiService.generate as Mock)
+        .mockResolvedValueOnce(JSON.stringify({ score: 80, summary: 'Chunk 1 fine', issues: [] }))
+        .mockResolvedValueOnce(
+          JSON.stringify({
+            score: 40,
+            summary: 'Chunk 2 has issues',
+            issues: [{ severity: 'high', message: 'Mismatch' }],
+          }),
+        );
+
+      const result = await aspect.run(context);
+
+      expect(mockAiService.generate).toHaveBeenCalledTimes(2);
+      expect(result.score).toBe(60);
+      expect(result.issues).toHaveLength(1);
+      expect(result.details).toContain('2 diff chunks');
+    });
+
+    it('skips a chunk whose AI call fails and still returns results from the others', async () => {
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const bigDiff = [makeFileDiff('src/a.ts', 2000), makeFileDiff('src/b.ts', 2000)].join('\n');
+      const context = mockContext({ getDiff: async () => bigDiff });
+
+      (mockAiService.generate as Mock)
+        .mockRejectedValueOnce(new Error('chunk 1 failed'))
+        .mockResolvedValueOnce(JSON.stringify({ score: 70, summary: 'Chunk 2 ok', issues: [] }));
+
+      const result = await aspect.run(context);
+
+      expect(result.score).toBe(70);
+      expect(result.summary).toBe('Chunk 2 ok');
+      consoleSpy.mockRestore();
+    });
+
+    it('does not chunk a small diff into more than one AI call', async () => {
+      (mockAiService.generate as Mock).mockResolvedValue(
+        JSON.stringify({ score: 100, summary: 'Good', issues: [] }),
+      );
+
+      const context = mockContext();
+      await aspect.run(context);
+
+      expect(mockAiService.generate).toHaveBeenCalledTimes(1);
+    });
+  });
 });

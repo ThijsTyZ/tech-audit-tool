@@ -9,6 +9,8 @@ import {
   type Severity,
   type AspectId,
 } from '../../types';
+import { runChunkedAiAnalysis } from '../../utils/chunkedAiAnalysis';
+import { chunkDiffText } from '../../utils/diffContext';
 import { buildPullRequestPromptContext } from '../../utils/promptContext';
 
 interface ArchitectureRecommendation {
@@ -51,6 +53,10 @@ interface ArchitectureAnalysisResult {
   recommendations?: Array<ArchitectureRecommendation>;
 }
 
+const maxChunkLength = 8000;
+const systemPrompt =
+  'You are an automated code analysis tool. You must output ONLY RAW JSON. Do not use Markdown formatting. Do not explain your output.';
+
 export class ArchitectureAspect implements AuditAspect {
   public readonly id = 'architecture-analysis' as AspectId;
   public readonly name = 'Architecture Analysis (AI)';
@@ -70,35 +76,37 @@ export class ArchitectureAspect implements AuditAspect {
     const { filesToAnalyze, codeFilesCount, totalFilesCount } = await this.gatherFiles(context);
     const fileTree = filesToAnalyze.join('\n');
     const configContent = await this.gatherConfigContents(context);
+    const diffChunks = await this.gatherDiffChunks(context);
 
     try {
-      const prompt = this.constructPrompt(fileTree, configContent, context);
-      const response = await context.aiService.generate(
-        prompt,
-        'You are an automated code analysis tool. You must output ONLY RAW JSON. Do not use Markdown formatting. Do not explain your output.',
+      const prompts =
+        diffChunks.length > 0
+          ? diffChunks.map((diffChunk, index) =>
+              this.constructPrompt(
+                fileTree,
+                configContent,
+                context,
+                diffChunk,
+                index,
+                diffChunks.length,
+              ),
+            )
+          : [this.constructPrompt(fileTree, configContent, context)];
+
+      const chunkResults = await runChunkedAiAnalysis<ArchitectureAnalysisResult>(
+        context.aiService,
+        systemPrompt,
+        prompts,
+        (response) => this.parseAiResponse(response),
       );
 
-      const result = this.parseAiResponse(response);
-      const issues = this.mapRecommendationsToIssues(
-        result.recommendations || [],
+      return this.mergeResults(
+        chunkResults,
         new Set(filesToAnalyze),
+        filesToAnalyze,
+        codeFilesCount,
+        totalFilesCount,
       );
-      const detailedSection = this.formatDetailedAnalysis(result.detailedAnalysis);
-
-      return {
-        aspectId: this.id,
-        aspectName: this.name,
-        score: result.score ?? 50,
-        summary: result.summary ?? 'AI Analysis Complete',
-        details: this.formatAuditDetails(
-          result.architecturalStyle ?? 'Unknown',
-          filesToAnalyze,
-          codeFilesCount,
-          totalFilesCount,
-          detailedSection,
-        ),
-        issues,
-      };
     } catch (error) {
       console.error('AI Analysis failed:', error);
       return {
@@ -207,14 +215,46 @@ export class ArchitectureAspect implements AuditAspect {
     return content;
   }
 
-  private constructPrompt(fileTree: string, configContent: string, context: AuditContext): string {
-    return `${buildPullRequestPromptContext(context)}Analyze this project structure and evidence.
+  // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
+  private async gatherDiffChunks(context: AuditContext): Promise<ReadonlyArray<string>> {
+    if (!context.isPullRequestMode) {
+      return [];
+    }
+
+    let diff = '';
+    try {
+      diff = await context.getDiff();
+    } catch {
+      // ignore — diff may be unavailable
+    }
+
+    return diff.trim() === '' ? [] : chunkDiffText(diff, maxChunkLength);
+  }
+
+  private constructPrompt(
+    fileTree: string,
+    configContent: string,
+    context: AuditContext,
+    diffChunk?: string,
+    chunkIndex?: number,
+    totalChunks?: number,
+  ): string {
+    const chunkNote =
+      totalChunks !== undefined && totalChunks > 1 && chunkIndex !== undefined
+        ? `\nNote: this PR's diff is large and has been split into ${totalChunks.toString()} parts; you are reviewing part ${(chunkIndex + 1).toString()} of ${totalChunks.toString()}.\n`
+        : '';
+    const diffSection =
+      diffChunk === undefined
+        ? ''
+        : `\nPULL REQUEST DIFF:\n${diffChunk}\n\nJudge the architectural impact of the diff above in the context of the overall project structure below.\n`;
+
+    return `${buildPullRequestPromptContext(context)}${chunkNote}Analyze this project structure and evidence.
 IMPORTANT: Output ONLY valid JSON. No markdown, no conversational text, no preambles.
 FILES:
 ${fileTree}
 CONFIGS:
 ${configContent}
-
+${diffSection}
 Pay special attention to these architectural anti-patterns and include them in recommendations if found:
 1. Inconsistent import strategies: files mixing static imports (top-level) with dynamic imports (inside functions) for similar modules. Flag when both patterns coexist without clear justification (e.g. lazy loading).
 2. Unnecessary wrapper objects: functions returning single-property objects like { context } that are immediately destructured by callers. The wrapper adds no value.
@@ -326,9 +366,56 @@ Rules for recommendations:
     codeCount: number,
     totalCount: number,
     analysis: string,
+    chunkCount: number,
   ): string {
     // Fix sonarjs/no-nested-template-literals
     const fileList = files.map((f) => `- ${f}`).join('\n');
-    return `Style: ${style}\n\nAnalyzed ${files.length} of ${codeCount} code files. Excluded ${totalCount - codeCount} media files.\n${analysis}\n\nFiles:\n${fileList}`;
+    const chunkNote =
+      chunkCount > 1 ? ` Analyzed across ${chunkCount.toString()} diff chunks.` : '';
+    return `Style: ${style}\n\nAnalyzed ${files.length} of ${codeCount} code files. Excluded ${totalCount - codeCount} media files.${chunkNote}\n${analysis}\n\nFiles:\n${fileList}`;
+  }
+
+  private mergeResults(
+    chunkResults: ReadonlyArray<ArchitectureAnalysisResult>,
+    knownFiles: ReadonlySet<string>,
+    filesToAnalyze: Array<string>,
+    codeFilesCount: number,
+    totalFilesCount: number,
+  ): AspectResult {
+    const issues = chunkResults.flatMap((result) =>
+      this.mapRecommendationsToIssues(result.recommendations ?? [], knownFiles),
+    );
+
+    const scores = chunkResults.map((result) => result.score ?? 50);
+    const averageScore =
+      scores.length > 0
+        ? Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length)
+        : 50;
+
+    // The overall architectural style/tech-stack analysis is a holistic,
+    // project-wide judgment that doesn't make sense to average across chunks
+    // that each only saw part of the diff — use the first chunk's, since it's
+    // always derived from the full file tree + configs regardless of chunk.
+    const primaryResult = chunkResults[0];
+    const summary =
+      chunkResults.find((result) => result.summary !== undefined)?.summary ??
+      'AI Analysis Complete';
+    const detailedSection = this.formatDetailedAnalysis(primaryResult?.detailedAnalysis);
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score: averageScore,
+      summary,
+      details: this.formatAuditDetails(
+        primaryResult?.architecturalStyle ?? 'Unknown',
+        filesToAnalyze,
+        codeFilesCount,
+        totalFilesCount,
+        detailedSection,
+        chunkResults.length,
+      ),
+      issues,
+    };
   }
 }
