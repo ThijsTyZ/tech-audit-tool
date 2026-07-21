@@ -152,6 +152,10 @@ program
   .option('--fail-under <score>', 'Exit with code 1 when the overall score is below this value')
   .option('--baseline <path>', 'Path to a baseline file; suppresses already-baselined issues')
   .option(
+    '--false-positives <path>',
+    'Path to a false-positives file (overrides config falsePositives.path)',
+  )
+  .option(
     '--min-confidence <level>',
     'Hide issues below this confidence (low|medium|high); overrides config gate.minConfidence',
   )
