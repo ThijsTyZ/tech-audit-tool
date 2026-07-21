@@ -462,6 +462,16 @@ describe('loadConfig', () => {
       expect(config.gate?.minConfidence).toBe('high');
       expect(config.gate?.budget).toBeUndefined();
     });
+
+    it('keeps a valid budget when minConfidence is invalid', async () => {
+      const configData = { gate: { minConfidence: 'super-high', budget: { overall: 20 } } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+      expect(config.gate?.minConfidence).toBeUndefined();
+      expect(config.gate?.budget).toEqual({ overall: 20 });
+    });
   });
 
   it('warns on invalid JSON in config file', async () => {

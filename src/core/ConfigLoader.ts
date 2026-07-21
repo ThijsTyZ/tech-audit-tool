@@ -549,16 +549,17 @@ function validateGateConfig(config: AuditConfig, configPath: string): AuditConfi
     return undefined;
   }
 
+  const sanitizedBudget = validateBudgetConfig(config.gate, configPath);
+
   const { minConfidence } = config.gate;
   if (minConfidence !== undefined && !validConfidenceLevels.has(minConfidence)) {
     console.warn(
       `Warning: Invalid value for "gate.minConfidence" in ${configPath}. ` +
         `Expected one of low, medium, high. Ignoring.`,
     );
-    return {};
+    return sanitizedBudget === undefined ? {} : { budget: sanitizedBudget };
   }
 
-  const sanitizedBudget = validateBudgetConfig(config.gate, configPath);
   if (sanitizedBudget === config.gate.budget) {
     return config.gate;
   }
