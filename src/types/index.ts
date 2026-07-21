@@ -145,6 +145,7 @@ export interface AuditConfig {
   readonly securityScoreCap?: number;
   readonly prSize?: PrSizeConfig;
   readonly baseline?: BaselineConfig;
+  readonly falsePositives?: FalsePositivesConfig;
   readonly gate?: GateConfig;
   readonly diffAware?: DiffAwareConfig;
 }
@@ -191,6 +192,10 @@ export interface GateConfig {
 }
 
 export interface BaselineConfig {
+  readonly path?: string;
+}
+
+export interface FalsePositivesConfig {
   readonly path?: string;
 }
 

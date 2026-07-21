@@ -155,6 +155,10 @@ program
   )
   .option('--baseline <path>', 'Path to the baseline file (overrides config)')
   .option(
+    '--false-positives <path>',
+    'Path to the false-positives file (overrides config falsePositives.path)',
+  )
+  .option(
     '--min-confidence <level>',
     'Hide issues below this confidence (low|medium|high); overrides config gate.minConfidence',
   )
