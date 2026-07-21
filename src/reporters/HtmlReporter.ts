@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   type AspectId,
   type AuditCategory,
+  type AuditConfig,
   type AuditIssue,
   type AuditResult,
   type AspectResult,
@@ -14,6 +15,7 @@ export const htmlReporter = {
     aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
     projectRoot?: string,
     issuesOnly = false,
+    config?: AuditConfig,
   ): string {
     const title = `Tech Audit Report: ${this.escapeHtml(result.projectName)}`;
     const scoreColor = this.getScoreColor(result.overallScore);
@@ -465,6 +467,8 @@ export const htmlReporter = {
 
     ${this.renderExecutiveSummary(result)}
 
+    ${this.renderQualityBudget(result, config)}
+
     <h2>Summary</h2>
     <div class="summary-grid">
       ${result.aspects.map((aspect) => this.renderAspectSummary(aspect, aspectCategories?.get(aspect.aspectId))).join('')}
@@ -824,6 +828,46 @@ export const htmlReporter = {
         </div>
         ${blockersHtml}
         ${topIssuesHtml}
+      </div>
+    `;
+  },
+
+  renderQualityBudget(result: AuditResult, config?: AuditConfig): string {
+    const qualityDebt = result.qualityDebt;
+    if (qualityDebt === undefined) {
+      return '';
+    }
+
+    const budget = config?.gate?.budget;
+    let overallText: string;
+    if (budget?.overall === undefined) {
+      overallText = `${qualityDebt.overall.toString()} (no budget configured)`;
+    } else {
+      const overSuffix = qualityDebt.overall > budget.overall ? ' ⚠️ over budget' : '';
+      overallText = `${qualityDebt.overall.toString()} / ${budget.overall.toString()}${overSuffix}`;
+    }
+
+    const categories = Object.keys(qualityDebt.byCategory).toSorted((a, b) => a.localeCompare(b));
+    const rowsHtml = categories
+      .map((category) => {
+        const debt = qualityDebt.byCategory[category as AuditCategory] ?? 0;
+        const categoryBudget = budget?.categories?.[category as AuditCategory];
+        const budgetDisplay = categoryBudget === undefined ? '—' : categoryBudget.toString();
+        const isOverBudget = categoryBudget !== undefined && debt > categoryBudget;
+        return `<tr><td>${this.escapeHtml(category)}</td><td>${debt.toString()}${isOverBudget ? ' ⚠️' : ''}</td><td>${budgetDisplay}</td></tr>`;
+      })
+      .join('');
+
+    const tableHtml =
+      categories.length > 0
+        ? `<table><thead><tr><th>Category</th><th>Debt</th><th>Budget</th></tr></thead><tbody>${rowsHtml}</tbody></table>`
+        : '';
+
+    return `
+      <div class="score-card" style="flex-direction: column; align-items: stretch;">
+        <h2 style="margin-top: 0;">💰 Quality Budget</h2>
+        <div class="meta">Overall debt: ${overallText}</div>
+        ${tableHtml}
       </div>
     `;
   },
