@@ -124,10 +124,10 @@ const falsePositiveMarkerPattern = /<!-- tech-audit-fp:([a-f0-9]+) -->/;
 
 /**
  * Invisible marker embedding an issue's baseline/false-positive fingerprint
- * (see `computeIssueFingerprint`) in its posted comment, so a reply marking
- * the issue as a false positive can be traced back to the exact fingerprint
- * to suppress — independent of `buildIssueMarker`'s dedupe hash, which uses a
- * different, line-sensitive algorithm.
+ * (see `computeIssueFingerprint`) in its posted comment, so a reply or a 👎
+ * reaction marking the issue as a false positive can be traced back to the
+ * exact fingerprint to suppress — independent of `buildIssueMarker`'s dedupe
+ * hash, which uses a different, line-sensitive algorithm.
  */
 export function buildFalsePositiveMarker(fingerprint: string): string {
   return `<!-- tech-audit-fp:${fingerprint} -->`;
@@ -244,6 +244,9 @@ const falsePositiveReplyPattern = /\/tech-audit\s+false-positive:\s*(.+)/i;
  * `in_reply_to_id`, so this only covers issues posted that way — summary
  * comments (single top-level comment per aspect) are not repliable to a
  * specific issue on GitHub's API and are out of scope.
+ *
+ * See also `scanForFalsePositiveReactions` for the 👎-reaction equivalent of
+ * this convention.
  */
 export async function scanForFalsePositiveMarks(
   owner: string,
@@ -285,6 +288,120 @@ export async function scanForFalsePositiveMarks(
   }
 
   return marks;
+}
+
+interface GitHubReaction {
+  readonly id: number;
+  readonly content: string;
+  readonly user?: { readonly login?: string };
+}
+
+const thumbsDownReactionContent = '-1';
+
+/**
+ * Fixed placeholder reason recorded for false positives marked via a 👎
+ * reaction, since (unlike the reply convention) there is no free text to
+ * extract.
+ */
+export const falsePositiveReactionReason = 'Marked via 👎 reaction';
+
+async function fetchReactions(
+  owner: string,
+  repo: string,
+  commentId: number,
+  token: string,
+): Promise<ReadonlyArray<GitHubReaction>> {
+  const apiUrl = `https://api.github.com/repos/${owner}/${repo}/pulls/comments/${String(commentId)}/reactions`;
+  const response = await fetch(apiUrl, {
+    headers: {
+      Accept: 'application/vnd.github.v3+json',
+      Authorization: `token ${token}`,
+      'User-Agent': 'tech-audit-tool',
+    },
+  });
+
+  // Best-effort: a false-positive mark is only ever suppressed on a later run
+  if (!response.ok) return [];
+
+  return (await response.json()) as ReadonlyArray<GitHubReaction>;
+}
+
+/**
+ * Scans a PR's inline/file-level review comments for a 👎 (thumbs-down)
+ * reaction, and resolves each reacted comment back to the fingerprint
+ * embedded (via `buildFalsePositiveMarker`) in its own body — a lower-friction
+ * alternative to the `/tech-audit false-positive: <reason>` reply convention
+ * (see `scanForFalsePositiveMarks`). Since a reaction carries no free text,
+ * `falsePositiveReactionReason` is used as a fixed placeholder reason.
+ *
+ * Only comments that already carry tech-audit-tool's own fingerprint marker
+ * are checked, which bounds the otherwise-unavoidable one-request-per-comment
+ * reactions lookup to just this tool's own posted comments rather than every
+ * comment on the PR. As with replies, summary comments (bundling multiple
+ * issues) are not resolvable to one specific issue and are out of scope.
+ */
+export async function scanForFalsePositiveReactions(
+  owner: string,
+  repo: string,
+  pullRequestNumber: string,
+  token: string,
+): Promise<ReadonlyArray<FalsePositiveMark>> {
+  let comments: ReadonlyArray<GitHubComment>;
+  try {
+    comments = await fetchComments(
+      `https://api.github.com/repos/${owner}/${repo}/pulls/${pullRequestNumber}/comments`,
+      token,
+    );
+  } catch {
+    // Best-effort: a false-positive mark is only ever suppressed on a later run
+    return [];
+  }
+
+  const markedComments = comments.filter(
+    (comment) => comment.body !== undefined && falsePositiveMarkerPattern.test(comment.body),
+  );
+
+  const marks: Array<FalsePositiveMark> = [];
+
+  // Sequential rather than Promise.all: bounds the burst of requests against
+  // GitHub's secondary rate limits when a PR has many marked comments.
+  for (const comment of markedComments) {
+    const fingerprintMatch = falsePositiveMarkerPattern.exec(comment.body ?? '');
+    if (!fingerprintMatch?.[1]) continue;
+
+    let reactions: ReadonlyArray<GitHubReaction>;
+    try {
+      reactions = await fetchReactions(owner, repo, comment.id, token);
+    } catch {
+      // Best-effort: one comment's reactions failing must not drop the rest
+      continue;
+    }
+
+    for (const reaction of reactions) {
+      if (reaction.content !== thumbsDownReactionContent) continue;
+      marks.push({
+        fingerprint: fingerprintMatch[1],
+        reason: falsePositiveReactionReason,
+        markedBy: reaction.user?.login ?? 'unknown',
+      });
+    }
+  }
+
+  return marks;
+}
+
+/**
+ * Combines reply-based and reaction-based false-positive marks. Both
+ * mechanisms are independent and additive — if the same issue received both
+ * a reply and a 👎, both marks are kept here; `addFalsePositive`'s
+ * dedup-by-fingerprint (last-write-wins) resolves the final ambiguity when
+ * they're recorded, so callers should order arguments so the preferred mark
+ * comes last.
+ */
+export function mergeFalsePositiveMarks(
+  ...markLists: ReadonlyArray<ReadonlyArray<FalsePositiveMark>>
+): ReadonlyArray<FalsePositiveMark> {
+  return markLists.flat();
 }
 
 function escapeHtml(text: string): string {
@@ -486,7 +603,7 @@ function formatInlineCommentBody(
 
   lines.push(
     '',
-    '*Posted by tech-audit-tool 🤖 — reply `/tech-audit false-positive: <reason>` to suppress this issue in future runs*',
+    '*Posted by tech-audit-tool 🤖 — reply `/tech-audit false-positive: <reason>` or react with 👎 to suppress this issue in future runs*',
     buildIssueMarker(issue),
   );
   if (fingerprint !== undefined) {

@@ -424,6 +424,14 @@ only works for inline/file-level comments (each tied to one specific issue); sum
 comments covering multiple out-of-diff issues are not repliable to a single issue on
 GitHub's API and are out of scope.
 
+Alternatively, react to a posted issue comment with 👎 (thumbs down) — a lower-friction
+way to mark the same issue as a false positive without typing a reply. Since a reaction
+carries no free text, the recorded reason is a fixed placeholder
+(`"Marked via 👎 reaction"`) instead of an explicit one; use the reply convention above
+if you want to record *why*. Both mechanisms can be used interchangeably or together —
+if the same issue gets both a reply and a 👎, the reply's explicit reason wins. Like
+replies, reactions only work on inline/file-level comments, not summary comments.
+
 Entries can also be added directly to the config file:
 
 ```json

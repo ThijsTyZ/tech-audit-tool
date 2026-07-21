@@ -1525,12 +1525,13 @@ async function resolveHeadCommitSha(
 }
 
 /**
- * Ingests false-positive marks left as PR comment replies (the
- * `/tech-audit false-positive: <reason>` convention — see
- * `scanForFalsePositiveMarks`) and records them to the false-positives file,
- * so the issue is suppressed starting with this run. Best-effort: silently
- * does nothing without a resolvable token/owner/repo, since this is a
- * convenience on top of the primary config-file suppression mechanism.
+ * Ingests false-positive marks left on PR comments — either a reply matching
+ * the `/tech-audit false-positive: <reason>` convention (see
+ * `scanForFalsePositiveMarks`) or a 👎 reaction (see
+ * `scanForFalsePositiveReactions`) — and records them to the false-positives
+ * file, so the issue is suppressed starting with this run. Best-effort:
+ * silently does nothing without a resolvable token/owner/repo, since this is
+ * a convenience on top of the primary config-file suppression mechanism.
  */
 async function ingestFalsePositiveMarksFromPr(
   project: ProjectInfo,
@@ -1551,8 +1552,16 @@ async function ingestFalsePositiveMarksFromPr(
     return;
   }
 
-  const { scanForFalsePositiveMarks } = await import('../reporters/GithubPrReporter');
-  const marks = await scanForFalsePositiveMarks(owner, repo, options.pullRequestNumber, token);
+  const { scanForFalsePositiveMarks, scanForFalsePositiveReactions, mergeFalsePositiveMarks } =
+    await import('../reporters/GithubPrReporter');
+  const [replyMarks, reactionMarks] = await Promise.all([
+    scanForFalsePositiveMarks(owner, repo, options.pullRequestNumber, token),
+    scanForFalsePositiveReactions(owner, repo, options.pullRequestNumber, token),
+  ]);
+  // Reaction marks first, reply marks last: addFalsePositive dedupes by
+  // fingerprint with last-write-wins, so an explicit reply reason overrides
+  // the reaction's generic placeholder when the same issue got both.
+  const marks = mergeFalsePositiveMarks(reactionMarks, replyMarks);
   if (marks.length === 0) return;
 
   const { addFalsePositive } = await import('../core/FalsePositives');
