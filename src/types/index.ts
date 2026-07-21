@@ -57,6 +57,11 @@ export interface ProductionReadiness {
   readonly blockers: ReadonlyArray<string>;
 }
 
+export interface QualityDebt {
+  readonly overall: number;
+  readonly byCategory: Partial<Readonly<Record<AuditCategory, number>>>;
+}
+
 export interface AuditResult {
   readonly projectName: string;
   readonly timestamp: string;
@@ -65,6 +70,7 @@ export interface AuditResult {
   readonly isPullRequestMode?: boolean;
   readonly productionReadiness?: ProductionReadiness;
   readonly filesScanned?: ReadonlyArray<string>;
+  readonly qualityDebt?: QualityDebt;
 }
 
 export interface AuditContext {
@@ -154,6 +160,20 @@ export interface DiffAwareConfig {
   readonly mode?: DiffAwareMode;
 }
 
+export interface BudgetConfig {
+  /**
+   * Maximum total quality debt (weighted sum of in-diff issues by severity and
+   * confidence) a PR may add before the gate fails. Undefined means no overall
+   * budget is enforced.
+   */
+  readonly overall?: number;
+  /**
+   * Per-category debt budgets. A PR fails the gate if any category's debt
+   * exceeds its configured budget, independent of the overall budget.
+   */
+  readonly categories?: Partial<Readonly<Record<AuditCategory, number>>>;
+}
+
 export interface GateConfig {
   /**
    * Minimum confidence an issue must have to remain visible. Issues below this
@@ -162,6 +182,12 @@ export interface GateConfig {
    * as `medium`.
    */
   readonly minConfidence?: Confidence;
+  /**
+   * Quality-debt budget: instead of a hard score threshold, a PR may accumulate
+   * up to this much weighted debt from in-diff issues before the gate fails.
+   * Only meaningful in PR mode, where `AuditResult.qualityDebt` is computed.
+   */
+  readonly budget?: BudgetConfig;
 }
 
 export interface BaselineConfig {

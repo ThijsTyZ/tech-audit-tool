@@ -749,6 +749,41 @@ describe('AuditRunner', () => {
     });
   });
 
+  describe('quality debt', () => {
+    it('computes qualityDebt in PR mode', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(
+        {
+          id: makeAspectId('debt-test'),
+          name: 'debt-test',
+          run: vi.fn().mockResolvedValue({
+            ...makeAspectResult('debt-test', 80),
+            issues: [{ severity: 'critical', message: 'Critical issue', confidence: 'high' }],
+          }),
+        },
+        'security',
+      );
+
+      const context: AuditContext = {
+        ...makeContext(),
+        isPullRequestMode: true,
+        getDiff: vi.fn().mockResolvedValue(''),
+      };
+
+      const result = await runner.run(context);
+      expect(result.qualityDebt?.overall).toBeGreaterThan(0);
+      expect(result.qualityDebt?.byCategory.security).toBeGreaterThan(0);
+    });
+
+    it('does not compute qualityDebt outside PR mode', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAspect('quality-1', 80), 'quality');
+
+      const result = await runner.run(makeContext());
+      expect(result.qualityDebt).toBeUndefined();
+    });
+  });
+
   afterEach((): void => {
     vi.restoreAllMocks();
   });
