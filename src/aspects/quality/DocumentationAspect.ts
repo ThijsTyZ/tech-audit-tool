@@ -6,6 +6,19 @@ import {
   type Severity,
   type AspectId,
 } from '../../types';
+import { splitDiffByFile } from '../../utils/diffContext';
+
+const maxDiffContextLength = 6000;
+
+function isDocumentationRelevantFile(file: string): boolean {
+  const lower = file.toLowerCase();
+  return (
+    lower.endsWith('.md') ||
+    lower.endsWith('.mdx') ||
+    lower.includes('/docs/') ||
+    lower.startsWith('docs/')
+  );
+}
 
 interface DocumentationAnalysisResult {
   score?: number;
@@ -65,6 +78,7 @@ export class DocumentationAspect implements AuditAspect {
 
     const truncatedContent = readmeContent.slice(0, 15_000);
     const isTruncated = readmeContent.length > 15_000;
+    const documentationDiffSection = await this.gatherDocumentationDiffSection(context);
 
     const prompt = `You are an expert technical writer. Review the provided README for a frontend project.
 Evaluate clarity, installation, usage, and completeness.
@@ -82,7 +96,8 @@ Return a STRICT JSON object (no markdown, no trailing commas):
 }
 
 README Content:
-${truncatedContent}`;
+${truncatedContent}
+${documentationDiffSection}`;
 
     try {
       const response = await context.aiService.generate(
@@ -148,6 +163,56 @@ ${truncatedContent}`;
         issues: [],
       };
     }
+  }
+
+  /**
+   * In PR mode, includes the diff of docs-relevant changed files (README,
+   * docs/*, other markdown) alongside the README snapshot, so the AI can
+   * judge documentation changes against what the PR actually changed rather
+   * than only the resulting README content.
+   */
+  // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
+  private async gatherDocumentationDiffSection(context: AuditContext): Promise<string> {
+    if (!context.isPullRequestMode) {
+      return '';
+    }
+
+    let changedFiles: ReadonlyArray<string> = [];
+    try {
+      changedFiles = await context.getChangedFiles();
+    } catch {
+      return '';
+    }
+
+    const documentationFiles = new Set(
+      changedFiles.filter((file) => isDocumentationRelevantFile(file)),
+    );
+    if (documentationFiles.size === 0) {
+      return '';
+    }
+
+    let diff = '';
+    try {
+      diff = await context.getDiff();
+    } catch {
+      return '';
+    }
+
+    const documentationDiff = splitDiffByFile(diff)
+      .filter((file) => documentationFiles.has(file.filePath))
+      .map((file) => file.diffText)
+      .join('\n');
+
+    if (documentationDiff.trim() === '') {
+      return '';
+    }
+
+    const truncated =
+      documentationDiff.length > maxDiffContextLength
+        ? `${documentationDiff.slice(0, maxDiffContextLength)}\n... (diff truncated)`
+        : documentationDiff;
+
+    return `\nDocumentation changes in this PR:\n${truncated}\n\nJudge whether these changes to the documentation are consistent, complete, and correctly reflect the rest of the project.`;
   }
 
   private runStaticChecks(context: AuditContext): ReadonlyArray<AuditIssue> {
