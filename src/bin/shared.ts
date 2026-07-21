@@ -8,6 +8,7 @@ import { type AspectMetadata } from '../config/aspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
 import { type ProjectProfile } from '../core/ProjectProfileDetector';
+import { computeQualityDebt } from '../core/QualityDebt';
 import { type ScoreComparison } from '../core/ScoreHistory';
 import {
   type BatchPostResult,
@@ -1894,6 +1895,19 @@ export async function auditProject(
   console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
 
+  const aspectCategoryMap = new Map<AspectId, AuditCategory>();
+  for (const aspect of availableAspects) {
+    aspectCategoryMap.set(aspect.id, aspect.category);
+  }
+
+  // Baseline suppression, the confidence gate, and level filtering all ran
+  // after AuditRunner computed qualityDebt, so it must be recomputed here to
+  // reflect only the issues the user still sees — otherwise the budget gate
+  // could fail on debt from an issue simultaneously reported as suppressed.
+  if (result.qualityDebt !== undefined) {
+    result = { ...result, qualityDebt: computeQualityDebt(result.aspects, aspectCategoryMap) };
+  }
+
   applyFailUnderThreshold(result, options);
   applyBudgetGate(result, config);
   await setPullRequestCommitStatus(result, project, allProjects.length, options, config);
@@ -1924,11 +1938,6 @@ export async function auditProject(
     } catch (error) {
       console.warn(chalk.yellow('Warning: Failed to record score history:'), error);
     }
-  }
-
-  const aspectCategoryMap = new Map<AspectId, AuditCategory>();
-  for (const aspect of availableAspects) {
-    aspectCategoryMap.set(aspect.id, aspect.category);
   }
 
   const isGitHubInlineMode =
