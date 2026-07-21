@@ -456,6 +456,85 @@ function validateBaselineConfig(config: AuditConfig, configPath: string): AuditC
 
 const validConfidenceLevels = new Set<Confidence>(['low', 'medium', 'high']);
 
+function validateBudgetCategories(
+  categories: unknown,
+  configPath: string,
+): Partial<Readonly<Record<AuditCategory, number>>> | undefined {
+  if (typeof categories !== 'object' || categories === null || Array.isArray(categories)) {
+    console.warn(
+      `Warning: Invalid value for "gate.budget.categories" in ${configPath}. Expected an object.`,
+    );
+    return undefined;
+  }
+
+  const validatedEntries: Array<[string, number]> = [];
+
+  for (const [key, value] of Object.entries(categories)) {
+    if (!validCategories.has(key as AuditCategory)) {
+      console.warn(
+        `Warning: Unknown category "${key}" in "gate.budget.categories" in ${configPath}. ` +
+          `Valid categories are: ${[...validCategories].join(', ')}.`,
+      );
+      continue;
+    }
+    if (typeof value !== 'number' || value < 0 || !Number.isFinite(value)) {
+      console.warn(
+        `Warning: Invalid budget for category "${key}" in ${configPath}: ${String(value)}. ` +
+          `Must be a non-negative finite number.`,
+      );
+      continue;
+    }
+    validatedEntries.push([key, value]);
+  }
+
+  return validatedEntries.length > 0
+    ? (Object.fromEntries(validatedEntries) as Partial<Readonly<Record<AuditCategory, number>>>)
+    : undefined;
+}
+
+function validateBudgetConfig(
+  gate: NonNullable<AuditConfig['gate']>,
+  configPath: string,
+): NonNullable<AuditConfig['gate']>['budget'] {
+  if (gate.budget === undefined) {
+    return undefined;
+  }
+
+  const rawBudget: unknown = gate.budget;
+  if (typeof rawBudget !== 'object' || rawBudget === null || Array.isArray(rawBudget)) {
+    console.warn(
+      `Warning: Invalid value for "gate.budget" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  const { overall, categories } = gate.budget;
+
+  let sanitizedOverall: number | undefined;
+  if (overall !== undefined) {
+    if (typeof overall !== 'number' || overall < 0 || !Number.isFinite(overall)) {
+      console.warn(
+        `Warning: Invalid value for "gate.budget.overall" in ${configPath}: ${JSON.stringify(overall)}. ` +
+          `Must be a non-negative finite number. Ignoring.`,
+      );
+    } else {
+      sanitizedOverall = overall;
+    }
+  }
+
+  const sanitizedCategories =
+    categories === undefined ? undefined : validateBudgetCategories(categories, configPath);
+
+  if (sanitizedOverall === undefined && sanitizedCategories === undefined) {
+    return undefined;
+  }
+
+  return {
+    ...(sanitizedOverall === undefined ? {} : { overall: sanitizedOverall }),
+    ...(sanitizedCategories === undefined ? {} : { categories: sanitizedCategories }),
+  };
+}
+
 function validateGateConfig(config: AuditConfig, configPath: string): AuditConfig['gate'] {
   if (config.gate === undefined) {
     return undefined;
@@ -479,7 +558,15 @@ function validateGateConfig(config: AuditConfig, configPath: string): AuditConfi
     return {};
   }
 
-  return config.gate;
+  const sanitizedBudget = validateBudgetConfig(config.gate, configPath);
+  if (sanitizedBudget === config.gate.budget) {
+    return config.gate;
+  }
+
+  return {
+    ...(minConfidence === undefined ? {} : { minConfidence }),
+    ...(sanitizedBudget === undefined ? {} : { budget: sanitizedBudget }),
+  };
 }
 
 const validDiffAwareModes = new Set<DiffAwareMode>(['demote', 'suppress', 'off']);

@@ -458,6 +458,37 @@ path (project-level findings) and file-level issues on changed files keep their 
 severity. Demotion never modifies the issue message, so baseline fingerprints keep
 matching across runs.
 
+### Quality Budget (PR mode)
+
+Instead of (or alongside) a hard `--fail-under` score threshold, a PR can be allowed to
+accumulate up to a configured amount of **quality debt** before the gate fails. Debt is a
+weighted sum of in-diff issues (after diff-aware severity weighting is applied), by
+severity and confidence — a single `critical`/`high`-confidence issue weighs far more
+than several `low`/`low`-confidence ones.
+
+```json
+{
+  "gate": {
+    "budget": {
+      "overall": 20,
+      "categories": {
+        "security": 8
+      }
+    }
+  }
+}
+```
+
+- `overall` — total debt budget across all categories. The gate fails when
+  `AuditResult.qualityDebt.overall` exceeds it.
+- `categories` — optional per-category budgets. The gate fails when any category's debt
+  exceeds its own budget, independent of the overall budget.
+
+The generated report includes a **Quality Budget** section showing debt used vs. allowed,
+overall and per category, and the `--set-commit-status` commit status fails (with the
+overrun categories noted) when the PR goes over budget. `qualityDebt` is only computed in
+PR mode, so this gate is a no-op for standalone `audit` runs.
+
 ### Aspect Timeouts
 
 Each aspect runs under a timeout; when it is exceeded the audit stops waiting for that aspect, scores it `0`,
