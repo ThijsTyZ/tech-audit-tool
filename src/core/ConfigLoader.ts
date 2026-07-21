@@ -469,6 +469,41 @@ function validateBaselineConfig(config: AuditConfig, configPath: string): AuditC
   return config.baseline;
 }
 
+function validateFalsePositivesConfig(
+  config: AuditConfig,
+  configPath: string,
+): AuditConfig['falsePositives'] {
+  if (config.falsePositives === undefined) {
+    return undefined;
+  }
+
+  // `config` originates from untyped JSON, so guard against non-object values at runtime.
+  const falsePositives: unknown = config.falsePositives;
+  if (typeof falsePositives !== 'object' || falsePositives === null) {
+    console.warn(
+      `Warning: Invalid value for "falsePositives" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  const { path: falsePositivesPath } = config.falsePositives;
+  if (falsePositivesPath !== undefined && typeof falsePositivesPath !== 'string') {
+    console.warn(
+      `Warning: Invalid value for "falsePositives.path" in ${configPath}. Expected a string. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  if (typeof falsePositivesPath === 'string' && falsePositivesPath.trim() === '') {
+    console.warn(
+      `Warning: Empty value for "falsePositives.path" in ${configPath}. Ignoring (using default).`,
+    );
+    return {};
+  }
+
+  return config.falsePositives;
+}
+
 const validConfidenceLevels = new Set<Confidence>(['low', 'medium', 'high']);
 
 function validateBudgetCategories(
@@ -627,6 +662,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedThresholds = validateThresholds(config, configPath);
   const sanitizedPrSize = validatePrSizeConfig(config, configPath);
   const sanitizedBaseline = validateBaselineConfig(config, configPath);
+  const sanitizedFalsePositives = validateFalsePositivesConfig(config, configPath);
   const sanitizedGate = validateGateConfig(config, configPath);
   const sanitizedDiffAware = validateDiffAwareConfig(config, configPath);
 
@@ -643,6 +679,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     sanitizedThresholds !== config.thresholds ||
     sanitizedPrSize !== config.prSize ||
     sanitizedBaseline !== config.baseline ||
+    sanitizedFalsePositives !== config.falsePositives ||
     sanitizedGate !== config.gate ||
     sanitizedDiffAware !== config.diffAware;
 
@@ -665,6 +702,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(config.securityScoreCap === undefined ? {} : { securityScoreCap: config.securityScoreCap }),
     ...(sanitizedPrSize === undefined ? {} : { prSize: sanitizedPrSize }),
     ...(sanitizedBaseline === undefined ? {} : { baseline: sanitizedBaseline }),
+    ...(sanitizedFalsePositives === undefined ? {} : { falsePositives: sanitizedFalsePositives }),
     ...(sanitizedGate === undefined ? {} : { gate: sanitizedGate }),
     ...(sanitizedDiffAware === undefined ? {} : { diffAware: sanitizedDiffAware }),
   };
