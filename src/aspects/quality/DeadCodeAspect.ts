@@ -15,17 +15,6 @@ import {
 
 const sourceExtensions: ReadonlyArray<string> = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'];
 
-const exportKeywords = new Set([
-  'function',
-  'class',
-  'const',
-  'let',
-  'var',
-  'interface',
-  'type',
-  'enum',
-]);
-
 /** Patterns for dependency names that are legitimately unused in source imports. */
 const ignoredDepPatterns: ReadonlyArray<RegExp> = [
   /^@types\//,
@@ -60,88 +49,6 @@ interface PackageJson {
 function isIndexFile(filePath: string): boolean {
   const base = path.basename(filePath, path.extname(filePath));
   return base === 'index';
-}
-
-function addBraceExports(
-  line: string,
-  lineIndex: number,
-  seen: Set<string>,
-): ReadonlyArray<{ readonly name: string; readonly line: number }> {
-  const braceContent = /\{([^}]{1,500})\}/.exec(line)?.[1];
-  if (braceContent === undefined) return [];
-  const entries: Array<{ readonly name: string; readonly line: number }> = [];
-  for (const item of braceContent.split(',')) {
-    const parts = item.trim().split(/\s+as\s+/);
-    const localName = parts[0]?.trim();
-    const exportedNameRaw = parts[1]?.trim();
-    const exportedName =
-      exportedNameRaw !== undefined && exportedNameRaw !== 'default' ? exportedNameRaw : undefined;
-    const candidateName = exportedName ?? localName;
-    if (
-      candidateName !== undefined &&
-      /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(candidateName) &&
-      !seen.has(candidateName)
-    ) {
-      seen.add(candidateName);
-      entries.push({ name: candidateName, line: lineIndex + 1 });
-    }
-  }
-  return entries;
-}
-
-function extractKeywordExportName(
-  line: string,
-  tokenMatch: RegExpExecArray,
-  lineIndex: number,
-  seen: Set<string>,
-): ReadonlyArray<{ readonly name: string; readonly line: number }> {
-  const keyword = tokenMatch[1];
-  if (keyword === undefined || !exportKeywords.has(keyword)) return [];
-
-  const afterExport = line.slice(tokenMatch.index + tokenMatch[0].length);
-
-  // Handle: export type { Foo, Bar } — brace form of type export
-  if (keyword === 'type' && afterExport.trimStart().startsWith('{')) {
-    return addBraceExports(line, lineIndex, seen);
-  }
-
-  const nameMatch = /^[\s*]*([A-Za-z_$][A-Za-z0-9_$]*)/.exec(afterExport);
-  if (nameMatch?.[1] !== undefined && !seen.has(nameMatch[1])) {
-    seen.add(nameMatch[1]);
-    return [{ name: nameMatch[1], line: lineIndex + 1 }];
-  }
-
-  return [];
-}
-
-/**
- * Extracts named export identifiers from source file content.
- * Skips re-exports (`export { foo } from '...'`) and default exports.
- */
-function extractNamedExports(
-  content: string,
-): ReadonlyArray<{ readonly name: string; readonly line: number }> {
-  const result: Array<{ name: string; line: number }> = [];
-  const seen = new Set<string>();
-
-  for (const [lineIndex, line] of content.split('\n').entries()) {
-    if (!line.startsWith('export ') && !line.startsWith('export{')) continue;
-
-    // Skip re-exports: export { ... } from '...' or export * from '...'
-    if (/\bfrom\s*['"]/.test(line)) continue;
-
-    // Match: export [async|abstract] keyword identifier
-    const tokenMatch = /^export\s+(?:(?:async|abstract)\s+)*(\w+)/.exec(line);
-    if (tokenMatch?.[1] !== undefined) {
-      result.push(...extractKeywordExportName(line, tokenMatch, lineIndex, seen));
-      continue;
-    }
-
-    // export { name1, name2 as alias } — exclude re-exports with `from`
-    result.push(...addBraceExports(line, lineIndex, seen));
-  }
-
-  return result;
 }
 
 /**
@@ -326,7 +233,7 @@ export class DeadCodeAspect implements AuditAspect {
 
     const [unreachableIssues, unusedExportIssues, unusedDepIssues] = await Promise.all([
       this.detectUnreachableCode(cachedContext, sourceFiles),
-      this.detectUnusedExports(cachedContext, sourceFiles, allFiles),
+      this.detectUnusedExports(cachedContext, allFiles),
       this.detectUnusedDependencies(cachedContext, allFiles),
     ]);
 
@@ -375,26 +282,23 @@ export class DeadCodeAspect implements AuditAspect {
 
   private async detectUnusedExports(
     context: AuditContext,
-    sourceFiles: ReadonlyArray<string>,
     allFiles: ReadonlyArray<string>,
   ): Promise<Array<AuditIssue>> {
-    // Collect named exports from non-index source files
+    // The shared graph excludes test files, so its exports already match the
+    // "non-index source files" scope this check has always used.
+    const graph = await context.getProjectGraph();
     const exportEntries: Array<ExportEntry> = [];
-    for (const file of sourceFiles) {
-      if (isIndexFile(file)) continue;
-      try {
-        const content = await context.readFile(file);
-        for (const entry of extractNamedExports(content)) {
-          exportEntries.push({ ...entry, filePath: file });
-        }
-      } catch {
-        // Ignore read errors
+    for (const module of graph.modules.values()) {
+      if (isIndexFile(module.filePath)) continue;
+      for (const exportEntry of module.exports) {
+        exportEntries.push({ ...exportEntry, filePath: module.filePath });
       }
     }
 
     if (exportEntries.length === 0) return [];
 
-    // Collect all imported names from every file (including test files)
+    // Collect all imported names from every file (including test files, which
+    // the graph doesn't cover) so exports consumed only by tests aren't flagged.
     const allImportedNames = new Set<string>();
     for (const file of allFiles) {
       try {
@@ -413,7 +317,7 @@ export class DeadCodeAspect implements AuditAspect {
         issues.push({
           severity: 'low',
           message: `Unused export: '${entry.name}' is exported but never imported`,
-          filePath: toRelativePosixPath(entry.filePath, context.projectRoot),
+          filePath: entry.filePath,
           line: entry.line,
           recommendation:
             'Remove unused exports to reduce bundle size and improve maintainability.',

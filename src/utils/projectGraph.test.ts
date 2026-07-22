@@ -1,0 +1,106 @@
+import { describe, it, expect } from 'vitest';
+
+import { buildProjectGraph } from './projectGraph';
+import { type AuditContext } from '../types';
+
+describe('buildProjectGraph', () => {
+  const mockContext = (
+    files: Array<string>,
+    fileContentMap: Record<string, string> = {},
+  ): AuditContext =>
+    ({
+      projectRoot: '/test',
+      files,
+      isPullRequestMode: false,
+      readFile: async (filePath: string) => fileContentMap[filePath] ?? '',
+      fileExists: async (filePath: string) => Boolean(fileContentMap[filePath]),
+      getChangedFiles: async () => [],
+      getDiff: async () => '',
+      config: {},
+    }) as unknown as AuditContext;
+
+  it('resolves a relative import to its target file', async () => {
+    const context = mockContext(['src/a.ts', 'src/b.ts'], {
+      'src/a.ts': "import { b } from './b';\nexport const a = b;",
+      'src/b.ts': 'export const b = 1;',
+    });
+
+    const graph = await buildProjectGraph(context);
+    const moduleA = graph.modules.get('src/a.ts');
+    expect(moduleA?.imports).toHaveLength(1);
+    expect(moduleA?.imports[0]?.resolvedPath).toBe('src/b.ts');
+    expect(moduleA?.imports[0]?.importedNames).toEqual(['b']);
+  });
+
+  it('resolves imports from a directory to its index file', async () => {
+    const context = mockContext(['src/a.ts', 'src/lib/index.ts'], {
+      'src/a.ts': "import { thing } from './lib';",
+      'src/lib/index.ts': 'export const thing = 1;',
+    });
+
+    const graph = await buildProjectGraph(context);
+    const moduleA = graph.modules.get('src/a.ts');
+    expect(moduleA?.imports[0]?.resolvedPath).toBe('src/lib/index.ts');
+  });
+
+  it('records unresolved relative imports separately', async () => {
+    const context = mockContext(['src/a.ts'], {
+      'src/a.ts': "import { missing } from './does-not-exist';",
+    });
+
+    const graph = await buildProjectGraph(context);
+    const moduleA = graph.modules.get('src/a.ts');
+    expect(moduleA?.imports).toHaveLength(0);
+    expect(moduleA?.unresolvedImports).toEqual(['./does-not-exist']);
+  });
+
+  it('ignores package imports (non-relative specifiers)', async () => {
+    const context = mockContext(['src/a.ts'], {
+      'src/a.ts': "import chalk from 'chalk';",
+    });
+
+    const graph = await buildProjectGraph(context);
+    const moduleA = graph.modules.get('src/a.ts');
+    expect(moduleA?.imports).toHaveLength(0);
+    expect(moduleA?.unresolvedImports).toHaveLength(0);
+  });
+
+  it('collects named exports declared in the file', async () => {
+    const context = mockContext(['src/a.ts'], {
+      'src/a.ts': 'export function foo() {}\nexport const bar = 1;',
+    });
+
+    const graph = await buildProjectGraph(context);
+    const names = graph.modules.get('src/a.ts')?.exports.map((entry) => entry.name);
+    expect(names).toEqual(expect.arrayContaining(['foo', 'bar']));
+  });
+
+  it("excludes re-exports from a file's own export list", async () => {
+    const context = mockContext(['src/barrel.ts'], {
+      'src/barrel.ts': "export { helper } from './lib';",
+    });
+
+    const graph = await buildProjectGraph(context);
+    expect(graph.modules.get('src/barrel.ts')?.exports).toHaveLength(0);
+  });
+
+  it('detects a two-file circular dependency', async () => {
+    const context = mockContext(['src/a.ts', 'src/b.ts'], {
+      'src/a.ts': "import { b } from './b';\nexport const a = 1;",
+      'src/b.ts': "import { a } from './a';\nexport const b = 2;",
+    });
+
+    const graph = await buildProjectGraph(context);
+    expect(graph.circularDependencies.length).toBeGreaterThan(0);
+  });
+
+  it('reports no cycles for acyclic imports', async () => {
+    const context = mockContext(['src/a.ts', 'src/b.ts'], {
+      'src/a.ts': "import { b } from './b';",
+      'src/b.ts': 'export const b = 1;',
+    });
+
+    const graph = await buildProjectGraph(context);
+    expect(graph.circularDependencies).toHaveLength(0);
+  });
+});
