@@ -7,6 +7,8 @@ import {
   type AspectId,
 } from '../../types';
 import { parseAiResponse } from '../../utils/aiResponseParser';
+import { runChunkedAiAnalysis } from '../../utils/chunkedAiAnalysis';
+import { chunkDiffText, splitDiffByFile } from '../../utils/diffContext';
 import { fileFilters } from '../../utils/fileFilters';
 import { buildPullRequestPromptContext } from '../../utils/promptContext';
 
@@ -24,6 +26,12 @@ interface NamingAnalysisResult {
   summary?: string;
   issues?: Array<NamingIssue>;
 }
+
+const maxChunkLength = 8000;
+const maxFilesOutsidePrMode = 10;
+const maxFileContentLength = 4000;
+const systemPrompt =
+  'You are a critical code reviewer. Output only valid JSON, no trailing commas. Keep explanations brief.';
 
 function isSourceCodeFile(file: string): boolean {
   return (
@@ -52,9 +60,9 @@ export class NamingAnalysisAspect implements AuditAspect {
       };
     }
 
-    const { codeSample, fileCount, files } = await this.collectCodeSample(context);
+    const { codeChunks, fileCount, files } = await this.collectCodeChunks(context);
 
-    if (!codeSample || codeSample.trim() === '') {
+    if (codeChunks.length === 0) {
       return {
         aspectId: this.id,
         aspectName: this.name,
@@ -69,13 +77,108 @@ export class NamingAnalysisAspect implements AuditAspect {
       };
     }
 
-    // 2. Construct Prompt
-    const prompt = `
-${buildPullRequestPromptContext(context)}You are a Super Senior Technical Director and Code Reviewer known for being extremely strict about naming conventions.
+    const knownFiles = new Set(files);
+    const prPromptContext = buildPullRequestPromptContext(context);
+    const prompts = codeChunks.map((codeChunk, index) =>
+      this.buildPrompt(prPromptContext, codeChunk, index, codeChunks.length),
+    );
+
+    try {
+      const chunkResults = await runChunkedAiAnalysis<NamingAnalysisResult>(
+        context.aiService,
+        systemPrompt,
+        prompts,
+        (response) => parseAiResponse<NamingAnalysisResult>(response),
+      );
+
+      return this.mergeResults(chunkResults, knownFiles, fileCount);
+    } catch (error) {
+      console.error('Naming Analysis failed', error);
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 0,
+        summary: 'AI Analysis Failed',
+        details: `Error: ${error instanceof Error ? error.message : String(error)}`,
+        issues: [],
+      };
+    }
+  }
+
+  // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
+  private async collectCodeChunks(context: AuditContext): Promise<{
+    readonly codeChunks: ReadonlyArray<string>;
+    readonly fileCount: number;
+    readonly files: ReadonlyArray<string>;
+  }> {
+    if (context.isPullRequestMode) {
+      const changedFiles = await context.getChangedFiles();
+      const sourceFiles = changedFiles.filter((file) => isSourceCodeFile(file));
+      if (sourceFiles.length === 0) {
+        return { codeChunks: [], fileCount: 0, files: [] };
+      }
+
+      let diff = '';
+      try {
+        diff = await context.getDiff();
+      } catch {
+        // ignore — diff may be unavailable
+      }
+
+      const sourceFileSet = new Set(sourceFiles);
+      const relevantDiff = splitDiffByFile(diff)
+        .filter((file) => sourceFileSet.has(file.filePath))
+        .map((file) => file.diffText)
+        .join('\n');
+
+      const codeChunks = chunkDiffText(relevantDiff, maxChunkLength);
+      return { codeChunks, fileCount: sourceFiles.length, files: sourceFiles };
+    }
+
+    const sourceFiles = context.files.filter((file) => isSourceCodeFile(file));
+    const sortedFiles = sourceFiles
+      .toSorted((a: string, b: string) => b.length - a.length)
+      .slice(0, maxFilesOutsidePrMode);
+
+    let codeSample = '';
+    for (const file of sortedFiles) {
+      try {
+        const content = await context.readFile(file);
+        const truncated =
+          content.length > maxFileContentLength
+            ? `${content.slice(0, maxFileContentLength)}...`
+            : content;
+        codeSample += `\n--- File: ${file} ---\n${truncated}\n`;
+      } catch {
+        // ignore
+      }
+    }
+
+    return {
+      codeChunks: codeSample.trim() === '' ? [] : [codeSample],
+      fileCount: sortedFiles.length,
+      files: sortedFiles,
+    };
+  }
+
+  // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
+  private buildPrompt(
+    prPromptContext: string,
+    codeChunk: string,
+    chunkIndex: number,
+    totalChunks: number,
+  ): string {
+    const chunkNote =
+      totalChunks > 1
+        ? `Note: this PR's changes are large and have been split into ${totalChunks.toString()} parts; you are reviewing part ${(chunkIndex + 1).toString()} of ${totalChunks.toString()}.\n`
+        : '';
+
+    return `
+${prPromptContext}${chunkNote}You are a Super Senior Technical Director and Code Reviewer known for being extremely strict about naming conventions.
 Review the following code samples and critique the naming of variables, functions, classes, interfaces, and components.
 
 Code Samples:
-${codeSample}
+${codeChunk}
 
 Your Criteria:
 1. **Accuracy**: Does the name perfectly describe what it does? (e.g. 'data' is bad, 'userProfile' is good).
@@ -95,7 +198,7 @@ Output a JSON object with this format:
       "severity": "critical|high|medium|low",
       "reason": "<why is it bad? be critical>",
       "improvement": "<better name suggestion>",
-      "filePath": "<the exact path from the '--- File: ... ---' header the name appears in>",
+      "filePath": "<the exact path from the '--- File: ... ---' header, or from the diff's file header, the name appears in>",
       "line": <1-based line number where the name is declared, omit if not certain>
     }
   ]
@@ -106,18 +209,15 @@ Do not flag interface or type names that accurately describe their domain concep
 Focus on exported functions, classes, and major variables.
 Keep explanations concise to avoid response truncation.
 `;
+  }
 
-    try {
-      const response = await context.aiService.generate(
-        prompt,
-        'You are a critical code reviewer. Output only valid JSON, no trailing commas. Keep explanations brief.',
-      );
-
-      // Use the shared utility to parse and repair the JSON response
-      const result: NamingAnalysisResult = parseAiResponse<NamingAnalysisResult>(response);
-
-      const knownFiles = new Set(files);
-      const issues: Array<AuditIssue> = (result.issues ?? []).map((issue) => {
+  private mergeResults(
+    chunkResults: ReadonlyArray<NamingAnalysisResult>,
+    knownFiles: ReadonlySet<string>,
+    fileCount: number,
+  ): AspectResult {
+    const issues: Array<AuditIssue> = chunkResults.flatMap((result) =>
+      (result.issues ?? []).map((issue): AuditIssue => {
         // Only accept file references the AI actually saw, to avoid posting bogus paths
         let filePath: string | undefined;
         if (issue.filePath !== undefined && knownFiles.has(issue.filePath)) {
@@ -136,60 +236,29 @@ Keep explanations concise to avoid response truncation.
           ...(filePath === undefined ? {} : { filePath }),
           ...(line === undefined ? {} : { line }),
         };
-      });
+      }),
+    );
 
-      return {
-        aspectId: this.id,
-        aspectName: this.name,
-        score: result.score ?? 50,
-        summary: result.summary ?? 'Naming Analysis Complete',
-        details: `Analyzed ${fileCount.toString()} files for naming conventions.`,
-        issues,
-      };
-    } catch (error) {
-      console.error('Naming Analysis failed', error);
-      return {
-        aspectId: this.id,
-        aspectName: this.name,
-        score: 0,
-        summary: 'AI Analysis Failed',
-        details: `Error: ${error instanceof Error ? error.message : String(error)}`,
-        issues: [],
-      };
-    }
-  }
+    const scores = chunkResults.map((result) => result.score ?? 50);
+    const averageScore =
+      scores.length > 0
+        ? Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length)
+        : 50;
 
-  private async collectCodeSample(context: AuditContext): Promise<{
-    readonly codeSample: string;
-    readonly fileCount: number;
-    readonly files: ReadonlyArray<string>;
-  }> {
-    let sourceFiles: ReadonlyArray<string>;
-    if (context.isPullRequestMode) {
-      const changedFiles = await context.getChangedFiles();
-      sourceFiles = changedFiles.filter((file) => isSourceCodeFile(file));
-    } else {
-      sourceFiles = context.files.filter((file) => isSourceCodeFile(file));
-    }
+    const summary =
+      chunkResults.find((result) => result.summary !== undefined)?.summary ??
+      'Naming Analysis Complete';
 
-    const sortedFiles = sourceFiles
-      .toSorted((a: string, b: string) => b.length - a.length)
-      .slice(0, 10);
-
-    let codeSample = '';
-    for (const file of sortedFiles) {
-      try {
-        const content = context.isPullRequestMode
-          ? await context.getDiff(file)
-          : await context.readFile(file);
-
-        const truncated = content.length > 4000 ? `${content.slice(0, 4000)}...` : content;
-        codeSample += `\n--- File: ${file} ---\n${truncated}\n`;
-      } catch {
-        // ignore
-      }
-    }
-
-    return { codeSample, fileCount: sortedFiles.length, files: sortedFiles };
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score: averageScore,
+      summary,
+      details:
+        chunkResults.length > 1
+          ? `Analyzed ${fileCount.toString()} files for naming conventions, across ${chunkResults.length.toString()} diff chunks.`
+          : `Analyzed ${fileCount.toString()} files for naming conventions.`,
+      issues,
+    };
   }
 }
