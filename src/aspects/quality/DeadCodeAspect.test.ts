@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 
 import { DeadCodeAspect } from './DeadCodeAspect';
 import { type AuditContext } from '../../types';
+import { buildProjectGraph } from '../../utils/projectGraph';
 
 describe('DeadCodeAspect', () => {
   const aspect = new DeadCodeAspect();
@@ -9,8 +10,8 @@ describe('DeadCodeAspect', () => {
   const mockContext = (
     files: Array<string>,
     fileContentMap: Record<string, string> = {},
-  ): AuditContext =>
-    ({
+  ): AuditContext => {
+    const context = {
       projectRoot: '/test',
       files,
       isPullRequestMode: false,
@@ -19,7 +20,12 @@ describe('DeadCodeAspect', () => {
       getChangedFiles: async () => [],
       getDiff: async () => '',
       config: {},
-    }) as unknown as AuditContext;
+    } as unknown as AuditContext;
+    return {
+      ...context,
+      getProjectGraph: async () => buildProjectGraph(context),
+    };
+  };
 
   // ──────────────────────────────────────────────────────────
   // Unreachable code detection

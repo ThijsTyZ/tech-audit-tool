@@ -82,6 +82,7 @@ function makeContext(
     getFileSize: vi.fn().mockRejectedValue(new Error('not found')),
     execCommand: vi.fn().mockResolvedValue(''),
     execCommandWithArgs: vi.fn().mockResolvedValue(''),
+    getProjectGraph: vi.fn().mockResolvedValue({ modules: new Map(), circularDependencies: [] }),
   };
 }
 
