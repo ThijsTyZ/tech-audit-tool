@@ -7,6 +7,8 @@ import {
   type AspectId,
 } from '../../types';
 import { parseAiResponse } from '../../utils/aiResponseParser';
+import { runChunkedAiAnalysis } from '../../utils/chunkedAiAnalysis';
+import { chunkDiffText } from '../../utils/diffContext';
 
 interface PrDescriptionIssue {
   readonly severity?: string;
@@ -21,7 +23,9 @@ interface PrDescriptionResult {
   readonly issues?: ReadonlyArray<PrDescriptionIssue>;
 }
 
-const maxDiffLength = 8000;
+const maxChunkLength = 8000;
+const systemPrompt =
+  'You are a critical code reviewer. Output only valid JSON, no trailing commas. Keep explanations brief.';
 
 export class PrDescriptionAspect implements AuditAspect {
   public readonly id = 'pr-description' as AspectId;
@@ -53,35 +57,25 @@ export class PrDescriptionAspect implements AuditAspect {
 
     const title = context.pullRequestTitle ?? '';
     const description = context.pullRequestDescription ?? '';
-    const diffSummary = await this.collectDiffSummary(context);
-
-    const prompt = this.buildPrompt(title, description, diffSummary);
 
     try {
-      const response = await context.aiService.generate(
-        prompt,
-        'You are a critical code reviewer. Output only valid JSON, no trailing commas. Keep explanations brief.',
+      const { changedFiles, diffChunks } = await this.collectDiffChunks(context);
+      const prompts = diffChunks.map((chunk, index) =>
+        this.buildPrompt(title, description, changedFiles, chunk, index, diffChunks.length),
       );
 
-      const result: PrDescriptionResult = parseAiResponse<PrDescriptionResult>(response);
+      const chunkResults = await runChunkedAiAnalysis<PrDescriptionResult>(
+        context.aiService,
+        systemPrompt,
+        prompts,
+        (response) => parseAiResponse<PrDescriptionResult>(response),
+      );
 
-      const issues: Array<AuditIssue> = (result.issues ?? []).map((issue) => ({
-        severity: (issue.severity?.toLowerCase() ?? 'medium') as Severity,
-        message: issue.message ?? 'PR description issue',
-        ...(issue.details === undefined ? {} : { details: issue.details }),
-        recommendation:
-          issue.recommendation ?? 'Improve the PR title and description to reflect the changes.',
-      }));
+      if (chunkResults.length === 0) {
+        throw new Error('AI analysis produced no usable results for any diff chunk.');
+      }
 
-      return {
-        aspectId: this.id,
-        aspectName: this.name,
-        score: result.score ?? 50,
-        summary: result.summary ?? 'PR Title & Description Analysis Complete',
-        details:
-          'Evaluated whether the PR title and description are descriptive and consistent with the changes.',
-        issues,
-      };
+      return this.mergeResults(chunkResults);
     } catch (error) {
       console.error('PR Description Analysis failed', error);
       return {
@@ -96,7 +90,10 @@ export class PrDescriptionAspect implements AuditAspect {
   }
 
   // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
-  private async collectDiffSummary(context: AuditContext): Promise<string> {
+  private async collectDiffChunks(context: AuditContext): Promise<{
+    readonly changedFiles: ReadonlyArray<string>;
+    readonly diffChunks: ReadonlyArray<string>;
+  }> {
     let changedFiles: ReadonlyArray<string> = [];
     try {
       changedFiles = await context.getChangedFiles();
@@ -111,24 +108,37 @@ export class PrDescriptionAspect implements AuditAspect {
       // ignore — diff may be unavailable
     }
 
-    const truncatedDiff = diff.length > maxDiffLength ? `${diff.slice(0, maxDiffLength)}...` : diff;
-
-    const fileList =
-      changedFiles.length > 0 ? changedFiles.join('\n') : '(no changed files detected)';
-
-    return `Changed files:\n${fileList}\n\nDiff:\n${truncatedDiff}`;
+    const diffChunks = chunkDiffText(diff, maxChunkLength);
+    return { changedFiles, diffChunks: diffChunks.length > 0 ? diffChunks : [''] };
   }
 
   // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
-  private buildPrompt(title: string, description: string, diffSummary: string): string {
+  private buildPrompt(
+    title: string,
+    description: string,
+    changedFiles: ReadonlyArray<string>,
+    diffChunk: string,
+    chunkIndex: number,
+    totalChunks: number,
+  ): string {
+    const fileList =
+      changedFiles.length > 0 ? changedFiles.join('\n') : '(no changed files detected)';
+    const chunkNote =
+      totalChunks > 1
+        ? `\nNote: this PR's diff is large and has been split into ${totalChunks.toString()} parts; you are reviewing part ${(chunkIndex + 1).toString()} of ${totalChunks.toString()}. Judge the title and description against the changes you can see here.\n`
+        : '';
+
     return `You are a Super Senior Technical Director reviewing a pull request.
 Evaluate ONLY the quality of the PR title and description below, judged against the actual code changes.
 
 PR title: ${title.length > 0 ? title : '(empty)'}
 PR description: ${description.length > 0 ? description : '(empty)'}
+${chunkNote}
+Changed files:
+${fileList}
 
 Actual changes in this PR:
-${diffSummary}
+${diffChunk}
 
 Your criteria:
 1. **Descriptiveness**: Is the title clear and specific? Is the description present and informative? Flag empty, too short, or generic titles/descriptions (e.g. "Update", "fix", "WIP", "changes").
@@ -151,5 +161,38 @@ Output a JSON object with this exact format:
 
 Only report genuine problems. If the title and description are descriptive and consistent with the changes, return a high score and an empty issues array.
 Keep explanations concise to avoid response truncation.`;
+  }
+
+  private mergeResults(chunkResults: ReadonlyArray<PrDescriptionResult>): AspectResult {
+    const issues: Array<AuditIssue> = chunkResults.flatMap((result) =>
+      (result.issues ?? []).map(
+        (issue): AuditIssue => ({
+          severity: (issue.severity?.toLowerCase() ?? 'medium') as Severity,
+          message: issue.message ?? 'PR description issue',
+          ...(issue.details === undefined ? {} : { details: issue.details }),
+          recommendation:
+            issue.recommendation ?? 'Improve the PR title and description to reflect the changes.',
+        }),
+      ),
+    );
+
+    const scores = chunkResults.map((result) => result.score ?? 50);
+    const averageScore = Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length);
+
+    const summary =
+      chunkResults.find((result) => result.summary !== undefined)?.summary ??
+      'PR Title & Description Analysis Complete';
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score: averageScore,
+      summary,
+      details:
+        chunkResults.length > 1
+          ? `Evaluated whether the PR title and description are descriptive and consistent with the changes, across ${chunkResults.length.toString()} diff chunks.`
+          : 'Evaluated whether the PR title and description are descriptive and consistent with the changes.',
+      issues,
+    };
   }
 }

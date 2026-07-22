@@ -470,6 +470,21 @@ npm run review-pr -- --pr-base main --min-confidence high
 A threshold of `low` (the default) filters nothing. As with baseline suppression, scores
 are not recalculated when issues are hidden.
 
+### AI Aspects Reason Over the Full Diff (PR mode)
+
+In PR review mode, the AI-powered aspects that judge the PR as a whole —
+`architecture-analysis`, `pr-description`, `naming-analysis`, and `documentation` — are
+given the actual PR diff as context, not just a list of changed file names or isolated
+per-file snippets. This means recommendations are grounded in what the PR actually
+changed, rather than guessed from file paths alone.
+
+Large diffs are automatically split into multiple chunks at file boundaries (so a single
+file's changes are never split across two AI requests) and analyzed across multiple AI
+calls instead of failing or silently truncating; results (issues, and for
+`architecture-analysis`/`pr-description`/`naming-analysis`, an averaged score) are merged
+across chunks. A chunk whose AI call fails is skipped rather than failing the whole
+aspect, as long as at least one other chunk succeeded.
+
 ### Diff-Aware Severity Weighting (PR mode)
 
 In PR review mode, issues on lines the PR actually changed keep their full severity,

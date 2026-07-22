@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, type Mock } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 
 import { DocumentationAspect } from './DocumentationAspect';
 import { type AuditContext, type AiService } from '../../types';
@@ -22,6 +22,10 @@ describe('DocumentationAspect', () => {
       fileExists: async (path: string) => Boolean(fileContentMap[path]),
       aiService,
     }) as unknown as AuditContext;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
 
   it('should return static score if AI service is missing', async () => {
     const context = mockContext([], {});
@@ -80,5 +84,83 @@ describe('DocumentationAspect', () => {
     expect(result.score).toBe(0);
     expect(result.summary).toBe('AI Analysis Failed');
     consoleSpy.mockRestore();
+  });
+
+  describe('pull request mode (docs diff context)', () => {
+    function makeFileDiff(filePath: string, bodyLines: number): string {
+      const lines = Array.from({ length: bodyLines }, (_, index) => `+line ${index.toString()}`);
+      return [
+        `diff --git a/${filePath} b/${filePath}`,
+        `--- a/${filePath}`,
+        `+++ b/${filePath}`,
+        `@@ -1,1 +1,${(bodyLines + 1).toString()} @@`,
+        ...lines,
+      ].join('\n');
+    }
+
+    const mockPrContext = (overrides: Partial<AuditContext> = {}): AuditContext =>
+      ({
+        projectRoot: '/test',
+        files: ['README.md'],
+        isPullRequestMode: true,
+        getChangedFiles: async () => ['README.md'],
+        getDiff: async () => makeFileDiff('README.md', 2),
+        readFile: async () => '# Title\nDescription',
+        fileExists: async (path: string) => path === 'README.md',
+        aiService: mockAiService,
+        ...overrides,
+      }) as unknown as AuditContext;
+
+    it('includes the docs diff in the prompt when a docs file changed', async () => {
+      (mockAiService.generate as Mock).mockResolvedValue(
+        JSON.stringify({ score: 90, summary: 'Good', recommendations: [] }),
+      );
+
+      const context = mockPrContext();
+      await aspect.run(context);
+
+      const generateCall = (mockAiService.generate as Mock).mock.calls[0];
+      if (!generateCall) {
+        throw new Error('Expected generate to be called');
+      }
+      const prompt = generateCall[0] as string;
+
+      expect(prompt).toContain('Documentation changes in this PR');
+      expect(prompt).toContain('+line 0');
+    });
+
+    it('omits the docs diff section when no docs-relevant file changed', async () => {
+      (mockAiService.generate as Mock).mockResolvedValue(
+        JSON.stringify({ score: 90, summary: 'Good', recommendations: [] }),
+      );
+
+      const context = mockPrContext({ getChangedFiles: async () => ['src/index.ts'] });
+      await aspect.run(context);
+
+      const generateCall = (mockAiService.generate as Mock).mock.calls[0];
+      if (!generateCall) {
+        throw new Error('Expected generate to be called');
+      }
+      const prompt = generateCall[0] as string;
+
+      expect(prompt).not.toContain('Documentation changes in this PR');
+    });
+
+    it('omits the docs diff section outside pull request mode', async () => {
+      (mockAiService.generate as Mock).mockResolvedValue(
+        JSON.stringify({ score: 90, summary: 'Good', recommendations: [] }),
+      );
+
+      const context = mockContext(['README.md'], { 'README.md': '# Title' }, mockAiService);
+      await aspect.run(context);
+
+      const generateCall = (mockAiService.generate as Mock).mock.calls[0];
+      if (!generateCall) {
+        throw new Error('Expected generate to be called');
+      }
+      const prompt = generateCall[0] as string;
+
+      expect(prompt).not.toContain('Documentation changes in this PR');
+    });
   });
 });
