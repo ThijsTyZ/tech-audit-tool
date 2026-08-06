@@ -103,4 +103,65 @@ describe('buildProjectGraph', () => {
     const graph = await buildProjectGraph(context);
     expect(graph.circularDependencies).toHaveLength(0);
   });
+
+  it('resolves a directory import to an .mjs/.cjs index file', async () => {
+    const context = mockContext(['src/a.ts', 'src/lib/index.mjs'], {
+      'src/a.ts': "import { thing } from './lib';",
+      'src/lib/index.mjs': 'export const thing = 1;',
+    });
+
+    const graph = await buildProjectGraph(context);
+    expect(graph.modules.get('src/a.ts')?.imports[0]?.resolvedPath).toBe('src/lib/index.mjs');
+  });
+
+  it('treats a re-export as a dependency edge', async () => {
+    const context = mockContext(['src/barrel.ts', 'src/lib.ts'], {
+      'src/barrel.ts': "export { helper } from './lib';",
+      'src/lib.ts': 'export function helper() {}',
+    });
+
+    const graph = await buildProjectGraph(context);
+    const barrel = graph.modules.get('src/barrel.ts');
+    expect(barrel?.imports).toHaveLength(1);
+    expect(barrel?.imports[0]?.resolvedPath).toBe('src/lib.ts');
+    expect(barrel?.imports[0]?.importedNames).toEqual(['helper']);
+  });
+
+  it('detects a cycle that passes through a re-export barrel file', async () => {
+    const context = mockContext(['src/a.ts', 'src/barrel.ts', 'src/b.ts'], {
+      'src/a.ts': "import { b } from './barrel';\nexport const a = 1;",
+      'src/barrel.ts': "export { b } from './b';",
+      'src/b.ts': "import { a } from './a';\nexport const b = 2;",
+    });
+
+    const graph = await buildProjectGraph(context);
+    expect(graph.circularDependencies.length).toBeGreaterThan(0);
+  });
+
+  it('resolves a tsconfig path alias import', async () => {
+    const context = mockContext(['src/a.ts', 'src/lib/thing.ts', 'tsconfig.json'], {
+      'src/a.ts': "import { thing } from '@lib/thing';",
+      'src/lib/thing.ts': 'export const thing = 1;',
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { baseUrl: '.', paths: { '@lib/*': ['src/lib/*'] } },
+      }),
+    });
+
+    const graph = await buildProjectGraph(context);
+    expect(graph.modules.get('src/a.ts')?.imports[0]?.resolvedPath).toBe('src/lib/thing.ts');
+  });
+
+  it('leaves an unmatched non-relative import ignored even with a tsconfig present', async () => {
+    const context = mockContext(['src/a.ts', 'tsconfig.json'], {
+      'src/a.ts': "import chalk from 'chalk';",
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { baseUrl: '.', paths: { '@lib/*': ['src/lib/*'] } },
+      }),
+    });
+
+    const graph = await buildProjectGraph(context);
+    const moduleA = graph.modules.get('src/a.ts');
+    expect(moduleA?.imports).toHaveLength(0);
+    expect(moduleA?.unresolvedImports).toHaveLength(0);
+  });
 });

@@ -288,6 +288,18 @@ describe('DeadCodeAspect', () => {
       expect(unusedExportIssues).toHaveLength(0);
     });
 
+    it('should NOT flag an unused default export', async () => {
+      const context = mockContext(['src/utils.ts'], {
+        'src/utils.ts': 'export default function orphan() { return 42; }',
+      });
+
+      const result = await aspect.run(context);
+      const unusedExportIssues = result.issues.filter((issue) =>
+        issue.message.includes('Unused export'),
+      );
+      expect(unusedExportIssues).toHaveLength(0);
+    });
+
     it('should return score 100 when all exports are imported', async () => {
       const context = mockContext(['src/math.ts', 'src/main.ts'], {
         'src/math.ts': 'export function add(a: number, b: number) { return a + b; }',
