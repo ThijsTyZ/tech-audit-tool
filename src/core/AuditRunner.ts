@@ -12,6 +12,22 @@ import {
 import { applyDiffAwareness } from './DiffAwareness';
 import { computeProductionReadiness } from './ProductionReadinessCalculator';
 import { computeQualityDebt } from './QualityDebt';
+import { computeConfigHash, computeFileSetHash, type ResultCache } from '../utils/resultCache';
+
+interface CacheContext {
+  readonly cache: ResultCache;
+  readonly fileSetHash: string;
+  readonly configHash: string;
+}
+
+export interface AuditRunnerOptions {
+  /**
+   * Result cache to consult/populate. Ignored in PR mode, where the changed-file
+   * set and diff context vary run to run in ways a whole-project file hash can't
+   * capture.
+   */
+  readonly cache?: ResultCache;
+}
 
 class AspectTimeoutError extends Error {
   public constructor(aspectName: string, timeoutSeconds: number) {
@@ -47,7 +63,7 @@ export class AuditRunner {
     }
   }
 
-  public async run(context: AuditContext): Promise<AuditResult> {
+  public async run(context: AuditContext, options?: AuditRunnerOptions): Promise<AuditResult> {
     const total = this.aspects.length;
     const concurrency = context.config.concurrency ?? defaultConcurrency;
     const regularTimeoutS = (
@@ -65,7 +81,8 @@ export class AuditRunner {
       `Starting audit with ${total.toString()} aspects (concurrency: ${concurrency.toString()}, timeout: ${regularTimeoutS}s, AI timeout: ${aiTimeoutS}s${perAspectNote})...`,
     );
 
-    const rawResults = await this.runAspectsParallel(context, concurrency);
+    const cacheContext = await this.resolveCacheContext(context, options?.cache);
+    const rawResults = await this.runAspectsParallel(context, concurrency, cacheContext);
     // The security score cap must see original severities: diff-aware demotion is a
     // PR-mode reporting concern and must not let a critical security issue escape the
     // cap just because it sits outside the diff.
@@ -128,9 +145,24 @@ export class AuditRunner {
       .toSorted((a, b) => a.localeCompare(b));
   }
 
+  /** Non-PR-mode only: the changed-file set and diff context vary run to run in PR mode. */
+  private async resolveCacheContext(
+    context: AuditContext,
+    cache: ResultCache | undefined,
+  ): Promise<CacheContext | undefined> {
+    if (cache === undefined || context.isPullRequestMode) {
+      return undefined;
+    }
+
+    const fileSetHash = await computeFileSetHash(context, context.files);
+    const configHash = computeConfigHash(context.config);
+    return { cache, fileSetHash, configHash };
+  }
+
   private async runAspectsParallel(
     context: AuditContext,
     concurrency: number,
+    cacheContext: CacheContext | undefined,
   ): Promise<ReadonlyArray<AspectResult>> {
     const total = this.aspects.length;
     if (total === 0) {
@@ -147,7 +179,13 @@ export class AuditRunner {
         if (aspect === undefined) {
           continue;
         }
-        resultSlots[index] = await this.runSingleAspect(aspect, context, index, total);
+        resultSlots[index] = await this.runSingleAspect(
+          aspect,
+          context,
+          index,
+          total,
+          cacheContext,
+        );
       }
     };
 
@@ -163,9 +201,21 @@ export class AuditRunner {
     context: AuditContext,
     index: number,
     total: number,
+    cacheContext: CacheContext | undefined,
   ): Promise<AspectResult> {
-    const timeoutMs = this.resolveTimeout(aspect, context.config);
     const position = `${(index + 1).toString()}/${total.toString()}`;
+
+    const cached = cacheContext?.cache.get(
+      aspect.id,
+      cacheContext.fileSetHash,
+      cacheContext.configHash,
+    );
+    if (cached !== undefined) {
+      console.log(`Using cached result for aspect ${position}: ${aspect.name}`);
+      return cached;
+    }
+
+    const timeoutMs = this.resolveTimeout(aspect, context.config);
     console.log(`Starting aspect ${position}: ${aspect.name}`);
 
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
@@ -182,6 +232,7 @@ export class AuditRunner {
       console.log(
         `Completed aspect ${position}: ${aspect.name} (score: ${result.score.toString()})`,
       );
+      cacheContext?.cache.set(aspect.id, cacheContext.fileSetHash, cacheContext.configHash, result);
       return result;
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : String(error);

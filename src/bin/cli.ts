@@ -178,6 +178,14 @@ program
     '--badge-output <path>',
     'Write a shields.io endpoint JSON badge reflecting the score to this path',
   )
+  .option(
+    '--no-cache',
+    'Disable aspect result caching (always re-run every aspect, even if unchanged)',
+  )
+  .option(
+    '--cache-path <path>',
+    'Path to the aspect result cache file (overrides config cache.path)',
+  )
   .addHelpText(
     'after',
     `

@@ -35,3 +35,6 @@ lint-results.json
 
 # Score history
 .techaudit-history.json
+
+# Aspect result cache
+.techaudit-cache.json

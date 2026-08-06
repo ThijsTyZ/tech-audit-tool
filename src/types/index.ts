@@ -192,6 +192,14 @@ export interface AuditConfig {
   readonly falsePositives?: FalsePositivesConfig;
   readonly gate?: GateConfig;
   readonly diffAware?: DiffAwareConfig;
+  readonly cache?: CacheConfig;
+}
+
+export interface CacheConfig {
+  /** Whether aspect result caching is enabled. Defaults to `true`. */
+  readonly enabled?: boolean;
+  /** Path to the cache file. Defaults to `.techaudit-cache.json` in the project root. */
+  readonly path?: string;
 }
 
 export type DiffAwareMode = 'demote' | 'suppress' | 'off';
