@@ -4,7 +4,8 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { type AiService } from '../services/AiService';
-import { type AuditConfig, type AuditContext } from '../types';
+import { type AuditConfig, type AuditContext, type ProjectGraph } from '../types';
+import { buildProjectGraph } from '../utils/projectGraph';
 
 export class FileSystemAuditContext implements AuditContext {
   public pullRequestTitle?: string;
@@ -12,6 +13,7 @@ export class FileSystemAuditContext implements AuditContext {
 
   private changedFilesCache: ReadonlyArray<string> | null = null;
   private readonly diffCache = new Map<string, string>();
+  private projectGraphPromise: Promise<ProjectGraph> | null = null;
 
   public constructor(
     public projectRoot: string,
@@ -146,6 +148,11 @@ export class FileSystemAuditContext implements AuditContext {
       const caughtError = error as { stdout?: string; message?: string };
       return caughtError.stdout ?? caughtError.message ?? '';
     }
+  }
+
+  public async getProjectGraph(): Promise<ProjectGraph> {
+    this.projectGraphPromise ??= buildProjectGraph(this);
+    return this.projectGraphPromise;
   }
 
   private async execGitCommand(gitArguments: Array<string>): Promise<string> {
