@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 
 import { DeadCodeAspect } from './DeadCodeAspect';
 import { type AuditContext } from '../../types';
+import { buildProjectGraph } from '../../utils/projectGraph';
 
 describe('DeadCodeAspect', () => {
   const aspect = new DeadCodeAspect();
@@ -9,8 +10,8 @@ describe('DeadCodeAspect', () => {
   const mockContext = (
     files: Array<string>,
     fileContentMap: Record<string, string> = {},
-  ): AuditContext =>
-    ({
+  ): AuditContext => {
+    const context = {
       projectRoot: '/test',
       files,
       isPullRequestMode: false,
@@ -19,7 +20,12 @@ describe('DeadCodeAspect', () => {
       getChangedFiles: async () => [],
       getDiff: async () => '',
       config: {},
-    }) as unknown as AuditContext;
+    } as unknown as AuditContext;
+    return {
+      ...context,
+      getProjectGraph: async () => buildProjectGraph(context),
+    };
+  };
 
   // ──────────────────────────────────────────────────────────
   // Unreachable code detection
@@ -273,6 +279,18 @@ describe('DeadCodeAspect', () => {
     it('should NOT flag re-exports (export { foo } from "...")', async () => {
       const context = mockContext(['src/barrel.ts'], {
         'src/barrel.ts': "export { helper } from './lib';",
+      });
+
+      const result = await aspect.run(context);
+      const unusedExportIssues = result.issues.filter((issue) =>
+        issue.message.includes('Unused export'),
+      );
+      expect(unusedExportIssues).toHaveLength(0);
+    });
+
+    it('should NOT flag an unused default export', async () => {
+      const context = mockContext(['src/utils.ts'], {
+        'src/utils.ts': 'export default function orphan() { return 42; }',
       });
 
       const result = await aspect.run(context);

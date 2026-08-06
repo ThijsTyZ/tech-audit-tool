@@ -1,6 +1,3 @@
-import madge from 'madge';
-import path from 'node:path';
-
 import {
   type AspectId,
   type AspectResult,
@@ -14,31 +11,11 @@ export class CircularDependencyAspect implements AuditAspect {
   public readonly name = 'Circular Dependency Check';
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    const issues: Array<AuditIssue> = [];
-    let summary = '';
-    let score = 100;
-
-    let circularDependencies: Array<Array<string>> = [];
+    let circularDependencies: ReadonlyArray<ReadonlyArray<string>>;
 
     try {
-      // Run madge on the project root
-      // We look for TS/JS files. Madge handles extensions automatically usually,
-      // but providing the fileExtensions option can be safer?
-      // Default madge behavior on a directory is recursive scan.
-      const madgeResult = await madge(context.projectRoot, {
-        fileExtensions: ['ts', 'tsx', 'js', 'jsx'],
-        excludeRegExp: [
-          /node_modules/,
-          /dist/,
-          /build/,
-          /coverage/,
-          /\.test\.(ts|js|tsx|jsx)$/,
-          /\.spec\.(ts|js|tsx|jsx)$/,
-        ],
-        tsConfig: path.join(context.projectRoot, 'tsconfig.json'),
-      });
-
-      circularDependencies = madgeResult.circular();
+      const graph = await context.getProjectGraph();
+      circularDependencies = graph.circularDependencies;
     } catch (error) {
       return {
         aspectId: this.id,
@@ -56,8 +33,12 @@ export class CircularDependencyAspect implements AuditAspect {
       };
     }
 
+    const issues: Array<AuditIssue> = [];
+    let summary: string;
+    let score = 100;
+
     if (circularDependencies.length > 0) {
-      summary = `Found ${circularDependencies.length} circular dependencies.`;
+      summary = `Found ${circularDependencies.length.toString()} circular dependencies.`;
       score = Math.max(0, 100 - circularDependencies.length * 10); // Deduct 10 points per cycle
 
       for (const cycle of circularDependencies) {
@@ -65,7 +46,7 @@ export class CircularDependencyAspect implements AuditAspect {
         issues.push({
           severity: 'high',
           message: `Circular dependency detected: ${cyclePath}`,
-          filePath: cycle[0] || 'unknown', // Blame the first file in the cycle
+          filePath: cycle[0] ?? 'unknown', // Blame the first file in the cycle
           recommendation:
             'Refactor code to break the circular dependency. Common solutions include moving shared logic to a separate file ("code splitting") or using dependency injection.',
           details: `Cycle: ${cycle.join('\n -> ')}`,
@@ -83,7 +64,7 @@ export class CircularDependencyAspect implements AuditAspect {
       issues,
       details:
         circularDependencies.length > 0
-          ? `Found ${circularDependencies.length} cycles.\nSee issues for details.`
+          ? `Found ${circularDependencies.length.toString()} cycles.\nSee issues for details.`
           : 'Dependencies are acyclic.',
     };
   }

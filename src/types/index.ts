@@ -73,6 +73,43 @@ export interface AuditResult {
   readonly qualityDebt?: QualityDebt;
 }
 
+/** A single resolved import edge from one project file to another. */
+export interface ProjectGraphImport {
+  /** Relative, POSIX-style path of the file being imported, resolved against the project root. */
+  readonly resolvedPath: string;
+  /** Original import specifier as written in source (e.g. `'../utils/foo'`). */
+  readonly specifier: string;
+  /** Names imported from the module (empty for side-effect-only imports). */
+  readonly importedNames: ReadonlyArray<string>;
+  readonly line: number;
+}
+
+/** A single named export declared by a project file. */
+export interface ProjectGraphExport {
+  readonly name: string;
+  readonly line: number;
+}
+
+/** Import/export data for a single file within a `ProjectGraph`. */
+export interface ProjectGraphModule {
+  readonly filePath: string;
+  readonly imports: ReadonlyArray<ProjectGraphImport>;
+  readonly exports: ReadonlyArray<ProjectGraphExport>;
+  /** Relative-path imports that could not be resolved to a project file. */
+  readonly unresolvedImports: ReadonlyArray<string>;
+}
+
+/**
+ * Shared import/export graph for the project, built once per audit run and
+ * reused across cross-file aspects (dead-code, circular-dependency, etc.)
+ * instead of each aspect independently re-reading and re-parsing the tree.
+ */
+export interface ProjectGraph {
+  readonly modules: ReadonlyMap<string, ProjectGraphModule>;
+  /** Dependency cycles among project files, each a sequence of relative file paths. */
+  readonly circularDependencies: ReadonlyArray<ReadonlyArray<string>>;
+}
+
 export interface AuditContext {
   readonly projectRoot: string;
   readonly monorepoRoot?: string | undefined; // Root directory of the monorepo (if applicable)
@@ -97,6 +134,13 @@ export interface AuditContext {
     command: string,
     commandArguments: ReadonlyArray<string>,
   ) => Promise<string>;
+
+  /**
+   * Builds (or returns the memoized) shared import/export graph for the
+   * project. Built lazily on first call so aspects that don't need it never
+   * pay the cost.
+   */
+  readonly getProjectGraph: () => Promise<ProjectGraph>;
 }
 
 export interface AuditAspect {
