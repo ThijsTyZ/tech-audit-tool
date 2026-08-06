@@ -15,7 +15,7 @@ describe('TestQualityAspect', () => {
       files,
       isPullRequestMode: false,
       readFile: async (filePath: string) => fileContentMap[filePath] ?? '',
-      fileExists: async (filePath: string) => Boolean(fileContentMap[filePath]),
+      fileExists: async (filePath: string) => filePath in fileContentMap,
       getChangedFiles: async () => files,
       getDiff: async () => '',
     }) as unknown as AuditContext;
@@ -143,6 +143,22 @@ describe('TestQualityAspect', () => {
     expect(result.issues).toEqual([]);
   });
 
+  it('should detect a real network call through new XMLHttpRequest()', async () => {
+    const context = mockContext(['src/a.test.ts'], {
+      'src/a.test.ts': [
+        "it('loads', () => {",
+        '  const request = new XMLHttpRequest();',
+        "  request.open('GET', 'https://example.com');",
+        '  expect(request.status).toBe(200);',
+        '});',
+      ].join('\n'),
+    });
+    const result = await aspect.run(context);
+    expect(
+      result.issues.some((issue) => issue.message.includes('real network call via XMLHttpRequest')),
+    ).toBe(true);
+  });
+
   it('should detect snapshot-only tests', async () => {
     const context = mockContext(['src/a.test.ts'], {
       'src/a.test.ts': "it('renders', () => {\n  expect(render()).toMatchSnapshot();\n});",
@@ -206,6 +222,74 @@ describe('TestQualityAspect', () => {
     const oversized = result.issues.filter((issue) => issue.message.includes('Oversized snapshot'));
     expect(oversized).toHaveLength(1);
     expect(oversized[0]?.message).toContain('renders big 1');
+  });
+
+  it('should only report snapshot entries touched by the PR', async () => {
+    const bigEntry = (name: string): string =>
+      [
+        `exports[\`${name}\`] = \``,
+        Array.from({ length: 100 }, (_, index) => `line ${index.toString()}`).join('\n'),
+        '`;',
+      ].join('\n');
+    const snapshotContent = [bigEntry('untouched 1'), '', bigEntry('touched 1')].join('\n');
+    const diff = [
+      'diff --git a/src/__snapshots__/a.test.ts.snap b/src/__snapshots__/a.test.ts.snap',
+      '--- a/src/__snapshots__/a.test.ts.snap',
+      '+++ b/src/__snapshots__/a.test.ts.snap',
+      '@@ -103,0 +104,3 @@',
+      '+exports[`touched 1`] = `',
+      '+line 0',
+      '+`;',
+    ].join('\n');
+
+    const context = {
+      projectRoot: '/test',
+      files: ['src/__snapshots__/a.test.ts.snap'],
+      isPullRequestMode: true,
+      readFile: async () => snapshotContent,
+      fileExists: async () => true,
+      getChangedFiles: async () => ['src/__snapshots__/a.test.ts.snap'],
+      getDiff: async () => diff,
+    } as unknown as AuditContext;
+
+    const result = await aspect.run(context);
+    const oversized = result.issues.filter((issue) => issue.message.includes('Oversized snapshot'));
+    expect(oversized).toHaveLength(1);
+    expect(oversized[0]?.message).toContain('touched 1');
+  });
+
+  it('should count only assertions on changed lines in PR mode', async () => {
+    const fileContent = [
+      "it('pre-existing', () => {",
+      '  expect(compute()).toBe(1);',
+      '  expect(compute()).toBe(2);',
+      '});',
+      "it('added', () => {",
+      '  expect(compute()).toBe(3);',
+      '});',
+    ].join('\n');
+    const diff = [
+      'diff --git a/src/a.test.ts b/src/a.test.ts',
+      '--- a/src/a.test.ts',
+      '+++ b/src/a.test.ts',
+      '@@ -4,0 +5,3 @@',
+      "+it('added', () => {",
+      '+  expect(compute()).toBe(3);',
+      '+});',
+    ].join('\n');
+
+    const context = {
+      projectRoot: '/test',
+      files: ['src/a.test.ts'],
+      isPullRequestMode: true,
+      readFile: async () => fileContent,
+      fileExists: async () => true,
+      getChangedFiles: async () => ['src/a.test.ts'],
+      getDiff: async () => diff,
+    } as unknown as AuditContext;
+
+    const result = await aspect.run(context);
+    expect(result.details).toContain('1 assertion(s) on changed lines');
   });
 
   it('should detect tests mutating module-level state', async () => {

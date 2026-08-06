@@ -34,7 +34,8 @@ const snapshotMatcherNames = new Set([
   'toThrowErrorMatchingInlineSnapshot',
 ]);
 const timerFunctionNames = new Set(['setTimeout', 'setInterval']);
-const networkRootNames = new Set(['fetch', 'axios', 'XMLHttpRequest']);
+const networkRootNames = new Set(['fetch', 'axios']);
+const networkConstructorNames = new Set(['XMLHttpRequest']);
 
 const testFileExtensions = ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs'];
 const maximumInlineSnapshotLines = 30;
@@ -52,7 +53,8 @@ interface Finding {
 interface FileAnalysis {
   readonly findings: ReadonlyArray<Finding>;
   readonly testCount: number;
-  readonly assertionCount: number;
+  /** 1-based line of every assertion found, so PR mode can count only changed ones. */
+  readonly assertionLines: ReadonlyArray<number>;
 }
 
 function isTestFilePath(filePath: string): boolean {
@@ -225,7 +227,7 @@ function detectSkippedAndFocusedTests(sourceFile: SourceFile): ReadonlyArray<Fin
         createFinding(
           call,
           'high',
-          `Focused ${label} "${getTestTitle(call)}" — all other ${label}s in the file are silently skipped`,
+          `Focused ${label} "${getTestTitle(call)}" — all other tests in the file are silently skipped`,
           'Remove the .only / f-prefix before merging so the full suite runs in CI.',
           10,
         ),
@@ -265,8 +267,8 @@ function detectOversizedInlineSnapshots(
 
 function analyzeTestAssertions(sourceFile: SourceFile): FileAnalysis {
   const findings: Array<Finding> = [];
+  const assertionLines: Array<number> = [];
   let testCount = 0;
-  let assertionCount = 0;
 
   for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
     if (!isTestCall(call)) continue;
@@ -277,7 +279,7 @@ function analyzeTestAssertions(sourceFile: SourceFile): FileAnalysis {
     testCount += 1;
 
     const assertionCalls = getAssertionCalls(body);
-    assertionCount += assertionCalls.length;
+    assertionLines.push(...assertionCalls.map((assertion) => getNodeLine(assertion)));
 
     if (isSkippedCall(call)) continue;
 
@@ -329,30 +331,50 @@ function analyzeTestAssertions(sourceFile: SourceFile): FileAnalysis {
     findings.push(...detectOversizedInlineSnapshots(snapshotCalls, title));
   }
 
-  return { findings, testCount, assertionCount };
+  return { findings, testCount, assertionLines };
 }
 
-function detectUnfrozenDateConstruction(
+/**
+ * Flakiness signals that appear as constructor calls rather than plain calls:
+ * `new Date()` reading the real clock, and `new XMLHttpRequest()` reaching the
+ * real network.
+ */
+function detectFlakyConstructions(
   sourceFile: SourceFile,
   hasFakeTimers: boolean,
+  hasNetworkMock: boolean,
 ): ReadonlyArray<Finding> {
-  if (hasFakeTimers) return [];
-
   const findings: Array<Finding> = [];
-  for (const expression of sourceFile.getDescendantsOfKind(SyntaxKind.NewExpression)) {
-    if (expression.getExpression().getText() !== 'Date') continue;
-    if (expression.getArguments().length > 0) continue;
 
-    findings.push(
-      createFinding(
-        expression,
-        'medium',
-        'Test constructs new Date() from the real clock — results depend on when it runs',
-        'Pass an explicit date, or freeze time with vi.useFakeTimers()/vi.setSystemTime().',
-        5,
-      ),
-    );
+  for (const expression of sourceFile.getDescendantsOfKind(SyntaxKind.NewExpression)) {
+    const constructorName = expression.getExpression().getText();
+
+    if (!hasFakeTimers && constructorName === 'Date' && expression.getArguments().length === 0) {
+      findings.push(
+        createFinding(
+          expression,
+          'medium',
+          'Test constructs new Date() from the real clock — results depend on when it runs',
+          'Pass an explicit date, or freeze time with vi.useFakeTimers()/vi.setSystemTime().',
+          5,
+        ),
+      );
+      continue;
+    }
+
+    if (!hasNetworkMock && networkConstructorNames.has(constructorName)) {
+      findings.push(
+        createFinding(
+          expression,
+          'medium',
+          `Test performs a real network call via ${constructorName} — it fails whenever the network or remote does`,
+          'Mock the HTTP layer (vi.mock, MSW, nock) so the test stays hermetic.',
+          5,
+        ),
+      );
+    }
   }
+
   return findings;
 }
 
@@ -469,7 +491,7 @@ function detectFlakinessSignals(sourceFile: SourceFile): ReadonlyArray<Finding> 
   }
 
   findings.push(
-    ...detectUnfrozenDateConstruction(sourceFile, hasFakeTimers),
+    ...detectFlakyConstructions(sourceFile, hasFakeTimers, hasNetworkMock),
     ...detectSharedStateMutations(sourceFile),
   );
 
@@ -481,6 +503,10 @@ function detectFlakinessSignals(sourceFile: SourceFile): ReadonlyArray<Finding> 
  * mode the full (current) file is parsed for accurate AST analysis, but only
  * what the PR touched should be reported.
  */
+function isLineInChangedRanges(line: number, changedRanges: ReadonlyArray<LineRange>): boolean {
+  return changedRanges.some((range) => line >= range.start && line <= range.end);
+}
+
 function filterFindingsToChangedLines(
   findings: ReadonlyArray<Finding>,
   changedRanges: ReadonlyArray<LineRange> | undefined,
@@ -530,17 +556,22 @@ export class TestQualityAspect implements AuditAspect {
 
     for (const file of testFiles) {
       const relativePath = toRelativePosixPath(file, context.projectRoot);
+      const changedRanges = changedRangesByFile?.get(
+        path.resolve(context.projectRoot, relativePath),
+      );
       const analysis = await this.analyzeTestFile(context, file, relativePath);
       totalTestCount += analysis.testCount;
-      totalAssertionCount += analysis.assertionCount;
+      totalAssertionCount +=
+        changedRangesByFile === undefined
+          ? analysis.assertionLines.length
+          : analysis.assertionLines.filter((line) =>
+              isLineInChangedRanges(line, changedRanges ?? []),
+            ).length;
 
       const findings =
         changedRangesByFile === undefined
           ? analysis.findings
-          : filterFindingsToChangedLines(
-              analysis.findings,
-              changedRangesByFile.get(path.resolve(context.projectRoot, relativePath)),
-            );
+          : filterFindingsToChangedLines(analysis.findings, changedRanges);
 
       for (const finding of findings) {
         issues.push({ ...finding.issue, filePath: relativePath });
@@ -550,7 +581,16 @@ export class TestQualityAspect implements AuditAspect {
 
     for (const file of snapshotFiles) {
       const relativePath = toRelativePosixPath(file, context.projectRoot);
-      for (const finding of await this.analyzeSnapshotFile(context, file)) {
+      const snapshotFindings = await this.analyzeSnapshotFile(context, file);
+      const findings =
+        changedRangesByFile === undefined
+          ? snapshotFindings
+          : filterFindingsToChangedLines(
+              snapshotFindings,
+              changedRangesByFile.get(path.resolve(context.projectRoot, relativePath)),
+            );
+
+      for (const finding of findings) {
         issues.push({ ...finding.issue, filePath: relativePath });
         totalDeduction += finding.deduction;
       }
@@ -576,7 +616,7 @@ export class TestQualityAspect implements AuditAspect {
         issues.length > 0
           ? `Found ${issues.length.toString()} test-quality issue(s) across ${testFiles.length.toString()} test file(s).`
           : `No test-quality issues found in ${testFiles.length.toString()} test file(s).`,
-      details: `Analyzed ${testFiles.length.toString()} test file(s) and ${snapshotFiles.length.toString()} snapshot file(s): ${totalTestCount.toString()} test(s) with ${totalAssertionCount.toString()} assertion(s). Checks: skipped/focused tests, missing and trivial assertions, snapshot-only tests, oversized snapshots, and flakiness signals (real timers, real clock, randomness, real network, shared mutable state).`,
+      details: `Analyzed ${testFiles.length.toString()} test file(s) and ${snapshotFiles.length.toString()} snapshot file(s): ${totalTestCount.toString()} test(s) with ${totalAssertionCount.toString()} assertion(s)${context.isPullRequestMode ? ' on changed lines' : ''}. Checks: skipped/focused tests, missing and trivial assertions, snapshot-only tests, oversized snapshots, and flakiness signals (real timers, real clock, randomness, real network, shared mutable state).`,
       issues,
     };
   }
@@ -591,11 +631,11 @@ export class TestQualityAspect implements AuditAspect {
     try {
       content = await context.readFile(file);
     } catch {
-      return { findings: [], testCount: 0, assertionCount: 0 };
+      return { findings: [], testCount: 0, assertionLines: [] };
     }
 
     const sourceFile = parseSourceFile(relativePath, content);
-    if (!sourceFile) return { findings: [], testCount: 0, assertionCount: 0 };
+    if (!sourceFile) return { findings: [], testCount: 0, assertionLines: [] };
 
     try {
       const assertionAnalysis = analyzeTestAssertions(sourceFile);
@@ -606,10 +646,10 @@ export class TestQualityAspect implements AuditAspect {
           ...detectFlakinessSignals(sourceFile),
         ],
         testCount: assertionAnalysis.testCount,
-        assertionCount: assertionAnalysis.assertionCount,
+        assertionLines: assertionAnalysis.assertionLines,
       };
     } catch {
-      return { findings: [], testCount: 0, assertionCount: 0 };
+      return { findings: [], testCount: 0, assertionLines: [] };
     } finally {
       disposeSourceFile(sourceFile);
     }
@@ -663,9 +703,9 @@ export class TestQualityAspect implements AuditAspect {
   }
 
   /**
-   * In PR mode, compares the assertions added in changed test files against the
-   * amount of changed production code — a large change backed by a handful of
-   * assertions is thinly tested even when every touched file has some test.
+   * In PR mode, compares the assertions on the PR's changed test lines against
+   * the amount of changed production code — a large change backed by a handful
+   * of assertions is thinly tested even when every touched file has some test.
    */
   // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
   private checkAssertionDensity(
