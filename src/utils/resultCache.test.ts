@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type AspectId, type AspectResult, type AuditConfig, type AuditContext } from '../types';
 import {
@@ -109,6 +109,7 @@ describe('ResultCache', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await fs.rm(testDirectory, { recursive: true, force: true });
   });
 
@@ -156,5 +157,59 @@ describe('ResultCache', () => {
     await fs.writeFile(cacheFilePath, '{ not valid json', 'utf8');
     const cache = await ResultCache.load(cacheFilePath);
     expect(cache.get(makeAspectId('quality'), 'hash-1', 'config-1')).toBeUndefined();
+  });
+
+  it('skips a malformed entry (e.g. null) instead of throwing on get()', async () => {
+    await fs.writeFile(cacheFilePath, JSON.stringify({ entries: { quality: null } }), 'utf8');
+    const cache = await ResultCache.load(cacheFilePath);
+    expect(() => cache.get(makeAspectId('quality'), 'hash-1', 'config-1')).not.toThrow();
+    expect(cache.get(makeAspectId('quality'), 'hash-1', 'config-1')).toBeUndefined();
+  });
+
+  it('skips an entry missing required fields', async () => {
+    await fs.writeFile(
+      cacheFilePath,
+      JSON.stringify({ entries: { quality: { schemaVersion: 1 } } }),
+      'utf8',
+    );
+    const cache = await ResultCache.load(cacheFilePath);
+    expect(cache.get(makeAspectId('quality'), 'hash-1', 'config-1')).toBeUndefined();
+  });
+
+  it('creates missing parent directories when saving', async () => {
+    const nestedPath = path.join(testDirectory, 'nested', 'dir', 'cache.json');
+    const cache = await ResultCache.load(nestedPath);
+    cache.set(makeAspectId('quality'), 'hash-1', 'config-1', makeResult('quality', 80));
+    await cache.save();
+
+    const reloaded = await ResultCache.load(nestedPath);
+    expect(reloaded.get(makeAspectId('quality'), 'hash-1', 'config-1')).toBeDefined();
+  });
+
+  it('warns instead of throwing when the write fails', async () => {
+    // A cache path nested under a file (not a directory) can never be created.
+    const blockingFile = path.join(testDirectory, 'blocking-file');
+    await fs.writeFile(blockingFile, '', 'utf8');
+    const unwritablePath = path.join(blockingFile, 'cache.json');
+
+    const cache = await ResultCache.load(unwritablePath);
+    cache.set(makeAspectId('quality'), 'hash-1', 'config-1', makeResult('quality', 80));
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await expect(cache.save()).resolves.toBeUndefined();
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to write aspect result cache'),
+      expect.anything(),
+    );
+  });
+
+  it('does not rewrite the file on a second save() with no new changes', async () => {
+    const cache = await ResultCache.load(cacheFilePath);
+    cache.set(makeAspectId('quality'), 'hash-1', 'config-1', makeResult('quality', 80));
+    await cache.save();
+
+    const writeSpy = vi.spyOn(fs, 'writeFile');
+    await cache.save();
+    expect(writeSpy).not.toHaveBeenCalled();
   });
 });

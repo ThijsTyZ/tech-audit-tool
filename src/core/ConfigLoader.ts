@@ -476,7 +476,7 @@ function validateCacheConfig(config: AuditConfig, configPath: string): AuditConf
 
   // `config` originates from untyped JSON, so guard against non-object values at runtime.
   const cache: unknown = config.cache;
-  if (typeof cache !== 'object' || cache === null) {
+  if (typeof cache !== 'object' || cache === null || Array.isArray(cache)) {
     console.warn(
       `Warning: Invalid value for "cache" in ${configPath}. Expected an object. Ignoring.`,
     );
