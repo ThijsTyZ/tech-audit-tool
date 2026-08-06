@@ -24,6 +24,18 @@ interface CacheFileShape {
   readonly entries?: Readonly<Record<string, CacheEntry>>;
 }
 
+function isValidCacheEntry(value: unknown): value is CacheEntry {
+  if (typeof value !== 'object' || value === null) return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    typeof entry['schemaVersion'] === 'number' &&
+    typeof entry['fileSetHash'] === 'string' &&
+    typeof entry['configHash'] === 'string' &&
+    typeof entry['result'] === 'object' &&
+    entry['result'] !== null
+  );
+}
+
 /** Resolves the on-disk cache file path from a project root and optional override. */
 export function resolveCacheFilePath(
   projectRoot: string,
@@ -79,7 +91,9 @@ export class ResultCache {
       const content = await fs.readFile(cacheFilePath);
       const parsed = JSON.parse(content.toString()) as CacheFileShape;
       for (const [aspectId, entry] of Object.entries(parsed.entries ?? {})) {
-        cache.entries.set(aspectId, entry);
+        if (isValidCacheEntry(entry)) {
+          cache.entries.set(aspectId, entry);
+        }
       }
     } catch {
       // No cache file yet, or it's unreadable/corrupt — start with an empty cache.
@@ -124,6 +138,12 @@ export class ResultCache {
       entries[aspectId] = entry;
     }
 
-    await fs.writeFile(this.cacheFilePath, JSON.stringify({ entries }), 'utf8');
+    try {
+      await fs.mkdir(path.dirname(this.cacheFilePath), { recursive: true });
+      await fs.writeFile(this.cacheFilePath, JSON.stringify({ entries }), 'utf8');
+      this.isDirty = false;
+    } catch (error) {
+      console.warn(`Warning: Failed to write aspect result cache to ${this.cacheFilePath}.`, error);
+    }
   }
 }
