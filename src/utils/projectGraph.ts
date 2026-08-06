@@ -1,5 +1,12 @@
+import JSON5 from 'json5';
 import path from 'node:path';
-import { Project, ScriptKind, type ImportDeclaration, type SourceFile } from 'ts-morph';
+import {
+  Project,
+  ScriptKind,
+  type ExportDeclaration,
+  type ImportDeclaration,
+  type SourceFile,
+} from 'ts-morph';
 
 import {
   type AuditContext,
@@ -22,7 +29,60 @@ const resolvableExtensions: ReadonlyArray<string> = [
   '/index.tsx',
   '/index.js',
   '/index.jsx',
+  '/index.mjs',
+  '/index.cjs',
 ];
+
+/** `compilerOptions.baseUrl`/`paths` read from `tsconfig.json`, used to resolve alias imports. */
+interface PathAliasConfig {
+  readonly baseUrl: string;
+  readonly paths: ReadonlyMap<string, ReadonlyArray<string>>;
+}
+
+interface TsconfigShape {
+  readonly compilerOptions?: {
+    readonly baseUrl?: string;
+    readonly paths?: Readonly<Record<string, ReadonlyArray<string>>>;
+  };
+}
+
+/** Reads `tsconfig.json`'s `baseUrl`/`paths` (if any) to support resolving path-alias imports. */
+async function loadPathAliasConfig(context: AuditContext): Promise<PathAliasConfig | undefined> {
+  let content: string;
+  try {
+    content = await context.readFile('tsconfig.json');
+  } catch {
+    return undefined;
+  }
+
+  let config: TsconfigShape;
+  try {
+    config = JSON5.parse<TsconfigShape>(content);
+  } catch {
+    return undefined;
+  }
+
+  const paths = config.compilerOptions?.paths;
+  if (paths === undefined) return undefined;
+
+  return {
+    baseUrl: config.compilerOptions?.baseUrl ?? '.',
+    paths: new Map(Object.entries(paths)),
+  };
+}
+
+function resolveCandidatePath(
+  basePath: string,
+  knownFiles: ReadonlySet<string>,
+): string | undefined {
+  if (knownFiles.has(basePath)) return basePath;
+
+  for (const extension of resolvableExtensions) {
+    const candidate = `${basePath}${extension}`;
+    if (knownFiles.has(candidate)) return candidate;
+  }
+  return undefined;
+}
 
 /** Resolves a relative import specifier to one of the project's known relative paths, if any. */
 function resolveRelativeImport(
@@ -31,11 +91,29 @@ function resolveRelativeImport(
   knownFiles: ReadonlySet<string>,
 ): string | undefined {
   const basePath = path.posix.join(path.posix.dirname(fromFile), specifier);
-  if (knownFiles.has(basePath)) return basePath;
+  return resolveCandidatePath(basePath, knownFiles);
+}
 
-  for (const extension of resolvableExtensions) {
-    const candidate = `${basePath}${extension}`;
-    if (knownFiles.has(candidate)) return candidate;
+/** Resolves a non-relative import specifier via `tsconfig.json`'s `paths` aliases, if configured. */
+function resolveAliasImport(
+  specifier: string,
+  aliasConfig: PathAliasConfig,
+  knownFiles: ReadonlySet<string>,
+): string | undefined {
+  for (const [pattern, targets] of aliasConfig.paths) {
+    const isWildcard = pattern.endsWith('*');
+    const prefix = isWildcard ? pattern.slice(0, -1) : pattern;
+    if (isWildcard ? !specifier.startsWith(prefix) : specifier !== pattern) continue;
+
+    const wildcardMatch = isWildcard ? specifier.slice(prefix.length) : '';
+    for (const target of targets) {
+      const resolvedTarget = target.endsWith('*')
+        ? `${target.slice(0, -1)}${wildcardMatch}`
+        : target;
+      const basePath = path.posix.normalize(path.posix.join(aliasConfig.baseUrl, resolvedTarget));
+      const resolved = resolveCandidatePath(basePath, knownFiles);
+      if (resolved !== undefined) return resolved;
+    }
   }
   return undefined;
 }
@@ -52,21 +130,41 @@ function extractNamedImports(importDeclaration: ImportDeclaration): ReadonlyArra
   return names;
 }
 
+function extractNamedExports(exportDeclaration: ExportDeclaration): ReadonlyArray<string> {
+  const names: Array<string> = [];
+  for (const namedExport of exportDeclaration.getNamedExports()) {
+    names.push(namedExport.getName());
+  }
+  if (exportDeclaration.isNamespaceExport()) names.push('*');
+  return names;
+}
+
+/** Resolves a module specifier (relative or, if `aliasConfig` is set, a `tsconfig.json` path alias). */
+function resolveSpecifier(
+  relativePath: string,
+  specifier: string,
+  knownFiles: ReadonlySet<string>,
+  aliasConfig: PathAliasConfig | undefined,
+): string | undefined {
+  if (specifier.startsWith('.')) return resolveRelativeImport(relativePath, specifier, knownFiles);
+  if (aliasConfig === undefined) return undefined;
+  return resolveAliasImport(specifier, aliasConfig, knownFiles);
+}
+
 function collectImports(
   sourceFile: SourceFile,
   relativePath: string,
   knownFiles: ReadonlySet<string>,
+  aliasConfig: PathAliasConfig | undefined,
 ): { readonly imports: Array<ProjectGraphImport>; readonly unresolvedImports: Array<string> } {
   const imports: Array<ProjectGraphImport> = [];
   const unresolvedImports: Array<string> = [];
 
   for (const importDeclaration of sourceFile.getImportDeclarations()) {
     const specifier = importDeclaration.getModuleSpecifierValue();
-    if (!specifier.startsWith('.')) continue;
-
-    const resolvedPath = resolveRelativeImport(relativePath, specifier, knownFiles);
+    const resolvedPath = resolveSpecifier(relativePath, specifier, knownFiles, aliasConfig);
     if (resolvedPath === undefined) {
-      unresolvedImports.push(specifier);
+      if (specifier.startsWith('.')) unresolvedImports.push(specifier);
       continue;
     }
 
@@ -75,6 +173,27 @@ function collectImports(
       specifier,
       importedNames: extractNamedImports(importDeclaration),
       line: importDeclaration.getStartLineNumber(),
+    });
+  }
+
+  // Re-exports (`export { foo } from './bar'`, `export * from './bar'`) still
+  // depend on the source module, so they count as dependency edges too —
+  // otherwise cycles that pass through a barrel file go undetected.
+  for (const exportDeclaration of sourceFile.getExportDeclarations()) {
+    const specifier = exportDeclaration.getModuleSpecifierValue();
+    if (specifier === undefined) continue;
+
+    const resolvedPath = resolveSpecifier(relativePath, specifier, knownFiles, aliasConfig);
+    if (resolvedPath === undefined) {
+      if (specifier.startsWith('.')) unresolvedImports.push(specifier);
+      continue;
+    }
+
+    imports.push({
+      resolvedPath,
+      specifier,
+      importedNames: extractNamedExports(exportDeclaration),
+      line: exportDeclaration.getStartLineNumber(),
     });
   }
 
@@ -165,6 +284,7 @@ export async function buildProjectGraph(context: AuditContext): Promise<ProjectG
 
   const relativePaths = sourceFiles.map((file) => toRelativePosixPath(file, context.projectRoot));
   const knownFiles = new Set(relativePaths);
+  const aliasConfig = await loadPathAliasConfig(context);
 
   const project = new Project({
     useInMemoryFileSystem: true,
@@ -194,7 +314,12 @@ export async function buildProjectGraph(context: AuditContext): Promise<ProjectG
       continue;
     }
 
-    const { imports, unresolvedImports } = collectImports(sourceFile, relativePath, knownFiles);
+    const { imports, unresolvedImports } = collectImports(
+      sourceFile,
+      relativePath,
+      knownFiles,
+      aliasConfig,
+    );
     modules.set(relativePath, {
       filePath: relativePath,
       imports,

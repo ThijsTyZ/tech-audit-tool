@@ -291,6 +291,10 @@ export class DeadCodeAspect implements AuditAspect {
     for (const module of graph.modules.values()) {
       if (isIndexFile(module.filePath)) continue;
       for (const exportEntry of module.exports) {
+        // Default exports all share the name 'default', so name-based usage
+        // matching can't tell them apart; skip them to match the previous
+        // detector's behavior of never flagging default exports as unused.
+        if (exportEntry.name === 'default') continue;
         exportEntries.push({ ...exportEntry, filePath: module.filePath });
       }
     }
