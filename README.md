@@ -574,6 +574,36 @@ Timeouts are resolved in order: a per-aspect `aspectTimeouts` override wins; oth
 aspects use `aiAspectTimeoutMs` and all other aspects use `aspectTimeoutMs`. All values are
 in milliseconds and must be positive integers (invalid values are ignored with a warning).
 
+### Result Caching
+
+Aspect results are cached between runs, keyed by aspect id, a hash of the inspected files'
+content, and a hash of the resolved config. When nothing relevant has changed since the last
+run, the cached result is reused and the aspect isn't re-run — useful for repeated local audits
+or CI runs on a codebase that hasn't changed. The cache is skipped entirely in PR review mode,
+where the changed-file/diff context varies run to run.
+
+By default the cache is written to `.techaudit-cache.json` in the project root (already
+git-ignored). Disable it or change its location:
+
+```bash
+npm run audit -- --no-cache          # always re-run every aspect
+npm run audit -- --cache-path .cache/techaudit-cache.json
+```
+
+Or via config:
+
+```json
+{
+  "cache": {
+    "enabled": true,
+    "path": ".techaudit-cache.json"
+  }
+}
+```
+
+A cache entry is invalidated automatically when the file content it was computed from changes,
+when the resolved config changes, or when the tool's cache format changes between versions.
+
 ### Issues-only reports
 
 The `--issues-only` flag (available on both `audit` and `review-pr`) strips everything that

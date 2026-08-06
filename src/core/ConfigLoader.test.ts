@@ -521,6 +521,77 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('cache validation', () => {
+    it('accepts a valid cache config', async () => {
+      const configData = { cache: { enabled: false, path: '.cache/techaudit.json' } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+      expect(config.cache).toEqual({ enabled: false, path: '.cache/techaudit.json' });
+    });
+
+    it('drops an invalid cache.enabled value with a warning', async () => {
+      const configData = { cache: { enabled: 'yes' } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('cache.enabled'));
+      expect(config.cache).toBeUndefined();
+    });
+
+    it('drops an invalid cache.path value with a warning', async () => {
+      const configData = { cache: { path: 123 } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('cache.path'));
+      expect(config.cache).toBeUndefined();
+    });
+
+    it('ignores a non-object cache value with a warning', async () => {
+      const configData = { cache: 'yes' };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"cache"'));
+      expect(config.cache).toBeUndefined();
+    });
+
+    it('rejects an array cache value with a warning', async () => {
+      const configData = { cache: [] };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"cache"'));
+      expect(config.cache).toBeUndefined();
+    });
+
+    it('treats a blank cache.path as unset', async () => {
+      const configData = { cache: { path: '   ' } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('cache.path'));
+      expect(config.cache).toEqual({});
+    });
+  });
+
   it('warns on invalid JSON in config file', async () => {
     mockFs.access.mockResolvedValue(undefined);
     mockFs.readFile.mockResolvedValue(Buffer.from('{ invalid json }'));

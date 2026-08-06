@@ -469,6 +469,45 @@ function validateBaselineConfig(config: AuditConfig, configPath: string): AuditC
   return config.baseline;
 }
 
+function validateCacheConfig(config: AuditConfig, configPath: string): AuditConfig['cache'] {
+  if (config.cache === undefined) {
+    return undefined;
+  }
+
+  // `config` originates from untyped JSON, so guard against non-object values at runtime.
+  const cache: unknown = config.cache;
+  if (typeof cache !== 'object' || cache === null || Array.isArray(cache)) {
+    console.warn(
+      `Warning: Invalid value for "cache" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  const { enabled, path: cachePath } = config.cache;
+  if (enabled !== undefined && typeof enabled !== 'boolean') {
+    console.warn(
+      `Warning: Invalid value for "cache.enabled" in ${configPath}. Expected a boolean. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  if (cachePath !== undefined && typeof cachePath !== 'string') {
+    console.warn(
+      `Warning: Invalid value for "cache.path" in ${configPath}. Expected a string. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  if (typeof cachePath === 'string' && cachePath.trim() === '') {
+    console.warn(
+      `Warning: Empty value for "cache.path" in ${configPath}. Ignoring (using default).`,
+    );
+    return enabled === undefined ? {} : { enabled };
+  }
+
+  return config.cache;
+}
+
 function validateFalsePositivesConfig(
   config: AuditConfig,
   configPath: string,
@@ -665,6 +704,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedFalsePositives = validateFalsePositivesConfig(config, configPath);
   const sanitizedGate = validateGateConfig(config, configPath);
   const sanitizedDiffAware = validateDiffAwareConfig(config, configPath);
+  const sanitizedCache = validateCacheConfig(config, configPath);
 
   const hasWeightsChanged =
     sanitizedWeights !== config.weights || sanitizedAspectWeights !== config.aspectWeights;
@@ -681,7 +721,8 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     sanitizedBaseline !== config.baseline ||
     sanitizedFalsePositives !== config.falsePositives ||
     sanitizedGate !== config.gate ||
-    sanitizedDiffAware !== config.diffAware;
+    sanitizedDiffAware !== config.diffAware ||
+    sanitizedCache !== config.cache;
 
   if (!hasWeightsChanged && !hasScalarsChanged && !hasTimeoutsChanged && !hasNewFieldsChanged) {
     return config;
@@ -705,6 +746,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedFalsePositives === undefined ? {} : { falsePositives: sanitizedFalsePositives }),
     ...(sanitizedGate === undefined ? {} : { gate: sanitizedGate }),
     ...(sanitizedDiffAware === undefined ? {} : { diffAware: sanitizedDiffAware }),
+    ...(sanitizedCache === undefined ? {} : { cache: sanitizedCache }),
   };
 }
 
