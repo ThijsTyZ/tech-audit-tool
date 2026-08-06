@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { type AspectId, type AuditAspect, type AuditContext, type AspectResult } from '../types';
 import { AuditRunner, defaultCategoryWeights } from './AuditRunner';
+import { ResultCache } from '../utils/resultCache';
 
 function makeAspectId(value: string): AspectId {
   return value as AspectId;
@@ -747,6 +748,111 @@ describe('AuditRunner', () => {
       // fired based on the original 'critical' severity.
       expect(result.overallScore).toBeLessThanOrEqual(50);
       expect(result.aspects[0]?.issues[0]?.severity).toBe('high');
+    });
+  });
+
+  describe('result caching', () => {
+    it('skips re-running an aspect on a cache hit', async () => {
+      const runner = new AuditRunner();
+      const aspect = makeAspect('quality-1', 80);
+      runner.registerAspect(aspect, 'quality');
+
+      const context = makeContext({}, ['src/a.ts']);
+      (context.readFile as ReturnType<typeof vi.fn>).mockResolvedValue('content');
+
+      const cache = await ResultCache.load('/nonexistent/cache.json');
+      await runner.run(context, { cache });
+      expect(aspect.run).toHaveBeenCalledTimes(1);
+
+      const result = await runner.run(context, { cache });
+      expect(aspect.run).toHaveBeenCalledTimes(1);
+      expect(result.aspects[0]?.score).toBe(80);
+    });
+
+    it('re-runs an aspect when the file content changes', async () => {
+      const runner = new AuditRunner();
+      const aspect = makeAspect('quality-1', 80);
+      runner.registerAspect(aspect, 'quality');
+
+      const context = makeContext({}, ['src/a.ts']);
+      const readFileMock = context.readFile as ReturnType<typeof vi.fn>;
+      readFileMock.mockResolvedValue('content-v1');
+
+      const cache = await ResultCache.load('/nonexistent/cache.json');
+      await runner.run(context, { cache });
+      expect(aspect.run).toHaveBeenCalledTimes(1);
+
+      readFileMock.mockResolvedValue('content-v2');
+      await runner.run(context, { cache });
+      expect(aspect.run).toHaveBeenCalledTimes(2);
+    });
+
+    it('re-runs an aspect when the config changes', async () => {
+      const runner = new AuditRunner();
+      const aspect = makeAspect('quality-1', 80);
+      runner.registerAspect(aspect, 'quality');
+
+      const context = makeContext({ concurrency: 1 }, ['src/a.ts']);
+      (context.readFile as ReturnType<typeof vi.fn>).mockResolvedValue('content');
+
+      const cache = await ResultCache.load('/nonexistent/cache.json');
+      await runner.run(context, { cache });
+      expect(aspect.run).toHaveBeenCalledTimes(1);
+
+      const changedConfigContext = makeContext({ concurrency: 2 }, ['src/a.ts']);
+      (changedConfigContext.readFile as ReturnType<typeof vi.fn>).mockResolvedValue('content');
+      await runner.run(changedConfigContext, { cache });
+      expect(aspect.run).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not use the cache when no cache option is passed', async () => {
+      const runner = new AuditRunner();
+      const aspect = makeAspect('quality-1', 80);
+      runner.registerAspect(aspect, 'quality');
+
+      const context = makeContext({}, ['src/a.ts']);
+      (context.readFile as ReturnType<typeof vi.fn>).mockResolvedValue('content');
+
+      await runner.run(context);
+      await runner.run(context);
+      expect(aspect.run).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not use the cache in pull request mode', async () => {
+      const runner = new AuditRunner();
+      const aspect = makeAspect('quality-1', 80);
+      runner.registerAspect(aspect, 'quality');
+
+      const context: AuditContext = {
+        ...makeContext({}, ['src/a.ts']),
+        isPullRequestMode: true,
+      };
+      (context.readFile as ReturnType<typeof vi.fn>).mockResolvedValue('content');
+
+      const cache = await ResultCache.load('/nonexistent/cache.json');
+      await runner.run(context, { cache });
+      await runner.run(context, { cache });
+      expect(aspect.run).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not cache a result when the aspect throws', async () => {
+      const runner = new AuditRunner();
+      const failingAspect: AuditAspect = {
+        id: makeAspectId('failing-aspect'),
+        name: 'Failing Aspect',
+        run: vi.fn().mockRejectedValue(new Error('boom')),
+      };
+      runner.registerAspect(failingAspect, 'quality');
+
+      const context = makeContext({}, ['src/a.ts']);
+      (context.readFile as ReturnType<typeof vi.fn>).mockResolvedValue('content');
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const cache = await ResultCache.load('/nonexistent/cache.json');
+      await runner.run(context, { cache });
+      await runner.run(context, { cache });
+      expect(failingAspect.run).toHaveBeenCalledTimes(2);
     });
   });
 

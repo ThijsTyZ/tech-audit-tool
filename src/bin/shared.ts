@@ -32,6 +32,7 @@ import {
 import { allConfidenceLevels } from '../utils/confidenceFilter';
 import { computeIssueFingerprint } from '../utils/issueFingerprint';
 import { allSeverityLevels, filterResultsByLevel } from '../utils/levelFilter';
+import { resolveCacheFilePath, ResultCache } from '../utils/resultCache';
 
 export interface ProjectInfo {
   readonly name: string;
@@ -94,6 +95,9 @@ export interface CliOptions {
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --set-commit-status flag
   setCommitStatus?: boolean;
   badgeOutput?: string;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-cache flag
+  cache?: boolean;
+  cachePath?: string;
 }
 
 let isNonInteractiveModeEnabled = false;
@@ -1917,7 +1921,18 @@ export async function auditProject(
     }
   }
 
-  const initialResult = await runner.run(context);
+  const isCacheEnabled = options.cache !== false && config.cache?.enabled !== false;
+  const resultCache = isCacheEnabled
+    ? await ResultCache.load(
+        resolveCacheFilePath(project.path, options.cachePath ?? config.cache?.path),
+      )
+    : undefined;
+
+  const initialResult = await runner.run(
+    context,
+    resultCache === undefined ? undefined : { cache: resultCache },
+  );
+  await resultCache?.save();
   const baseResult = { ...initialResult, projectName: project.name };
 
   const baselinePath = options.baseline ?? config.baseline?.path;
