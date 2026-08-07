@@ -12,6 +12,7 @@ export class FileSystemAuditContext implements AuditContext {
   public pullRequestDescription?: string;
 
   private changedFilesCache: ReadonlyArray<string> | null = null;
+  private commitsCache: ReadonlyArray<string> | null = null;
   private readonly diffCache = new Map<string, string>();
   private projectGraphPromise: Promise<ProjectGraph> | null = null;
 
@@ -93,6 +94,34 @@ export class FileSystemAuditContext implements AuditContext {
     } catch (error) {
       console.error('Failed to get diff from git:', error);
       return '';
+    }
+  }
+
+  public async getPullRequestCommits(): Promise<ReadonlyArray<string>> {
+    if (!this.isPullRequestMode || !this.pullRequestBase) {
+      return [];
+    }
+
+    if (this.commitsCache !== null) {
+      return this.commitsCache;
+    }
+
+    try {
+      // The two-dot range lists the commits reachable from head but not from
+      // base — i.e. exactly what this PR adds.
+      const output = await this.execGitCommand([
+        'log',
+        '--pretty=format:%s',
+        `${this.pullRequestBase}..${this.pullRequestHead}`,
+      ]);
+      this.commitsCache = output
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+      return this.commitsCache;
+    } catch (error) {
+      console.error('Failed to get commit messages from git:', error);
+      return [];
     }
   }
 

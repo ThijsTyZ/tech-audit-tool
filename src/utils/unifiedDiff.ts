@@ -8,6 +8,18 @@ export interface LineRange {
   readonly end: number;
 }
 
+export type DiffFileStatus = 'added' | 'deleted' | 'renamed' | 'modified';
+
+export interface DiffFileChange {
+  /** Path in the new version of the tree, relative to the git root. */
+  readonly filePath: string;
+  /** Previous path, present only for renames. */
+  readonly previousPath?: string;
+  readonly status: DiffFileStatus;
+  readonly added: number;
+  readonly deleted: number;
+}
+
 const hunkHeaderPattern = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 const newFileHeaderPattern = /^\+\+\+ (?:b\/)?(.+)$/;
 
@@ -111,4 +123,89 @@ export function extractAddedLines(diffText: string): ReadonlyArray<AddedDiffLine
   }
 
   return addedLines;
+}
+
+const diffHeaderPattern = /^diff --git a\/.+? b\/(?<newPath>.+)$/;
+const renameToPattern = /^rename to (?<path>.+)$/;
+const renameFromPattern = /^rename from (?<path>.+)$/;
+
+interface MutableDiffFileChange {
+  filePath: string;
+  previousPath?: string;
+  status: DiffFileStatus;
+  added: number;
+  deleted: number;
+}
+
+function toDiffFileChange(change: MutableDiffFileChange): DiffFileChange {
+  const { filePath, previousPath, status, added, deleted } = change;
+  return previousPath === undefined
+    ? { filePath, status, added, deleted }
+    : { filePath, previousPath, status, added, deleted };
+}
+
+/**
+ * Parses a unified diff into one entry per changed file, with how the file
+ * changed (added / deleted / renamed / modified) and its added and deleted line
+ * counts. Lets aspects reason about the shape of a change — new code vs moved
+ * code vs edits — from a single `getDiff()` call instead of one call per file.
+ */
+export function parseDiffFileChanges(diffText: string): ReadonlyArray<DiffFileChange> {
+  const changes: Array<DiffFileChange> = [];
+  let current: MutableDiffFileChange | undefined;
+
+  const flush = (): void => {
+    if (current !== undefined) {
+      changes.push(toDiffFileChange(current));
+      current = undefined;
+    }
+  };
+
+  for (const line of diffText.split('\n')) {
+    const headerMatch = diffHeaderPattern.exec(line);
+    if (headerMatch?.groups !== undefined) {
+      flush();
+      current = {
+        filePath: headerMatch.groups['newPath'] ?? '',
+        status: 'modified',
+        added: 0,
+        deleted: 0,
+      };
+      continue;
+    }
+
+    if (current === undefined) continue;
+
+    if (line.startsWith('new file mode')) {
+      current.status = 'added';
+      continue;
+    }
+    if (line.startsWith('deleted file mode')) {
+      current.status = 'deleted';
+      continue;
+    }
+    const renameFromMatch = renameFromPattern.exec(line);
+    if (renameFromMatch?.groups !== undefined) {
+      current.status = 'renamed';
+      current.previousPath = renameFromMatch.groups['path'] ?? '';
+      continue;
+    }
+    const renameToMatch = renameToPattern.exec(line);
+    if (renameToMatch?.groups !== undefined) {
+      current.status = 'renamed';
+      current.filePath = renameToMatch.groups['path'] ?? current.filePath;
+      continue;
+    }
+
+    // Metadata lines (`+++ b/...`, `--- a/...`) must not be counted as content.
+    if (line.startsWith('+++') || line.startsWith('---')) continue;
+    if (line.startsWith('+')) {
+      current.added += 1;
+    } else if (line.startsWith('-')) {
+      current.deleted += 1;
+    }
+  }
+
+  flush();
+  return changes;
 }
