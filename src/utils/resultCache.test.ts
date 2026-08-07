@@ -32,6 +32,7 @@ function makeContext(fileContentMap: Record<string, string>): AuditContext {
     files: Object.keys(fileContentMap),
     isPullRequestMode: false,
     config: {},
+    getPullRequestCommits: async (): Promise<ReadonlyArray<string>> => [],
     readFile: async (filePath: string): Promise<string> => {
       const content = fileContentMap[filePath];
       if (content === undefined) throw new Error('not found');

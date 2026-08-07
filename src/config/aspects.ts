@@ -16,6 +16,7 @@ import { VueEslintAspect } from '../aspects/eslint/VueEslintAspect';
 import { ComplianceAspect } from '../aspects/privacy/ComplianceAspect';
 import { DataFlowAspect } from '../aspects/privacy/DataFlowAspect';
 import { PrivacyPatternsAspect } from '../aspects/privacy/PrivacyPatternsAspect';
+import { BranchHygieneAspect } from '../aspects/process/BranchHygieneAspect';
 import { GeneratedFileEditsAspect } from '../aspects/process/GeneratedFileEditsAspect';
 import { GitHooksAspect } from '../aspects/process/GitHooksAspect';
 import { PipelineAspect } from '../aspects/process/PipelineAspect';
@@ -340,6 +341,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'process',
     isPullRequestRelevant: true,
     create: () => new PrSizeAspect(),
+  },
+  {
+    id: 'branch-hygiene' as AspectId,
+    name: 'PR & Branch Hygiene',
+    description:
+      'Flags PRs spanning unrelated domains, mixing refactor with new functionality, or lacking a linked issue',
+    value: 'branch-hygiene',
+    category: 'process',
+    isPullRequestRelevant: true,
+    create: () => new BranchHygieneAspect(),
   },
   {
     id: 'ai-readiness' as AspectId,
