@@ -160,6 +160,37 @@ describe('CommitMessageQualityAspect', () => {
     expect(result.issues.some((issue) => issue.message.startsWith('AI:'))).toBe(false);
   });
 
+  it('should exclude merge/revert/fixup commits from the AI prompt', async () => {
+    const generate = vi
+      .fn()
+      .mockResolvedValue(JSON.stringify({ score: 95, issue: '', recommendation: '' }));
+    const aiService = {
+      generate,
+      setModel: vi.fn(),
+      setEffort: vi.fn(),
+      getAvailableModels: vi.fn().mockResolvedValue([]),
+    } satisfies AiService;
+
+    const context = mockContext({
+      commits: [
+        'feat(auth): add login flow',
+        "Merge branch 'main' into feature/auth",
+        'Revert "feat: add widget"',
+        'fixup! feat(auth): add login flow',
+      ],
+      diff: 'diff --git a/src/auth.ts b/src/auth.ts\n+export function login() {}\n',
+      aiService,
+    });
+    await aspect.run(context);
+
+    expect(generate).toHaveBeenCalledTimes(1);
+    const prompt = generate.mock.calls[0]?.[0] as string;
+    expect(prompt).toContain('feat(auth): add login flow');
+    expect(prompt).not.toContain('Merge branch');
+    expect(prompt).not.toContain('Revert "feat: add widget"');
+    expect(prompt).not.toContain('fixup!');
+  });
+
   it('should not call the AI outside PR mode', async () => {
     const generate = vi.fn().mockResolvedValue(JSON.stringify({ score: 10 }));
     const aiService = {

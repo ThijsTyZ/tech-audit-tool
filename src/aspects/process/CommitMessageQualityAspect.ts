@@ -66,6 +66,7 @@ interface AiCommitJudgement {
 }
 
 interface CommitClassification {
+  readonly evaluated: ReadonlyArray<string>;
   readonly nonConventional: ReadonlyArray<string>;
   readonly meaningless: ReadonlyArray<string>;
   readonly evaluatedCount: number;
@@ -94,6 +95,7 @@ function classifyCommits(commits: ReadonlyArray<string>): CommitClassification {
   const evaluated = commits.filter((subject) => !isExemptCommit(subject));
 
   return {
+    evaluated,
     nonConventional: evaluated.filter((subject) => !conventionalCommitPattern.test(subject.trim())),
     meaningless: evaluated.filter((subject) => isMeaninglessDescription(subject)),
     evaluatedCount: evaluated.length,
@@ -151,7 +153,7 @@ export class CommitMessageQualityAspect implements AuditAspect {
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const commits = await this.collectCommits(context);
-    const { nonConventional, meaningless, evaluatedCount } = classifyCommits(commits);
+    const { evaluated, nonConventional, meaningless, evaluatedCount } = classifyCommits(commits);
 
     if (evaluatedCount === 0) {
       return this.skipped(
@@ -170,7 +172,7 @@ export class CommitMessageQualityAspect implements AuditAspect {
     const meaningIssue = this.buildMeaningIssue(meaningless, evaluatedCount);
     if (meaningIssue !== undefined) issues.push(meaningIssue);
 
-    const aiIssue = await this.buildAiIssue(context, commits);
+    const aiIssue = await this.buildAiIssue(context, evaluated);
     if (aiIssue !== undefined) issues.push(aiIssue);
 
     const totalDeduction = issues.reduce(
