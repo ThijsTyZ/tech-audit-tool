@@ -215,6 +215,60 @@ describe('parseDiffFileChanges', () => {
     ]);
   });
 
+  it('should count content lines that themselves start with +++ or ---', () => {
+    const diff = [
+      'diff --git a/doc.md b/doc.md',
+      '--- a/doc.md',
+      '+++ b/doc.md',
+      '@@ -1,3 +1,3 @@',
+      // A deleted `---` (e.g. YAML front matter) is written as `----`,
+      // and an added `++ b/x` as `+++ b/x` — both are content, not headers.
+      '----',
+      '--- a/not-a-header',
+      '+++ b/not-a-header',
+      '++++',
+    ].join('\n');
+
+    expect(parseDiffFileChanges(diff)).toEqual([
+      { filePath: 'doc.md', status: 'modified', added: 2, deleted: 2 },
+    ]);
+  });
+
+  it('should ignore the no-newline annotation', () => {
+    const diff = [
+      'diff --git a/a.txt b/a.txt',
+      '--- a/a.txt',
+      '+++ b/a.txt',
+      '@@ -1 +1 @@',
+      '-old',
+      String.raw`\ No newline at end of file`,
+      '+new',
+      String.raw`\ No newline at end of file`,
+    ].join('\n');
+
+    expect(parseDiffFileChanges(diff)).toEqual([
+      { filePath: 'a.txt', status: 'modified', added: 1, deleted: 1 },
+    ]);
+  });
+
+  it('should keep counting across multiple hunks in one file', () => {
+    const diff = [
+      'diff --git a/a.ts b/a.ts',
+      '--- a/a.ts',
+      '+++ b/a.ts',
+      '@@ -1,2 +1,2 @@',
+      '-const a = 1;',
+      '+const a = 2;',
+      '@@ -10,2 +10,2 @@',
+      '-const b = 3;',
+      '+const b = 4;',
+    ].join('\n');
+
+    expect(parseDiffFileChanges(diff)).toEqual([
+      { filePath: 'a.ts', status: 'modified', added: 2, deleted: 2 },
+    ]);
+  });
+
   it('should return an empty list for empty diff text', () => {
     expect(parseDiffFileChanges('')).toEqual([]);
   });
