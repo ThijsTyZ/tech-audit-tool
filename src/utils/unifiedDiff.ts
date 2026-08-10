@@ -8,6 +8,18 @@ export interface LineRange {
   readonly end: number;
 }
 
+export type DiffFileStatus = 'added' | 'deleted' | 'renamed' | 'modified';
+
+export interface DiffFileChange {
+  /** Path in the new version of the tree, relative to the git root. */
+  readonly filePath: string;
+  /** Previous path, present only for renames. */
+  readonly previousPath?: string;
+  readonly status: DiffFileStatus;
+  readonly added: number;
+  readonly deleted: number;
+}
+
 const hunkHeaderPattern = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 const newFileHeaderPattern = /^\+\+\+ (?:b\/)?(.+)$/;
 
@@ -111,4 +123,112 @@ export function extractAddedLines(diffText: string): ReadonlyArray<AddedDiffLine
   }
 
   return addedLines;
+}
+
+const diffHeaderPattern = /^diff --git a\/.+? b\/(?<newPath>.+)$/;
+const renameToPattern = /^rename to (?<path>.+)$/;
+const renameFromPattern = /^rename from (?<path>.+)$/;
+
+interface MutableDiffFileChange {
+  filePath: string;
+  previousPath?: string;
+  status: DiffFileStatus;
+  added: number;
+  deleted: number;
+}
+
+function toDiffFileChange(change: MutableDiffFileChange): DiffFileChange {
+  const { filePath, previousPath, status, added, deleted } = change;
+  return previousPath === undefined
+    ? { filePath, status, added, deleted }
+    : { filePath, previousPath, status, added, deleted };
+}
+
+/**
+ * Applies a pre-hunk metadata line (mode markers, rename markers) to the file
+ * entry being built. Lines that carry no status information are ignored.
+ */
+function applyFileMetadataLine(line: string, change: MutableDiffFileChange): void {
+  if (line.startsWith('new file mode')) {
+    change.status = 'added';
+    return;
+  }
+  if (line.startsWith('deleted file mode')) {
+    change.status = 'deleted';
+    return;
+  }
+
+  const renameFromMatch = renameFromPattern.exec(line);
+  if (renameFromMatch?.groups !== undefined) {
+    change.status = 'renamed';
+    change.previousPath = renameFromMatch.groups['path'] ?? '';
+    return;
+  }
+
+  const renameToMatch = renameToPattern.exec(line);
+  if (renameToMatch?.groups !== undefined) {
+    change.status = 'renamed';
+    change.filePath = renameToMatch.groups['path'] ?? change.filePath;
+  }
+}
+
+/**
+ * Parses a unified diff into one entry per changed file, with how the file
+ * changed (added / deleted / renamed / modified) and its added and deleted line
+ * counts. Lets aspects reason about the shape of a change — new code vs moved
+ * code vs edits — from a single `getDiff()` call instead of one call per file.
+ */
+export function parseDiffFileChanges(diffText: string): ReadonlyArray<DiffFileChange> {
+  const changes: Array<DiffFileChange> = [];
+  let current: MutableDiffFileChange | undefined;
+  // File metadata (`+++ b/...`, `rename to ...`) only appears before the first
+  // hunk; everything after a `@@` marker is content. Tracking that boundary is
+  // what keeps a content line like `----` (a deleted `---`) from being mistaken
+  // for a `--- a/path` header.
+  let isInsideHunk = false;
+
+  const flush = (): void => {
+    if (current !== undefined) {
+      changes.push(toDiffFileChange(current));
+      current = undefined;
+    }
+  };
+
+  for (const line of diffText.split('\n')) {
+    const headerMatch = diffHeaderPattern.exec(line);
+    if (headerMatch?.groups !== undefined) {
+      flush();
+      isInsideHunk = false;
+      current = {
+        filePath: headerMatch.groups['newPath'] ?? '',
+        status: 'modified',
+        added: 0,
+        deleted: 0,
+      };
+      continue;
+    }
+
+    if (current === undefined) continue;
+
+    if (hunkHeaderPattern.test(line)) {
+      isInsideHunk = true;
+      continue;
+    }
+
+    if (!isInsideHunk) {
+      applyFileMetadataLine(line, current);
+      continue;
+    }
+
+    // `\ No newline at end of file` is an annotation, not content.
+    if (line.startsWith('\\')) continue;
+    if (line.startsWith('+')) {
+      current.added += 1;
+    } else if (line.startsWith('-')) {
+      current.deleted += 1;
+    }
+  }
+
+  flush();
+  return changes;
 }

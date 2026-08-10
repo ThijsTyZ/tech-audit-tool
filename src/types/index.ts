@@ -124,6 +124,11 @@ export interface AuditContext {
   readonly pullRequestDescription?: string | undefined;
   readonly getChangedFiles: () => Promise<ReadonlyArray<string>>;
   readonly getDiff: (filePath?: string) => Promise<string>;
+  /**
+   * Subject lines of the commits the PR adds on top of its base, newest first.
+   * Empty outside PR mode, or when the commit range cannot be resolved.
+   */
+  readonly getPullRequestCommits: () => Promise<ReadonlyArray<string>>;
 
   // Helper methods can be added here
   readonly readFile: (path: string) => Promise<string>;
