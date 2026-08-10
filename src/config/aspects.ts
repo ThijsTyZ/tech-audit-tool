@@ -17,6 +17,7 @@ import { ComplianceAspect } from '../aspects/privacy/ComplianceAspect';
 import { DataFlowAspect } from '../aspects/privacy/DataFlowAspect';
 import { PrivacyPatternsAspect } from '../aspects/privacy/PrivacyPatternsAspect';
 import { BranchHygieneAspect } from '../aspects/process/BranchHygieneAspect';
+import { CommitMessageQualityAspect } from '../aspects/process/CommitMessageQualityAspect';
 import { GeneratedFileEditsAspect } from '../aspects/process/GeneratedFileEditsAspect';
 import { GitHooksAspect } from '../aspects/process/GitHooksAspect';
 import { PipelineAspect } from '../aspects/process/PipelineAspect';
@@ -352,6 +353,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'process',
     isPullRequestRelevant: true,
     create: () => new BranchHygieneAspect(),
+  },
+  {
+    id: 'commit-message-quality' as AspectId,
+    name: 'Commit Message Quality',
+    description:
+      'Checks commits for Conventional Commits format and non-descriptive messages; judges meaningfulness against the diff with AI when available',
+    value: 'commit-message-quality',
+    category: 'process',
+    isPullRequestRelevant: true,
+    create: () => new CommitMessageQualityAspect(),
   },
   {
     id: 'ai-readiness' as AspectId,
