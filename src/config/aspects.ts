@@ -48,6 +48,7 @@ import { ResilienceAspect } from '../aspects/quality/ResilienceAspect';
 import { ScalabilityAspect } from '../aspects/quality/ScalabilityAspect';
 import { StrictEslintAspect } from '../aspects/quality/StrictEslintAspect';
 import { TestAdequacyAspect } from '../aspects/quality/TestAdequacyAspect';
+import { TestQualityAspect } from '../aspects/quality/TestQualityAspect';
 import { TodoCommentsAspect } from '../aspects/quality/TodoCommentsAspect';
 import { VariableDeclarationAspect } from '../aspects/quality/VariableDeclarationAspect';
 import { AuthSecurityAspect } from '../aspects/security/AuthSecurityAspect';
@@ -473,6 +474,17 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'quality',
     isPullRequestRelevant: true,
     create: () => new TestAdequacyAspect(),
+  },
+  {
+    id: 'test-quality' as AspectId,
+    name: 'Test Quality',
+    description:
+      'Detects test smells: skipped/focused tests, missing or trivial assertions, snapshot rot, and flakiness signals',
+    value: 'test-quality',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasTestingSetup,
+    create: () => new TestQualityAspect(),
   },
   {
     id: 'performance-anti-patterns' as AspectId,
