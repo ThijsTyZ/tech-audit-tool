@@ -4,7 +4,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 68 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 69 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -72,6 +72,7 @@ The tool currently ships 68 audit aspects, organized by category. The canonical 
 - **Generated File Edit Detection** (`generated-file-edits`) — Flags manual edits to generated files and tracked build output
 - **PR Size & Complexity** (`pr-size`) — Assesses the size/complexity of PR changes, weighted per file type
 - **PR & Branch Hygiene** (`branch-hygiene`) — Flags PRs that span unrelated domains, mix refactoring with new functionality, or lack a linked issue/tracking reference
+- **Commit Message Quality** (`commit-message-quality`) — Checks commits for Conventional Commits format and non-descriptive messages; judges meaningfulness against the diff with AI when available
 
 ### Security
 

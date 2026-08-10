@@ -1,0 +1,296 @@
+import {
+  type AspectId,
+  type AspectResult,
+  type AuditAspect,
+  type AuditContext,
+  type AuditIssue,
+  type Severity,
+} from '../../types';
+import { parseAiResponse } from '../../utils/aiResponseParser';
+
+/** How many commits to pull from history when not reviewing a specific PR. */
+const recentCommitLimit = 20;
+/** Diff excerpt sent to the AI for the meaningfulness check; kept small to bound cost/latency. */
+const maxAiDiffLength = 6000;
+/** AI-judged messages scoring at or above this are treated as meaningfully describing the diff. */
+const aiMeaningfulnessThreshold = 70;
+
+const conventionalCommitPattern =
+  /^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([a-z0-9 ./_-]+\))?!?:\s+\S/i;
+const exemptCommitPattern = /^(merge\b|revert\s+"|fixup!|squash!|initial commit$)/i;
+const conventionalPrefixPattern = /^[a-z]+(\([^)]*\))?!?:\s*(.+)$/i;
+
+const meaninglessDescriptions = new Set([
+  'wip',
+  'fix',
+  'fixes',
+  'fixed',
+  'update',
+  'updates',
+  'updated',
+  'change',
+  'changes',
+  'misc',
+  'stuff',
+  'temp',
+  'tmp',
+  'test',
+  'asdf',
+  'oops',
+  'typo',
+  'minor',
+  'cleanup',
+  'more changes',
+  'small fix',
+  'small fixes',
+  'small change',
+  'small changes',
+  'various fixes',
+  'bug fix',
+  'bugfix',
+  'working',
+  'done',
+  'final',
+  'final fix',
+  'more fixes',
+  'quick fix',
+  'quickfix',
+  'minor fix',
+  'minor fixes',
+]);
+
+interface AiCommitJudgement {
+  readonly score?: number;
+  readonly issue?: string;
+  readonly recommendation?: string;
+}
+
+interface CommitClassification {
+  readonly nonConventional: ReadonlyArray<string>;
+  readonly meaningless: ReadonlyArray<string>;
+  readonly evaluatedCount: number;
+}
+
+function isExemptCommit(subject: string): boolean {
+  return exemptCommitPattern.test(subject.trim());
+}
+
+function extractDescription(subject: string): string {
+  const match = conventionalPrefixPattern.exec(subject.trim());
+  return (match?.[2] ?? subject).trim();
+}
+
+function isMeaninglessDescription(subject: string): boolean {
+  const description = extractDescription(subject)
+    .toLowerCase()
+    .replace(/[.!]+$/, '')
+    .trim();
+  return (
+    description.length < 4 || /^\.+$/.test(description) || meaninglessDescriptions.has(description)
+  );
+}
+
+function classifyCommits(commits: ReadonlyArray<string>): CommitClassification {
+  const evaluated = commits.filter((subject) => !isExemptCommit(subject));
+
+  return {
+    nonConventional: evaluated.filter((subject) => !conventionalCommitPattern.test(subject.trim())),
+    meaningless: evaluated.filter((subject) => isMeaninglessDescription(subject)),
+    evaluatedCount: evaluated.length,
+  };
+}
+
+function severityForShare(share: number): Severity {
+  if (share > 0.6) return 'high';
+  if (share > 0.25) return 'medium';
+  return 'low';
+}
+
+function severityForAiScore(score: number): Severity {
+  if (score < 40) return 'high';
+  if (score < 55) return 'medium';
+  return 'low';
+}
+
+function deductionForSeverity(severity: Severity): number {
+  if (severity === 'high') return 30;
+  if (severity === 'medium') return 18;
+  return 8;
+}
+
+function formatExamples(commits: ReadonlyArray<string>): string {
+  const shown = commits.slice(0, 3).map((commit) => `"${commit}"`);
+  const remaining = commits.length - shown.length;
+  return remaining > 0 ? `${shown.join(', ')} and ${remaining.toString()} more` : shown.join(', ');
+}
+
+function buildAiPrompt(commits: ReadonlyArray<string>, diffExcerpt: string): string {
+  return `You are a meticulous code reviewer assessing whether commit messages meaningfully describe the code changes in a pull request.
+
+Commit messages in this PR (newest first):
+${commits.map((commit) => `- ${commit}`).join('\n')}
+
+Actual changes in this PR (diff, possibly truncated):
+${diffExcerpt}
+
+Judge whether the commit messages, taken together, meaningfully and accurately describe what changed in the diff. Flag messages that are generic, misleading, or omit significant changes (e.g. "fix stuff" for a PR that adds a new feature, or a message that claims one change while the diff shows something else). Do not penalize concise messages that are still accurate and specific.
+
+Output a JSON object with this exact format:
+{
+  "score": <number 0-100, 100 = messages accurately and specifically describe the diff>,
+  "issue": "<short description of the problem, or empty string if the messages are good>",
+  "recommendation": "<how to improve the commit messages, or empty string if none needed>"
+}
+Only report a genuine mismatch between the messages and the diff. If the messages are accurate and reasonably descriptive, return a high score and empty issue/recommendation.`;
+}
+
+export class CommitMessageQualityAspect implements AuditAspect {
+  public readonly id = 'commit-message-quality' as AspectId;
+  public readonly name = 'Commit Message Quality';
+  public readonly aiMode = 'optional' as const;
+
+  public async run(context: AuditContext): Promise<AspectResult> {
+    const commits = await this.collectCommits(context);
+    const { nonConventional, meaningless, evaluatedCount } = classifyCommits(commits);
+
+    if (evaluatedCount === 0) {
+      return this.skipped(
+        'No commits available to analyze.',
+        commits.length === 0
+          ? 'Could not find any commit messages to evaluate — outside a git repository, or the commit range could not be resolved.'
+          : 'All available commits are merges, reverts, or fixup commits, which are exempt from these checks.',
+      );
+    }
+
+    const issues: Array<AuditIssue> = [];
+
+    const formatIssue = this.buildFormatIssue(nonConventional, evaluatedCount);
+    if (formatIssue !== undefined) issues.push(formatIssue);
+
+    const meaningIssue = this.buildMeaningIssue(meaningless, evaluatedCount);
+    if (meaningIssue !== undefined) issues.push(meaningIssue);
+
+    const aiIssue = await this.buildAiIssue(context, commits);
+    if (aiIssue !== undefined) issues.push(aiIssue);
+
+    const totalDeduction = issues.reduce(
+      (sum, issue) => sum + deductionForSeverity(issue.severity),
+      0,
+    );
+    const score = Math.max(0, 100 - totalDeduction);
+
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score,
+      summary:
+        issues.length === 0
+          ? `${evaluatedCount.toString()} commit(s) checked — all follow Conventional Commits and read as meaningful.`
+          : `${issues.length.toString()} commit message issue(s): ${issues.map((issue) => issue.message.split(':')[0] ?? '').join('; ')}.`,
+      details: `Evaluated ${evaluatedCount.toString()} of ${commits.length.toString()} commit(s) (merges/reverts/fixups excluded): ${nonConventional.length.toString()} non-conventional, ${meaningless.length.toString()} non-descriptive.`,
+      issues,
+    };
+  }
+
+  // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
+  private async collectCommits(context: AuditContext): Promise<ReadonlyArray<string>> {
+    if (context.isPullRequestMode) {
+      return context.getPullRequestCommits();
+    }
+
+    try {
+      const output = await context.execCommand(
+        `git log -n ${recentCommitLimit.toString()} --pretty=format:%s`,
+      );
+      return output
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+    } catch {
+      return [];
+    }
+  }
+
+  // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
+  private skipped(summary: string, details: string): AspectResult {
+    return {
+      aspectId: 'commit-message-quality' as AspectId,
+      aspectName: 'Commit Message Quality',
+      score: 100,
+      summary,
+      details,
+      issues: [],
+    };
+  }
+
+  // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
+  private buildFormatIssue(
+    nonConventional: ReadonlyArray<string>,
+    evaluatedCount: number,
+  ): AuditIssue | undefined {
+    if (nonConventional.length === 0) return undefined;
+
+    const severity = severityForShare(nonConventional.length / evaluatedCount);
+    return {
+      severity,
+      message: `${nonConventional.length.toString()} of ${evaluatedCount.toString()} commit(s) don't follow Conventional Commits format: ${formatExamples(nonConventional)}`,
+      recommendation:
+        'Use Conventional Commits format ("type(scope): description", e.g. "feat: add widget" or "fix(auth): handle expired tokens") so commit history can drive changelogs and semantic-release tooling.',
+    };
+  }
+
+  // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
+  private buildMeaningIssue(
+    meaningless: ReadonlyArray<string>,
+    evaluatedCount: number,
+  ): AuditIssue | undefined {
+    if (meaningless.length === 0) return undefined;
+
+    const severity = severityForShare(meaningless.length / evaluatedCount);
+    return {
+      severity,
+      message: `${meaningless.length.toString()} of ${evaluatedCount.toString()} commit(s) have non-descriptive messages: ${formatExamples(meaningless)}`,
+      recommendation:
+        'Write commit messages that describe what changed and why, not generic placeholders like "fix", "wip", or "update".',
+    };
+  }
+
+  // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
+  private async buildAiIssue(
+    context: AuditContext,
+    commits: ReadonlyArray<string>,
+  ): Promise<AuditIssue | undefined> {
+    if (!context.aiService || !context.isPullRequestMode) return undefined;
+
+    try {
+      const diff = await context.getDiff();
+      if (diff.trim().length === 0) return undefined;
+
+      const diffExcerpt = diff.slice(0, maxAiDiffLength);
+      const prompt = buildAiPrompt(commits, diffExcerpt);
+      const response = await context.aiService.generate(
+        prompt,
+        'You are an automated code analysis tool. Output only valid JSON. No markdown code blocks.',
+      );
+      const parsed = parseAiResponse<AiCommitJudgement>(response);
+
+      if (!Number.isFinite(parsed.score) || (parsed.score ?? 100) >= aiMeaningfulnessThreshold) {
+        return undefined;
+      }
+
+      const score = parsed.score ?? 0;
+      const severity = severityForAiScore(score);
+
+      return {
+        severity,
+        message: `AI: ${parsed.issue !== undefined && parsed.issue.length > 0 ? parsed.issue : "commit messages don't clearly reflect the PR diff"}`,
+        recommendation:
+          parsed.recommendation !== undefined && parsed.recommendation.length > 0
+            ? parsed.recommendation
+            : 'Rewrite the commit messages so they describe what actually changed in the diff.',
+      };
+    } catch {
+      return undefined;
+    }
+  }
+}
