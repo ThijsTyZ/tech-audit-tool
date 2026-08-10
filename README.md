@@ -31,6 +31,7 @@ The tool currently ships 68 audit aspects, organized by category. The canonical 
 - **DRY Analysis** (`dry-analysis`) — Detects repeated logic that could be abstracted
 - **Dead Code Detection** (`dead-code`) — Finds unused exports, functions, and variables
 - **Test Adequacy (PR)** (`test-adequacy`) — Checks if PR changes have adequate test coverage
+- **Test Quality** (`test-quality`) — Detects test smells: skipped/focused tests, missing or trivial assertions, snapshot-only tests, oversized snapshots, and flakiness signals (real timers, real clock, randomness, real network, shared mutable state)
 - **Performance Anti-Patterns** (`performance-anti-patterns`) — Detects N+1 queries, memory leaks, slow patterns
 - **Locale Pitfalls** (`locale-pitfalls`) — Flags hardcoded date/number/currency formatting that should use Intl instead (currency concatenation, toFixed for money, manual date assembly, hardcoded date format strings, regex thousands separators)
 - **Async/Await Anti-Patterns** (`async-patterns`) — Detects common async/await mistakes like await-in-loop, unnecessary async, mixed styles
