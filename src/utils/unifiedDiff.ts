@@ -145,6 +145,34 @@ function toDiffFileChange(change: MutableDiffFileChange): DiffFileChange {
 }
 
 /**
+ * Applies a pre-hunk metadata line (mode markers, rename markers) to the file
+ * entry being built. Lines that carry no status information are ignored.
+ */
+function applyFileMetadataLine(line: string, change: MutableDiffFileChange): void {
+  if (line.startsWith('new file mode')) {
+    change.status = 'added';
+    return;
+  }
+  if (line.startsWith('deleted file mode')) {
+    change.status = 'deleted';
+    return;
+  }
+
+  const renameFromMatch = renameFromPattern.exec(line);
+  if (renameFromMatch?.groups !== undefined) {
+    change.status = 'renamed';
+    change.previousPath = renameFromMatch.groups['path'] ?? '';
+    return;
+  }
+
+  const renameToMatch = renameToPattern.exec(line);
+  if (renameToMatch?.groups !== undefined) {
+    change.status = 'renamed';
+    change.filePath = renameToMatch.groups['path'] ?? change.filePath;
+  }
+}
+
+/**
  * Parses a unified diff into one entry per changed file, with how the file
  * changed (added / deleted / renamed / modified) and its added and deleted line
  * counts. Lets aspects reason about the shape of a change — new code vs moved
@@ -153,6 +181,11 @@ function toDiffFileChange(change: MutableDiffFileChange): DiffFileChange {
 export function parseDiffFileChanges(diffText: string): ReadonlyArray<DiffFileChange> {
   const changes: Array<DiffFileChange> = [];
   let current: MutableDiffFileChange | undefined;
+  // File metadata (`+++ b/...`, `rename to ...`) only appears before the first
+  // hunk; everything after a `@@` marker is content. Tracking that boundary is
+  // what keeps a content line like `----` (a deleted `---`) from being mistaken
+  // for a `--- a/path` header.
+  let isInsideHunk = false;
 
   const flush = (): void => {
     if (current !== undefined) {
@@ -165,6 +198,7 @@ export function parseDiffFileChanges(diffText: string): ReadonlyArray<DiffFileCh
     const headerMatch = diffHeaderPattern.exec(line);
     if (headerMatch?.groups !== undefined) {
       flush();
+      isInsideHunk = false;
       current = {
         filePath: headerMatch.groups['newPath'] ?? '',
         status: 'modified',
@@ -176,29 +210,18 @@ export function parseDiffFileChanges(diffText: string): ReadonlyArray<DiffFileCh
 
     if (current === undefined) continue;
 
-    if (line.startsWith('new file mode')) {
-      current.status = 'added';
-      continue;
-    }
-    if (line.startsWith('deleted file mode')) {
-      current.status = 'deleted';
-      continue;
-    }
-    const renameFromMatch = renameFromPattern.exec(line);
-    if (renameFromMatch?.groups !== undefined) {
-      current.status = 'renamed';
-      current.previousPath = renameFromMatch.groups['path'] ?? '';
-      continue;
-    }
-    const renameToMatch = renameToPattern.exec(line);
-    if (renameToMatch?.groups !== undefined) {
-      current.status = 'renamed';
-      current.filePath = renameToMatch.groups['path'] ?? current.filePath;
+    if (hunkHeaderPattern.test(line)) {
+      isInsideHunk = true;
       continue;
     }
 
-    // Metadata lines (`+++ b/...`, `--- a/...`) must not be counted as content.
-    if (line.startsWith('+++') || line.startsWith('---')) continue;
+    if (!isInsideHunk) {
+      applyFileMetadataLine(line, current);
+      continue;
+    }
+
+    // `\ No newline at end of file` is an annotation, not content.
+    if (line.startsWith('\\')) continue;
     if (line.startsWith('+')) {
       current.added += 1;
     } else if (line.startsWith('-')) {
