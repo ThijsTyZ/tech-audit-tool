@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
 
-import { extractAddedLines, extractChangedLineRangesByFile } from './unifiedDiff';
+import {
+  extractAddedLines,
+  extractChangedLineRangesByFile,
+  parseDiffFileChanges,
+} from './unifiedDiff';
 
 describe('extractAddedLines', () => {
   it('should return added lines with their new-file line numbers', () => {
@@ -137,5 +141,135 @@ describe('extractChangedLineRangesByFile', () => {
 
   it('should return an empty map for empty diff text', () => {
     expect(extractChangedLineRangesByFile('').size).toBe(0);
+  });
+});
+
+describe('parseDiffFileChanges', () => {
+  it('should report added, deleted and modified files with their line counts', () => {
+    const diff = [
+      'diff --git a/src/new.ts b/src/new.ts',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/src/new.ts',
+      '@@ -0,0 +1,2 @@',
+      '+const a = 1;',
+      '+const b = 2;',
+      'diff --git a/src/gone.ts b/src/gone.ts',
+      'deleted file mode 100644',
+      '--- a/src/gone.ts',
+      '+++ /dev/null',
+      '@@ -1,1 +0,0 @@',
+      '-const c = 3;',
+      'diff --git a/src/kept.ts b/src/kept.ts',
+      '--- a/src/kept.ts',
+      '+++ b/src/kept.ts',
+      '@@ -1,2 +1,2 @@',
+      '-const d = 4;',
+      '+const d = 5;',
+      ' const e = 6;',
+    ].join('\n');
+
+    expect(parseDiffFileChanges(diff)).toEqual([
+      { filePath: 'src/new.ts', status: 'added', added: 2, deleted: 0 },
+      { filePath: 'src/gone.ts', status: 'deleted', added: 0, deleted: 1 },
+      { filePath: 'src/kept.ts', status: 'modified', added: 1, deleted: 1 },
+    ]);
+  });
+
+  it('should report renames with the previous path', () => {
+    const diff = [
+      'diff --git a/src/old.ts b/src/new.ts',
+      'similarity index 95%',
+      'rename from src/old.ts',
+      'rename to src/new.ts',
+      '--- a/src/old.ts',
+      '+++ b/src/new.ts',
+      '@@ -1,1 +1,1 @@',
+      '-const a = 1;',
+      '+const a = 2;',
+    ].join('\n');
+
+    expect(parseDiffFileChanges(diff)).toEqual([
+      {
+        filePath: 'src/new.ts',
+        previousPath: 'src/old.ts',
+        status: 'renamed',
+        added: 1,
+        deleted: 1,
+      },
+    ]);
+  });
+
+  it('should not count diff metadata lines as content', () => {
+    const diff = [
+      'diff --git a/a.md b/a.md',
+      '--- a/a.md',
+      '+++ b/a.md',
+      '@@ -1 +1,2 @@',
+      ' text',
+      '+added',
+    ].join('\n');
+
+    expect(parseDiffFileChanges(diff)).toEqual([
+      { filePath: 'a.md', status: 'modified', added: 1, deleted: 0 },
+    ]);
+  });
+
+  it('should count content lines that themselves start with +++ or ---', () => {
+    const diff = [
+      'diff --git a/doc.md b/doc.md',
+      '--- a/doc.md',
+      '+++ b/doc.md',
+      '@@ -1,3 +1,3 @@',
+      // A deleted `---` (e.g. YAML front matter) is written as `----`,
+      // and an added `++ b/x` as `+++ b/x` — both are content, not headers.
+      '----',
+      '--- a/not-a-header',
+      '+++ b/not-a-header',
+      '++++',
+    ].join('\n');
+
+    expect(parseDiffFileChanges(diff)).toEqual([
+      { filePath: 'doc.md', status: 'modified', added: 2, deleted: 2 },
+    ]);
+  });
+
+  it('should ignore the no-newline annotation', () => {
+    const diff = [
+      'diff --git a/a.txt b/a.txt',
+      '--- a/a.txt',
+      '+++ b/a.txt',
+      '@@ -1 +1 @@',
+      '-old',
+      String.raw`\ No newline at end of file`,
+      '+new',
+      String.raw`\ No newline at end of file`,
+    ].join('\n');
+
+    expect(parseDiffFileChanges(diff)).toEqual([
+      { filePath: 'a.txt', status: 'modified', added: 1, deleted: 1 },
+    ]);
+  });
+
+  it('should keep counting across multiple hunks in one file', () => {
+    const diff = [
+      'diff --git a/a.ts b/a.ts',
+      '--- a/a.ts',
+      '+++ b/a.ts',
+      '@@ -1,2 +1,2 @@',
+      '-const a = 1;',
+      '+const a = 2;',
+      '@@ -10,2 +10,2 @@',
+      '-const b = 3;',
+      '+const b = 4;',
+    ].join('\n');
+
+    expect(parseDiffFileChanges(diff)).toEqual([
+      { filePath: 'a.ts', status: 'modified', added: 2, deleted: 2 },
+    ]);
+  });
+
+  it('should return an empty list for empty diff text', () => {
+    expect(parseDiffFileChanges('')).toEqual([]);
   });
 });

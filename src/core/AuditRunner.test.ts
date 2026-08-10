@@ -78,6 +78,7 @@ function makeContext(
     isPullRequestMode: false,
     getChangedFiles: vi.fn().mockResolvedValue([]),
     getDiff: vi.fn().mockResolvedValue(''),
+    getPullRequestCommits: vi.fn().mockResolvedValue([]),
     readFile: vi.fn().mockRejectedValue(new Error('not found')),
     fileExists: vi.fn().mockResolvedValue(false),
     getFileSize: vi.fn().mockRejectedValue(new Error('not found')),
