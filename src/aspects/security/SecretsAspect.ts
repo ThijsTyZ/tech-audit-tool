@@ -47,6 +47,102 @@ const secretPatterns: ReadonlyArray<SecretPattern> = [
   },
 ];
 
+/** How many recent commits to scan for history secrets; bounded to keep `git log -p` fast and its output small. */
+const maxHistoryCommitsToScan = 200;
+const maxHistoryLineLength = 500;
+
+interface GitHistorySecretMatch {
+  readonly commitHash: string;
+  readonly filePath: string;
+  readonly pattern: SecretPattern;
+  readonly redactedSnippet: string;
+}
+
+function redactSecretMatch(content: string, regex: RegExp): string {
+  const trimmed = content.trim().slice(0, 100);
+  const match = regex.exec(content);
+  if (!match) return trimmed;
+
+  const value = match[0];
+  const redactedValue =
+    value.length <= 8
+      ? '*'.repeat(value.length)
+      : `${value.slice(0, 4)}${'*'.repeat(value.length - 8)}${value.slice(-4)}`;
+
+  return trimmed.replace(value, redactedValue);
+}
+
+function parseGitHistoryForSecrets(log: string): ReadonlyArray<GitHistorySecretMatch> {
+  const matches: Array<GitHistorySecretMatch> = [];
+  const seenKeys = new Set<string>();
+  let currentCommitHash = '';
+  let currentFilePath = '';
+
+  for (const line of log.split('\n')) {
+    const commitMatch = /^commit ([0-9a-f]{7,40})/.exec(line);
+    if (commitMatch) {
+      currentCommitHash = (commitMatch[1] ?? '').slice(0, 12);
+      continue;
+    }
+
+    const fileMatch = /^\+\+\+ b\/(.+)$/.exec(line);
+    if (fileMatch) {
+      currentFilePath = fileMatch[1] ?? '';
+      continue;
+    }
+
+    if (!line.startsWith('+') || line.startsWith('+++')) continue;
+    const content = line.slice(1);
+    if (content.length === 0 || content.length > maxHistoryLineLength) continue;
+
+    for (const pattern of secretPatterns) {
+      if (!pattern.regex.test(content)) continue;
+
+      const dedupeKey = `${currentCommitHash}:${currentFilePath}:${pattern.name}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+
+      matches.push({
+        commitHash: currentCommitHash,
+        filePath: currentFilePath,
+        pattern,
+        redactedSnippet: redactSecretMatch(content, pattern.regex),
+      });
+    }
+  }
+
+  return matches;
+}
+
+async function checkGitHistoryForSecrets(
+  context: AuditContext,
+): Promise<ReadonlyArray<AuditIssue>> {
+  let log: string;
+  try {
+    log = await context.execCommandWithArgs('git', [
+      'log',
+      '-n',
+      maxHistoryCommitsToScan.toString(),
+      '-p',
+      '--no-color',
+    ]);
+  } catch {
+    return [];
+  }
+
+  const matches = parseGitHistoryForSecrets(log);
+
+  return matches.map((match) => ({
+    severity: 'critical',
+    confidence: match.pattern.confidence,
+    message: `Potential ${match.pattern.name} found in git history (commit ${match.commitHash}), even though it may no longer be present in the working tree.`,
+    filePath: match.filePath,
+    snippet: match.redactedSnippet,
+    recommendation:
+      'This secret is exposed in git history even if removed from HEAD. Rotate the credential immediately and rewrite history (e.g. git filter-repo or BFG Repo-Cleaner) to purge it.',
+  }));
+}
+
 async function checkEnvironmentFiles(context: AuditContext): Promise<ReadonlyArray<AuditIssue>> {
   const issues: Array<AuditIssue> = [];
   let gitIgnoreContent = '';
@@ -155,6 +251,12 @@ export class SecretsAspect implements AuditAspect {
       }
     }
 
+    const historyIssues = await checkGitHistoryForSecrets(context);
+    for (const issue of historyIssues) {
+      score -= 15;
+      issues.push(issue);
+    }
+
     score = Math.max(0, score);
 
     return {
@@ -165,7 +267,7 @@ export class SecretsAspect implements AuditAspect {
         issues.length > 0
           ? `Found ${issues.length.toString()} potential security issues.`
           : 'No obvious secrets found.',
-      details: `Scanned ${sourceFiles.length.toString()} files for secrets and checked .env configuration.`,
+      details: `Scanned ${sourceFiles.length.toString()} files and up to ${maxHistoryCommitsToScan.toString()} recent commits for secrets, and checked .env configuration.`,
       issues,
     };
   }
