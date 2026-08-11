@@ -9,12 +9,14 @@ describe('SecretsAspect', () => {
   const mockContext = (
     files: Array<string>,
     fileContentMap: Record<string, string>,
+    gitLogOutput = '',
   ): AuditContext =>
     ({
       projectRoot: '/test',
       files,
       readFile: async (path: string) => fileContentMap[path] ?? '',
       fileExists: async (path: string) => Boolean(fileContentMap[path]),
+      execCommandWithArgs: async () => gitLogOutput,
     }) as unknown as AuditContext;
 
   it('should detect AWS keys', async () => {
@@ -100,5 +102,57 @@ describe('SecretsAspect', () => {
     const result = await aspect.run(context);
     const secretIssues = result.issues.filter((issue) => issue.severity === 'critical');
     expect(secretIssues).toHaveLength(0);
+  });
+
+  it('should detect a secret introduced and later removed in git history', async () => {
+    const gitLogOutput = [
+      'commit abcdef1234567890abcdef1234567890abcdef12',
+      'Author: A <a@example.com>',
+      'Date:   Mon Jan 1 00:00:00 2024 +0000',
+      '',
+      '    add config',
+      '',
+      'diff --git a/src/config.ts b/src/config.ts',
+      'index e69de29..1234567 100644',
+      '--- a/src/config.ts',
+      '+++ b/src/config.ts',
+      '@@ -0,0 +1,1 @@',
+      '+const key = "AKIAIOSFODNN7EXAMPLE";',
+      '',
+      'commit 1111111111111111111111111111111111111111',
+      'Author: A <a@example.com>',
+      'Date:   Tue Jan 2 00:00:00 2024 +0000',
+      '',
+      '    remove config',
+      '',
+      'diff --git a/src/config.ts b/src/config.ts',
+      'index 1234567..e69de29 100644',
+      '--- a/src/config.ts',
+      '+++ b/src/config.ts',
+      '@@ -1,1 +0,0 @@',
+      '-const key = "AKIAIOSFODNN7EXAMPLE";',
+    ].join('\n');
+
+    const context = mockContext(
+      ['src/config.ts'],
+      { 'src/config.ts': 'const x = 1;' },
+      gitLogOutput,
+    );
+
+    const result = await aspect.run(context);
+    const historyIssue = result.issues.find((issue) => issue.message.includes('git history'));
+    expect(historyIssue).toBeDefined();
+    expect(historyIssue?.message).toContain('abcdef123456');
+    expect(historyIssue?.filePath).toBe('src/config.ts');
+    expect(historyIssue?.snippet).not.toContain('AKIAIOSFODNN7EXAMPLE');
+    expect(historyIssue?.snippet).toContain('AKIA');
+  });
+
+  it('should not report history issues when there is nothing to scan', async () => {
+    const context = mockContext(['src/config.ts'], { 'src/config.ts': 'const x = 1;' }, '');
+
+    const result = await aspect.run(context);
+    const historyIssue = result.issues.find((issue) => issue.message.includes('git history'));
+    expect(historyIssue).toBeUndefined();
   });
 });
