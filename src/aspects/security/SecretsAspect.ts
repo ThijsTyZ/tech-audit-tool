@@ -47,6 +47,185 @@ const secretPatterns: ReadonlyArray<SecretPattern> = [
   },
 ];
 
+/**
+ * How many recent commits to scan for history secrets, bounded for performance. Each commit's
+ * patch is fetched with a separate `git show` call rather than one `git log -p` for the whole
+ * range: `execCommandWithArgs` uses Node's default ~1MB `maxBuffer`, and a single multi-commit
+ * patch for this range can exceed that and silently return a truncated buffer. Per-commit patches
+ * are almost always well under the limit, and if one huge commit does overflow, only that commit's
+ * tail is degraded rather than the whole scan.
+ */
+const maxHistoryCommitsToScan = 200;
+const maxHistoryLineLength = 500;
+
+/** Lockfile names excluded from history secret scanning: they carry long base64 integrity hashes that read as high entropy but aren't secrets. */
+const historyExcludedFileNamePattern =
+  /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|composer\.lock|Gemfile\.lock)$/i;
+/** Binary/asset extensions excluded from history secret scanning. */
+const historyExcludedExtensionPattern = /\.(lock|png|jpe?g|gif|svg|ico|woff2?|ttf|eot)$/i;
+
+function isExcludedFromHistoryScan(filePath: string): boolean {
+  return (
+    historyExcludedFileNamePattern.test(filePath) || historyExcludedExtensionPattern.test(filePath)
+  );
+}
+
+const highEntropyAssignmentPattern = /[:=]\s*['"]([A-Za-z0-9+/_.-]{20,100})['"]/;
+const minHighEntropyValueLength = 20;
+/** Bits/char cutoff for flagging a token as high-entropy; tuned so typical identifiers/URLs/prose score below it while random base64/hex-like secrets score above. */
+const highEntropyThreshold = 4;
+const pureHexPattern = /^[0-9a-f]+$/i;
+
+interface GitHistorySecretMatch {
+  readonly commitHash: string;
+  readonly filePath: string;
+  readonly patternName: string;
+  readonly confidence: Confidence;
+  readonly redactedSnippet: string;
+}
+
+function redactValueInContent(content: string, value: string): string {
+  const trimmedContent = content.trim();
+  const redactedValue =
+    value.length <= 8
+      ? '*'.repeat(value.length)
+      : `${value.slice(0, 4)}${'*'.repeat(value.length - 8)}${value.slice(-4)}`;
+
+  return trimmedContent.replace(value, redactedValue).slice(0, 100);
+}
+
+function shannonEntropy(value: string): number {
+  const frequencyByCharacter = new Map<string, number>();
+  for (const character of value) {
+    frequencyByCharacter.set(character, (frequencyByCharacter.get(character) ?? 0) + 1);
+  }
+
+  let entropy = 0;
+  for (const count of frequencyByCharacter.values()) {
+    const probability = count / value.length;
+    entropy -= probability * Math.log2(probability);
+  }
+
+  return entropy;
+}
+
+function findHighEntropyToken(content: string): string | undefined {
+  if (content.includes('://')) return undefined;
+
+  const match = highEntropyAssignmentPattern.exec(content);
+  const value = match?.[1];
+  if (value === undefined || value.length < minHighEntropyValueLength) return undefined;
+  if (pureHexPattern.test(value)) return undefined;
+
+  return shannonEntropy(value) >= highEntropyThreshold ? value : undefined;
+}
+
+function parseCommitPatchForSecrets(
+  commitHash: string,
+  patch: string,
+  seenKeys: Set<string>,
+): ReadonlyArray<GitHistorySecretMatch> {
+  const matches: Array<GitHistorySecretMatch> = [];
+  let currentFilePath = '';
+
+  for (const line of patch.split('\n')) {
+    const fileMatch = /^\+\+\+ b\/(.+)$/.exec(line);
+    if (fileMatch) {
+      currentFilePath = fileMatch[1] ?? '';
+      continue;
+    }
+
+    if (!line.startsWith('+') || line.startsWith('+++')) continue;
+    if (isExcludedFromHistoryScan(currentFilePath)) continue;
+
+    const content = line.slice(1);
+    if (content.length === 0 || content.length > maxHistoryLineLength) continue;
+
+    for (const pattern of secretPatterns) {
+      const match = pattern.regex.exec(content);
+      if (!match) continue;
+
+      const dedupeKey = `${commitHash}:${currentFilePath}:${pattern.name}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+
+      matches.push({
+        commitHash,
+        filePath: currentFilePath,
+        patternName: pattern.name,
+        confidence: pattern.confidence,
+        redactedSnippet: redactValueInContent(content, match[0]),
+      });
+    }
+
+    const entropyValue = findHighEntropyToken(content);
+    if (entropyValue !== undefined) {
+      const dedupeKey = `${commitHash}:${currentFilePath}:high-entropy`;
+      if (!seenKeys.has(dedupeKey)) {
+        seenKeys.add(dedupeKey);
+        matches.push({
+          commitHash,
+          filePath: currentFilePath,
+          patternName: 'High-Entropy Token',
+          confidence: 'medium',
+          redactedSnippet: redactValueInContent(content, entropyValue),
+        });
+      }
+    }
+  }
+
+  return matches;
+}
+
+async function listRecentCommitHashes(context: AuditContext): Promise<ReadonlyArray<string>> {
+  try {
+    const output = await context.execCommandWithArgs('git', [
+      'log',
+      '-n',
+      maxHistoryCommitsToScan.toString(),
+      '--format=%H',
+    ]);
+    return output
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+async function getCommitPatch(context: AuditContext, commitHash: string): Promise<string> {
+  try {
+    return await context.execCommandWithArgs('git', ['show', commitHash, '--no-color', '-p']);
+  } catch {
+    return '';
+  }
+}
+
+async function checkGitHistoryForSecrets(
+  context: AuditContext,
+): Promise<ReadonlyArray<AuditIssue>> {
+  const commitHashes = await listRecentCommitHashes(context);
+  const seenKeys = new Set<string>();
+  const allMatches: Array<GitHistorySecretMatch> = [];
+
+  for (const commitHash of commitHashes) {
+    const patch = await getCommitPatch(context, commitHash);
+    if (patch.length === 0) continue;
+    allMatches.push(...parseCommitPatchForSecrets(commitHash.slice(0, 12), patch, seenKeys));
+  }
+
+  return allMatches.map((match) => ({
+    severity: 'critical',
+    confidence: match.confidence,
+    message: `Potential ${match.patternName} found in git history (commit ${match.commitHash}), even though it may no longer be present in the working tree.`,
+    filePath: match.filePath,
+    snippet: match.redactedSnippet,
+    recommendation:
+      'This secret is exposed in git history even if removed from HEAD. Rotate the credential immediately and rewrite history (e.g. git filter-repo or BFG Repo-Cleaner) to purge it.',
+  }));
+}
+
 async function checkEnvironmentFiles(context: AuditContext): Promise<ReadonlyArray<AuditIssue>> {
   const issues: Array<AuditIssue> = [];
   let gitIgnoreContent = '';
@@ -155,6 +334,12 @@ export class SecretsAspect implements AuditAspect {
       }
     }
 
+    const historyIssues = await checkGitHistoryForSecrets(context);
+    for (const issue of historyIssues) {
+      score -= 15;
+      issues.push(issue);
+    }
+
     score = Math.max(0, score);
 
     return {
@@ -165,7 +350,7 @@ export class SecretsAspect implements AuditAspect {
         issues.length > 0
           ? `Found ${issues.length.toString()} potential security issues.`
           : 'No obvious secrets found.',
-      details: `Scanned ${sourceFiles.length.toString()} files for secrets and checked .env configuration.`,
+      details: `Scanned ${sourceFiles.length.toString()} files and up to ${maxHistoryCommitsToScan.toString()} recent commits for secrets, and checked .env configuration.`,
       issues,
     };
   }
