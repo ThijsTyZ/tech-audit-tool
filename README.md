@@ -77,7 +77,7 @@ The tool currently ships 69 audit aspects, organized by category. The canonical 
 ### Security
 
 - **Code Security Patterns** (`code-security`) — Detects XSS, injection, and insecure patterns
-- **Secrets & Security** (`secrets`) — Scans for hardcoded API keys and credentials
+- **Secrets & Security** (`secrets`) — Scans for hardcoded API keys and credentials, including secrets committed and later removed from recent git history
 - **Hardcoded URLs** (`hardcoded-urls`) — Finds hardcoded URLs that should be configurable
 - **NPM Security Audit** (`npm-audit`) — Runs npm audit for known vulnerabilities
 - **Lockfile Integrity & Dependency Pinning** (`lockfile-integrity`) — Verifies lockfile presence/sync and flags loose version ranges
