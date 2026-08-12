@@ -13,9 +13,12 @@ import {
 
 const migrationPathSegments = new Set(['migrations', 'migration', 'migrate']);
 
-// "ALTER TABLE x DROP COLUMN y" already contains the "DROP COLUMN" substring matched below.
-const destructiveSqlPattern = /\b(?:DROP\s+(?:TABLE|COLUMN|DATABASE)|TRUNCATE\s+TABLE)\b/i;
-const destructiveScriptPattern = /\.(?:dropTable|dropTableIfExists|dropColumn|dropColumns)\s*\(/i;
+// "ALTER TABLE x DROP COLUMN y" / "... DROP CONSTRAINT y" already contain the "DROP ..."
+// substring matched below.
+const destructiveSqlPattern =
+  /\b(?:DROP\s+(?:TABLE|COLUMN|DATABASE|INDEX|CONSTRAINT)|TRUNCATE\s+TABLE)\b/i;
+const destructiveScriptPattern =
+  /\.(?:dropTable|dropTableIfExists|dropColumn|dropColumns|dropIndex|dropForeign|dropUnique|dropPrimary)\s*\(/i;
 const rollbackMarkerPattern = /--\s*(?:down|rollback|undo)\b/i;
 
 const selectStarPatterns: ReadonlyArray<RegExp> = [
@@ -199,17 +202,19 @@ function findForeignKeyColumnsWithoutIndex(
 
 function findSelectStarIssues(content: string, relativePath: string): Array<AuditIssue> {
   const issues: Array<AuditIssue> = [];
-  const lines = content.split('\n');
 
-  for (const [index, line] of lines.entries()) {
-    if (selectStarPatterns.some((pattern) => pattern.test(line))) {
+  for (const pattern of selectStarPatterns) {
+    const globalPattern = new RegExp(pattern.source, `${pattern.flags}g`);
+    for (const match of content.matchAll(globalPattern)) {
+      const line = content.slice(0, match.index).split('\n').length;
+
       issues.push({
         severity: 'low',
         confidence: 'high',
         message: 'Query selects all columns with SELECT * instead of naming needed columns',
         filePath: relativePath,
-        line: index + 1,
-        snippet: line.trim().slice(0, 120),
+        line,
+        snippet: match[0].replaceAll(/\s+/g, ' ').trim().slice(0, 120),
         recommendation:
           'Select only the columns you need to reduce payload size and avoid breaking on schema changes.',
       });
