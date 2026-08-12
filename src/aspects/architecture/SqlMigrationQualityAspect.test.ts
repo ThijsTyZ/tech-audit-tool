@@ -42,6 +42,24 @@ describe('SqlMigrationQualityAspect', () => {
       expect(result.issues.some((issue) => issue.message.includes('rollback'))).toBe(false);
     });
 
+    it('flags a raw SQL ALTER TABLE ... DROP CONSTRAINT with no down sibling', async () => {
+      const context = mockContext(['migrations/004_drop_fk_up.sql'], {
+        'migrations/004_drop_fk_up.sql': 'ALTER TABLE orders DROP CONSTRAINT fk_orders_user;',
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues.some((issue) => issue.message.includes('rollback'))).toBe(true);
+    });
+
+    it('flags a raw SQL DROP INDEX with no down sibling', async () => {
+      const context = mockContext(['migrations/005_drop_index_up.sql'], {
+        'migrations/005_drop_index_up.sql': 'DROP INDEX idx_orders_user_id;',
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues.some((issue) => issue.message.includes('rollback'))).toBe(true);
+    });
+
     it('flags a Knex migration whose up() drops a table with no down()', async () => {
       const context = mockContext(['migrations/20240101_drop_orders.js'], {
         'migrations/20240101_drop_orders.js': `
@@ -159,6 +177,15 @@ describe('SqlMigrationQualityAspect', () => {
     it("flags an explicit select('*') call in application code", async () => {
       const context = mockContext(['src/db/orders.ts'], {
         'src/db/orders.ts': "knex('orders').select('*');",
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues.some((issue) => issue.message.includes('SELECT *'))).toBe(true);
+    });
+
+    it('flags a SELECT * spread across multiple lines', async () => {
+      const context = mockContext(['db/queries.sql'], {
+        'db/queries.sql': 'SELECT *\nFROM users\nWHERE active = true;',
       });
 
       const result = await aspect.run(context);
