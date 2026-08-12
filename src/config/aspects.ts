@@ -3,6 +3,7 @@ import { ArchitectureBoundariesAspect } from '../aspects/architecture/Architectu
 import { ConcernSeparationAspect } from '../aspects/architecture/ConcernSeparationAspect';
 import { DependenciesAspect } from '../aspects/architecture/DependenciesAspect';
 import { DependencyHygieneAspect } from '../aspects/architecture/DependencyHygieneAspect';
+import { SqlMigrationQualityAspect } from '../aspects/architecture/SqlMigrationQualityAspect';
 import { CostRiskAspect } from '../aspects/devops/CostRiskAspect';
 import { ErrorMonitoringAspect } from '../aspects/devops/ErrorMonitoringAspect';
 import { InfrastructureAspect } from '../aspects/devops/InfrastructureAspect';
@@ -267,6 +268,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'architecture',
     isDockerRequired: true,
     create: () => new ArchitectureBoundariesAspect(),
+  },
+  {
+    id: 'sql-migration-quality' as AspectId,
+    name: 'SQL / Migration Quality',
+    description:
+      'Flags destructive migrations without a rollback path, foreign keys missing an index, SELECT * queries, and multi-statement writes without a transaction',
+    value: 'sql-migration-quality',
+    category: 'architecture',
+    isPullRequestRelevant: true,
+    create: () => new SqlMigrationQualityAspect(),
   },
   {
     id: 'git-hooks' as AspectId,
