@@ -43,6 +43,7 @@ import { ImageOptimizationAspect } from '../aspects/quality/ImageOptimizationAsp
 import { LocalePitfallsAspect } from '../aspects/quality/LocalePitfallsAspect';
 import { MagicValuesAspect } from '../aspects/quality/MagicValuesAspect';
 import { NamingAnalysisAspect } from '../aspects/quality/NamingAnalysisAspect';
+import { OrmAntiPatternsAspect } from '../aspects/quality/OrmAntiPatternsAspect';
 import { PerformanceAntiPatternAspect } from '../aspects/quality/PerformanceAntiPatternAspect';
 import { PrettierAspect } from '../aspects/quality/PrettierAspect';
 import { RenderPerformanceAspect } from '../aspects/quality/RenderPerformanceAspect';
@@ -516,6 +517,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'quality',
     isPullRequestRelevant: true,
     create: () => new PerformanceAntiPatternAspect(),
+  },
+  {
+    id: 'orm-anti-patterns' as AspectId,
+    name: 'ORM Anti-Patterns',
+    description:
+      'Flags N+1 queries and lazy relation access inside loops, and full-entity fetches without field scoping (Prisma/TypeORM/Sequelize)',
+    value: 'orm-anti-patterns',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    create: () => new OrmAntiPatternsAspect(),
   },
   {
     id: 'locale-pitfalls' as AspectId,
