@@ -60,6 +60,12 @@ const translationKeyPatterns: ReadonlyArray<RegExp> = [
   /['"]([^'"]+)['"]\s*\|\s*translate\b/g,
   // react-i18next's Trans component: an i18nKey attribute value.
   /i18nKey\s*=\s*["']([^"']+)["']/g,
+  // react-intl / FormatJS: the FormattedMessage component's id attribute.
+  /<FormattedMessage\b[^>]*\bid\s*=\s*["']([^"']+)["']/g,
+  // react-intl / FormatJS: an id field passed to (intl.)formatMessage(...).
+  /formatMessage\(\s*\{\s*id\s*:\s*['"]([^'"]+)['"]/g,
+  // Lingui's runtime catalog lookup function.
+  /i18n\._\(\s*['"]([^'"]+)['"]/g,
 ];
 
 interface PackageJsonDependencies {
@@ -161,10 +167,29 @@ async function loadLocaleData(context: AuditContext): Promise<LocaleData> {
   return { unionKeys, keysByLanguage, localeFileByKey, fileCount: localeFiles.length };
 }
 
+const strippableBlockPatterns: ReadonlyArray<RegExp> = [
+  /<script[\s\S]*?<\/script>/gi,
+  /<style[\s\S]*?<\/style>/gi,
+  // react-i18next's Trans component: its children are an intentional
+  // default/fallback, not hardcoded copy — strip the whole subtree so
+  // nested tags (e.g. <strong>) inside it aren't flagged either.
+  /<Trans\b[^>]*>[\s\S]*?<\/Trans>/g,
+  /<Translation\b[^>]*>[\s\S]*?<\/Translation>/g,
+];
+
+// Replaces every non-newline character with a space so the block's content
+// is blanked out while its line count (and every other match's line number)
+// stays intact — a plain removal would collapse the block's newlines and
+// shift every subsequent match onto the wrong line.
+function blankOutBlock(match: string): string {
+  return match.replaceAll(/[^\n]/g, ' ');
+}
+
 function stripNonTextBlocks(content: string): string {
-  return content
-    .replaceAll(/<script[\s\S]*?<\/script>/gi, '')
-    .replaceAll(/<style[\s\S]*?<\/style>/gi, '');
+  return strippableBlockPatterns.reduce(
+    (result, pattern) => result.replaceAll(pattern, blankOutBlock),
+    content,
+  );
 }
 
 function looksLikeTranslatableText(value: string): boolean {
@@ -172,9 +197,14 @@ function looksLikeTranslatableText(value: string): boolean {
   return trimmed.length >= 2 && /[a-zA-Z]/.test(trimmed) && !trimmed.startsWith('http');
 }
 
-const tagTextPattern = /<([a-zA-Z][\w.-]*)\b[^>]*>([^<>{}\n]{2,}?)<\/\1>/g;
+const tagTextPattern = /<([a-zA-Z][\w.-]*)\b([^>]*)>([^<>{}\n]{2,}?)<\/\1>/g;
 const hardcodedAttributePattern =
   /(?<![:[])\b(placeholder|title|alt|aria-label)\s*=\s*["']([^"']{2,})["']/g;
+// Angular's bare i18n attribute, optionally holding a custom extraction id,
+// marks an element's own text as already extracted for translation —
+// distinct from the i18n-title/i18n-placeholder/etc form, which instead
+// marks one of the element's attributes rather than its text content.
+const angularI18nMarkerPattern = /\bi18n(?!-)\b/;
 
 function detectHardcodedText(content: string, relativePath: string): Array<AuditIssue> {
   const issues: Array<AuditIssue> = [];
@@ -183,8 +213,14 @@ function detectHardcodedText(content: string, relativePath: string): Array<Audit
 
   for (const match of stripped.matchAll(tagTextPattern)) {
     const tagName = match[1] ?? '';
-    const text = match[2] ?? '';
-    if (excludedTextTagNames.has(tagName) || !looksLikeTranslatableText(text)) continue;
+    const attributes = match[2] ?? '';
+    const text = match[3] ?? '';
+    if (
+      excludedTextTagNames.has(tagName) ||
+      angularI18nMarkerPattern.test(attributes) ||
+      !looksLikeTranslatableText(text)
+    )
+      continue;
 
     issues.push({
       severity: 'low',
@@ -227,44 +263,26 @@ function filterIssuesToChangedLines(
   });
 }
 
-function pickBaselineLanguage(
-  keysByLanguage: ReadonlyMap<string, ReadonlySet<string>>,
-): string | undefined {
-  let baseline: string | undefined;
-  let baselineSize = -1;
-  for (const [language, keys] of keysByLanguage) {
-    const isLarger = keys.size > baselineSize;
-    const isTiePreferringEnglish = keys.size === baselineSize && language === 'en';
-    if (isLarger || isTiePreferringEnglish) {
-      baseline = language;
-      baselineSize = keys.size;
-    }
-  }
-  return baseline;
-}
-
 function buildConsistencyIssues(localeData: LocaleData): Array<AuditIssue> {
-  const { keysByLanguage } = localeData;
+  const { keysByLanguage, unionKeys } = localeData;
   if (keysByLanguage.size < 2) return [];
-
-  const baseline = pickBaselineLanguage(keysByLanguage);
-  if (baseline === undefined) return [];
-  const baselineKeys = keysByLanguage.get(baseline) ?? new Set<string>();
 
   const issues: Array<AuditIssue> = [];
   for (const [language, keys] of keysByLanguage) {
-    if (language === baseline) continue;
-    const missingKeys = [...baselineKeys].filter((key) => !keys.has(key));
+    // Compare against the union of every locale's keys (not a single
+    // "baseline" locale) so a key missing from only the largest locale is
+    // still surfaced instead of being silently treated as the reference set.
+    const missingKeys = [...unionKeys].filter((key) => !keys.has(key));
     if (missingKeys.length === 0) continue;
 
     issues.push({
       severity: 'medium',
       confidence: 'medium',
-      message: `Locale "${language}" is missing ${missingKeys.length.toString()} translation key(s) present in "${baseline}" (e.g. ${missingKeys
+      message: `Locale "${language}" is missing ${missingKeys.length.toString()} translation key(s) present in other locale file(s) (e.g. ${missingKeys
         .slice(0, 5)
         .map((key) => `"${key}"`)
         .join(', ')})`,
-      recommendation: `Add the missing key(s) to the "${language}" locale file(s) so it stays in sync with "${baseline}".`,
+      recommendation: `Add the missing key(s) to the "${language}" locale file(s) so it stays in sync with the other locales.`,
     });
   }
   return issues;
@@ -374,7 +392,10 @@ export class I18nReadinessAspect implements AuditAspect {
       ...unusedKeyIssues,
       ...consistencyIssues,
     ];
-    const score = calculateDensityScore(allIssues, templateFiles.length + codeFiles.length);
+    // codeFiles' extensions are a superset of templateFiles' (every template
+    // extension is also scanned for code), so codeFiles.length alone is the
+    // correct unique file count — summing both would double-count overlap.
+    const score = calculateDensityScore(allIssues, codeFiles.length);
 
     return {
       aspectId: this.id,
