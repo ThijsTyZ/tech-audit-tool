@@ -75,10 +75,7 @@ describe('I18nReadinessAspect', () => {
     ).toBe(true);
     expect(
       result.issues.some(
-        (issue) =>
-          issue.message.includes('Locale "fr"') &&
-          issue.message.includes('"en"') &&
-          issue.message.includes('farewell'),
+        (issue) => issue.message.includes('Locale "fr"') && issue.message.includes('farewell'),
       ),
     ).toBe(true);
     expect(result.issues.some((issue) => issue.message.includes('"greeting"'))).toBe(false);
@@ -107,6 +104,98 @@ describe('I18nReadinessAspect', () => {
     const result = await aspect.run(context);
     expect(result.score).toBe(100);
     expect(result.issues).toHaveLength(0);
+  });
+
+  it('should compute correct line numbers for text after a stripped script block', async () => {
+    const context = mockContext(['src/components/Greeting.vue', 'src/locales/en.json'], {
+      'package.json': JSON.stringify({ dependencies: { 'vue-i18n': '^9.0.0' } }),
+      'src/locales/en.json': JSON.stringify({ greeting: 'Hello' }),
+      'src/components/Greeting.vue': [
+        '<script>',
+        'const unused = 1;',
+        '</script>',
+        '<template>',
+        '  <div>',
+        '    <button>Real Hardcoded Text</button>',
+        '  </div>',
+        '</template>',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    const issue = result.issues.find((candidate) =>
+      candidate.message.includes('Real Hardcoded Text'),
+    );
+    expect(issue).toBeDefined();
+    expect(issue?.line).toBe(6);
+  });
+
+  it('should not flag text nested inside a Trans subtree, or an Angular i18n-marked element', async () => {
+    const context = mockContext(['src/components/Greeting.tsx', 'src/locales/en.json'], {
+      'package.json': JSON.stringify({ dependencies: { 'react-i18next': '^12.0.0' } }),
+      'src/locales/en.json': JSON.stringify({ greeting: 'Hello' }),
+      'src/components/Greeting.tsx': [
+        '<Trans>Hello <strong>world</strong></Trans>',
+        '<h1 i18n>Already Localized Heading</h1>',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues.some((issue) => issue.message.includes('world'))).toBe(false);
+    expect(result.issues.some((issue) => issue.message.includes('Already Localized Heading'))).toBe(
+      false,
+    );
+  });
+
+  it('should report locale inconsistencies in both directions, not just against one baseline', async () => {
+    const context = mockContext(['src/locales/en.json', 'src/locales/fr.json'], {
+      'package.json': JSON.stringify({ dependencies: { 'react-i18next': '^12.0.0' } }),
+      'src/locales/en.json': JSON.stringify({ a: '1', b: '2' }),
+      'src/locales/fr.json': JSON.stringify({ a: '1', c: '3' }),
+    });
+
+    const result = await aspect.run(context);
+    expect(
+      result.issues.some(
+        (issue) => issue.message.includes('Locale "fr"') && issue.message.includes('"b"'),
+      ),
+    ).toBe(true);
+    expect(
+      result.issues.some(
+        (issue) => issue.message.includes('Locale "en"') && issue.message.includes('"c"'),
+      ),
+    ).toBe(true);
+  });
+
+  it('should recognize react-intl and Lingui key usage APIs, not just t()-style calls', async () => {
+    const context = mockContext(['src/components/Greeting.tsx', 'src/locales/en.json'], {
+      'package.json': JSON.stringify({
+        dependencies: { 'react-intl': '^6.0.0', lingui: '^4.0.0' },
+      }),
+      'src/locales/en.json': JSON.stringify({
+        'app.greeting': 'Hello',
+        'app.farewell': 'Goodbye',
+        'app.lingui': 'Hi',
+      }),
+      'src/components/Greeting.tsx': [
+        "import { FormattedMessage } from 'react-intl';",
+        '',
+        'export function Greeting({ intl }) {',
+        '  return (',
+        '    <div>',
+        '      <FormattedMessage id="app.greeting" defaultMessage="Hello" />',
+        "      <p>{intl.formatMessage({ id: 'app.farewell' })}</p>",
+        "      <p>{i18n._('app.lingui')}</p>",
+        '    </div>',
+        '  );',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues.some((issue) => issue.message.includes('"app.greeting"'))).toBe(false);
+    expect(result.issues.some((issue) => issue.message.includes('"app.farewell"'))).toBe(false);
+    expect(result.issues.some((issue) => issue.message.includes('"app.lingui"'))).toBe(false);
   });
 
   describe('pull request mode', () => {
