@@ -44,6 +44,7 @@ import { ImageOptimizationAspect } from '../aspects/quality/ImageOptimizationAsp
 import { LocalePitfallsAspect } from '../aspects/quality/LocalePitfallsAspect';
 import { MagicValuesAspect } from '../aspects/quality/MagicValuesAspect';
 import { NamingAnalysisAspect } from '../aspects/quality/NamingAnalysisAspect';
+import { OnboardingReadinessAspect } from '../aspects/quality/OnboardingReadinessAspect';
 import { OrmAntiPatternsAspect } from '../aspects/quality/OrmAntiPatternsAspect';
 import { PerformanceAntiPatternAspect } from '../aspects/quality/PerformanceAntiPatternAspect';
 import { PrettierAspect } from '../aspects/quality/PrettierAspect';
@@ -376,6 +377,15 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'process',
     isPullRequestRelevant: true,
     create: () => new CommitMessageQualityAspect(),
+  },
+  {
+    id: 'onboarding-readiness' as AspectId,
+    name: 'Onboarding Readiness',
+    description:
+      'Checks JSDoc/TSDoc coverage of public functions and methods, presence of Architecture Decision Records, and (with AI) whether a newcomer could set up and run the project from the docs',
+    value: 'onboarding-readiness',
+    category: 'quality',
+    create: () => new OnboardingReadinessAspect(),
   },
   {
     id: 'ai-readiness' as AspectId,

@@ -4,7 +4,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 72 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 73 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -45,6 +45,7 @@ The tool currently ships 72 audit aspects, organized by category. The canonical 
 - **Render Performance** (`render-performance`) — Detects React re-render risks from inline objects, functions, and arrays
 - **Resilience & Error Recovery** (`resilience`) — Checks error boundaries, monitoring, and loading/error states
 - **Documentation** (`documentation`) — Documentation quality analysis (AI-enhanced when available)
+- **Onboarding Readiness** (`onboarding-readiness`) — Checks JSDoc/TSDoc coverage of public functions and methods, presence of Architecture Decision Records, and (with AI) whether a newcomer could set up and run the project from the docs
 - **Naming Conventions (AI)** (`naming-analysis`) — AI-powered analysis of naming patterns and consistency
 
 ### ESLint
