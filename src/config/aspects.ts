@@ -39,6 +39,7 @@ import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
 import { DryAnalysisAspect } from '../aspects/quality/DryAnalysisAspect';
 import { DuplicationAspect } from '../aspects/quality/DuplicationAspect';
 import { ErrorHandlingAspect } from '../aspects/quality/ErrorHandlingAspect';
+import { I18nReadinessAspect } from '../aspects/quality/I18nReadinessAspect';
 import { ImageOptimizationAspect } from '../aspects/quality/ImageOptimizationAspect';
 import { LocalePitfallsAspect } from '../aspects/quality/LocalePitfallsAspect';
 import { MagicValuesAspect } from '../aspects/quality/MagicValuesAspect';
@@ -537,6 +538,17 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'quality',
     isPullRequestRelevant: true,
     create: () => new LocalePitfallsAspect(),
+  },
+  {
+    id: 'i18n-readiness' as AspectId,
+    name: 'i18n Readiness',
+    description:
+      'Flags hardcoded user-facing strings not routed through i18n, translation keys used in code but missing from locale files (and vice versa), and key inconsistencies across locale files',
+    value: 'i18n-readiness',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasUi,
+    create: () => new I18nReadinessAspect(),
   },
   {
     id: 'async-patterns' as AspectId,
