@@ -113,6 +113,129 @@ describe('OnboardingReadinessAspect', () => {
     expect(result.issues.some((issue) => issue.message.includes('cacheUser'))).toBe(false);
   });
 
+  it('should detect exported arrow function exports, including via an export list', async () => {
+    const source = [
+      '/**',
+      ' * Documented arrow export.',
+      ' */',
+      'export const DocumentedApp = () => 1;',
+      '',
+      'export const UndocumentedApp = () => 2;',
+      '',
+      'const ExportListedApp = () => 3;',
+      'export { ExportListedApp };',
+    ].join('\n');
+
+    const context = mockContext({
+      files: ['src/app.tsx'],
+      fileContentMap: { 'src/app.tsx': source },
+    });
+
+    const result = await aspect.run(context);
+    const coverageIssue = result.issues.find((issue) => issue.message.includes('JSDoc/TSDoc'));
+    expect(coverageIssue).toBeDefined();
+    expect(coverageIssue?.message).toContain('1/3');
+    expect(
+      result.issues.some(
+        (issue) => issue.message.includes('"UndocumentedApp"') && issue.severity === 'info',
+      ),
+    ).toBe(true);
+    expect(
+      result.issues.some(
+        (issue) => issue.message.includes('"ExportListedApp"') && issue.severity === 'info',
+      ),
+    ).toBe(true);
+    expect(result.issues.some((issue) => issue.message.includes('"DocumentedApp"'))).toBe(false);
+  });
+
+  it('should not flag ECMAScript private methods (#foo()) for missing JSDoc', async () => {
+    const source = [
+      '/**',
+      ' * Manages user records.',
+      ' */',
+      'export class UserService {',
+      '  /**',
+      '   * Fetches a user by id.',
+      '   */',
+      '  public getUser(id: string) {',
+      '    return id;',
+      '  }',
+      '',
+      '  #cacheUser(id: string) {',
+      '    return id;',
+      '  }',
+      '}',
+    ].join('\n');
+
+    const context = mockContext({
+      files: ['src/users.ts'],
+      fileContentMap: { 'src/users.ts': source },
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues.some((issue) => issue.message.includes('JSDoc/TSDoc'))).toBe(false);
+    expect(result.issues.some((issue) => issue.message.includes('cacheUser'))).toBe(false);
+  });
+
+  it('should deterministically flag a missing README even without an AI service', async () => {
+    const context = mockContext({
+      files: ['src/users.ts', 'docs/adr/0001-use-postgres.md'],
+      fileContentMap: {
+        'src/users.ts': fullyDocumentedSource,
+        'docs/adr/0001-use-postgres.md': '# 1. Use Postgres',
+      },
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues.some((issue) => issue.message === 'No README found')).toBe(true);
+    expect(result.score).toBeLessThan(100);
+  });
+
+  it('should not use a malformed AI response (non-array gaps) as a genuine issue', async () => {
+    const aiService = {
+      generate: vi
+        .fn()
+        .mockResolvedValue(JSON.stringify({ score: 20, gaps: 'no setup instructions' })),
+    } as unknown as AiService;
+
+    const context = mockContext({
+      files: ['src/users.ts', 'docs/adr/0001-use-postgres.md'],
+      fileContentMap: {
+        'docs/adr/0001-use-postgres.md': '# 1. Use Postgres',
+        'README.md': '# Project',
+      },
+      aiService,
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues.some((issue) => issue.message.startsWith('AI:'))).toBe(false);
+  });
+
+  it('should default to medium severity when the AI returns a non-numeric score', async () => {
+    const aiService = {
+      generate: vi.fn().mockResolvedValue(
+        JSON.stringify({
+          score: 'very bad',
+          gaps: ['No setup instructions'],
+        }),
+      ),
+    } as unknown as AiService;
+
+    const context = mockContext({
+      files: ['src/users.ts', 'docs/adr/0001-use-postgres.md'],
+      fileContentMap: {
+        'docs/adr/0001-use-postgres.md': '# 1. Use Postgres',
+        'README.md': '# Project',
+      },
+      aiService,
+    });
+
+    const result = await aspect.run(context);
+    const aiIssue = result.issues.find((issue) => issue.message.startsWith('AI:'));
+    expect(aiIssue).toBeDefined();
+    expect(aiIssue?.severity).toBe('medium');
+  });
+
   it('should flag a missing Architecture Decision Record directory', async () => {
     const context = mockContext({ files: ['src/users.ts'], fileContentMap: {} });
 

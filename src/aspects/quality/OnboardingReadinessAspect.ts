@@ -1,9 +1,4 @@
-import {
-  SyntaxKind,
-  type ClassDeclaration,
-  type FunctionDeclaration,
-  type MethodDeclaration,
-} from 'ts-morph';
+import { Node, SyntaxKind, type MethodDeclaration, type VariableDeclaration } from 'ts-morph';
 
 import {
   type AspectId,
@@ -45,55 +40,114 @@ interface PackageJsonScripts {
   readonly scripts?: Readonly<Record<string, string>>;
 }
 
+// The AI response is untrusted JSON — fields are typed as unknown and
+// validated at the point of use rather than assumed to match this shape.
 interface OnboardingAiJudgement {
-  readonly score?: number;
-  readonly gaps?: ReadonlyArray<string>;
+  readonly score?: unknown;
+  readonly gaps?: unknown;
 }
 
 function isPublicMethod(method: MethodDeclaration): boolean {
   return (
     !method.hasModifier(SyntaxKind.PrivateKeyword) &&
-    !method.hasModifier(SyntaxKind.ProtectedKeyword)
+    !method.hasModifier(SyntaxKind.ProtectedKeyword) &&
+    // ECMAScript private methods (#foo()) have no `private` modifier keyword —
+    // their name node is a PrivateIdentifier instead.
+    method.getNameNode().getKind() !== SyntaxKind.PrivateIdentifier
   );
+}
+
+interface PublicDeclaration {
+  readonly name: string;
+  readonly isDocumented: boolean;
+  readonly line: number;
+}
+
+function isExportedFunctionInitializer(node: Node | undefined): boolean {
+  return Node.isArrowFunction(node) || Node.isFunctionExpression(node);
+}
+
+/**
+ * Finds exported const declarations initialized to an arrow function or
+ * function expression, whether exported directly or re-exported later via
+ * an export list. A JSDoc/TSDoc comment above one of these attaches to the
+ * enclosing variable statement, not the variable declaration itself.
+ */
+function collectArrowFunctionExports(
+  sourceFile: NonNullable<ReturnType<typeof parseSourceFile>>,
+): ReadonlyArray<PublicDeclaration> {
+  const seenNames = new Set<string>();
+  const results: Array<PublicDeclaration> = [];
+
+  const addIfFunctionLike = (declaration: VariableDeclaration | undefined): void => {
+    if (!declaration) return;
+    const name = declaration.getName();
+    if (seenNames.has(name) || !isExportedFunctionInitializer(declaration.getInitializer())) return;
+
+    seenNames.add(name);
+    results.push({
+      name,
+      isDocumented: (declaration.getVariableStatement()?.getJsDocs().length ?? 0) > 0,
+      line: getNodeLine(declaration),
+    });
+  };
+
+  for (const statement of sourceFile.getVariableStatements()) {
+    if (!statement.isExported()) continue;
+    for (const declaration of statement.getDeclarations()) addIfFunctionLike(declaration);
+  }
+
+  for (const exportDeclaration of sourceFile.getExportDeclarations()) {
+    if (exportDeclaration.getModuleSpecifier() !== undefined) continue;
+    for (const namedExport of exportDeclaration.getNamedExports()) {
+      const localName = namedExport.getNameNode().getText();
+      const declaration = sourceFile
+        .getVariableStatement(localName)
+        ?.getDeclarations()
+        .find((candidate) => candidate.getName() === localName);
+      addIfFunctionLike(declaration);
+    }
+  }
+
+  return results;
 }
 
 function collectPublicDeclarations(
   sourceFile: ReturnType<typeof parseSourceFile>,
-): ReadonlyArray<{ readonly name: string; readonly isDocumented: boolean; readonly line: number }> {
+): ReadonlyArray<PublicDeclaration> {
   if (!sourceFile) return [];
 
-  const declarations: Array<{
-    readonly name: string;
-    readonly isDocumented: boolean;
-    readonly line: number;
-  }> = [];
-
-  const addDeclaration = (
-    name: string,
-    node: FunctionDeclaration | ClassDeclaration | MethodDeclaration,
-  ): void => {
-    declarations.push({
-      name,
-      isDocumented: node.getJsDocs().length > 0,
-      line: getNodeLine(node),
-    });
-  };
+  const declarations: Array<PublicDeclaration> = [];
 
   for (const functionDeclaration of sourceFile.getFunctions()) {
     if (!functionDeclaration.isExported()) continue;
-    addDeclaration(functionDeclaration.getName() ?? '(anonymous function)', functionDeclaration);
+    declarations.push({
+      name: functionDeclaration.getName() ?? '(anonymous function)',
+      isDocumented: functionDeclaration.getJsDocs().length > 0,
+      line: getNodeLine(functionDeclaration),
+    });
   }
 
   for (const classDeclaration of sourceFile.getClasses()) {
     if (!classDeclaration.isExported()) continue;
     const className = classDeclaration.getName() ?? '(anonymous class)';
-    addDeclaration(className, classDeclaration);
+    declarations.push({
+      name: className,
+      isDocumented: classDeclaration.getJsDocs().length > 0,
+      line: getNodeLine(classDeclaration),
+    });
 
     for (const method of classDeclaration.getMethods()) {
       if (!isPublicMethod(method)) continue;
-      addDeclaration(`${className}.${method.getName()}`, method);
+      declarations.push({
+        name: `${className}.${method.getName()}`,
+        isDocumented: method.getJsDocs().length > 0,
+        line: getNodeLine(method),
+      });
     }
   }
+
+  declarations.push(...collectArrowFunctionExports(sourceFile));
 
   return declarations;
 }
@@ -242,7 +296,18 @@ export class OnboardingReadinessAspect implements AuditAspect {
       });
     }
 
-    const aiIssue = await this.buildAiIssue(context);
+    const readmeContent = await this.readReadmeContent(context);
+    if (!readmeContent) {
+      issues.push({
+        severity: 'high',
+        confidence: 'high',
+        message: 'No README found',
+        recommendation:
+          'Add a README.md with prerequisites, setup, and run instructions so newcomers can get started without asking around.',
+      });
+    }
+
+    const aiIssue = await this.buildAiIssue(context, readmeContent);
     if (aiIssue) issues.push(aiIssue);
 
     const totalDeduction = issues.reduce(
@@ -265,19 +330,23 @@ export class OnboardingReadinessAspect implements AuditAspect {
   }
 
   // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
-  private async buildAiIssue(context: AuditContext): Promise<AuditIssue | undefined> {
-    if (!context.aiService) return undefined;
+  private async readReadmeContent(context: AuditContext): Promise<string> {
+    for (const file of ['README.md', 'readme.md', 'README.txt']) {
+      if (await context.fileExists(file)) {
+        return context.readFile(file);
+      }
+    }
+    return '';
+  }
+
+  // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
+  private async buildAiIssue(
+    context: AuditContext,
+    readmeContent: string,
+  ): Promise<AuditIssue | undefined> {
+    if (!context.aiService || !readmeContent) return undefined;
 
     try {
-      let readmeContent = '';
-      for (const file of ['README.md', 'readme.md', 'README.txt']) {
-        if (await context.fileExists(file)) {
-          readmeContent = await context.readFile(file);
-          break;
-        }
-      }
-      if (!readmeContent) return undefined;
-
       let contributingContent = '';
       if (await context.fileExists('CONTRIBUTING.md')) {
         contributingContent = await context.readFile('CONTRIBUTING.md');
@@ -306,10 +375,15 @@ export class OnboardingReadinessAspect implements AuditAspect {
       );
       const parsed = parseAiResponse<OnboardingAiJudgement>(response);
 
-      const gaps = parsed.gaps ?? [];
+      const gaps = Array.isArray(parsed.gaps)
+        ? parsed.gaps.filter((gap): gap is string => typeof gap === 'string')
+        : [];
       if (gaps.length === 0) return undefined;
 
-      const score = parsed.score ?? 50;
+      const score =
+        typeof parsed.score === 'number' && Number.isFinite(parsed.score)
+          ? Math.min(100, Math.max(0, parsed.score))
+          : 50;
       return {
         severity: severityForAiScore(score),
         confidence: 'medium',
