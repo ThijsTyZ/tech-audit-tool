@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import {
   type AspectId,
   type AspectResult,
@@ -6,12 +8,17 @@ import {
   type AuditIssue,
 } from '../../types';
 import { calculateDensityScore } from '../../utils/aspectScoring';
-import { createGitignoreFilter, filterSourceFiles } from '../../utils/fileFilters';
+import {
+  createGitignoreFilter,
+  filterSourceFiles,
+  toRelativePosixPath,
+} from '../../utils/fileFilters';
+import { extractChangedLineRangesByFile, type LineRange } from '../../utils/unifiedDiff';
 
 // Query-issuing methods across Prisma, TypeORM, and Sequelize. Calling one of
 // these inside a loop over a collection means one round-trip per iteration.
 const ormQueryCallPattern =
-  /\.(?:findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|findMany|findOne|findOneBy|findOneOrFail|findByPk|findAndCountAll|count|aggregate)\s*\(/;
+  /\.(?:findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|findMany|findAll|findOne|findOneBy|findOneOrFail|findByPk|findAndCountAll|count|aggregate)\s*\(/;
 
 // Methods on these ORMs that fetch full entities and accept a scoping option
 // (Prisma `select`, Sequelize `attributes`, TypeORM `select`/`relations`).
@@ -41,12 +48,11 @@ function extractLoopVariableName(trimmed: string): string | undefined {
   return callbackParameterNamePattern.exec(afterMethodCall)?.[1];
 }
 
-function updateBraceDepthAndLoopStack(
-  line: string,
+function pushLoopContexts(
   trimmed: string,
   overallBraceDepth: number,
   loopStack: Array<LoopContext>,
-): number {
+): void {
   if (loopStartPattern.test(trimmed)) {
     loopStack.push({
       depth: overallBraceDepth,
@@ -61,7 +67,13 @@ function updateBraceDepthAndLoopStack(
       variableName: extractLoopVariableName(trimmed),
     });
   }
+}
 
+function updateBraceDepthAndPopStaleContexts(
+  line: string,
+  overallBraceDepth: number,
+  loopStack: Array<LoopContext>,
+): number {
   let depth = overallBraceDepth;
   for (const character of line) {
     if (character === '{') depth++;
@@ -73,12 +85,11 @@ function updateBraceDepthAndLoopStack(
     }
   }
 
-  // Clean up brace-less callback contexts
-  while (
-    loopStack.length > 0 &&
-    loopStack.at(-1)?.isCallbackStyle === true &&
-    (loopStack.at(-1)?.depth ?? -1) >= depth
-  ) {
+  // A loop or callback that never opened a block on its own line — a
+  // brace-less single-statement for/while/do, or a one-line arrow callback —
+  // is fully resolved within this line, so pop it now. Otherwise it would
+  // leak into unrelated code that follows at the same brace depth.
+  while (loopStack.length > 0 && (loopStack.at(-1)?.depth ?? -1) >= depth) {
     loopStack.pop();
   }
 
@@ -114,7 +125,7 @@ function checkLazyRelationAccessInLoop(
   if (loopVariableName === undefined) return undefined;
 
   const lazyRelationPattern = new RegExp(
-    String.raw`\bawait\s+${loopVariableName}\.([A-Za-z_$][\w$]*)(?!\s*\()`,
+    String.raw`\bawait\s+${loopVariableName}\.([A-Za-z_$][\w$]*)\b(?!\s*\()`,
   );
   const match = lazyRelationPattern.exec(trimmed);
   if (!match) return undefined;
@@ -143,23 +154,24 @@ function analyzeLoops(content: string, filePath: string): Array<AuditIssue> {
       continue;
     }
 
-    overallBraceDepth = updateBraceDepthAndLoopStack(line, trimmed, overallBraceDepth, loopStack);
+    pushLoopContexts(trimmed, overallBraceDepth, loopStack);
     const isInsideLoop = loopStack.length > 0;
     const innermostLoop = loopStack.at(-1);
 
     const queryIssue = checkQueryInLoop(trimmed, index, isInsideLoop, filePath);
     if (queryIssue) {
       issues.push(queryIssue);
-      continue;
+    } else {
+      const lazyRelationIssue = checkLazyRelationAccessInLoop(
+        trimmed,
+        index,
+        innermostLoop?.variableName,
+        filePath,
+      );
+      if (lazyRelationIssue) issues.push(lazyRelationIssue);
     }
 
-    const lazyRelationIssue = checkLazyRelationAccessInLoop(
-      trimmed,
-      index,
-      innermostLoop?.variableName,
-      filePath,
-    );
-    if (lazyRelationIssue) issues.push(lazyRelationIssue);
+    overallBraceDepth = updateBraceDepthAndPopStaleContexts(line, overallBraceDepth, loopStack);
   }
 
   return issues;
@@ -204,6 +216,18 @@ function analyzeMissingFieldScoping(content: string, filePath: string): Array<Au
   return issues;
 }
 
+function filterIssuesToChangedLines(
+  issues: ReadonlyArray<AuditIssue>,
+  changedRanges: ReadonlyArray<LineRange> | undefined,
+): ReadonlyArray<AuditIssue> {
+  if (changedRanges === undefined) return [];
+  return issues.filter((issue) => {
+    const line = issue.line;
+    if (line === undefined) return false;
+    return changedRanges.some((range) => line >= range.start && line <= range.end);
+  });
+}
+
 export class OrmAntiPatternsAspect implements AuditAspect {
   public readonly id = 'orm-anti-patterns' as AspectId;
   public readonly name = 'ORM Anti-Patterns';
@@ -215,15 +239,31 @@ export class OrmAntiPatternsAspect implements AuditAspect {
     const sourceExtensions = ['.ts', '.tsx', '.js', '.jsx'];
     const sourceFiles = await filterSourceFiles(context, gitignoreFilter, sourceExtensions);
 
+    // PR mode: always analyze the full (current) file content so line-based
+    // regex scanning and loop tracking see real file line numbers and full
+    // surrounding context, then restrict the resulting issues to what the PR
+    // actually changed.
+    const changedRangesByFile = context.isPullRequestMode
+      ? await this.getChangedRangesByFile(context)
+      : undefined;
+
     for (const file of sourceFiles) {
       try {
-        const content = context.isPullRequestMode
-          ? await context.getDiff(file)
-          : await context.readFile(file);
-        allIssues.push(
-          ...analyzeLoops(content, file),
-          ...analyzeMissingFieldScoping(content, file),
-        );
+        const content = await context.readFile(file);
+        const relativePath = toRelativePosixPath(file, context.projectRoot);
+        const fileIssues = [
+          ...analyzeLoops(content, relativePath),
+          ...analyzeMissingFieldScoping(content, relativePath),
+        ];
+
+        if (changedRangesByFile === undefined) {
+          allIssues.push(...fileIssues);
+        } else {
+          const changedRanges = changedRangesByFile.get(
+            path.resolve(context.projectRoot, relativePath),
+          );
+          allIssues.push(...filterIssuesToChangedLines(fileIssues, changedRanges));
+        }
       } catch {
         // Ignore read errors
       }
@@ -242,5 +282,25 @@ export class OrmAntiPatternsAspect implements AuditAspect {
       details: `Scanned ${sourceFiles.length.toString()} files for N+1 queries in loops, lazy relation access in loops, and missing field scoping (Prisma/TypeORM/Sequelize).`,
       issues: allIssues,
     };
+  }
+
+  // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
+  private async getChangedRangesByFile(
+    context: AuditContext,
+  ): Promise<ReadonlyMap<string, ReadonlyArray<LineRange>>> {
+    try {
+      const diff = await context.getDiff();
+      // Diff paths are relative to the git root (the monorepo root when
+      // auditing a workspace), while issue paths are relative to the project
+      // root — normalize both to absolute paths so they can be compared.
+      const gitRoot = context.monorepoRoot ?? context.projectRoot;
+      const rangesByAbsolutePath = new Map<string, ReadonlyArray<LineRange>>();
+      for (const [filePath, ranges] of extractChangedLineRangesByFile(diff)) {
+        rangesByAbsolutePath.set(path.resolve(gitRoot, filePath), ranges);
+      }
+      return rangesByAbsolutePath;
+    } catch {
+      return new Map();
+    }
   }
 }
