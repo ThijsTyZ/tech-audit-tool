@@ -34,6 +34,12 @@ const complexFileContent = [
 
 const simpleFileContent = ['export function add(a, b) {', '  return a + b;', '}'].join('\n');
 
+interface MockContextOptions {
+  readonly isPullRequestMode?: boolean;
+  readonly changedFiles?: ReadonlyArray<string>;
+  readonly totalCommitsInWindow?: number;
+}
+
 describe('RiskHotspotAspect', () => {
   const aspect = new RiskHotspotAspect();
 
@@ -41,16 +47,22 @@ describe('RiskHotspotAspect', () => {
     files: Array<string>,
     fileContentMap: Record<string, string>,
     gitLogOutput: string,
+    options: MockContextOptions = {},
   ): AuditContext =>
     ({
       projectRoot: '/test',
       files,
-      isPullRequestMode: false,
+      isPullRequestMode: options.isPullRequestMode ?? false,
       readFile: async (path: string) => fileContentMap[path] ?? '',
       fileExists: async (path: string) => Boolean(fileContentMap[path]),
-      getChangedFiles: async () => [],
+      getChangedFiles: async () => options.changedFiles ?? [],
       getDiff: async () => '',
-      execCommandWithArgs: async () => gitLogOutput,
+      execCommandWithArgs: async (_command: string, commandArguments: ReadonlyArray<string>) => {
+        if (commandArguments.includes('rev-list')) {
+          return (options.totalCommitsInWindow ?? 10).toString();
+        }
+        return gitLogOutput;
+      },
     }) as unknown as AuditContext;
 
   it('flags a file that is both frequently changed and highly complex', async () => {
@@ -98,11 +110,58 @@ describe('RiskHotspotAspect', () => {
       ['src/complex.ts'],
       { 'src/complex.ts': complexFileContent },
       'fatal: not a git repository',
+      { totalCommitsInWindow: 0 },
     );
 
     const result = await aspect.run(context);
 
     expect(result.issues).toHaveLength(0);
     expect(result.score).toBe(100);
+  });
+
+  it('in PR mode, only reports hotspots the PR actually touches', async () => {
+    const gitLogLines = [
+      ...Array.from({ length: 10 }, () => 'src/complex.ts'),
+      ...Array.from({ length: 10 }, () => 'src/other-complex.ts'),
+      'src/simple.ts',
+    ].join('\n');
+
+    const context = mockContext(
+      ['src/complex.ts', 'src/other-complex.ts', 'src/simple.ts'],
+      {
+        'src/complex.ts': complexFileContent,
+        'src/other-complex.ts': complexFileContent,
+        'src/simple.ts': simpleFileContent,
+      },
+      gitLogLines,
+      { isPullRequestMode: true, changedFiles: ['src/complex.ts'] },
+    );
+
+    const result = await aspect.run(context);
+
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.filePath).toBe('src/complex.ts');
+    expect(result.summary).toContain('touched by this PR');
+  });
+
+  it('discloses truncated churn data when the commit window exceeds the scan cap', async () => {
+    const gitLogLines = [
+      ...Array.from({ length: 10 }, () => 'src/complex.ts'),
+      'src/simple.ts',
+    ].join('\n');
+
+    const context = mockContext(
+      ['src/complex.ts', 'src/simple.ts'],
+      {
+        'src/complex.ts': complexFileContent,
+        'src/simple.ts': simpleFileContent,
+      },
+      gitLogLines,
+      { totalCommitsInWindow: 5000 },
+    );
+
+    const result = await aspect.run(context);
+
+    expect(result.details).toContain('truncated');
   });
 });

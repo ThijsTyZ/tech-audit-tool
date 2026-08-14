@@ -119,26 +119,51 @@ async function getProjectSourceFiles(context: AuditContext): Promise<ReadonlyArr
   });
 }
 
+interface ChurnResult {
+  readonly churnByFile: ReadonlyMap<string, number>;
+  /** True when more commits touched the project in the lookback window than `maxCommitsToScan` counted. */
+  readonly isTruncated: boolean;
+}
+
 /**
  * Counts commits touching each known source file over the lookback window.
  * `git log --name-only` reports paths relative to the repo root — the
  * monorepo root in a workspace — so they're re-rooted to the project before
- * being matched against `knownFiles`.
+ * being matched against `knownFiles`. Both git calls are scoped to the
+ * project directory (`-- .`) so the `maxCommitsToScan` budget isn't spent on
+ * unrelated commits elsewhere in a monorepo; `isTruncated` reports whether
+ * that budget was still exceeded, so callers can disclose incomplete data
+ * instead of silently under-counting churn.
  */
 async function getChurnByFile(
   context: AuditContext,
   knownFiles: ReadonlySet<string>,
-): Promise<ReadonlyMap<string, number>> {
+): Promise<ChurnResult> {
   const gitRoot = context.monorepoRoot ?? context.projectRoot;
   const subProjectPrefix = toRelativePosixPath(context.projectRoot, gitRoot);
+  const sinceArgument = `--since=${churnLookbackDays.toString()} days ago`;
+
+  const totalCommitsOutput = await context.execCommandWithArgs('git', [
+    'rev-list',
+    '--count',
+    sinceArgument,
+    'HEAD',
+    '--',
+    '.',
+  ]);
+  const totalCommitsInWindow = Number.parseInt(totalCommitsOutput.trim(), 10);
+  const isTruncated =
+    Number.isFinite(totalCommitsInWindow) && totalCommitsInWindow > maxCommitsToScan;
 
   const output = await context.execCommandWithArgs('git', [
     'log',
     '-n',
     maxCommitsToScan.toString(),
-    `--since=${churnLookbackDays.toString()} days ago`,
+    sinceArgument,
     '--name-only',
     '--pretty=format:',
+    '--',
+    '.',
   ]);
 
   const churnByFile = new Map<string, number>();
@@ -159,7 +184,7 @@ async function getChurnByFile(
     churnByFile.set(projectRelativePath, (churnByFile.get(projectRelativePath) ?? 0) + 1);
   }
 
-  return churnByFile;
+  return { churnByFile, isTruncated };
 }
 
 function buildHotspotTable(hotspots: ReadonlyArray<HotspotEntry>): string {
@@ -169,6 +194,32 @@ function buildHotspotTable(hotspots: ReadonlyArray<HotspotEntry>): string {
       `| ${(index + 1).toString()} | \`${hotspot.filePath}\` | ${hotspot.churn.toString()} | ${hotspot.complexity.toString()} | ${(hotspot.riskScore * 100).toFixed(0)}% |`,
   );
   return [header, ...rows].join('\n');
+}
+
+function buildSummary(hotspotCount: number, isPullRequestMode: boolean): string {
+  if (hotspotCount === 0) {
+    return isPullRequestMode
+      ? 'No historical risk hotspots among the files this PR touches.'
+      : 'No risk hotspots found — no file is both above-median in churn and above-median in complexity.';
+  }
+  const scopeSuffix = isPullRequestMode ? ' touched by this PR' : '';
+  return `Found ${hotspotCount.toString()} risk hotspot(s)${scopeSuffix}: file(s) that are both frequently changed and highly complex.`;
+}
+
+function buildDetails(
+  hotspots: ReadonlyArray<HotspotEntry>,
+  analyzedFileCount: number,
+  isTruncated: boolean,
+): string {
+  const truncationNote = isTruncated
+    ? ` Churn counts are truncated to the most recent ${maxCommitsToScan.toString()} commits in the window — older commits within the ${churnLookbackDays.toString()}-day lookback were not counted.`
+    : '';
+  const header = `Churn measured over the last ${churnLookbackDays.toString()} days across ${analyzedFileCount.toString()} analyzed source file(s); complexity is a per-file cyclomatic-complexity proxy (decision points + short-circuit operators).${truncationNote}`;
+
+  if (hotspots.length === 0) {
+    return header;
+  }
+  return `${header}\n\n${buildHotspotTable(hotspots)}`;
 }
 
 export class RiskHotspotAspect implements AuditAspect {
@@ -184,7 +235,7 @@ export class RiskHotspotAspect implements AuditAspect {
     const knownFiles = new Set(
       sourceFiles.map((file) => toRelativePosixPath(file, context.projectRoot)),
     );
-    const churnByFile = await getChurnByFile(context, knownFiles);
+    const { churnByFile, isTruncated } = await getChurnByFile(context, knownFiles);
     if (churnByFile.size === 0) {
       return this.neutralResult(
         'No git churn data available.',
@@ -227,7 +278,24 @@ export class RiskHotspotAspect implements AuditAspect {
       .toSorted((first, second) => second.riskScore - first.riskScore)
       .slice(0, maxHotspotsToReport);
 
-    const issues: Array<AuditIssue> = hotspots.map((hotspot) => ({
+    // In PR mode, hotspots are still ranked against the whole project (a
+    // percentile needs the full population) but only reported when the PR
+    // includes them — otherwise every PR would be flagged for pre-existing
+    // hotspots it never modified.
+    let changedFileSet: ReadonlySet<string> | undefined;
+    if (context.isPullRequestMode) {
+      const changedFiles = await context.getChangedFiles();
+      changedFileSet = new Set(
+        changedFiles.map((file) => toRelativePosixPath(file, context.projectRoot)),
+      );
+    }
+
+    const reportableHotspots =
+      changedFileSet === undefined
+        ? hotspots
+        : hotspots.filter((hotspot) => changedFileSet.has(hotspot.filePath));
+
+    const issues: Array<AuditIssue> = reportableHotspots.map((hotspot) => ({
       severity: severityForRiskScore(hotspot.riskScore),
       message: `Risk hotspot: changed ${hotspot.churn.toString()} time(s) in the last ${churnLookbackDays.toString()} days and has a complexity score of ${hotspot.complexity.toString()} — both above the project median.`,
       filePath: hotspot.filePath,
@@ -235,20 +303,19 @@ export class RiskHotspotAspect implements AuditAspect {
         'Prioritize test coverage and extra review scrutiny here, or refactor to reduce complexity before more changes accumulate.',
     }));
 
-    const score = calculateDensityScore(issues, fileMetrics.length);
+    const densityFileCount =
+      changedFileSet === undefined
+        ? fileMetrics.length
+        : fileMetrics.filter((metric) => changedFileSet.has(metric.filePath)).length;
+
+    const score = calculateDensityScore(issues, densityFileCount);
 
     return {
       aspectId: this.id,
       aspectName: this.name,
       score,
-      summary:
-        hotspots.length > 0
-          ? `Found ${hotspots.length.toString()} risk hotspot(s): file(s) that are both frequently changed and highly complex.`
-          : 'No risk hotspots found — no file is both above-median in churn and above-median in complexity.',
-      details:
-        hotspots.length > 0
-          ? `Churn measured over the last ${churnLookbackDays.toString()} days across ${fileMetrics.length.toString()} analyzed source file(s); complexity is a per-file cyclomatic-complexity proxy (decision points + short-circuit operators).\n\n${buildHotspotTable(hotspots)}`
-          : `Churn measured over the last ${churnLookbackDays.toString()} days across ${fileMetrics.length.toString()} analyzed source file(s).`,
+      summary: buildSummary(reportableHotspots.length, context.isPullRequestMode),
+      details: buildDetails(reportableHotspots, fileMetrics.length, isTruncated),
       issues,
     };
   }
