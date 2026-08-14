@@ -558,6 +558,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
       'Ranks files that are both frequently changed (git churn) and highly complex, pinpointing where bugs are likely to cluster',
     value: 'risk-hotspot-map',
     category: 'quality',
+    isPullRequestRelevant: true,
     create: () => new RiskHotspotAspect(),
   },
   {
