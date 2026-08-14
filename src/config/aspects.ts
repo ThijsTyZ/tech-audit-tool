@@ -49,6 +49,7 @@ import { PerformanceAntiPatternAspect } from '../aspects/quality/PerformanceAnti
 import { PrettierAspect } from '../aspects/quality/PrettierAspect';
 import { RenderPerformanceAspect } from '../aspects/quality/RenderPerformanceAspect';
 import { ResilienceAspect } from '../aspects/quality/ResilienceAspect';
+import { RiskHotspotAspect } from '../aspects/quality/RiskHotspotAspect';
 import { ScalabilityAspect } from '../aspects/quality/ScalabilityAspect';
 import { StrictEslintAspect } from '../aspects/quality/StrictEslintAspect';
 import { TestAdequacyAspect } from '../aspects/quality/TestAdequacyAspect';
@@ -549,6 +550,15 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isPullRequestRelevant: true,
     relevance: (profile) => profile.hasUi,
     create: () => new I18nReadinessAspect(),
+  },
+  {
+    id: 'risk-hotspot-map' as AspectId,
+    name: 'Risk Hotspot Map',
+    description:
+      'Ranks files that are both frequently changed (git churn) and highly complex, pinpointing where bugs are likely to cluster',
+    value: 'risk-hotspot-map',
+    category: 'quality',
+    create: () => new RiskHotspotAspect(),
   },
   {
     id: 'async-patterns' as AspectId,
