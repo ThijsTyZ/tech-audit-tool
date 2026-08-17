@@ -35,7 +35,7 @@ export class AnthropicService implements AiService {
         'Failed to fetch dynamic models from Anthropic, falling back to static list.',
         error,
       );
-      return ['claude-sonnet-5', 'claude-opus-5', 'claude-haiku-4-5-20251001'];
+      return ['claude-sonnet-5', 'claude-opus-5', 'claude-haiku-4-5'];
     }
   }
 
@@ -47,7 +47,7 @@ export class AnthropicService implements AiService {
       this.model,
       process.env['ANTHROPIC_MODEL'],
       'claude-sonnet-5',
-      'claude-haiku-4-5-20251001',
+      'claude-haiku-4-5',
       'claude-opus-5',
     ];
 
