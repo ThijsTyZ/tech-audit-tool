@@ -35,22 +35,20 @@ export class AnthropicService implements AiService {
         'Failed to fetch dynamic models from Anthropic, falling back to static list.',
         error,
       );
-      return [
-        'claude-3-5-sonnet-20240620',
-        'claude-3-opus-20240229',
-        'claude-3-sonnet-20240229',
-        'claude-3-haiku-20240307',
-      ];
+      return ['claude-sonnet-5', 'claude-opus-5', 'claude-haiku-4-5-20251001'];
     }
   }
 
   public async generate(prompt: string, systemPrompt?: string): Promise<string> {
+    // Fall back to the floating model-family aliases (not dated snapshots) so
+    // this list doesn't silently go stale as older dated snapshots reach
+    // end-of-life and start 404ing.
     const configuredModels: Array<string | undefined> = [
       this.model,
       process.env['ANTHROPIC_MODEL'],
-      'claude-3-5-sonnet-20240620',
-      'claude-3-haiku-20240307',
-      'claude-3-opus-20240229',
+      'claude-sonnet-5',
+      'claude-haiku-4-5-20251001',
+      'claude-opus-5',
     ];
 
     const uniqueModels: Array<string> = [
