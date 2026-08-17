@@ -476,4 +476,81 @@ describe('DeadCodeAspect', () => {
       expect(result.issues).toHaveLength(0);
     });
   });
+
+  // ──────────────────────────────────────────────────────────
+  // Regression test for a bug where the aspect's internal caching wrapper
+  // spread the AuditContext object, which silently dropped getProjectGraph
+  // (and would drop any other un-forwarded method) for context
+  // implementations whose methods live on a prototype rather than as own
+  // properties. Plain-object mocks like mockContext above didn't catch this,
+  // since their methods are own properties that survive a spread.
+  // ──────────────────────────────────────────────────────────
+
+  describe('class-instance context (prototype methods)', () => {
+    class ClassBasedContext implements AuditContext {
+      public readonly config = {};
+      public readonly isPullRequestMode = false;
+
+      public constructor(
+        public readonly projectRoot: string,
+        public readonly files: ReadonlyArray<string>,
+        private readonly fileContentMap: Record<string, string>,
+      ) {}
+
+      public async readFile(filePath: string): Promise<string> {
+        return this.fileContentMap[filePath] ?? '';
+      }
+
+      public async fileExists(filePath: string): Promise<boolean> {
+        return Boolean(this.fileContentMap[filePath]);
+      }
+
+      // eslint-disable-next-line class-methods-use-this -- interface stub, unused in this test
+      public async getFileSize(): Promise<number> {
+        return 0;
+      }
+
+      // eslint-disable-next-line class-methods-use-this -- interface stub, unused in this test
+      public async execCommand(): Promise<string> {
+        return '';
+      }
+
+      // eslint-disable-next-line class-methods-use-this -- interface stub, unused in this test
+      public async execCommandWithArgs(): Promise<string> {
+        return '';
+      }
+
+      // eslint-disable-next-line class-methods-use-this -- interface stub, unused in this test
+      public async getChangedFiles(): Promise<ReadonlyArray<string>> {
+        return [];
+      }
+
+      // eslint-disable-next-line class-methods-use-this -- interface stub, unused in this test
+      public async getDiff(): Promise<string> {
+        return '';
+      }
+
+      // eslint-disable-next-line class-methods-use-this -- interface stub, unused in this test
+      public async getPullRequestCommits(): Promise<ReadonlyArray<string>> {
+        return [];
+      }
+
+      public async getProjectGraph(): ReturnType<AuditContext['getProjectGraph']> {
+        return buildProjectGraph(this);
+      }
+    }
+
+    it('does not lose getProjectGraph when context is a class instance', async () => {
+      const context = new ClassBasedContext('/test', ['src/app.ts', 'package.json'], {
+        'src/app.ts': 'export function unused() {}\nexport function used() {}\nused();',
+        'package.json': JSON.stringify({ dependencies: {} }),
+      });
+
+      const result = await aspect.run(context);
+      const unusedExportIssue = result.issues.find((issue) =>
+        issue.message.includes("Unused export: 'unused'"),
+      );
+      expect(unusedExportIssue).toBeDefined();
+    });
+  });
 });

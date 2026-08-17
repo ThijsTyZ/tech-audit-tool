@@ -217,6 +217,11 @@ export class DeadCodeAspect implements AuditAspect {
 
     const fileContentCache = new Map<string, string>();
 
+    // context typically comes from a constructor whose methods live on its
+    // prototype rather than as own properties, so spreading it below only
+    // copies data fields — any method not re-declared here silently becomes
+    // undefined. readFile is overridden for caching; getProjectGraph (used by
+    // detectUnusedExports) must be forwarded explicitly for the same reason.
     const cachedContext: AuditContext = {
       ...context,
       async readFile(filePath: string): Promise<string> {
@@ -229,6 +234,7 @@ export class DeadCodeAspect implements AuditAspect {
         fileContentCache.set(filePath, content);
         return content;
       },
+      getProjectGraph: () => context.getProjectGraph(),
     };
 
     const [unreachableIssues, unusedExportIssues, unusedDepIssues] = await Promise.all([
