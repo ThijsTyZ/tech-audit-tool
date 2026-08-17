@@ -38,6 +38,7 @@ The tool currently ships 74 audit aspects, organized by category. The canonical 
 - **Locale Pitfalls** (`locale-pitfalls`) — Flags hardcoded date/number/currency formatting that should use Intl instead (currency concatenation, toFixed for money, manual date assembly, hardcoded date format strings, regex thousands separators)
 - **i18n Readiness** (`i18n-readiness`) — Flags hardcoded user-facing strings not routed through i18n, translation keys used in code but missing from locale files (and vice versa), and key inconsistencies across locale files
 - **Risk Hotspot Map** (`risk-hotspot-map`) — Ranks files that are both frequently changed (git churn) and highly complex, pinpointing where bugs are likely to cluster
+- **Structured Logging Quality** (`structured-logging-quality`) — Flags console.\* left in production code, unstructured logging where a structured logger is available, PII in log calls, and server handlers logging without a correlation/request ID
 - **Async/Await Anti-Patterns** (`async-patterns`) — Detects common async/await mistakes like await-in-loop, unnecessary async, mixed styles
 - **Bundle Size Analysis** (`bundle-size`) — Identifies large dependencies, missing tree-shaking support, and known heavy packages
 - **Accessibility (a11y)** (`accessibility`) — Detects missing alt attributes, clickable non-interactive elements, and other a11y issues

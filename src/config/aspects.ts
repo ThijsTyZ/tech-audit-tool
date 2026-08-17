@@ -54,6 +54,7 @@ import { ResilienceAspect } from '../aspects/quality/ResilienceAspect';
 import { RiskHotspotAspect } from '../aspects/quality/RiskHotspotAspect';
 import { ScalabilityAspect } from '../aspects/quality/ScalabilityAspect';
 import { StrictEslintAspect } from '../aspects/quality/StrictEslintAspect';
+import { StructuredLoggingQualityAspect } from '../aspects/quality/StructuredLoggingQualityAspect';
 import { TestAdequacyAspect } from '../aspects/quality/TestAdequacyAspect';
 import { TestQualityAspect } from '../aspects/quality/TestQualityAspect';
 import { TodoCommentsAspect } from '../aspects/quality/TodoCommentsAspect';
@@ -581,6 +582,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'quality',
     isPullRequestRelevant: true,
     create: () => new RiskHotspotAspect(),
+  },
+  {
+    id: 'structured-logging-quality' as AspectId,
+    name: 'Structured Logging Quality',
+    description:
+      'Flags console.* left in production code, unstructured logging where a structured logger is available, PII in log calls, and server handlers logging without a correlation/request ID',
+    value: 'structured-logging-quality',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    create: () => new StructuredLoggingQualityAspect(),
   },
   {
     id: 'async-patterns' as AspectId,
