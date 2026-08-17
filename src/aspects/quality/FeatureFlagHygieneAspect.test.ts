@@ -99,6 +99,54 @@ describe('FeatureFlagHygieneAspect', () => {
     ).toBeUndefined();
   });
 
+  it('recognizes a .flagsrc.json config file', async () => {
+    const context = mockContext(['.flagsrc.json', 'src/checkout.ts'], {
+      '.flagsrc.json': JSON.stringify({ newCheckout: true }),
+      'src/checkout.ts': "if (isFeatureEnabled('newCheckout')) { doCheckout(); }",
+    });
+
+    const result = await aspect.run(context);
+    const alwaysOnIssue = result.issues.find((issue) => issue.message.includes('always-on'));
+    expect(alwaysOnIssue).toBeDefined();
+    expect(alwaysOnIssue?.filePath).toBe('.flagsrc.json');
+  });
+
+  it('does not treat an unrelated isEnabled() call on a receiver as flag usage', async () => {
+    const context = mockContext(['flags.json', 'src/permissions.ts'], {
+      'flags.json': JSON.stringify({
+        newCheckout: { enabled: true, percentage: 50, expires: '2026-12-01' },
+      }),
+      'src/permissions.ts': "if (permissions.isEnabled('admin')) { grantAccess(); }",
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues.find((issue) => issue.message.includes('"admin"'))).toBeUndefined();
+  });
+
+  it('still detects a standalone isEnabled() call as flag usage', async () => {
+    const context = mockContext(['flags.json', 'src/checkout.ts'], {
+      'flags.json': JSON.stringify({
+        newCheckout: { enabled: true, percentage: 50, expires: '2026-12-01' },
+      }),
+      'src/checkout.ts': "if (isEnabled('unknownFlag')) { doCheckout(); }",
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues.find((issue) => issue.message.includes('"unknownFlag"'))).toBeDefined();
+  });
+
+  it('does not report missing-from-config issues when the config file is invalid JSON', async () => {
+    const context = mockContext(['flags.json', 'src/checkout.ts'], {
+      'flags.json': '{ not valid json',
+      'src/checkout.ts': "if (isFeatureEnabled('someFlag')) { doCheckout(); }",
+    });
+
+    const result = await aspect.run(context);
+    expect(
+      result.issues.find((issue) => issue.message.includes('not defined in the flag config')),
+    ).toBeUndefined();
+  });
+
   it('flags a flag referenced in code but missing from the flag config', async () => {
     const context = mockContext(['flags.json', 'src/checkout.ts'], {
       'flags.json': JSON.stringify({
@@ -194,6 +242,42 @@ describe('FeatureFlagHygieneAspect', () => {
       const alwaysOnIssues = result.issues.filter((issue) => issue.message.includes('always-on'));
       expect(alwaysOnIssues).toHaveLength(1);
       expect(alwaysOnIssues[0]?.line).toBe(3);
+    });
+
+    it('anchors a missing-from-config issue to the newly added occurrence, not an earlier unchanged one', async () => {
+      const checkoutContent = [
+        "if (isFeatureEnabled('unknownFlag')) { legacyPath(); }",
+        '',
+        "if (isFeatureEnabled('unknownFlag')) { newPath(); }",
+      ].join('\n');
+
+      const diff = [
+        'diff --git a/src/checkout.ts b/src/checkout.ts',
+        '--- a/src/checkout.ts',
+        '+++ b/src/checkout.ts',
+        '@@ -1,1 +1,3 @@',
+        " if (isFeatureEnabled('unknownFlag')) { legacyPath(); }",
+        '+',
+        "+if (isFeatureEnabled('unknownFlag')) { newPath(); }",
+      ].join('\n');
+
+      const context = mockPrContext(
+        ['src/checkout.ts'],
+        {
+          'flags.json': JSON.stringify({
+            newCheckout: { enabled: true, percentage: 50, expires: '2026-12-01' },
+          }),
+          'src/checkout.ts': checkoutContent,
+        },
+        diff,
+      );
+
+      const result = await aspect.run(context);
+      const missingIssue = result.issues.find((issue) =>
+        issue.message.includes('not defined in the flag config'),
+      );
+      expect(missingIssue).toBeDefined();
+      expect(missingIssue?.line).toBe(3);
     });
   });
 });
