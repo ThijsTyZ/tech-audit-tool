@@ -39,6 +39,7 @@ import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
 import { DryAnalysisAspect } from '../aspects/quality/DryAnalysisAspect';
 import { DuplicationAspect } from '../aspects/quality/DuplicationAspect';
 import { ErrorHandlingAspect } from '../aspects/quality/ErrorHandlingAspect';
+import { FeatureFlagHygieneAspect } from '../aspects/quality/FeatureFlagHygieneAspect';
 import { I18nReadinessAspect } from '../aspects/quality/I18nReadinessAspect';
 import { ImageOptimizationAspect } from '../aspects/quality/ImageOptimizationAspect';
 import { LocalePitfallsAspect } from '../aspects/quality/LocalePitfallsAspect';
@@ -539,6 +540,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'quality',
     isPullRequestRelevant: true,
     create: () => new OrmAntiPatternsAspect(),
+  },
+  {
+    id: 'feature-flag-hygiene' as AspectId,
+    name: 'Feature-Flag Hygiene',
+    description:
+      'Flags stale flags hardcoded to always-on/off, flags with no cleanup/expiry metadata, and mismatches between flags referenced in code and flags defined in the flag config',
+    value: 'feature-flag-hygiene',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    create: () => new FeatureFlagHygieneAspect(),
   },
   {
     id: 'locale-pitfalls' as AspectId,
