@@ -4,7 +4,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 73 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 74 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -34,6 +34,7 @@ The tool currently ships 73 audit aspects, organized by category. The canonical 
 - **Test Quality** (`test-quality`) — Detects test smells: skipped/focused tests, missing or trivial assertions, snapshot-only tests, oversized snapshots, and flakiness signals (real timers, real clock, randomness, real network, shared mutable state)
 - **Performance Anti-Patterns** (`performance-anti-patterns`) — Detects N+1 queries, memory leaks, slow patterns
 - **ORM Anti-Patterns** (`orm-anti-patterns`) — Flags N+1 queries and lazy relation access inside loops, and full-entity fetches without field scoping (Prisma/TypeORM/Sequelize)
+- **Feature-Flag Hygiene** (`feature-flag-hygiene`) — Flags stale flags hardcoded to always-on/off, flags with no cleanup/expiry metadata, and mismatches between flags referenced in code and flags defined in the flag config
 - **Locale Pitfalls** (`locale-pitfalls`) — Flags hardcoded date/number/currency formatting that should use Intl instead (currency concatenation, toFixed for money, manual date assembly, hardcoded date format strings, regex thousands separators)
 - **i18n Readiness** (`i18n-readiness`) — Flags hardcoded user-facing strings not routed through i18n, translation keys used in code but missing from locale files (and vice versa), and key inconsistencies across locale files
 - **Risk Hotspot Map** (`risk-hotspot-map`) — Ranks files that are both frequently changed (git churn) and highly complex, pinpointing where bugs are likely to cluster
