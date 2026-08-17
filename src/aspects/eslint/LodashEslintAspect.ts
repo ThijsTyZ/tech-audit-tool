@@ -239,12 +239,18 @@ export class LodashEslintAspect implements AuditAspect {
     );
 
     // 3. Fallback: check for common Lodash/Underscore import patterns
+    // Each pattern requires the quoted module specifier to be immediately
+    // preceded by an actual import/require keyword, not just any quoted
+    // "lodash"/"underscore" string — a bare match would also fire on code
+    // that merely checks for the dependency by name (e.g. a project-profile
+    // detector calling hasDependency(pkg, 'lodash', 'lodash-es')) without
+    // ever importing it.
+    const lodashModuleSpecifier = String.raw`(?:lodash(?:-es)?|lodash/[^'"]+|underscore)`;
     const lodashImportPatterns = [
-      /['"]lodash(-es)?['"]/, // Matches any import/require of 'lodash' or 'lodash-es'
-      /['"]underscore['"]/,
-      /['"]lodash\/.*['"]/, // Partial imports e.g., import 'lodash/map'
-      /require\(['"]lodash['"]\)/,
-      /import\s+(_|lodash)\s+from/, // Traditional underscore/lodash import
+      new RegExp(String.raw`\bfrom\s+['"]${lodashModuleSpecifier}['"]`),
+      new RegExp(String.raw`\bimport\s+['"]${lodashModuleSpecifier}['"]`),
+      new RegExp(String.raw`\brequire\(\s*['"]${lodashModuleSpecifier}['"]\s*\)`),
+      new RegExp(String.raw`\bimport\(\s*['"]${lodashModuleSpecifier}['"]\s*\)`),
     ];
 
     const sourceFiles = context.files.filter((file) => {
