@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { Node, SyntaxKind, type CallExpression, type SourceFile } from 'ts-morph';
 
 import { lodashEslintRules } from './LodashEslintRules';
 import {
@@ -10,6 +11,7 @@ import {
   type AspectId,
   type RuleId,
 } from '../../types';
+import { disposeSourceFile, parseSourceFile } from '../../utils/astParser';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
 import { defaultIgnoreGlobs, fileFilters } from '../../utils/fileFilters';
 import { applyPullRequestFilter, isAspectResult } from '../../utils/pullRequestFilter';
@@ -27,6 +29,98 @@ interface EslintResult {
   messages: Array<EslintMessage>;
   errorCount: number;
   warningCount: number;
+}
+
+/** Matches an import/require module specifier against lodash, lodash-es, a lodash subpath, or underscore. */
+function isLodashModuleSpecifier(specifier: string): boolean {
+  return (
+    specifier === 'lodash' ||
+    specifier === 'lodash-es' ||
+    specifier === 'underscore' ||
+    specifier.startsWith('lodash/')
+  );
+}
+
+function isRequireCall(call: CallExpression): boolean {
+  const expression = call.getExpression();
+  return Node.isIdentifier(expression) && expression.getText() === 'require';
+}
+
+function isDynamicImportCall(call: CallExpression): boolean {
+  return call.getExpression().getKind() === SyntaxKind.ImportKeyword;
+}
+
+function getStringLiteralArgument(call: CallExpression): string | undefined {
+  const [firstArgument] = call.getArguments();
+  return firstArgument && Node.isStringLiteral(firstArgument)
+    ? firstArgument.getLiteralValue()
+    : undefined;
+}
+
+/** Walks a parsed source file's AST for a static import, re-export, `require()`, or dynamic `import()` of lodash/underscore. */
+function sourceFileImportsLodash(sourceFile: SourceFile): boolean {
+  for (const importDeclaration of sourceFile.getImportDeclarations()) {
+    if (isLodashModuleSpecifier(importDeclaration.getModuleSpecifierValue())) return true;
+  }
+
+  for (const exportDeclaration of sourceFile.getExportDeclarations()) {
+    const specifier = exportDeclaration.getModuleSpecifierValue();
+    if (specifier !== undefined && isLodashModuleSpecifier(specifier)) return true;
+  }
+
+  for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+    if (!isRequireCall(call) && !isDynamicImportCall(call)) continue;
+    const moduleSpecifier = getStringLiteralArgument(call);
+    if (moduleSpecifier !== undefined && isLodashModuleSpecifier(moduleSpecifier)) return true;
+  }
+
+  return false;
+}
+
+/**
+ * ts-morph can't parse a `.vue` single-file-component directly (it isn't
+ * valid TS/JS syntax on its own), so this pulls just the `<script>` block(s)
+ * out via regex and hands that extracted, plain TS/JS text to the AST parser
+ * — the regex only isolates the script region, it never itself decides
+ * whether lodash is imported.
+ */
+function extractVueScriptContent(content: string): {
+  readonly script: string;
+  readonly virtualFileName: string;
+} {
+  const scriptBlockPattern = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+  const scriptSegments: Array<string> = [];
+  let isTypeScript = false;
+
+  for (const match of content.matchAll(scriptBlockPattern)) {
+    const [, attributes, body] = match;
+    if (attributes && /lang\s*=\s*["']tsx?["']/.test(attributes)) {
+      isTypeScript = true;
+    }
+    scriptSegments.push(body ?? '');
+  }
+
+  return {
+    script: scriptSegments.join('\n'),
+    virtualFileName: isTypeScript ? 'component.ts' : 'component.js',
+  };
+}
+
+function fileImportsLodash(filePath: string, content: string): boolean {
+  const { script, virtualFileName } = filePath.endsWith('.vue')
+    ? extractVueScriptContent(content)
+    : { script: content, virtualFileName: filePath };
+
+  if (!script.trim()) return false;
+
+  const sourceFile = parseSourceFile(virtualFileName, script);
+  if (!sourceFile) return false;
+
+  try {
+    return sourceFileImportsLodash(sourceFile);
+  } finally {
+    disposeSourceFile(sourceFile);
+  }
 }
 
 export class LodashEslintAspect implements AuditAspect {
@@ -238,21 +332,11 @@ export class LodashEslintAspect implements AuditAspect {
       `[LodashESLint] Lodash not explicitly listed in package.json. Falling back to source scan...`,
     );
 
-    // 3. Fallback: check for common Lodash/Underscore import patterns
-    // Each pattern requires the quoted module specifier to be immediately
-    // preceded by an actual import/require keyword, not just any quoted
-    // "lodash"/"underscore" string — a bare match would also fire on code
-    // that merely checks for the dependency by name (e.g. a project-profile
-    // detector calling hasDependency(pkg, 'lodash', 'lodash-es')) without
-    // ever importing it.
-    const lodashModuleSpecifier = String.raw`(?:lodash(?:-es)?|lodash/[^'"]+|underscore)`;
-    const lodashImportPatterns = [
-      new RegExp(String.raw`\bfrom\s+['"]${lodashModuleSpecifier}['"]`),
-      new RegExp(String.raw`\bimport\s+['"]${lodashModuleSpecifier}['"]`),
-      new RegExp(String.raw`\brequire\(\s*['"]${lodashModuleSpecifier}['"]\s*\)`),
-      new RegExp(String.raw`\bimport\(\s*['"]${lodashModuleSpecifier}['"]\s*\)`),
-    ];
-
+    // 3. Fallback: parse each candidate file's AST and look for an actual
+    // import/require/dynamic-import of lodash/lodash-es/underscore. Unlike a
+    // text regex, this can't be fooled by a quoted module name that merely
+    // appears inside a comment or a string literal (e.g. an error message or
+    // a project-profile detector calling hasDependency(pkg, 'lodash')).
     const sourceFiles = context.files.filter((file) => {
       if (!fileFilters.isSourceFile(file)) return false;
       // Prevent self-detection when auditing this tool itself
@@ -280,8 +364,8 @@ export class LodashEslintAspect implements AuditAspect {
 
       try {
         const content = await context.readFile(file);
-        if (lodashImportPatterns.some((pattern) => pattern.test(content))) {
-          console.log(`[LodashESLint] Found Lodash import pattern in ${file}.`);
+        if (fileImportsLodash(file, content)) {
+          console.log(`[LodashESLint] Found Lodash import in ${file}.`);
           return true;
         }
       } catch {
