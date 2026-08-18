@@ -4,7 +4,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 74 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 75 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -89,6 +89,7 @@ The tool currently ships 74 audit aspects, organized by category. The canonical 
 - **NPM Security Audit** (`npm-audit`) — Runs npm audit for known vulnerabilities
 - **Lockfile Integrity & Dependency Pinning** (`lockfile-integrity`) — Verifies lockfile presence/sync and flags loose version ranges
 - **License Compliance Check** (`license-check`) — Checks dependency licenses for compliance risks
+- **Transitive Vulnerability & Supply-Chain Depth** (`transitive-vulnerability-depth`) — Flags unusually deep/wide transitive dependency chains, single-maintainer or stale dependencies, and dependency names that closely resemble a well-known package (typosquat heuristic)
 - **Authentication & Authorization Security** (`auth-security`) — Checks JWT handling, CORS, rate limiting, and security headers
 - **Input Validation** (`input-validation`) — Detects unvalidated request input and missing validation libraries
 

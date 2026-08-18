@@ -67,6 +67,7 @@ import { LicenseAspect } from '../aspects/security/LicenseAspect';
 import { LockfileIntegrityAspect } from '../aspects/security/LockfileIntegrityAspect';
 import { NpmAuditAspect } from '../aspects/security/NpmAuditAspect';
 import { SecretsAspect } from '../aspects/security/SecretsAspect';
+import { TransitiveVulnerabilityAspect } from '../aspects/security/TransitiveVulnerabilityAspect';
 import { PrimitiveObsessionAspect } from '../aspects/typescript/PrimitiveObsessionAspect';
 import { ReadonlyArraySpreadAspect } from '../aspects/typescript/ReadonlyArraySpreadAspect';
 import { TypeScriptAspect } from '../aspects/typescript/TypeScriptAspect';
@@ -453,6 +454,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isPullRequestRelevant: true,
     isLocalToolingRequired: true,
     create: () => new LicenseAspect(),
+  },
+  {
+    id: 'transitive-vulnerability-depth' as AspectId,
+    name: 'Transitive Vulnerability & Supply-Chain Depth',
+    description:
+      'Flags unusually deep/wide transitive dependency chains, single-maintainer or stale dependencies, and dependency names that closely resemble a well-known package (typosquat heuristic)',
+    value: 'transitive-vulnerability-depth',
+    category: 'security',
+    isPullRequestRelevant: true,
+    create: () => new TransitiveVulnerabilityAspect(),
   },
   {
     id: 'architecture-analysis' as AspectId,
