@@ -6,6 +6,7 @@ import {
   type Severity,
   type AspectId,
 } from '../../types';
+import { parseAiResponse } from '../../utils/aiResponseParser';
 import { splitDiffByFile } from '../../utils/diffContext';
 
 const maxDiffContextLength = 6000;
@@ -105,33 +106,7 @@ ${documentationDiffSection}`;
         'Output only valid JSON. No markdown code blocks.',
       );
 
-      // Clean markdown code blocks
-      const cleanResponse = response.replaceAll('```json', '').replaceAll('```', '').trim();
-
-      // Find JSON object
-      const start = cleanResponse.indexOf('{');
-      const end = cleanResponse.lastIndexOf('}');
-      if (start === -1 || end === -1) {
-        throw new Error('No JSON object found in response');
-      }
-
-      const jsonString = cleanResponse.slice(start, end + 1);
-
-      let result: DocumentationAnalysisResult;
-      try {
-        result = JSON.parse(jsonString) as DocumentationAnalysisResult;
-      } catch {
-        // Simple repair for trailing commas
-        const repaired = jsonString.replaceAll(/,(\s*[}\]])/g, '$1');
-        try {
-          result = JSON.parse(repaired) as DocumentationAnalysisResult;
-        } catch (parseError) {
-          console.debug('Failed JSON:', jsonString);
-          throw new Error(
-            `Failed to parse AI response as JSON: ${parseError instanceof Error ? parseError.message : String(parseError)}`,
-          );
-        }
-      }
+      const result = parseAiResponse<DocumentationAnalysisResult>(response);
 
       const aiIssues: Array<AuditIssue> = (result.recommendations || []).map((rec) => ({
         severity: (rec.severity || 'medium') as Severity,

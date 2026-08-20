@@ -144,6 +144,34 @@ describe('parseAiResponse', () => {
     expect(result.issues[0]?.name).toBe('x');
   });
 
+  it('should repair nested architecture JSON response missing outer root brace', () => {
+    const rawOutput = `{"score":68,"summary":"This diff primarily shows refactoring.","architecturalStyle":"Angular modular monolith",
+"detailedAnalysis":{
+"techStack":{"frontend":["Angular","PrimeNG"],"backend":[]},
+"designPatterns":[{"pattern":"Reactive Forms","assessment":"Used consistently"}],
+"keyObservations":["Observation 1"],
+"recommendations": [
+{"severity":"medium","message":"Diff content mismatch","details":"Details","filePath":"src/app/form.html","recommendation":"Split PR"}
+]}`;
+
+    interface ArchResult {
+      score: number;
+      summary: string;
+      architecturalStyle: string;
+      detailedAnalysis: {
+        techStack: { frontend: Array<string> };
+        recommendations: Array<{ message: string }>;
+      };
+    }
+
+    const result = parseAiResponse<ArchResult>(rawOutput);
+    expect(result.score).toBe(68);
+    expect(result.summary).toBe('This diff primarily shows refactoring.');
+    expect(result.architecturalStyle).toBe('Angular modular monolith');
+    expect(result.detailedAnalysis.techStack.frontend).toContain('Angular');
+    expect(result.detailedAnalysis.recommendations[0]?.message).toBe('Diff content mismatch');
+  });
+
   it('should throw error if no JSON found', () => {
     const json = 'Just text';
     expect(() => parseAiResponse(json)).toThrow('No JSON found');

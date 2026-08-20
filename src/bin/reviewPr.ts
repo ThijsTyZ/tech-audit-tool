@@ -20,7 +20,13 @@ import {
 import { getAvailableAspects } from '../config/aspects';
 import { detectProjectProfile, formatProfileSummary } from '../core/ProjectProfileDetector';
 import { type Severity } from '../types';
-import { fetchAzurePrBranchesWithAzCli, parseAzureDevOpsPrUrl } from '../utils/azureDevopsApi';
+import {
+  buildAzureAuthHeader,
+  fetchAzurePrBranchesWithAzCli,
+  fetchAzurePullRequestInfo,
+  parseAzureDevOpsPrUrl,
+  resolveAzureDevOpsToken,
+} from '../utils/azureDevopsApi';
 import {
   detectRepoFromGitRemote,
   fetchPrBranchesWithGhCli,
@@ -129,8 +135,9 @@ program
   .option('--pr-base <branch>', 'Base branch for PR review (e.g., main)')
   .option('--pr-head <branch>', 'Head branch for PR review (defaults to HEAD)')
   .option('--github-token <token>', 'GitHub Token for posting PR comments')
+  .option('--azure-token <token>', 'Azure DevOps Token (PAT) for posting PR comments')
   .option('--pr-number <number>', 'Pull Request number for posting comments')
-  .option('--pr-url <url>', 'GitHub PR URL (e.g., https://github.com/owner/repo/pull/123)')
+  .option('--pr-url <url>', 'PR URL (GitHub or Azure DevOps)')
   .option('--repo <owner/repo>', 'GitHub repository (use with --pr-number for remote review)')
   .option('--install-deps', 'Install dependencies in cloned repo for tooling-dependent aspects')
   .option(
@@ -147,7 +154,7 @@ program
     '--explain-score',
     'Generate an AI-written non-technical summary of the audit for stakeholders',
   )
-  .option('--dry-run', 'Preview the PR comments in the terminal without posting to GitHub')
+  .option('--dry-run', 'Preview the PR comments in the terminal without posting')
   .option('--non-interactive', 'CI mode: skip all prompts and use defaults')
   .option('--fail-under <score>', 'Exit with code 1 when the overall score is below this value')
   .option('--baseline <path>', 'Path to a baseline file; suppresses already-baselined issues')
@@ -165,7 +172,7 @@ program
   )
   .option(
     '--set-commit-status',
-    'Post a real GitHub commit status check for the audit result (usable as a required check)',
+    'Post a real commit/PR status check for the audit result (usable as a required check)',
   )
   .option(
     '--badge-output <path>',
@@ -173,12 +180,12 @@ program
   )
   .addHelpText(
     'after',
-    `
+    String.raw`
 Examples:
-  # Review a PR by URL (uses local checkout if available, no token needed)
+  # Review a GitHub PR by URL (uses local checkout if available, no token needed)
   $ review-pr https://github.com/owner/repo/pull/123
 
-  # Review an Azure DevOps PR by URL (requires a local checkout + az CLI)
+  # Review an Azure DevOps PR by URL (uses local checkout if available, falls back to clone)
   $ review-pr "https://dev.azure.com/org/project/_git/repo/pullrequest/123"
 
   # Interactive mode: select project directory and branches
@@ -187,27 +194,21 @@ Examples:
   # Review a local directory with a specific base branch
   $ review-pr ./my-project --pr-base main
 
-  # Remote review (clones the repo, requires GITHUB_TOKEN)
+  # Remote review (clones the repo, requires GITHUB_TOKEN or AZURE_DEVOPS_TOKEN)
   $ review-pr --pr-url https://github.com/owner/repo/pull/123 --github-token $GITHUB_TOKEN
+  $ review-pr --pr-url "https://dev.azure.com/org/project/_git/repo/pullrequest/123" --azure-token $AZURE_TOKEN
 
-  # CI mode (e.g. GitHub Actions): no prompts, fail the job below a score of 70
+  # CI mode (e.g. GitHub Actions / Azure Pipelines): no prompts, fail the job below a score of 70
   $ review-pr --pr-url $PR_URL --non-interactive --fail-under 70
 
   # Also post a commit status check and write a score badge
-  $ review-pr --pr-url $PR_URL --non-interactive --fail-under 70 \\
+  $ review-pr --pr-url $PR_URL --non-interactive --fail-under 70 \
       --set-commit-status --badge-output badge.json
 
-  # Example GitHub Actions step:
-  #   - run: npx review-pr --pr-url \${{ github.event.pull_request.html_url }} \\
-  #       --non-interactive --fail-under 70 --set-commit-status
-  #     env:
-  #       GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-  #       ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
-
-When a GitHub PR URL is passed as the first argument, the tool:
+When a PR URL is passed as the first argument, the tool:
   1. Looks for a local checkout of the repo (current directory or project history)
-  2. Uses the gh CLI to resolve base/head branches and fetches remote refs
-  3. Falls back to cloning (requires GITHUB_TOKEN) if no local checkout is found
+  2. Uses gh / az CLI or REST APIs to resolve base/head branches and fetches remote refs
+  3. Falls back to cloning (requires token) if no local checkout is found
 `,
   )
   .action(async (directoryOrUrl: string | undefined, options: CliOptions): Promise<void> => {
@@ -217,21 +218,24 @@ When a GitHub PR URL is passed as the first argument, the tool:
       setNonInteractiveMode(true);
     }
 
-    // Detect if the positional argument is a GitHub PR URL
-    const isPositionalUrl = Boolean(
+    const isPositionalGithubUrl = Boolean(
       directoryOrUrl && /^https?:\/\/github\.com\/.+\/pull\/\d+/.test(directoryOrUrl),
     );
 
-    // Detect if the positional argument is an Azure DevOps PR URL
-    const isAzurePositionalUrl = Boolean(
+    const isPositionalAzureUrl = Boolean(
       directoryOrUrl &&
-      /^https?:\/\/dev\.azure\.com\/.+\/_git\/.+\/pullrequest\/\d+/.test(directoryOrUrl),
+      /^https?:\/\/(?:dev\.azure\.com|[^.]+\.visualstudio\.com)\/.+\/_git\/.+\/pullrequest\/\d+/.test(
+        directoryOrUrl,
+      ),
     );
 
-    // Detect remote PR mode (via --pr-url or --repo/--pr-number flags):
-    // - --pr-url provided, OR
-    // - --repo + --pr-number provided, OR
-    // - --pr-number provided alone without a directory = remote mode (autodetect repo)
+    const isFlagAzureUrl = Boolean(
+      options.pullRequestUrl &&
+      /^https?:\/\/(?:dev\.azure\.com|[^.]+\.visualstudio\.com)\/.+\/_git\/.+\/pullrequest\/\d+/.test(
+        options.pullRequestUrl,
+      ),
+    );
+
     const isFlagRemoteMode = Boolean(
       options.pullRequestUrl ||
       (options.repo && options.pullRequestNumber) ||
@@ -242,83 +246,156 @@ When a GitHub PR URL is passed as the first argument, the tool:
     let cloneCleanup: (() => Promise<void>) | undefined;
     let isRemoteReview = false;
 
-    if (isAzurePositionalUrl && directoryOrUrl) {
-      // --- Azure DevOps PR URL Mode: local checkout required ---
-      const parsed = parseAzureDevOpsPrUrl(directoryOrUrl);
+    const azureUrl =
+      (isPositionalAzureUrl ? directoryOrUrl : undefined) ??
+      (isFlagRemoteMode && isFlagAzureUrl ? options.pullRequestUrl : undefined);
+
+    if (azureUrl) {
+      // --- Azure DevOps PR URL Mode: local-first, fall back to clone ---
+      const parsed = parseAzureDevOpsPrUrl(azureUrl);
       const { organizationUrl, project, repo, prNumber } = parsed;
 
       console.log(chalk.blue(`PR #${String(prNumber)} from ${project}/${repo}`));
 
       const localPath = findLocalProjectByAzureRepo(repo);
 
-      if (!localPath) {
-        console.error(
-          chalk.red(
-            `Error: No local checkout found for Azure DevOps repo "${repo}". ` +
-              'Azure DevOps PR review requires a local checkout of the repository; ' +
-              'cloning is not supported. Run from within the project directory or ' +
-              'audit it once so it is in the project history.',
-          ),
-        );
-        process.exit(1);
-      }
+      if (localPath) {
+        console.log(chalk.blue(`Found local checkout: ${localPath}`));
+        rootDirectory = localPath;
 
-      console.log(chalk.blue(`Found local checkout: ${localPath}`));
-      rootDirectory = localPath;
-
-      const branches = fetchAzurePrBranchesWithAzCli(prNumber, organizationUrl, localPath);
-
-      if (branches) {
-        console.log(chalk.blue(`Branches: ${branches.headBranch} → ${branches.baseBranch}`));
-        if (branches.title !== undefined) {
-          console.log(chalk.blue(`PR: ${branches.title}`));
-          options.pullRequestTitle = branches.title;
-        }
-        if (branches.description !== undefined) {
-          options.pullRequestDescription = branches.description;
+        const token = resolveAzureDevOpsToken(options.azureToken);
+        if (token) {
+          options.azureToken = token;
         }
 
-        // Fetch remote refs so we have up-to-date origin/<branch>
-        try {
-          execSync(`git fetch origin ${branches.headBranch} ${branches.baseBranch}`, {
-            cwd: localPath,
-            encoding: 'utf8',
-            stdio: 'pipe',
-          });
-        } catch {
-          console.log(chalk.yellow('Warning: git fetch failed, using existing local refs'));
-        }
+        let branches:
+          | { headBranch: string; baseBranch: string; title?: string; description?: string }
+          | undefined;
 
-        options.pullRequestBase = `origin/${branches.baseBranch}`;
-        options.pullRequestHead = `origin/${branches.headBranch}`;
-
-        console.log(chalk.green('Using local checkout for PR review'));
-      } else {
-        // az CLI failed — fall back to interactive branch selection
-        console.log(
-          chalk.yellow('Could not fetch PR branch info via az CLI, using interactive selection'),
-        );
-
-        if (!options.pullRequestBase) {
-          if (options.nonInteractive === true) {
-            console.error(
-              chalk.red(
-                'Error: could not determine PR branches via az CLI; ' +
-                  '--non-interactive requires --pr-base in this case.',
-              ),
+        if (token) {
+          try {
+            const prInfo = await fetchAzurePullRequestInfo(
+              organizationUrl,
+              project,
+              repo,
+              prNumber,
+              token,
             );
-            process.exit(1);
+            branches = {
+              baseBranch: prInfo.baseBranch,
+              headBranch: prInfo.headBranch,
+              ...(prInfo.title ? { title: prInfo.title } : {}),
+              ...(prInfo.description ? { description: prInfo.description } : {}),
+            };
+          } catch {
+            branches = undefined;
           }
-          options.pullRequestBase = await selectBaseBranch(rootDirectory);
         }
-        saveLastBaseBranch(rootDirectory, options.pullRequestBase);
 
-        if (!options.pullRequestHead) {
-          options.pullRequestHead = 'HEAD';
+        if (!branches) {
+          branches = fetchAzurePrBranchesWithAzCli(prNumber, organizationUrl, localPath);
         }
+
+        if (branches) {
+          console.log(chalk.blue(`Branches: ${branches.headBranch} → ${branches.baseBranch}`));
+          if (branches.title !== undefined) {
+            console.log(chalk.blue(`PR: ${branches.title}`));
+            options.pullRequestTitle = branches.title;
+          }
+          if (branches.description !== undefined) {
+            options.pullRequestDescription = branches.description;
+          }
+
+          // Fetch remote refs so we have up-to-date origin/<branch>
+          try {
+            execSync(`git fetch origin ${branches.headBranch} ${branches.baseBranch}`, {
+              cwd: localPath,
+              encoding: 'utf8',
+              stdio: 'pipe',
+            });
+          } catch {
+            console.log(chalk.yellow('Warning: git fetch failed, using existing local refs'));
+          }
+
+          options.pullRequestBase = `origin/${branches.baseBranch}`;
+          options.pullRequestHead = `origin/${branches.headBranch}`;
+          options.pullRequestNumber = String(prNumber);
+
+          console.log(chalk.green('Using local checkout for PR review'));
+        } else {
+          // az CLI and API failed — fall back to interactive branch selection
+          console.log(
+            chalk.yellow(
+              'Could not fetch PR branch info via Azure API or az CLI, using interactive selection',
+            ),
+          );
+
+          if (!options.pullRequestBase) {
+            if (options.nonInteractive === true) {
+              console.error(
+                chalk.red(
+                  'Error: could not determine PR branches via Azure API or az CLI; ' +
+                    '--non-interactive requires --pr-base in this case.',
+                ),
+              );
+              process.exit(1);
+            }
+            options.pullRequestBase = await selectBaseBranch(rootDirectory);
+          }
+          saveLastBaseBranch(rootDirectory, options.pullRequestBase);
+
+          if (!options.pullRequestHead) {
+            options.pullRequestHead = 'HEAD';
+          }
+          options.pullRequestNumber = String(prNumber);
+        }
+      } else {
+        // --- No local checkout: remote clone flow for Azure DevOps ---
+        const token = resolveAzureDevOpsToken(options.azureToken);
+        if (!token) {
+          console.error(
+            chalk.red(
+              'Error: No local checkout found for Azure DevOps repo ' +
+                `"${repo}" and an Azure DevOps token is required to clone. ` +
+                'Provide via --azure-token, AZURE_DEVOPS_TOKEN, SYSTEM_ACCESSTOKEN, `az login`, ' +
+                'or run from within the project directory.',
+            ),
+          );
+          process.exit(1);
+        }
+
+        console.log(chalk.blue(`No local checkout found. Cloning ${project}/${repo}...`));
+        const prInfo = await fetchAzurePullRequestInfo(
+          organizationUrl,
+          project,
+          repo,
+          prNumber,
+          token,
+        );
+        console.log(chalk.blue(`PR: ${prInfo.title}`));
+        console.log(chalk.blue(`Branches: ${prInfo.headBranch} → ${prInfo.baseBranch}`));
+
+        const cloneResult = await cloneForPullRequestReview(prInfo, buildAzureAuthHeader(token), {
+          shouldInstallDeps: options.installDeps,
+        });
+
+        rootDirectory = cloneResult.cloneDirectory;
+        cloneCleanup = cloneResult.cleanup;
+        isRemoteReview = true;
+
+        options.pullRequestBase = cloneResult.baseBranchRef;
+        options.pullRequestHead = 'HEAD';
+        options.azureToken = token;
+        options.pullRequestNumber = String(prNumber);
+        options.pullRequestTitle = prInfo.title;
+        if (prInfo.description !== undefined) {
+          options.pullRequestDescription = prInfo.description;
+        }
+
+        console.log(chalk.green('Repository cloned successfully'));
       }
-    } else if (isPositionalUrl && directoryOrUrl) {
-      // --- Smart PR URL Mode: local-first, fall back to clone ---
+    } else if (isPositionalGithubUrl && directoryOrUrl) {
+      // --- Smart GitHub PR URL Mode: local-first, fall back to clone ---
       const parsed = parseGithubPrUrl(directoryOrUrl);
       const { owner, repo, prNumber } = parsed;
 
@@ -583,11 +660,30 @@ When a GitHub PR URL is passed as the first argument, the tool:
       );
       saveSelectedAspects(rootDirectory, selectedAspectIds);
 
-      // --- GitHub Posting Info ---
+      // --- Provider & Posting Info ---
       const githubToken = resolveGithubToken(options.githubToken);
-      const pullRequestNumber = options.pullRequestNumber ?? process.env['PR_NUMBER'];
+      const azureToken = resolveAzureDevOpsToken(options.azureToken);
+      const pullRequestNumber =
+        options.pullRequestNumber ??
+        process.env['PR_NUMBER'] ??
+        process.env['SYSTEM_PULLREQUEST_PULLREQUESTID'] ??
+        process.env['SYSTEM_PULLREQUEST_PULLREQUESTNUMBER'];
 
-      if (githubToken && pullRequestNumber) {
+      const isAzurePr = Boolean(
+        isPositionalAzureUrl ||
+        isFlagAzureUrl ||
+        (azureToken && !githubToken) ||
+        (options.pullRequestUrl &&
+          /^https?:\/\/(?:dev\.azure\.com|[^.]+\.visualstudio\.com)/.test(options.pullRequestUrl)),
+      );
+
+      if (isAzurePr && azureToken && pullRequestNumber) {
+        options.azureToken = azureToken;
+        options.pullRequestNumber = pullRequestNumber;
+        console.log(
+          chalk.blue(`Azure DevOps PR #${pullRequestNumber} — will post comments after audit`),
+        );
+      } else if (githubToken && pullRequestNumber) {
         options.githubToken = githubToken;
         options.pullRequestNumber = pullRequestNumber;
         console.log(chalk.blue(`GitHub PR #${pullRequestNumber} — will post comment after audit`));
@@ -595,11 +691,17 @@ When a GitHub PR URL is passed as the first argument, the tool:
 
       // --- Report Format Selection ---
       if (!options.report && options.nonInteractive === true) {
-        options.report = githubToken && pullRequestNumber ? 'github-inline-all' : 'markdown';
+        if (isAzurePr && azureToken && pullRequestNumber) {
+          options.report = 'azure-inline-all';
+        } else if (githubToken && pullRequestNumber) {
+          options.report = 'github-inline-all';
+        } else {
+          options.report = 'markdown';
+        }
         console.log(chalk.blue(`Report format (non-interactive): ${options.report}`));
       }
+
       if (!options.report) {
-        const isGitHubPr = Boolean(pullRequestNumber);
         const inquirerModule = await import('inquirer');
         const inquirer = inquirerModule.default;
         const choices: Array<{ name: string; value: string }> = [
@@ -607,12 +709,19 @@ When a GitHub PR URL is passed as the first argument, the tool:
           { name: 'HTML', value: 'html' },
           { name: 'AI Prompt', value: 'prompt' },
         ];
-        if (isGitHubPr) {
+
+        if (isAzurePr && pullRequestNumber) {
+          choices.push(
+            { name: 'Create PR comment for all issues', value: 'azure-inline-all' },
+            { name: 'Create PR comment for selected issues', value: 'azure-inline-select' },
+          );
+        } else if (pullRequestNumber) {
           choices.push(
             { name: 'Create PR comment for all issues', value: 'github-inline-all' },
             { name: 'Create PR comment for selected issues', value: 'github-inline-select' },
           );
         }
+
         const { format } = (await inquirer.prompt([
           {
             type: 'list',
@@ -631,6 +740,17 @@ When a GitHub PR URL is passed as the first argument, the tool:
             chalk.yellow(
               'Warning: No GitHub token found. Set GITHUB_TOKEN, pass --github-token, ' +
                 'or run `gh auth login` to post PR comments.',
+            ),
+          );
+        }
+
+        const isAzureInlineFormat =
+          format === 'azure-inline-all' || format === 'azure-inline-select';
+        if (isAzureInlineFormat && !azureToken) {
+          console.log(
+            chalk.yellow(
+              'Warning: No Azure DevOps token found. Set AZURE_DEVOPS_TOKEN, SYSTEM_ACCESSTOKEN, ' +
+                'pass --azure-token, or run `az login` to post PR comments.',
             ),
           );
         }
