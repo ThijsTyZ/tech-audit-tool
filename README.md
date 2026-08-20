@@ -261,6 +261,26 @@ npm run review-pr -- --pr-url "https://dev.azure.com/org/project/_git/repo/pullr
 
 See [Configuration](#configuration) for the `--baseline` and `--min-confidence` options.
 
+#### PR review scope & diff-aware filtering
+
+By default, PR reviews focus **strictly on the lines changed in the PR** (`diffAware: suppress`). Pre-existing issues on untouched lines in modified files (or unrelated parts of the repository) are automatically hidden to prevent alert fatigue.
+
+You can customize this scoping behavior using flags or config:
+
+```bash
+# PR changes only (default in review-pr): only report findings on lines added/modified in the PR
+npm run review-pr -- --pr-base main --only-changed-lines
+
+# Include pre-existing issues in touched files (with demoted severity)
+npm run review-pr -- --pr-base main --diff-aware demote
+
+# Full project audit (disable diff filtering)
+npm run review-pr -- --pr-base main --diff-aware off
+
+# Include comments for outside-diff issues when posting to GitHub / Azure DevOps PRs
+npm run review-pr -- --pr-base main --include-outside-diff
+```
+
 #### Remote PR review (clone-based)
 
 For repos you don't have locally, use `--pr-url` or `--repo` with `--pr-number`. This clones the repository into a temporary directory:

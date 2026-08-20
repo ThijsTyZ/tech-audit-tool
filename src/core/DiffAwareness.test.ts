@@ -95,13 +95,27 @@ describe('applyDiffAwareness', () => {
     expect(results[0]?.issues[0]?.severity).toBe('info');
   });
 
-  it('should keep issues without a file path untouched', async () => {
+  it('should keep issues without a file path untouched for PR process aspects', async () => {
+    const prResult: AspectResult = {
+      aspectId: 'pr-size' as AspectId,
+      aspectName: 'PR Size',
+      score: 80,
+      summary: 'PR Size summary',
+      details: 'PR Size details',
+      issues: [{ severity: 'critical', message: 'PR too large' }],
+    };
+    const results = await applyDiffAwareness([prResult], makeContext());
+
+    expect(results[0]?.issues[0]?.severity).toBe('critical');
+  });
+
+  it('should demote project-level issues for non-PR aspects', async () => {
     const results = await applyDiffAwareness(
       [makeResult([{ severity: 'critical', message: 'Project-level finding' }])],
       makeContext(),
     );
 
-    expect(results[0]?.issues[0]?.severity).toBe('critical');
+    expect(results[0]?.issues[0]?.severity).toBe('high');
   });
 
   it('should keep file-level issues on a changed file untouched', async () => {
