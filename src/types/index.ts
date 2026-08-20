@@ -152,6 +152,13 @@ export interface AuditAspect {
   readonly id: AspectId;
   readonly name: string;
   readonly aiMode?: 'required' | 'optional';
+  /**
+   * Whether the runner may reuse a cached `AspectResult` instead of calling `run`.
+   * Defaults to true. Set it to false for aspects that inspect files outside
+   * `context.files` (build output, for example) or that produce a side effect such as
+   * writing an artifact — for those, a cache hit would silently skip real work.
+   */
+  readonly isResultCacheable?: boolean;
   readonly run: (context: AuditContext) => Promise<AspectResult>;
 }
 
@@ -198,6 +205,8 @@ export interface AuditConfig {
   readonly gate?: GateConfig;
   readonly diffAware?: DiffAwareConfig;
   readonly cache?: CacheConfig;
+  readonly sbom?: SbomConfig;
+  readonly bundleBudget?: BundleBudgetConfig;
 }
 
 export interface CacheConfig {
@@ -250,6 +259,44 @@ export interface GateConfig {
 
 export interface BaselineConfig {
   readonly path?: string;
+}
+
+/** Controls the CycloneDX SBOM artifact emitted by the `sbom` aspect. */
+export interface SbomConfig {
+  /** Set to false to analyze the dependency inventory without writing the SBOM file. */
+  readonly enabled?: boolean;
+  /** Where to write the SBOM, relative to the project root. */
+  readonly path?: string;
+}
+
+/** A hard size budget for one route or chunk, matched against build-output assets. */
+export interface BundleBudgetEntry {
+  /** Human-readable label used in reported issues; defaults to `pattern`. */
+  readonly name?: string;
+  /**
+   * Glob matched against asset paths relative to the build output directory.
+   * Supports `*` (within a path segment), `**` (across segments) and `?`.
+   */
+  readonly pattern: string;
+  /** Combined budget, in kilobytes, for every asset matching `pattern`. */
+  readonly maxKb?: number;
+  /** Overrides `BundleBudgetConfig.maxRegressionPercent` for this entry. */
+  readonly maxRegressionPercent?: number;
+}
+
+/** Configures the `bundle-budget` aspect: hard budgets plus regression vs a baseline. */
+export interface BundleBudgetConfig {
+  /** Build output directories to scan; the first existing one is used. */
+  readonly outputDirectories?: ReadonlyArray<string>;
+  readonly budgets?: ReadonlyArray<BundleBudgetEntry>;
+  /** Budget, in kilobytes, for all matched assets combined. */
+  readonly totalMaxKb?: number;
+  /** Where the recorded sizes of the last known-good build live. */
+  readonly baselinePath?: string;
+  /** Growth beyond this percentage of the baseline size is reported as a regression. */
+  readonly maxRegressionPercent?: number;
+  /** Rewrites the baseline from the current build instead of comparing against it. */
+  readonly shouldUpdateBaseline?: boolean;
 }
 
 export interface FalsePositivesConfig {

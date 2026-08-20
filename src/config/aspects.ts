@@ -28,6 +28,7 @@ import { TestCoverageAspect } from '../aspects/process/TestCoverageAspect';
 import { AccessibilityAspect } from '../aspects/quality/AccessibilityAspect';
 import { AiReadinessAspect } from '../aspects/quality/AiReadinessAspect';
 import { AsyncPatternsAspect } from '../aspects/quality/AsyncPatternsAspect';
+import { BundleBudgetAspect } from '../aspects/quality/BundleBudgetAspect';
 import { BundleSizeAspect } from '../aspects/quality/BundleSizeAspect';
 import { CircularDependencyAspect } from '../aspects/quality/CircularDependencyAspect';
 import { CodeCompleteAspect } from '../aspects/quality/CodeCompleteAspect';
@@ -66,6 +67,7 @@ import { InputValidationAspect } from '../aspects/security/InputValidationAspect
 import { LicenseAspect } from '../aspects/security/LicenseAspect';
 import { LockfileIntegrityAspect } from '../aspects/security/LockfileIntegrityAspect';
 import { NpmAuditAspect } from '../aspects/security/NpmAuditAspect';
+import { SbomAspect } from '../aspects/security/SbomAspect';
 import { SecretsAspect } from '../aspects/security/SecretsAspect';
 import { TransitiveVulnerabilityAspect } from '../aspects/security/TransitiveVulnerabilityAspect';
 import { PrimitiveObsessionAspect } from '../aspects/typescript/PrimitiveObsessionAspect';
@@ -464,6 +466,27 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'security',
     isPullRequestRelevant: true,
     create: () => new TransitiveVulnerabilityAspect(),
+  },
+  {
+    id: 'sbom' as AspectId,
+    name: 'Software Bill of Materials (CycloneDX)',
+    description:
+      'Generates a CycloneDX SBOM of every lockfile-resolved dependency and reports components without a declared license',
+    value: 'sbom',
+    category: 'security',
+    isPullRequestRelevant: true,
+    create: () => new SbomAspect(),
+  },
+  {
+    id: 'bundle-budget' as AspectId,
+    name: 'Bundle Budget Enforcement',
+    description:
+      'Enforces per-route/chunk size budgets against the build output and fails on size regressions versus a recorded baseline',
+    value: 'bundle-budget',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasUi,
+    create: () => new BundleBudgetAspect(),
   },
   {
     id: 'architecture-analysis' as AspectId,

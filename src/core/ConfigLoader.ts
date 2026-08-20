@@ -6,10 +6,13 @@ import {
   type AuditCategory,
   type AuditConfig,
   type AuditProfile,
+  type BundleBudgetConfig,
+  type BundleBudgetEntry,
   type Confidence,
   type DiffAwareMode,
   type PrSizeConfig,
   type PrSizeFileTypeWeights,
+  type SbomConfig,
 } from '../types';
 
 const configFiles = ['.techauditrc.json'];
@@ -349,6 +352,24 @@ function validatePositiveNumber(
   return value;
 }
 
+function validateNonNegativeNumber(
+  value: unknown,
+  fieldName: string,
+  configPath: string,
+): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'number' || value < 0 || !Number.isFinite(value)) {
+    console.warn(
+      `Warning: Invalid value for "${fieldName}" in ${configPath}: ${JSON.stringify(value)}. ` +
+        `Value must be a non-negative finite number. Using default.`,
+    );
+    return undefined;
+  }
+  return value;
+}
+
 const prSizeFileTypeKeys: ReadonlyArray<keyof PrSizeFileTypeWeights> = [
   'test',
   'storybook',
@@ -677,6 +698,204 @@ function validateDiffAwareConfig(
   return config.diffAware;
 }
 
+function validateOptionalString(
+  value: unknown,
+  fieldName: string,
+  configPath: string,
+): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'string' || value.trim() === '') {
+    console.warn(
+      `Warning: Invalid value for "${fieldName}" in ${configPath}: ${JSON.stringify(value)}. ` +
+        `Expected a non-empty string. Using default.`,
+    );
+    return undefined;
+  }
+  return value;
+}
+
+function validateOptionalBoolean(
+  value: unknown,
+  fieldName: string,
+  configPath: string,
+): boolean | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'boolean') {
+    console.warn(
+      `Warning: Invalid value for "${fieldName}" in ${configPath}: ${JSON.stringify(value)}. ` +
+        `Expected a boolean. Using default.`,
+    );
+    return undefined;
+  }
+  return value;
+}
+
+function validateSbomConfig(config: AuditConfig, configPath: string): SbomConfig | undefined {
+  if (config.sbom === undefined) {
+    return undefined;
+  }
+
+  // `config` originates from untyped JSON, so guard against non-object values at runtime.
+  const rawSbom: unknown = config.sbom;
+  if (typeof rawSbom !== 'object' || rawSbom === null || Array.isArray(rawSbom)) {
+    console.warn(
+      `Warning: Invalid value for "sbom" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  const enabled = validateOptionalBoolean(config.sbom.enabled, 'sbom.enabled', configPath);
+  const sbomPath = validateOptionalString(config.sbom.path, 'sbom.path', configPath);
+
+  const sanitized: SbomConfig = {
+    ...(enabled === undefined ? {} : { enabled }),
+    ...(sbomPath === undefined ? {} : { path: sbomPath }),
+  };
+
+  return Object.keys(sanitized).length === 0 ? undefined : sanitized;
+}
+
+function validateBundleBudgetEntries(
+  entries: unknown,
+  configPath: string,
+): ReadonlyArray<BundleBudgetEntry> | undefined {
+  if (entries === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(entries)) {
+    console.warn(
+      `Warning: Invalid value for "bundleBudget.budgets" in ${configPath}. Expected an array.`,
+    );
+    return undefined;
+  }
+
+  const sanitizedEntries: Array<BundleBudgetEntry> = [];
+  for (const entry of entries as ReadonlyArray<unknown>) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      console.warn(
+        `Warning: Invalid entry in "bundleBudget.budgets" in ${configPath}: ${JSON.stringify(entry)}. ` +
+          `Expected an object. Ignoring.`,
+      );
+      continue;
+    }
+
+    const budgetEntry = entry as BundleBudgetEntry;
+    if (typeof budgetEntry.pattern !== 'string' || budgetEntry.pattern.trim() === '') {
+      console.warn(
+        `Warning: Missing or invalid "pattern" in a "bundleBudget.budgets" entry in ${configPath}. ` +
+          `Ignoring the entry.`,
+      );
+      continue;
+    }
+
+    const name = validateOptionalString(
+      budgetEntry.name,
+      'bundleBudget.budgets[].name',
+      configPath,
+    );
+    const maxKb = validatePositiveNumber(
+      budgetEntry.maxKb,
+      'bundleBudget.budgets[].maxKb',
+      configPath,
+    );
+    const maxRegressionPercent = validateNonNegativeNumber(
+      budgetEntry.maxRegressionPercent,
+      'bundleBudget.budgets[].maxRegressionPercent',
+      configPath,
+    );
+
+    sanitizedEntries.push({
+      pattern: budgetEntry.pattern,
+      ...(name === undefined ? {} : { name }),
+      ...(maxKb === undefined ? {} : { maxKb }),
+      ...(maxRegressionPercent === undefined ? {} : { maxRegressionPercent }),
+    });
+  }
+
+  return sanitizedEntries.length === 0 ? undefined : sanitizedEntries;
+}
+
+function validateOutputDirectories(
+  directories: unknown,
+  configPath: string,
+): ReadonlyArray<string> | undefined {
+  if (directories === undefined) {
+    return undefined;
+  }
+  if (
+    !Array.isArray(directories) ||
+    !directories.every((entry) => typeof entry === 'string' && entry.trim() !== '')
+  ) {
+    console.warn(
+      `Warning: Invalid value for "bundleBudget.outputDirectories" in ${configPath}. ` +
+        `Expected an array of non-empty strings. Using defaults.`,
+    );
+    return undefined;
+  }
+  return directories as ReadonlyArray<string>;
+}
+
+function validateBundleBudgetConfig(
+  config: AuditConfig,
+  configPath: string,
+): BundleBudgetConfig | undefined {
+  if (config.bundleBudget === undefined) {
+    return undefined;
+  }
+
+  // `config` originates from untyped JSON, so guard against non-object values at runtime.
+  const rawBundleBudget: unknown = config.bundleBudget;
+  if (
+    typeof rawBundleBudget !== 'object' ||
+    rawBundleBudget === null ||
+    Array.isArray(rawBundleBudget)
+  ) {
+    console.warn(
+      `Warning: Invalid value for "bundleBudget" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  const bundleBudget = config.bundleBudget;
+  const outputDirectories = validateOutputDirectories(bundleBudget.outputDirectories, configPath);
+  const budgets = validateBundleBudgetEntries(bundleBudget.budgets, configPath);
+  const totalMaxKb = validatePositiveNumber(
+    bundleBudget.totalMaxKb,
+    'bundleBudget.totalMaxKb',
+    configPath,
+  );
+  const baselinePath = validateOptionalString(
+    bundleBudget.baselinePath,
+    'bundleBudget.baselinePath',
+    configPath,
+  );
+  const maxRegressionPercent = validateNonNegativeNumber(
+    bundleBudget.maxRegressionPercent,
+    'bundleBudget.maxRegressionPercent',
+    configPath,
+  );
+  const shouldUpdateBaseline = validateOptionalBoolean(
+    bundleBudget.shouldUpdateBaseline,
+    'bundleBudget.shouldUpdateBaseline',
+    configPath,
+  );
+
+  const sanitized: BundleBudgetConfig = {
+    ...(outputDirectories === undefined ? {} : { outputDirectories }),
+    ...(budgets === undefined ? {} : { budgets }),
+    ...(totalMaxKb === undefined ? {} : { totalMaxKb }),
+    ...(baselinePath === undefined ? {} : { baselinePath }),
+    ...(maxRegressionPercent === undefined ? {} : { maxRegressionPercent }),
+    ...(shouldUpdateBaseline === undefined ? {} : { shouldUpdateBaseline }),
+  };
+
+  return Object.keys(sanitized).length === 0 ? undefined : sanitized;
+}
+
 function validateAndSanitizeConfig(config: AuditConfig, configPath: string): AuditConfig {
   const sanitizedWeights = validateCategoryWeights(config, configPath);
   const sanitizedAspectWeights = validateAspectWeights(config, configPath);
@@ -705,6 +924,8 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedGate = validateGateConfig(config, configPath);
   const sanitizedDiffAware = validateDiffAwareConfig(config, configPath);
   const sanitizedCache = validateCacheConfig(config, configPath);
+  const sanitizedSbom = validateSbomConfig(config, configPath);
+  const sanitizedBundleBudget = validateBundleBudgetConfig(config, configPath);
 
   const hasWeightsChanged =
     sanitizedWeights !== config.weights || sanitizedAspectWeights !== config.aspectWeights;
@@ -722,7 +943,9 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     sanitizedFalsePositives !== config.falsePositives ||
     sanitizedGate !== config.gate ||
     sanitizedDiffAware !== config.diffAware ||
-    sanitizedCache !== config.cache;
+    sanitizedCache !== config.cache ||
+    sanitizedSbom !== config.sbom ||
+    sanitizedBundleBudget !== config.bundleBudget;
 
   if (!hasWeightsChanged && !hasScalarsChanged && !hasTimeoutsChanged && !hasNewFieldsChanged) {
     return config;
@@ -747,6 +970,8 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedGate === undefined ? {} : { gate: sanitizedGate }),
     ...(sanitizedDiffAware === undefined ? {} : { diffAware: sanitizedDiffAware }),
     ...(sanitizedCache === undefined ? {} : { cache: sanitizedCache }),
+    ...(sanitizedSbom === undefined ? {} : { sbom: sanitizedSbom }),
+    ...(sanitizedBundleBudget === undefined ? {} : { bundleBudget: sanitizedBundleBudget }),
   };
 }
 
