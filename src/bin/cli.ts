@@ -155,6 +155,10 @@ program
   )
   .option('--baseline <path>', 'Path to the baseline file (overrides config)')
   .option(
+    '--update-bundle-baseline',
+    'Record the current build output as the bundle-size baseline that future runs are compared against',
+  )
+  .option(
     '--false-positives <path>',
     'Path to the false-positives file (overrides config falsePositives.path)',
   )

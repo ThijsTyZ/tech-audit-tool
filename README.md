@@ -4,7 +4,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 75 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 80 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -41,6 +41,7 @@ The tool currently ships 75 audit aspects, organized by category. The canonical 
 - **Structured Logging Quality** (`structured-logging-quality`) — Flags console.\* left in production code, unstructured logging where a structured logger is available, PII in log calls, and server handlers logging without a correlation/request ID
 - **Async/Await Anti-Patterns** (`async-patterns`) — Detects common async/await mistakes like await-in-loop, unnecessary async, mixed styles
 - **Bundle Size Analysis** (`bundle-size`) — Identifies large dependencies, missing tree-shaking support, and known heavy packages
+- **Bundle Budget Enforcement** (`bundle-budget`) — Enforces per-route/chunk size budgets against the build output and fails on size regressions versus a recorded baseline
 - **Accessibility (a11y)** (`accessibility`) — Detects missing alt attributes, clickable non-interactive elements, and other a11y issues
 - **Image / Asset Optimization** (`image-optimization`) — Flags large raster image assets, `<img>` tags without a loading attribute, and projects that offer no modern image formats (WebP/AVIF)
 - **Magic Values Detection** (`magic-values`) — Finds magic numbers and repeated string literals
@@ -89,6 +90,7 @@ The tool currently ships 75 audit aspects, organized by category. The canonical 
 - **NPM Security Audit** (`npm-audit`) — Runs npm audit for known vulnerabilities
 - **Lockfile Integrity & Dependency Pinning** (`lockfile-integrity`) — Verifies lockfile presence/sync and flags loose version ranges
 - **License Compliance Check** (`license-check`) — Checks dependency licenses for compliance risks
+- **Software Bill of Materials (CycloneDX)** (`sbom`) — Generates a CycloneDX SBOM of every lockfile-resolved dependency and reports components without a declared license
 - **Transitive Vulnerability & Supply-Chain Depth** (`transitive-vulnerability-depth`) — Flags unusually deep/wide transitive dependency chains, single-maintainer or stale dependencies, and dependency names that closely resemble a well-known package (typosquat heuristic)
 - **Authentication & Authorization Security** (`auth-security`) — Checks JWT handling, CORS, rate limiting, and security headers
 - **Input Validation** (`input-validation`) — Detects unvalidated request input and missing validation libraries
@@ -614,6 +616,87 @@ Or via config:
 
 A cache entry is invalidated automatically when the file content it was computed from changes,
 when the resolved config changes, or when the tool's cache format changes between versions.
+
+Aspects whose inputs live outside the scanned file set, or that write an artifact, opt out of
+caching and always re-run: `bundle-budget` (reads the build output, which is excluded from the
+scanned files) and `sbom` (writes the SBOM file).
+
+### SBOM Generation
+
+The `sbom` aspect writes a [CycloneDX](https://cyclonedx.org/) 1.5 SBOM describing every
+dependency the lockfile resolves to an exact version — including transitive ones — with a
+package URL (purl) and, where available, the declared license and production/dev scope.
+Licenses come from the lockfile when it records them (npm) and otherwise from the installed
+package's own `package.json`, matched on both name and version. Components left without a
+license are reported as a `low` issue, since they block SBOM-based compliance checks.
+
+Scope is only emitted for lockfile formats that record it (npm, and pnpm before v9). Yarn
+lockfiles and pnpm v9 carry no dev/production split, so the `scope` field is omitted rather
+than guessed. In a monorepo, a workspace without its own lockfile falls back to the
+monorepo-root one; the resulting SBOM then covers every workspace, which the aspect reports
+as an `info` issue. A lockfile that cannot be parsed is a `high` issue — no SBOM is written.
+
+By default the SBOM is written to `.techaudit-sbom.json` in the project root:
+
+```json
+{
+  "sbom": {
+    "enabled": true,
+    "path": ".techaudit-sbom.json"
+  }
+}
+```
+
+Set `"enabled": false` to analyze the dependency inventory without writing the file. A project
+without a lockfile cannot produce a complete SBOM and is reported as a `high` issue.
+
+### Bundle Budgets
+
+The `bundle-budget` aspect turns bundle size from informational into enforceable. It measures
+the JS/CSS assets in the build output, checks them against per-route/chunk budgets, and fails
+on growth beyond an allowed percentage versus a recorded baseline.
+
+```json
+{
+  "bundleBudget": {
+    "outputDirectories": ["dist"],
+    "budgets": [
+      { "name": "main", "pattern": "**/index-*.js", "maxKb": 250 },
+      { "name": "vendor", "pattern": "**/vendor-*.js", "maxKb": 400, "maxRegressionPercent": 2 },
+      { "name": "styles", "pattern": "**/*.css", "maxKb": 60 }
+    ],
+    "totalMaxKb": 900,
+    "baselinePath": ".techaudit-bundle-baseline.json",
+    "maxRegressionPercent": 10
+  }
+}
+```
+
+| Field                  | Meaning                                                               | Default                                                             |
+| ---------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `outputDirectories`    | Candidate build output directories; the first existing one is scanned | `dist`, `build`, `out`, `.next/static`, `.output/public`, SvelteKit |
+| `budgets[].pattern`    | Glob matched against asset paths relative to the output directory     | —                                                                   |
+| `budgets[].maxKb`      | Combined budget for all assets matching the pattern                   | — (no hard budget)                                                  |
+| `totalMaxKb`           | Budget for all measured assets combined                               | — (no hard budget)                                                  |
+| `maxRegressionPercent` | Allowed growth versus the baseline, per budget and for the total      | `10`                                                                |
+| `baselinePath`         | Where the last known-good sizes are recorded                          | `.techaudit-bundle-baseline.json`                                   |
+
+Patterns support `*` (within a path segment), `**` (across segments) and `?`. Because build
+tools put a content hash in asset names, patterns usually look like `**/index-*.js`.
+
+**Baseline workflow.** The first local run records the current sizes as the baseline; commit
+that file so CI can compare against it. Refresh it when growth is intended:
+
+```bash
+npm run audit -- --update-bundle-baseline
+```
+
+A budget violation or a regression is reported as a `high` issue and lowers the aspect score,
+so it fails the gate through `--fail-under` or a category threshold like any other finding.
+In PR mode the baseline is never written — it must describe the base branch, not the PR
+branch — so a missing baseline is reported as `info` and `--update-bundle-baseline` is
+ignored there. When no build output is present (the usual case
+in CI without a build step) the aspect skips with an `info` note instead of failing.
 
 ### Issues-only reports
 
