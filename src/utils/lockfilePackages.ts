@@ -11,7 +11,12 @@ export interface ResolvedPackage {
   readonly name: string;
   readonly version: string;
   readonly license: string | undefined;
-  readonly isDevelopmentOnly: boolean;
+  /**
+   * Whether the package is only needed for development. `undefined` means the lockfile
+   * format does not record it (yarn, and pnpm v9), so callers must not assert a scope
+   * rather than guess one.
+   */
+  readonly isDevelopmentOnly: boolean | undefined;
 }
 
 interface NpmLockfileEntry {
@@ -93,15 +98,15 @@ function collectNpmLegacyPackages(
   }
 }
 
-function collectNpmPackages(lockfileContent: string): ReadonlyArray<ResolvedPackage> {
+function collectNpmPackages(lockfileContent: string): ReadonlyArray<ResolvedPackage> | undefined {
   let lockfile: unknown;
   try {
     lockfile = JSON.parse(lockfileContent);
   } catch {
-    return [];
+    return undefined;
   }
   if (!isObjectValue(lockfile)) {
-    return [];
+    return undefined;
   }
 
   const typedLockfile = lockfile as NpmLockfile;
@@ -150,8 +155,8 @@ function yarnDescriptorToName(descriptor: string): string | undefined {
 
 /**
  * Parses a yarn.lock (Classic `version "1.2.3"` and Berry `version: 1.2.3` alike) into
- * resolved packages. Yarn lockfiles carry no license or dev/prod metadata, so those are
- * left undefined/false and filled in elsewhere.
+ * resolved packages. Yarn lockfiles carry neither license nor dev/production metadata, so
+ * both are left undefined for callers to fill in or leave unasserted.
  */
 function collectYarnPackages(lockfileContent: string): ReadonlyArray<ResolvedPackage> {
   const collected: Array<ResolvedPackage> = [];
@@ -189,7 +194,8 @@ function collectYarnPackages(lockfileContent: string): ReadonlyArray<ResolvedPac
           name,
           version: versionMatch[1],
           license: undefined,
-          isDevelopmentOnly: false,
+          // yarn.lock records no dev/production split; leave the scope unknown.
+          isDevelopmentOnly: undefined,
         });
       }
     }
@@ -201,14 +207,14 @@ function collectYarnPackages(lockfileContent: string): ReadonlyArray<ResolvedPac
 
 /**
  * Splits a pnpm package key into name and version. Handles the leading slash of v5/v6
- * keys, the `/name/1.0.0` separator of v5, and trailing peer-dependency suffixes such as
- * `foo@1.0.0(bar@2.0.0)`.
+ * keys, the `/name/1.0.0` separator of v5, and any number of trailing peer-dependency
+ * suffixes such as `foo@1.0.0(bar@2.0.0)(baz@3.0.0)`.
  */
 function parsePnpmKey(
   key: string,
 ): { readonly name: string; readonly version: string } | undefined {
   const normalizedKey = key.startsWith('/') ? key.slice(1) : key;
-  const withoutPeerSuffix = normalizedKey.replace(/\([^()]*\)$/, '');
+  const withoutPeerSuffix = normalizedKey.replace(/(?:\([^()]*\))+$/, '');
   const match = /^((?:@[^/@]+\/)?[^/@]+)[@/](.+)$/.exec(withoutPeerSuffix);
   if (match?.[1] === undefined || match[2] === undefined) {
     return undefined;
@@ -216,21 +222,25 @@ function parsePnpmKey(
   return { name: match[1], version: match[2] };
 }
 
-function collectPnpmPackages(lockfileContent: string): ReadonlyArray<ResolvedPackage> {
+function collectPnpmPackages(lockfileContent: string): ReadonlyArray<ResolvedPackage> | undefined {
   let lockfile: unknown;
   try {
     lockfile = parseYaml(lockfileContent) as unknown;
   } catch {
-    return [];
+    return undefined;
   }
   if (!isObjectValue(lockfile)) {
-    return [];
+    return undefined;
   }
 
   const { packages } = lockfile as PnpmLockfile;
   if (packages === undefined || !isObjectValue(packages)) {
-    return [];
+    return undefined;
   }
+
+  // Lockfile v9 dropped the per-package `dev` flag (root dependency kinds moved to
+  // `importers`), so scope is only known when at least one entry still carries the flag.
+  const hasDevelopmentFlags = Object.values(packages).some((entry) => entry?.dev !== undefined);
 
   const collected: Array<ResolvedPackage> = [];
   for (const [key, entry] of Object.entries(packages)) {
@@ -242,7 +252,7 @@ function collectPnpmPackages(lockfileContent: string): ReadonlyArray<ResolvedPac
       name: parsed.name,
       version: parsed.version,
       license: undefined,
-      isDevelopmentOnly: entry !== null && entry.dev === true,
+      isDevelopmentOnly: hasDevelopmentFlags ? entry !== null && entry.dev === true : undefined,
     });
   }
 
@@ -250,12 +260,35 @@ function collectPnpmPackages(lockfileContent: string): ReadonlyArray<ResolvedPac
 }
 
 /**
+ * Merges the dev scope of two entries for the same `name@version`: a package installed
+ * for production anywhere is a production dependency, and an unknown scope stays unknown
+ * only when neither entry knows better.
+ */
+function mergeDevelopmentScope(
+  first: boolean | undefined,
+  second: boolean | undefined,
+): boolean | undefined {
+  if (first === false || second === false) {
+    return false;
+  }
+  if (first === undefined && second === undefined) {
+    return undefined;
+  }
+  return true;
+}
+
+/**
  * Extracts every package a lockfile resolves to an exact version, deduplicated by
  * `name@version`. A package that appears as both a dev and a production dependency is
  * kept as a production dependency.
+ *
+ * Returns `undefined` when the lockfile cannot be parsed, so callers can tell a
+ * malformed lockfile apart from one that genuinely resolves no dependencies.
  */
-export function extractLockfilePackages(lockfile: LockfileInfo): ReadonlyArray<ResolvedPackage> {
-  let collected: ReadonlyArray<ResolvedPackage>;
+export function extractLockfilePackages(
+  lockfile: LockfileInfo,
+): ReadonlyArray<ResolvedPackage> | undefined {
+  let collected: ReadonlyArray<ResolvedPackage> | undefined;
   switch (lockfile.type) {
     case 'npm': {
       collected = collectNpmPackages(lockfile.content);
@@ -270,9 +303,13 @@ export function extractLockfilePackages(lockfile: LockfileInfo): ReadonlyArray<R
       break;
     }
     default: {
-      collected = [];
+      collected = undefined;
       break;
     }
+  }
+
+  if (collected === undefined) {
+    return undefined;
   }
 
   const byIdentifier = new Map<string, ResolvedPackage>();
@@ -287,7 +324,10 @@ export function extractLockfilePackages(lockfile: LockfileInfo): ReadonlyArray<R
       name: existing.name,
       version: existing.version,
       license: existing.license ?? resolvedPackage.license,
-      isDevelopmentOnly: existing.isDevelopmentOnly && resolvedPackage.isDevelopmentOnly,
+      isDevelopmentOnly: mergeDevelopmentScope(
+        existing.isDevelopmentOnly,
+        resolvedPackage.isDevelopmentOnly,
+      ),
     });
   }
 

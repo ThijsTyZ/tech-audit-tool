@@ -152,6 +152,13 @@ export interface AuditAspect {
   readonly id: AspectId;
   readonly name: string;
   readonly aiMode?: 'required' | 'optional';
+  /**
+   * Whether the runner may reuse a cached `AspectResult` instead of calling `run`.
+   * Defaults to true. Set it to false for aspects that inspect files outside
+   * `context.files` (build output, for example) or that produce a side effect such as
+   * writing an artifact — for those, a cache hit would silently skip real work.
+   */
+  readonly isResultCacheable?: boolean;
   readonly run: (context: AuditContext) => Promise<AspectResult>;
 }
 

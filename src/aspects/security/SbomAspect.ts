@@ -23,7 +23,7 @@ interface CycloneDxComponent {
   readonly name: string;
   readonly version: string;
   readonly purl: string;
-  readonly scope: 'required' | 'optional';
+  readonly scope?: 'required' | 'optional';
   readonly licenses?: ReadonlyArray<CycloneDxLicenseChoice>;
 }
 
@@ -77,6 +77,9 @@ function toPackageUrl(name: string, version: string): string {
 export class SbomAspect implements AuditAspect {
   public readonly id = 'sbom' as AspectId;
   public readonly name = 'Software Bill of Materials (CycloneDX)';
+  // The SBOM file is a side effect of running, so a cache hit would silently leave a
+  // deleted or stale artifact in place.
+  public readonly isResultCacheable = false;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     if (context.isPullRequestMode && !(await hasPullRequestDependencyChanges(context))) {
@@ -121,7 +124,29 @@ export class SbomAspect implements AuditAspect {
       };
     }
 
-    const packages = await this.enrichLicenses(context, extractLockfilePackages(lockfile));
+    const extracted = extractLockfilePackages(lockfile);
+    if (extracted === undefined) {
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: missingLockfileScore,
+        summary: `Could not parse ${lockfile.fileName}; no SBOM was generated.`,
+        details:
+          `The SBOM is built from the lockfile's resolved versions, but ${lockfile.fileName} ` +
+          'could not be parsed as a lockfile of its format.',
+        issues: [
+          {
+            severity: 'high',
+            message: `Could not parse ${lockfile.fileName}, so no SBOM could be generated`,
+            filePath: lockfile.filePathFromProjectRoot,
+            recommendation:
+              'Regenerate the lockfile with your package manager (e.g. `npm install --package-lock-only`) so its contents can be inventoried.',
+          },
+        ],
+      };
+    }
+
+    const packages = await this.enrichLicenses(context, extracted);
     const document = this.buildDocument(packageJson as ProjectPackageJson, packages);
 
     const issues: Array<AuditIssue> = [];
@@ -152,6 +177,17 @@ export class SbomAspect implements AuditAspect {
     }
 
     score -= this.checkLicenseCoverage(document.components, issues);
+
+    if (lockfile.isInMonorepoRoot) {
+      issues.push({
+        severity: 'info',
+        message:
+          'The SBOM was built from the monorepo-root lockfile, so it inventories every workspace, not just this project',
+        filePath: lockfile.filePathFromProjectRoot,
+        recommendation:
+          "Treat this SBOM as covering the whole monorepo. Per-workspace scoping requires resolving each workspace's own dependency closure.",
+      });
+    }
 
     if (document.components.length === 0) {
       issues.push({
@@ -186,7 +222,11 @@ export class SbomAspect implements AuditAspect {
         name: resolvedPackage.name,
         version: resolvedPackage.version,
         purl,
-        scope: resolvedPackage.isDevelopmentOnly ? 'optional' : 'required',
+        // Omitted when the lockfile format records no dev/production split, rather than
+        // asserting a scope that was never resolved.
+        ...(resolvedPackage.isDevelopmentOnly === undefined
+          ? {}
+          : { scope: resolvedPackage.isDevelopmentOnly ? 'optional' : 'required' }),
         ...(resolvedPackage.license === undefined
           ? {}
           : { licenses: [{ license: { name: resolvedPackage.license } }] }),
@@ -226,7 +266,7 @@ export class SbomAspect implements AuditAspect {
     }
 
     const lookupTargets = missingLicense.slice(0, maxLicenseLookups);
-    const licenseByName = new Map<string, string>();
+    const licenseByIdentifier = new Map<string, string>();
     let nextIndex = 0;
 
     const runWorker = async (): Promise<void> => {
@@ -236,9 +276,9 @@ export class SbomAspect implements AuditAspect {
         if (target === undefined) {
           continue;
         }
-        const license = await this.readInstalledLicense(context, target.name);
+        const license = await this.readInstalledLicense(context, target.name, target.version);
         if (license !== undefined) {
-          licenseByName.set(target.name, license);
+          licenseByIdentifier.set(`${target.name}@${target.version}`, license);
         }
       }
     };
@@ -250,13 +290,22 @@ export class SbomAspect implements AuditAspect {
     );
 
     return packages.map((entry) =>
-      entry.license === undefined ? { ...entry, license: licenseByName.get(entry.name) } : entry,
+      entry.license === undefined
+        ? { ...entry, license: licenseByIdentifier.get(`${entry.name}@${entry.version}`) }
+        : entry,
     );
   }
 
+  /**
+   * Reads the license of the installed copy of `name`, but only when that copy is the
+   * exact `version` being described. node_modules holds one hoisted copy per name, so
+   * without the version check a lockfile with two versions of a package would get the
+   * hoisted copy's license attached to both.
+   */
   private async readInstalledLicense(
     context: AuditContext,
     name: string,
+    version: string,
   ): Promise<string | undefined> {
     try {
       const content = await context.readFile(path.join('node_modules', name, 'package.json'));
@@ -264,7 +313,11 @@ export class SbomAspect implements AuditAspect {
       if (typeof parsed !== 'object' || parsed === null) {
         return undefined;
       }
-      const license: unknown = (parsed as Record<string, unknown>)['license'];
+      const installed = parsed as Record<string, unknown>;
+      if (installed['version'] !== version) {
+        return undefined;
+      }
+      const license: unknown = installed['license'];
       return typeof license === 'string' && license !== '' ? license : undefined;
     } catch {
       return undefined;
@@ -343,6 +396,9 @@ export class SbomAspect implements AuditAspect {
     writtenPath: string | undefined,
     isWriteEnabled: boolean,
   ): string {
+    const scopedCount = document.components.filter(
+      (component) => component.scope !== undefined,
+    ).length;
     const productionCount = document.components.filter(
       (component) => component.scope === 'required',
     ).length;
@@ -350,10 +406,15 @@ export class SbomAspect implements AuditAspect {
       (component) => component.licenses !== undefined,
     ).length;
 
+    const scopeSummary =
+      scopedCount === 0
+        ? 'production/development scope not recorded by this lockfile format'
+        : `${productionCount.toString()} in production scope`;
+
     const parts: Array<string> = [
       `Built a CycloneDX ${document.specVersion} SBOM from ${lockfileName}: ` +
         `${document.components.length.toString()} component(s), ` +
-        `${productionCount.toString()} in production scope, ` +
+        `${scopeSummary}, ` +
         `${licensedCount.toString()} with a declared license.`,
     ];
 

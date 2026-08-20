@@ -77,6 +77,8 @@ describe('BundleBudgetAspect', () => {
   const mainBudget: AuditConfig = {
     bundleBudget: { budgets: [{ name: 'main', pattern: '**/index-*.js', maxKb: 200 }] },
   };
+  // Baseline entries are keyed by label and pattern, so two budgets sharing a name stay apart.
+  const mainBaselineKey = 'main::**/index-*.js';
 
   it('passes when every chunk stays within its budget', async () => {
     const projectRoot = await createProject({
@@ -123,7 +125,7 @@ describe('BundleBudgetAspect', () => {
 
   it('fails the gate on a size regression versus the baseline', async () => {
     const projectRoot = await createProject({ 'dist/assets/index-abc123.js': 150 });
-    await writeBaseline(projectRoot, 100 * 1024, { main: 100 * 1024 });
+    await writeBaseline(projectRoot, 100 * 1024, { [mainBaselineKey]: 100 * 1024 });
 
     const result = await aspect.run(contextFor(projectRoot, mainBudget));
 
@@ -137,7 +139,7 @@ describe('BundleBudgetAspect', () => {
 
   it('accepts growth within the allowed regression percentage', async () => {
     const projectRoot = await createProject({ 'dist/assets/index-abc123.js': 102 });
-    await writeBaseline(projectRoot, 100 * 1024, { main: 100 * 1024 });
+    await writeBaseline(projectRoot, 100 * 1024, { [mainBaselineKey]: 100 * 1024 });
 
     const result = await aspect.run(contextFor(projectRoot, mainBudget));
 
@@ -147,7 +149,7 @@ describe('BundleBudgetAspect', () => {
 
   it('honours a per-budget regression override', async () => {
     const projectRoot = await createProject({ 'dist/assets/index-abc123.js': 150 });
-    await writeBaseline(projectRoot, 200 * 1024, { main: 100 * 1024 });
+    await writeBaseline(projectRoot, 200 * 1024, { [mainBaselineKey]: 100 * 1024 });
 
     const result = await aspect.run(
       contextFor(projectRoot, {
@@ -170,12 +172,12 @@ describe('BundleBudgetAspect', () => {
 
     const baseline = await readBaseline(projectRoot);
     expect(baseline.totalBytes).toBe(100 * 1024);
-    expect(baseline.groups['main']).toBe(100 * 1024);
+    expect(baseline.groups[mainBaselineKey]).toBe(100 * 1024);
   });
 
   it('rewrites the baseline instead of comparing when an update is requested', async () => {
     const projectRoot = await createProject({ 'dist/assets/index-abc123.js': 300 });
-    await writeBaseline(projectRoot, 100 * 1024, { main: 100 * 1024 });
+    await writeBaseline(projectRoot, 100 * 1024, { [mainBaselineKey]: 100 * 1024 });
 
     const result = await aspect.run(
       contextFor(projectRoot, {
@@ -203,6 +205,64 @@ describe('BundleBudgetAspect', () => {
     await expect(
       fs.access(path.join(projectRoot, defaultBundleBaselineFileName)),
     ).rejects.toThrow();
+  });
+
+  it('ignores an update request in PR mode and still compares against the baseline', async () => {
+    const projectRoot = await createProject({ 'dist/assets/index-abc123.js': 300 });
+    await writeBaseline(projectRoot, 100 * 1024, { [mainBaselineKey]: 100 * 1024 });
+
+    const result = await aspect.run(
+      contextFor(
+        projectRoot,
+        { bundleBudget: { ...mainBudget.bundleBudget, shouldUpdateBaseline: true } },
+        { isPullRequestMode: true },
+      ),
+    );
+
+    expect(
+      highIssues(result.issues).some((issue) => issue.message.startsWith('Bundle regression')),
+    ).toBe(true);
+    const baseline = await readBaseline(projectRoot);
+    expect(baseline.totalBytes).toBe(100 * 1024);
+  });
+
+  it('keeps two budgets that share a name apart in the baseline', async () => {
+    const projectRoot = await createProject({
+      'dist/a.js': 10,
+      'dist/b.css': 20,
+    });
+
+    await aspect.run(
+      contextFor(projectRoot, {
+        bundleBudget: {
+          budgets: [
+            { name: 'shared', pattern: '**/*.js' },
+            { name: 'shared', pattern: '**/*.css' },
+          ],
+        },
+      }),
+    );
+
+    const baseline = await readBaseline(projectRoot);
+    expect(baseline.groups).toEqual({
+      'shared::**/*.js': 10 * 1024,
+      'shared::**/*.css': 20 * 1024,
+    });
+  });
+
+  it('treats a malformed baseline as absent instead of crashing', async () => {
+    const projectRoot = await createProject({ 'dist/assets/index-abc123.js': 100 });
+    await fs.writeFile(
+      path.join(projectRoot, defaultBundleBaselineFileName),
+      JSON.stringify({ version: 1, totalBytes: 1024, groups: null }),
+    );
+
+    const result = await aspect.run(contextFor(projectRoot, mainBudget));
+
+    expect(result.score).toBe(100);
+    expect(
+      result.issues.some((issue) => issue.message.includes('Recorded a bundle baseline')),
+    ).toBe(true);
   });
 
   it('flags a budget pattern that matches no assets', async () => {

@@ -770,6 +770,21 @@ describe('AuditRunner', () => {
       expect(result.aspects[0]?.score).toBe(80);
     });
 
+    it('always re-runs an aspect that opts out of result caching', async () => {
+      const runner = new AuditRunner();
+      const aspect: AuditAspect = { ...makeAspect('side-effecting', 80), isResultCacheable: false };
+      runner.registerAspect(aspect, 'quality');
+
+      const context = makeContext({}, ['src/a.ts']);
+      (context.readFile as ReturnType<typeof vi.fn>).mockResolvedValue('content');
+
+      const cache = await ResultCache.load('/nonexistent/cache.json');
+      await runner.run(context, { cache });
+      await runner.run(context, { cache });
+
+      expect(aspect.run).toHaveBeenCalledTimes(2);
+    });
+
     it('re-runs an aspect when the file content changes', async () => {
       const runner = new AuditRunner();
       const aspect = makeAspect('quality-1', 80);

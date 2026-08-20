@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { extractLockfilePackages } from './lockfilePackages';
+import { extractLockfilePackages, type ResolvedPackage } from './lockfilePackages';
 import { type LockfileInfo, type LockfileType } from './lockfiles';
 
 describe('extractLockfilePackages', () => {
@@ -13,8 +13,15 @@ describe('extractLockfilePackages', () => {
     filePathFromProjectRoot: 'lockfile',
   });
 
+  /** Fails the test rather than propagating `undefined` when a fixture should parse. */
+  const parsedPackages = (lockfile: LockfileInfo): ReadonlyArray<ResolvedPackage> => {
+    const packages = extractLockfilePackages(lockfile);
+    expect(packages).toBeDefined();
+    return packages ?? [];
+  };
+
   it('extracts name, version, license and dev scope from an npm v3 lockfile', () => {
-    const packages = extractLockfilePackages(
+    const packages = parsedPackages(
       lockfileOf(
         'npm',
         JSON.stringify({
@@ -35,7 +42,7 @@ describe('extractLockfilePackages', () => {
   });
 
   it('uses the innermost name for nested npm installs and skips workspace links', () => {
-    const packages = extractLockfilePackages(
+    const packages = parsedPackages(
       lockfileOf(
         'npm',
         JSON.stringify({
@@ -56,7 +63,7 @@ describe('extractLockfilePackages', () => {
   });
 
   it('falls back to the nested dependency tree of an npm v1 lockfile', () => {
-    const packages = extractLockfilePackages(
+    const packages = parsedPackages(
       lockfileOf(
         'npm',
         JSON.stringify({
@@ -77,7 +84,7 @@ describe('extractLockfilePackages', () => {
   });
 
   it('parses yarn classic and yarn berry blocks, including scoped names', () => {
-    const classic = extractLockfilePackages(
+    const classic = parsedPackages(
       lockfileOf(
         'yarn',
         [
@@ -99,7 +106,7 @@ describe('extractLockfilePackages', () => {
       'react@18.2.0',
     ]);
 
-    const berry = extractLockfilePackages(
+    const berry = parsedPackages(
       lockfileOf(
         'yarn',
         [
@@ -118,7 +125,7 @@ describe('extractLockfilePackages', () => {
   });
 
   it('parses pnpm keys across lockfile versions and strips peer suffixes', () => {
-    const packages = extractLockfilePackages(
+    const packages = parsedPackages(
       lockfileOf(
         'pnpm',
         [
@@ -148,7 +155,7 @@ describe('extractLockfilePackages', () => {
   });
 
   it('deduplicates by name@version and keeps production scope over dev scope', () => {
-    const packages = extractLockfilePackages(
+    const packages = parsedPackages(
       lockfileOf(
         'npm',
         JSON.stringify({
@@ -166,8 +173,52 @@ describe('extractLockfilePackages', () => {
     ]);
   });
 
-  it('returns an empty list for malformed lockfile content', () => {
-    expect(extractLockfilePackages(lockfileOf('npm', 'not json'))).toEqual([]);
-    expect(extractLockfilePackages(lockfileOf('pnpm', 'packages: [1, 2]'))).toEqual([]);
+  it('leaves the scope unknown for lockfile formats that do not record it', () => {
+    const yarnPackages = parsedPackages(
+      lockfileOf('yarn', ['react@^18.2.0:', '  version "18.2.0"', ''].join('\n')),
+    );
+    expect(yarnPackages[0]?.isDevelopmentOnly).toBeUndefined();
+
+    // pnpm v9 dropped the per-package `dev` flag, so scope is unknown there too.
+    const pnpmV9Packages = parsedPackages(
+      lockfileOf(
+        'pnpm',
+        [
+          "lockfileVersion: '9.0'",
+          'packages:',
+          '  react@18.2.0:',
+          '    resolution: {integrity: sha512-aaa}',
+          '',
+        ].join('\n'),
+      ),
+    );
+    expect(pnpmV9Packages[0]?.isDevelopmentOnly).toBeUndefined();
+  });
+
+  it('strips every trailing peer-dependency group from a pnpm key', () => {
+    const packages = parsedPackages(
+      lockfileOf(
+        'pnpm',
+        [
+          "lockfileVersion: '9.0'",
+          'packages:',
+          '  vue-router@4.0.0(vue@3.0.0)(typescript@5.0.0):',
+          '    resolution: {integrity: sha512-aaa}',
+          '',
+        ].join('\n'),
+      ),
+    );
+
+    expect(packages[0]).toEqual({
+      name: 'vue-router',
+      version: '4.0.0',
+      license: undefined,
+      isDevelopmentOnly: undefined,
+    });
+  });
+
+  it('returns undefined for malformed lockfile content', () => {
+    expect(extractLockfilePackages(lockfileOf('npm', 'not json'))).toBeUndefined();
+    expect(extractLockfilePackages(lockfileOf('pnpm', 'packages: [1, 2]'))).toBeUndefined();
   });
 });

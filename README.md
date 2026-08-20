@@ -617,14 +617,24 @@ Or via config:
 A cache entry is invalidated automatically when the file content it was computed from changes,
 when the resolved config changes, or when the tool's cache format changes between versions.
 
+Aspects whose inputs live outside the scanned file set, or that write an artifact, opt out of
+caching and always re-run: `bundle-budget` (reads the build output, which is excluded from the
+scanned files) and `sbom` (writes the SBOM file).
+
 ### SBOM Generation
 
 The `sbom` aspect writes a [CycloneDX](https://cyclonedx.org/) 1.5 SBOM describing every
 dependency the lockfile resolves to an exact version — including transitive ones — with a
-package URL (purl), production/dev scope and, where available, the declared license.
+package URL (purl) and, where available, the declared license and production/dev scope.
 Licenses come from the lockfile when it records them (npm) and otherwise from the installed
-package's own `package.json`. Components left without a license are reported as a `low` issue,
-since they block SBOM-based compliance checks.
+package's own `package.json`, matched on both name and version. Components left without a
+license are reported as a `low` issue, since they block SBOM-based compliance checks.
+
+Scope is only emitted for lockfile formats that record it (npm, and pnpm before v9). Yarn
+lockfiles and pnpm v9 carry no dev/production split, so the `scope` field is omitted rather
+than guessed. In a monorepo, a workspace without its own lockfile falls back to the
+monorepo-root one; the resulting SBOM then covers every workspace, which the aspect reports
+as an `info` issue. A lockfile that cannot be parsed is a `high` issue — no SBOM is written.
 
 By default the SBOM is written to `.techaudit-sbom.json` in the project root:
 
@@ -683,8 +693,9 @@ npm run audit -- --update-bundle-baseline
 
 A budget violation or a regression is reported as a `high` issue and lowers the aspect score,
 so it fails the gate through `--fail-under` or a category threshold like any other finding.
-In PR mode a missing baseline is reported as `info` and never written — the baseline must
-describe the base branch, not the PR branch. When no build output is present (the usual case
+In PR mode the baseline is never written — it must describe the base branch, not the PR
+branch — so a missing baseline is reported as `info` and `--update-bundle-baseline` is
+ignored there. When no build output is present (the usual case
 in CI without a build step) the aspect skips with an `info` note instead of failing.
 
 ### Issues-only reports
