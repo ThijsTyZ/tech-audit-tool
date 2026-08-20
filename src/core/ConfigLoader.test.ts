@@ -592,6 +592,95 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('sbom validation', () => {
+    it('accepts a valid sbom config', async () => {
+      const configData = { sbom: { enabled: true, path: 'reports/sbom.json' } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+
+      expect(config.sbom).toEqual({ enabled: true, path: 'reports/sbom.json' });
+    });
+
+    it('drops invalid sbom fields and warns', async () => {
+      const configData = { sbom: { enabled: 'yes', path: '  ' } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('sbom.enabled'));
+      expect(config.sbom).toBeUndefined();
+    });
+  });
+
+  describe('bundleBudget validation', () => {
+    it('accepts a valid bundleBudget config', async () => {
+      const configData = {
+        bundleBudget: {
+          outputDirectories: ['dist'],
+          budgets: [{ name: 'main', pattern: '**/index-*.js', maxKb: 250 }],
+          totalMaxKb: 500,
+          baselinePath: '.bundle-baseline.json',
+          maxRegressionPercent: 5,
+        },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+
+      expect(config.bundleBudget).toEqual(configData.bundleBudget);
+    });
+
+    it('drops budget entries without a pattern and warns', async () => {
+      const configData = {
+        bundleBudget: {
+          budgets: [{ maxKb: 100 }, { pattern: '**/*.css', maxKb: 50 }],
+        },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('pattern'));
+      expect(config.bundleBudget?.budgets).toEqual([{ pattern: '**/*.css', maxKb: 50 }]);
+    });
+
+    it('ignores a non-object bundleBudget and warns', async () => {
+      const configData = { bundleBudget: 'dist' };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('bundleBudget'));
+      expect(config.bundleBudget).toBeUndefined();
+    });
+
+    it('accepts a zero maxRegressionPercent but rejects a negative one', async () => {
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(
+        Buffer.from(JSON.stringify({ bundleBudget: { maxRegressionPercent: 0 } })),
+      );
+      const zeroConfig = await loadConfig('/project');
+      expect(zeroConfig.bundleBudget).toEqual({ maxRegressionPercent: 0 });
+
+      mockFs.readFile.mockResolvedValue(
+        Buffer.from(JSON.stringify({ bundleBudget: { maxRegressionPercent: -1 } })),
+      );
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const negativeConfig = await loadConfig('/project');
+      expect(negativeConfig.bundleBudget).toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('maxRegressionPercent'));
+    });
+  });
+
   it('warns on invalid JSON in config file', async () => {
     mockFs.access.mockResolvedValue(undefined);
     mockFs.readFile.mockResolvedValue(Buffer.from('{ invalid json }'));
