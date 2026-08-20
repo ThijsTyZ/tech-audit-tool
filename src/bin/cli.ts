@@ -136,6 +136,7 @@ program
   .option('--pr-base <branch>', 'Base branch for Pull Request review (e.g., main)')
   .option('--pr-head <branch>', 'Head branch for Pull Request review (defaults to HEAD)')
   .option('--github-token <token>', 'GitHub Token for posting PR comments')
+  .option('--azure-token <token>', 'Azure DevOps Token (PAT) for posting PR comments')
   .option('--pr-number <number>', 'Pull Request number for posting comments')
   .option(
     '--level <levels>',

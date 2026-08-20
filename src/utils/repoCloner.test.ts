@@ -93,6 +93,26 @@ describe('repoCloner', () => {
       );
     });
 
+    it('should preserve Basic auth header when cloning with basic token', async () => {
+      await cloneForPullRequestReview(mockPrInfo, 'Basic bXlwYXQ=');
+
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'git',
+        [
+          '-c',
+          'http.extraHeader=Authorization: Basic bXlwYXQ=',
+          'clone',
+          '--depth=1',
+          '--single-branch',
+          '--branch',
+          'feature/test',
+          'https://github.com/owner/repo.git',
+          mockTemporaryDirectory,
+        ],
+        expect.any(Object),
+      );
+    });
+
     it('should fetch the base branch after cloning using http.extraHeader auth', async () => {
       await cloneForPullRequestReview(mockPrInfo, 'test-token');
 
