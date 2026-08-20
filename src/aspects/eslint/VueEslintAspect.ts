@@ -12,6 +12,7 @@ import {
   type RuleId,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
+import { getAuditIgnorePatterns } from '../../utils/fileFilters';
 import { applyPullRequestFilter, isAspectResult } from '../../utils/pullRequestFilter';
 
 interface EslintMessage {
@@ -54,7 +55,7 @@ export class VueEslintAspect implements AuditAspect {
       // Use ONLY vue rules
       const rules = vueEslintRules;
 
-      const ignorePatterns = await this.getIgnorePatterns(context);
+      const ignorePatterns = await getAuditIgnorePatterns(context);
 
       // Ensure Docker image is built
       const dockerfilePath = path.join(__dirname, '../../../docker/Dockerfile');
@@ -120,43 +121,6 @@ export class VueEslintAspect implements AuditAspect {
         issues: [],
       };
     }
-  }
-
-  private async getIgnorePatterns(context: AuditContext): Promise<Array<string>> {
-    const { projectRoot } = context;
-    let gitignorePatterns: Array<string> = [];
-    try {
-      const gitignorePath = path.join(projectRoot, '.gitignore');
-      if (fs.existsSync(gitignorePath)) {
-        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf8');
-        gitignorePatterns = gitignoreContent
-          .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line && !line.startsWith('#') && !line.startsWith('!'));
-      }
-    } catch {
-      // .gitignore doesn't exist or can't be read, that's okay
-    }
-
-    // Default ignore patterns
-    const defaultIgnorePatterns = [
-      '**/node_modules/**',
-      '**/dist/**',
-      '**/build/**',
-      '**/coverage/**',
-      '**/.next/**',
-      '**/out/**',
-      '**/.cache/**',
-      '**/.turbo/**',
-      '**/.vercel/**',
-    ];
-
-    // Monorepo sub-project isolation
-    const workspaceIgnorePatterns = (context.workspacePaths || []).map((p) => `${p}/**`);
-
-    return [
-      ...new Set([...defaultIgnorePatterns, ...gitignorePatterns, ...workspaceIgnorePatterns]),
-    ];
   }
 
   private processResults(

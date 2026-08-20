@@ -95,7 +95,7 @@ describe('AnthropicService', () => {
       expect(call).not.toHaveProperty('thinking');
     });
 
-    it('enables thinking and a larger output budget for high effort', async () => {
+    it('enables adaptive thinking and output_config for high effort on modern models', async () => {
       mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });
 
       service.setEffort('high');
@@ -103,7 +103,64 @@ describe('AnthropicService', () => {
 
       const call = mockCreate.mock.calls[0]?.[0] as Record<string, unknown>;
       expect(call['max_tokens']).toBe(16_384);
+      expect(call['thinking']).toEqual({ type: 'adaptive' });
+      expect(call['output_config']).toEqual({ effort: 'high' });
+    });
+
+    it('enables budget thinking for high effort on legacy models', async () => {
+      mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });
+
+      service.setModel('claude-3-7-sonnet-20250219');
+      service.setEffort('high');
+      await service.generate('test');
+
+      const call = mockCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(call['max_tokens']).toBe(16_384);
       expect(call['thinking']).toEqual({ type: 'enabled', budget_tokens: 10_000 });
+    });
+
+    it('auto-adapts to adaptive thinking when API returns 400 requesting adaptive thinking', async () => {
+      service.setModel('claude-3-7-sonnet-20250219');
+      service.setEffort('high');
+
+      const adaptiveError = Object.assign(
+        new Error(
+          '"thinking.type.enabled" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.',
+        ),
+        { status: 400 },
+      );
+
+      mockCreate.mockRejectedValueOnce(adaptiveError).mockResolvedValueOnce({
+        content: [{ type: 'text', text: 'adapted response' }],
+      });
+
+      const result = await service.generate('test');
+      expect(result).toBe('adapted response');
+      expect(mockCreate).toHaveBeenCalledTimes(2);
+
+      const secondCall = mockCreate.mock.calls[1]?.[0] as Record<string, unknown>;
+      expect(secondCall['thinking']).toEqual({ type: 'adaptive' });
+      expect(secondCall['output_config']).toEqual({ effort: 'high' });
+    });
+
+    it('auto-adapts to disabled thinking when model does not support thinking', async () => {
+      service.setModel('claude-3-5-haiku-20241022');
+      service.setEffort('high');
+
+      const noThinkingError = Object.assign(new Error('thinking is not supported for this model'), {
+        status: 400,
+      });
+
+      mockCreate.mockRejectedValueOnce(noThinkingError).mockResolvedValueOnce({
+        content: [{ type: 'text', text: 'no thinking response' }],
+      });
+
+      const result = await service.generate('test');
+      expect(result).toBe('no thinking response');
+      expect(mockCreate).toHaveBeenCalledTimes(2);
+
+      const secondCall = mockCreate.mock.calls[1]?.[0] as Record<string, unknown>;
+      expect(secondCall).not.toHaveProperty('thinking');
     });
 
     it('uses ANTHROPIC_MODEL environment variable when set', async () => {
@@ -135,8 +192,8 @@ describe('AnthropicService', () => {
       expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('fallback'));
     });
 
-    it('falls back to next model on 400 error', async () => {
-      const badRequestError = Object.assign(new Error('Bad request'), { status: 400 });
+    it('falls back to next model on 400 error when not related to thinking', async () => {
+      const badRequestError = Object.assign(new Error('Invalid parameter xyz'), { status: 400 });
 
       mockCreate.mockRejectedValueOnce(badRequestError).mockResolvedValueOnce({
         content: [{ type: 'text', text: 'ok' }],

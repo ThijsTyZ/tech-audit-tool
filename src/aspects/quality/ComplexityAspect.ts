@@ -1,5 +1,4 @@
 import fastGlob from 'fast-glob';
-import fs from 'node:fs';
 import path from 'node:path';
 
 import { complexityRules } from './ComplexityRules';
@@ -13,7 +12,7 @@ import {
   type Severity,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
-import { defaultIgnoreGlobs } from '../../utils/fileFilters';
+import { getAuditIgnorePatterns } from '../../utils/fileFilters';
 
 function getComplexitySeverity(message: string): 'critical' | 'high' | 'medium' | 'low' {
   // Extract the complexity number from messages like:
@@ -69,7 +68,7 @@ export class ComplexityAspect implements AuditAspect {
       const mountRoot = context.monorepoRoot || context.projectRoot;
       const subProjectPath = path.relative(mountRoot, context.projectRoot);
 
-      const ignorePatterns = await this.getIgnorePatterns(context);
+      const ignorePatterns = await getAuditIgnorePatterns(context);
 
       const environmentVariables = {
         ESLINT_RULES: JSON.stringify(complexityRules),
@@ -182,25 +181,6 @@ export class ComplexityAspect implements AuditAspect {
         issues: [],
       };
     }
-  }
-
-  private async getIgnorePatterns(context: AuditContext): Promise<Array<string>> {
-    const { projectRoot } = context;
-    let gitignorePatterns: Array<string> = [];
-    try {
-      const gitignorePath = path.join(projectRoot, '.gitignore');
-      if (fs.existsSync(gitignorePath)) {
-        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf8');
-        gitignorePatterns = gitignoreContent
-          .split('\n')
-          .map((line: string) => line.trim())
-          .filter((line: string) => line && !line.startsWith('#') && !line.startsWith('!'));
-      }
-    } catch {
-      // .gitignore doesn't exist or can't be read
-    }
-
-    return [...new Set([...defaultIgnoreGlobs, ...gitignorePatterns])];
   }
 
   private getRecommendation(ruleId: RuleId, _message: string): string {
