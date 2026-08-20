@@ -11,7 +11,7 @@ import {
   type RuleId,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
-import { defaultIgnoreGlobs } from '../../utils/fileFilters';
+import { getAuditIgnorePatterns } from '../../utils/fileFilters';
 import {
   filterIssuesForPullRequest,
   noPullRequestIssuesResult,
@@ -40,30 +40,6 @@ export class StrictEslintAspect implements AuditAspect {
   public readonly name = 'Strict ESLint Audit';
 
   private readonly dockerImageName = 'eslint-audit:v1.4.17';
-
-  private static async getIgnorePatterns(context: AuditContext): Promise<Array<string>> {
-    const { projectRoot } = context;
-    let gitignorePatterns: Array<string> = [];
-    try {
-      const gitignorePath = path.join(projectRoot, '.gitignore');
-      if (fs.existsSync(gitignorePath)) {
-        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf8');
-        gitignorePatterns = gitignoreContent
-          .split('\n')
-          .map((line: string) => line.trim())
-          .filter((line: string) => line && !line.startsWith('#') && !line.startsWith('!'));
-      }
-    } catch {
-      // .gitignore doesn't exist or can't be read, that's okay
-    }
-
-    // Monorepo sub-project isolation
-    const workspaceIgnorePatterns = (context.workspacePaths ?? []).map(
-      (pathString: string) => `${pathString}/**`,
-    );
-
-    return [...new Set([...defaultIgnoreGlobs, ...gitignorePatterns, ...workspaceIgnorePatterns])];
-  }
 
   private static processResults(
     context: AuditContext,
@@ -138,7 +114,7 @@ export class StrictEslintAspect implements AuditAspect {
       // Use syntax-based rules, type-aware rules, AND plugin-based rules
       const rules = { ...syntaxBasedRules, ...typeAwareRules, ...pluginRules };
 
-      const allIgnorePatterns = await StrictEslintAspect.getIgnorePatterns(context);
+      const allIgnorePatterns = await getAuditIgnorePatterns(context);
 
       // Ensure Docker image is built
       const dockerfilePath = path.join(__dirname, '../../../docker/Dockerfile');

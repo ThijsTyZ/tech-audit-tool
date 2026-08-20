@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import path from 'node:path';
 
 import { reactEslintRules } from './ReactEslintRules';
@@ -11,6 +10,7 @@ import {
   type RuleId,
 } from '../../types';
 import { ensureDockerImage, runDockerContainer } from '../../utils/docker';
+import { getAuditIgnorePatterns } from '../../utils/fileFilters';
 import { applyPullRequestFilter, isAspectResult } from '../../utils/pullRequestFilter';
 
 interface EslintMessage {
@@ -55,7 +55,7 @@ export class ReactEslintAspect implements AuditAspect {
       const mountRoot = context.monorepoRoot || context.projectRoot;
       const subProjectPath = path.relative(mountRoot, context.projectRoot);
 
-      const ignorePatterns = await this.getIgnorePatterns(context);
+      const ignorePatterns = await getAuditIgnorePatterns(context);
 
       // Run ESLint in Docker container with environment variables
       const environmentVariables = {
@@ -107,33 +107,6 @@ export class ReactEslintAspect implements AuditAspect {
         issues: [],
       };
     }
-  }
-
-  private async getIgnorePatterns(context: AuditContext): Promise<Array<string>> {
-    const { projectRoot } = context;
-    let gitignorePatterns: Array<string> = [];
-    try {
-      const gitignorePath = path.join(projectRoot, '.gitignore');
-      if (fs.existsSync(gitignorePath)) {
-        const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf8');
-        gitignorePatterns = gitignoreContent
-          .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line && !line.startsWith('#') && !line.startsWith('!'));
-      }
-    } catch {
-      // .gitignore doesn't exist, that's okay
-    }
-
-    const defaultIgnorePatterns = [
-      '**/node_modules/**',
-      '**/dist/**',
-      '**/build/**',
-      '**/coverage/**',
-      '**/.next/**',
-    ];
-
-    return [...new Set([...defaultIgnorePatterns, ...gitignorePatterns])];
   }
 
   private processResults(

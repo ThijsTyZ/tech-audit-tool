@@ -4,6 +4,8 @@ import { defaultEffort, getEffortSettings } from './aiEffort';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
 import { type AiEffort, type AiService } from './AiService';
 
+type ThinkingMode = 'adaptive' | 'enabled' | 'disabled';
+
 export class AnthropicService implements AiService {
   private readonly client: Anthropic;
   private model: string | undefined;
@@ -35,7 +37,12 @@ export class AnthropicService implements AiService {
         'Failed to fetch dynamic models from Anthropic, falling back to static list.',
         error,
       );
-      return ['claude-sonnet-5', 'claude-opus-5', 'claude-haiku-4-5'];
+      return [
+        'claude-sonnet-5',
+        'claude-3-7-sonnet-latest',
+        'claude-3-5-sonnet-latest',
+        'claude-3-5-haiku-latest',
+      ];
     }
   }
 
@@ -47,7 +54,9 @@ export class AnthropicService implements AiService {
       this.model,
       process.env['ANTHROPIC_MODEL'],
       'claude-sonnet-5',
-      'claude-haiku-4-5',
+      'claude-3-7-sonnet-latest',
+      'claude-3-5-sonnet-latest',
+      'claude-3-5-haiku-latest',
       'claude-opus-5',
     ];
 
@@ -76,35 +85,91 @@ export class AnthropicService implements AiService {
     throw new Error(`All models failed. Last error: ${error.message ?? 'Unknown error'}`);
   }
 
+  private isAdaptiveThinkingModel(model: string): boolean {
+    const lower = model.toLowerCase();
+    return (
+      lower.includes('claude-5') ||
+      lower.includes('claude-sonnet-5') ||
+      lower.includes('claude-opus-5') ||
+      lower.includes('claude-haiku-5') ||
+      lower.includes('claude-4-7') ||
+      lower.includes('claude-opus-4-7')
+    );
+  }
+
   private async tryModelWithRetries(
     model: string,
     prompt: string,
     systemPrompt: string | undefined,
   ): Promise<string> {
     const { maxTokens, thinkingBudgetTokens } = getEffortSettings(this.effort);
+    let thinkingMode: ThinkingMode = 'disabled';
+    if (thinkingBudgetTokens !== undefined) {
+      thinkingMode = this.isAdaptiveThinkingModel(model) ? 'adaptive' : 'enabled';
+    }
 
     for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
       try {
-        const message = await this.client.messages.create({
+        const createParams: Record<string, unknown> = {
           model,
           max_tokens: maxTokens,
           messages: [{ role: 'user', content: prompt }],
           ...(systemPrompt ? { system: systemPrompt } : {}),
-          ...(thinkingBudgetTokens === undefined
-            ? {}
-            : { thinking: { type: 'enabled', budget_tokens: thinkingBudgetTokens } }),
-        });
+        };
+
+        if (thinkingMode === 'adaptive') {
+          createParams['thinking'] = { type: 'adaptive' };
+          createParams['output_config'] = { effort: this.effort };
+        } else if (thinkingMode === 'enabled' && thinkingBudgetTokens !== undefined) {
+          createParams['thinking'] = { type: 'enabled', budget_tokens: thinkingBudgetTokens };
+        }
+
+        const message = (await this.client.messages.create(
+          createParams as unknown as Anthropic.MessageCreateParamsNonStreaming,
+        )) as Anthropic.Message;
 
         const textContent = message.content.find((block) => block.type === 'text');
         return textContent ? textContent.text : '';
       } catch (error: unknown) {
         const caughtError = error as { message?: string; status?: number; headers?: Headers };
-        console.error(`Failed with model ${model}: ${caughtError.message ?? 'Unknown error'}`);
+        const errorMessage = caughtError.message ?? '';
+
+        // Check if 400 is due to thinking mode incompatibility and adapt immediately
+        if (caughtError.status === 400) {
+          if (
+            thinkingMode !== 'adaptive' &&
+            (errorMessage.includes('thinking.type.adaptive') ||
+              errorMessage.includes('output_config.effort'))
+          ) {
+            thinkingMode = 'adaptive';
+            continue;
+          }
+
+          if (
+            thinkingMode !== 'enabled' &&
+            thinkingBudgetTokens !== undefined &&
+            (errorMessage.includes('thinking.type.enabled') ||
+              errorMessage.includes('budget_tokens'))
+          ) {
+            thinkingMode = 'enabled';
+            continue;
+          }
+
+          if (
+            thinkingMode !== 'disabled' &&
+            (errorMessage.includes('thinking') || errorMessage.includes('output_config'))
+          ) {
+            thinkingMode = 'disabled';
+            continue;
+          }
+        }
+
+        console.error(`Failed with model ${model}: ${errorMessage || 'Unknown error'}`);
 
         if (caughtError.status === 429 && attempt < maxRateLimitRetries) {
           const retryDelay = getRetryDelayMs(caughtError.headers ?? new Headers(), attempt);
           console.warn(
-            `Rate limited (429). Retrying in ${Math.round(retryDelay / 1000)}s (attempt ${(attempt + 1).toString()}/${maxRateLimitRetries.toString()})...`,
+            `Rate limited (429). Retrying in ${Math.round(retryDelay / 1000).toString()}s (attempt ${(attempt + 1).toString()}/${maxRateLimitRetries.toString()})...`,
           );
           await delay(retryDelay);
           continue;

@@ -1,4 +1,5 @@
 import ignore from 'ignore';
+import fs from 'node:fs';
 import path from 'node:path';
 
 import { type AuditContext } from '../types';
@@ -27,6 +28,17 @@ export const ignoredDirectories = [
   'local_modules',
   '.git',
   '.next',
+  '.angular',
+  '.nuxt',
+  '.output',
+  '.svelte-kit',
+  '.docusaurus',
+  '.astro',
+  '.cache',
+  '.turbo',
+  '.vercel',
+  '.temp',
+  '.tmp',
   'out',
   'docker',
   'scripts',
@@ -59,10 +71,34 @@ export const defaultIgnoreGlobs = [
   '**/reports/**',
   '**/notebook/**',
   '**/import/**',
-  '**/.cache/**',
-  '**/.turbo/**',
-  '**/.vercel/**',
 ] as const;
+
+/**
+ * Resolves standard ignore patterns for ESLint and analysis tools by combining
+ * default framework/build ignore globs, the project's .gitignore file, and monorepo workspace isolation.
+ */
+export async function getAuditIgnorePatterns(context: AuditContext): Promise<Array<string>> {
+  const { projectRoot } = context;
+  let gitignorePatterns: Array<string> = [];
+  try {
+    const gitignorePath = path.join(projectRoot, '.gitignore');
+    if (fs.existsSync(gitignorePath)) {
+      const gitignoreContent = await fs.promises.readFile(gitignorePath, 'utf8');
+      gitignorePatterns = gitignoreContent
+        .split('\n')
+        .map((line: string) => line.trim())
+        .filter((line: string) => line && !line.startsWith('#') && !line.startsWith('!'));
+    }
+  } catch {
+    // .gitignore doesn't exist or can't be read, that's okay
+  }
+
+  const workspaceIgnorePatterns = (context.workspacePaths ?? []).map(
+    (pathString: string) => `${pathString}/**`,
+  );
+
+  return [...new Set([...defaultIgnoreGlobs, ...gitignorePatterns, ...workspaceIgnorePatterns])];
+}
 
 /**
  * Utility to filter files for auditing.

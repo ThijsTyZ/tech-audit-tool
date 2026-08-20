@@ -93,6 +93,25 @@ async function runESLint() {
         lib: ['ESNext', 'DOM'],
       },
       include: ['/project/**/*'],
+      exclude: [
+        '**/node_modules/**',
+        '**/dist/**',
+        '**/build/**',
+        '**/coverage/**',
+        '**/.git/**',
+        '**/.angular/**',
+        '**/.next/**',
+        '**/.nuxt/**',
+        '**/.output/**',
+        '**/.svelte-kit/**',
+        '**/.docusaurus/**',
+        '**/.astro/**',
+        '**/.cache/**',
+        '**/.turbo/**',
+        '**/.vercel/**',
+        '**/.temp/**',
+        '**/.tmp/**',
+      ],
     };
     fs.writeFileSync(fallbackTsConfigPath, JSON.stringify(fallbackTsConfig, null, 2));
 
@@ -111,9 +130,31 @@ async function runESLint() {
       `*/*/*/*/*/*/*/*.${exts}`,
     ];
 
+    const defaultIgnores = [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/build/**',
+      '**/coverage/**',
+      '**/.git/**',
+      '**/.angular/**',
+      '**/.next/**',
+      '**/.nuxt/**',
+      '**/.output/**',
+      '**/.svelte-kit/**',
+      '**/.docusaurus/**',
+      '**/.astro/**',
+      '**/.cache/**',
+      '**/.turbo/**',
+      '**/.vercel/**',
+      '**/.temp/**',
+      '**/.tmp/**',
+    ];
+
+    const allIgnorePatterns = [...new Set([...defaultIgnores, ...ignorePatterns])];
+
     // Resolve ignore patterns to absolute paths in the container
     // This is necessary because the config file is in /tmp, so relative patterns would be wrong
-    const resolvedIgnorePatterns = ignorePatterns
+    const resolvedIgnorePatterns = allIgnorePatterns
       .map((pattern) => {
         if (pattern.startsWith('!') || pattern.startsWith('**/')) {
           return pattern;
