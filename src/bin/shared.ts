@@ -86,6 +86,8 @@ export interface CliOptions {
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --update-baseline flag
   updateBaseline?: boolean;
   baseline?: string;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --update-bundle-baseline flag
+  updateBundleBaseline?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --false-positives flag
   falsePositives?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --min-confidence flag
@@ -1907,7 +1909,11 @@ export async function auditProject(
     options,
   );
 
-  context.config = config;
+  // `--update-bundle-baseline` reaches the bundle-budget aspect through the config it reads.
+  context.config =
+    options.updateBundleBaseline === true
+      ? { ...config, bundleBudget: { ...config.bundleBudget, shouldUpdateBaseline: true } }
+      : config;
 
   const filteredAspectIds = filterAspectsByConfig(selectedAspectIds, config);
 

@@ -38,3 +38,6 @@ lint-results.json
 
 # Aspect result cache
 .techaudit-cache.json
+
+# Generated CycloneDX SBOM
+.techaudit-sbom.json
