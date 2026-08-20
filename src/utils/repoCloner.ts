@@ -4,7 +4,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { type PullRequestInfo } from './githubApi';
+export interface GenericPullRequestInfo {
+  readonly number: number;
+  readonly title: string;
+  readonly description?: string;
+  readonly baseBranch: string;
+  readonly headBranch: string;
+  readonly headSha?: string;
+  readonly cloneUrl: string;
+  readonly isFromFork: boolean;
+  readonly forkCloneUrl?: string;
+}
 
 export interface CloneResult {
   readonly cloneDirectory: string;
@@ -18,13 +28,28 @@ interface CloneOptions {
 
 const execFileAsync = promisify(execFile);
 
+function resolveGitAuthHeader(token: string): string {
+  const trimmed = token.trim();
+  if (
+    trimmed.startsWith('Bearer ') ||
+    trimmed.startsWith('bearer ') ||
+    trimmed.startsWith('Basic ') ||
+    trimmed.startsWith('basic ')
+  ) {
+    return trimmed;
+  }
+  return `Bearer ${trimmed}`;
+}
+
 async function execGit(
   gitArguments: ReadonlyArray<string>,
   cwd: string,
   token?: string,
 ): Promise<string> {
   const authArguments: Array<string> =
-    token === undefined ? [] : ['-c', `http.extraHeader=Authorization: Bearer ${token}`];
+    token === undefined
+      ? []
+      : ['-c', `http.extraHeader=Authorization: ${resolveGitAuthHeader(token)}`];
   const { stdout } = await execFileAsync('git', [...authArguments, ...gitArguments], {
     cwd,
     timeout: 120_000,
@@ -79,7 +104,7 @@ async function hasNpmLockfile(directory: string): Promise<boolean> {
 }
 
 export async function cloneForPullRequestReview(
-  prInfo: PullRequestInfo,
+  prInfo: GenericPullRequestInfo,
   token: string,
   options?: CloneOptions,
 ): Promise<CloneResult> {
@@ -96,7 +121,7 @@ export async function cloneForPullRequestReview(
   try {
     if (prInfo.isFromFork && !prInfo.forkCloneUrl) {
       throw new Error(
-        `Pull request is from a fork but no fork clone URL is available. Cannot clone the head branch.`,
+        'Pull request is from a fork but no fork clone URL is available. Cannot clone the head branch.',
       );
     }
 
