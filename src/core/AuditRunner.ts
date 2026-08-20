@@ -205,11 +205,10 @@ export class AuditRunner {
   ): Promise<AspectResult> {
     const position = `${(index + 1).toString()}/${total.toString()}`;
 
-    const cached = cacheContext?.cache.get(
-      aspect.id,
-      cacheContext.fileSetHash,
-      cacheContext.configHash,
-    );
+    const isCacheable = aspect.isResultCacheable !== false;
+    const cached = isCacheable
+      ? cacheContext?.cache.get(aspect.id, cacheContext.fileSetHash, cacheContext.configHash)
+      : undefined;
     if (cached !== undefined) {
       console.log(`Using cached result for aspect ${position}: ${aspect.name}`);
       return cached;
@@ -232,7 +231,14 @@ export class AuditRunner {
       console.log(
         `Completed aspect ${position}: ${aspect.name} (score: ${result.score.toString()})`,
       );
-      cacheContext?.cache.set(aspect.id, cacheContext.fileSetHash, cacheContext.configHash, result);
+      if (isCacheable) {
+        cacheContext?.cache.set(
+          aspect.id,
+          cacheContext.fileSetHash,
+          cacheContext.configHash,
+          result,
+        );
+      }
       return result;
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : String(error);

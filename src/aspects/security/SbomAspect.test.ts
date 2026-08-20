@@ -162,8 +162,48 @@ describe('SbomAspect', () => {
     expect(result.score).toBe(100);
     const sbom = await readSbom(projectRoot);
     expect(sbom['components']).toEqual([
-      expect.objectContaining({ name: 'react', licenses: [{ license: { name: 'MIT' } }] }),
+      {
+        type: 'library',
+        'bom-ref': 'pkg:npm/react@18.2.0',
+        name: 'react',
+        version: '18.2.0',
+        purl: 'pkg:npm/react@18.2.0',
+        // yarn.lock records no dev/production split, so no scope is asserted.
+        licenses: [{ license: { name: 'MIT' } }],
+      },
     ]);
+  });
+
+  it('does not attach a license from a different installed version of the same package', async () => {
+    const projectRoot = await createProject({
+      'package.json': JSON.stringify({ name: 'fixture', version: '1.0.0' }),
+      'yarn.lock': ['react@^17.0.0:', '  version "17.0.2"', ''].join('\n'),
+      'node_modules/react/package.json': JSON.stringify({
+        name: 'react',
+        version: '18.2.0',
+        license: 'MIT',
+      }),
+    });
+
+    await aspect.run(contextFor(projectRoot));
+
+    const sbom = await readSbom(projectRoot);
+    expect(sbom['components']).toEqual([
+      expect.not.objectContaining({ licenses: expect.anything() as unknown }),
+    ]);
+  });
+
+  it('reports a high issue when the lockfile cannot be parsed', async () => {
+    const projectRoot = await createProject({
+      'package.json': JSON.stringify({ name: 'fixture', version: '1.0.0' }),
+      'package-lock.json': '{ not valid json',
+    });
+
+    const result = await aspect.run(contextFor(projectRoot));
+
+    expect(result.issues[0]?.severity).toBe('high');
+    expect(result.issues[0]?.message).toContain('Could not parse');
+    await expect(fs.access(path.join(projectRoot, defaultSbomFileName))).rejects.toThrow();
   });
 
   it('reports a high issue when there is no lockfile to build an SBOM from', async () => {

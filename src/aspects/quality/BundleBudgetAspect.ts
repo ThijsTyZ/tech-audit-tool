@@ -19,6 +19,12 @@ interface BundleAsset {
 
 interface BudgetGroup {
   readonly label: string;
+  /**
+   * Key under which the group's size is recorded in the baseline. Labels are free-form
+   * and need not be unique, so the pattern is part of the key to keep two budgets from
+   * collapsing onto one baseline entry.
+   */
+  readonly baselineKey: string;
   readonly entry: BundleBudgetEntry;
   readonly matchedAssets: ReadonlyArray<BundleAsset>;
   readonly bytes: number;
@@ -106,6 +112,9 @@ function globToRegExp(pattern: string): RegExp {
 export class BundleBudgetAspect implements AuditAspect {
   public readonly id = 'bundle-budget' as AspectId;
   public readonly name = 'Bundle Budget Enforcement';
+  // Build output and the baseline file both live outside `context.files`, so the generic
+  // result cache cannot tell whether this aspect's inputs changed.
+  public readonly isResultCacheable = false;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const config = context.config.bundleBudget ?? {};
@@ -258,8 +267,10 @@ export class BundleBudgetAspect implements AuditAspect {
     return budgetEntries.map((entry) => {
       const matcher = globToRegExp(entry.pattern);
       const matchedAssets = assets.filter((asset) => matcher.test(asset.relativePath));
+      const label = entry.name ?? entry.pattern;
       return {
-        label: entry.name ?? entry.pattern,
+        label,
+        baselineKey: `${label}::${entry.pattern}`,
         entry,
         matchedAssets,
         bytes: matchedAssets.reduce((total, asset) => total + asset.bytes, 0),
@@ -347,11 +358,13 @@ export class BundleBudgetAspect implements AuditAspect {
     issues: Array<AuditIssue>,
   ): Promise<{ readonly penalty: number; readonly note: string }> {
     const absolutePath = this.resolveBaselinePath(context, baselinePath);
-    const baseline = isUpdateRequested ? undefined : await this.readBaseline(absolutePath);
+    // A baseline must describe the base branch, so an update request is ignored in PR mode:
+    // the committed baseline is read and compared against instead of being overwritten.
+    const isUpdateAllowed = isUpdateRequested && !context.isPullRequestMode;
+    const baseline = isUpdateAllowed ? undefined : await this.readBaseline(absolutePath);
 
     if (baseline === undefined) {
-      // Never record a baseline from a PR branch: the baseline must describe the base branch.
-      if (context.isPullRequestMode && !isUpdateRequested) {
+      if (context.isPullRequestMode) {
         issues.push({
           severity: 'info',
           message: 'No bundle baseline found, so size regressions could not be detected',
@@ -400,7 +413,7 @@ export class BundleBudgetAspect implements AuditAspect {
     let penalty = 0;
 
     for (const group of current.groups) {
-      const baselineBytes = baseline.groups[group.label];
+      const baselineBytes = baseline.groups[group.baselineKey];
       if (baselineBytes === undefined || group.matchedAssets.length === 0) {
         continue;
       }
@@ -463,10 +476,19 @@ export class BundleBudgetAspect implements AuditAspect {
         return undefined;
       }
       const baseline = parsed as BundleBaselineFile;
-      if (typeof baseline.totalBytes !== 'number' || typeof baseline.groups !== 'object') {
+      // The file is user-editable JSON, so the declared types are claims, not guarantees:
+      // a `groups` that is null or holds non-numbers would crash the comparison below.
+      const groups: unknown = baseline.groups;
+      if (!Number.isFinite(baseline.totalBytes)) {
         return undefined;
       }
-      return baseline;
+      if (typeof groups !== 'object' || groups === null || Array.isArray(groups)) {
+        return undefined;
+      }
+      if (!Object.values(groups).every((value) => Number.isFinite(value))) {
+        return undefined;
+      }
+      return { ...baseline, groups: groups as Readonly<Record<string, number>> };
     } catch {
       return undefined;
     }
@@ -485,7 +507,7 @@ export class BundleBudgetAspect implements AuditAspect {
       generatedAt: new Date().toISOString(),
       outputDirectory: current.outputDirectory,
       totalBytes: current.totalBytes,
-      groups: Object.fromEntries(current.groups.map((group) => [group.label, group.bytes])),
+      groups: Object.fromEntries(current.groups.map((group) => [group.baselineKey, group.bytes])),
     };
 
     try {
