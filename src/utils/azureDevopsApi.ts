@@ -131,13 +131,15 @@ interface AzureApiIterationsResponse {
 }
 
 interface AzureApiIterationChangesResponse {
-  readonly changeEntries: ReadonlyArray<{
-    readonly changeId: number;
+  readonly changeEntries?: ReadonlyArray<{
+    readonly changeId?: number;
     readonly item?: {
       readonly path?: string;
       readonly isFolder?: boolean;
     };
   }>;
+  readonly nextTop?: number;
+  readonly nextSkip?: number;
 }
 
 const azureDevOpsPrUrlRegex =
@@ -158,7 +160,7 @@ const azureDevOpsSshRemoteRegex =
   /ssh\.dev\.azure\.com[:/]v3\/([^/]+)\/([^/]+)\/([^/]+?)(?:\.git)?$/;
 
 const visualStudioSshRemoteRegex =
-  /([^./]+)\.vs-ssh\.visualstudio\.com[:/]v3\/([^/]+)\/([^/]+?)(?:\.git)?$/;
+  /(?:ssh:\/\/)?(?:[^@/]+@)?vs-ssh\.visualstudio\.com[:/]v3\/([^/]+)\/([^/]+)\/([^/]+?)(?:\.git)?$/;
 
 /**
  * Decode a URL-encoded segment, returning undefined when the value contains a
@@ -516,27 +518,48 @@ export async function fetchAzurePrChangedFiles(
     return new Set<string>();
   }
 
-  const changesUrl = `${organizationUrl}/${encodedProject}/_apis/git/repositories/${encodedRepo}/pullRequests/${String(prNumber)}/iterations/${String(latestIterationId)}/changes?api-version=7.1-preview.1`;
-  const changesResponse = await fetch(changesUrl, {
-    headers: {
-      Accept: 'application/json',
-      Authorization: buildAzureAuthHeader(token),
-      'User-Agent': 'tech-audit-tool',
-    },
-  });
-
-  if (!changesResponse.ok) {
-    return new Set<string>();
-  }
-
-  const changesData = (await changesResponse.json()) as AzureApiIterationChangesResponse;
   const changedFiles = new Set<string>();
+  let nextSkip: number | undefined;
+  let nextTop: number | undefined;
+  const maxPages = 50;
 
-  for (const entry of changesData.changeEntries) {
-    if (entry.item?.path && !entry.item.isFolder) {
-      // Azure paths start with '/', strip leading slash for consistency with local paths
-      const normalizedPath = entry.item.path.replace(/^\//, '');
-      changedFiles.add(normalizedPath);
+  for (let page = 0; page < maxPages; page++) {
+    let changesUrl = `${organizationUrl}/${encodedProject}/_apis/git/repositories/${encodedRepo}/pullRequests/${String(prNumber)}/iterations/${String(latestIterationId)}/changes?api-version=7.1-preview.1`;
+    if (nextSkip !== undefined) {
+      changesUrl += `&$skip=${String(nextSkip)}`;
+    }
+    if (nextTop !== undefined) {
+      changesUrl += `&$top=${String(nextTop)}`;
+    }
+
+    const changesResponse = await fetch(changesUrl, {
+      headers: {
+        Accept: 'application/json',
+        Authorization: buildAzureAuthHeader(token),
+        'User-Agent': 'tech-audit-tool',
+      },
+    });
+
+    if (!changesResponse.ok) {
+      break;
+    }
+
+    const changesData = (await changesResponse.json()) as AzureApiIterationChangesResponse;
+    const entries = changesData.changeEntries ?? [];
+
+    for (const entry of entries) {
+      if (entry.item?.path && !entry.item.isFolder) {
+        // Azure paths start with '/', strip leading slash for consistency with local paths
+        const normalizedPath = entry.item.path.replace(/^\//, '');
+        changedFiles.add(normalizedPath);
+      }
+    }
+
+    if (changesData.nextSkip !== undefined && changesData.nextSkip > (nextSkip ?? 0)) {
+      nextSkip = changesData.nextSkip;
+      nextTop = changesData.nextTop;
+    } else {
+      break;
     }
   }
 

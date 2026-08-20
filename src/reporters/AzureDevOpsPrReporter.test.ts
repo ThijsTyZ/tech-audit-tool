@@ -140,6 +140,27 @@ describe('AzureDevOpsPrReporter', () => {
       expect(markers.has('<!-- tech-audit:123456789abc -->')).toBe(true);
       expect(markers.size).toBe(1);
     });
+
+    it('extracts all markers from a summary comment containing multiple markers', () => {
+      const threads = [
+        {
+          id: 1,
+          comments: [
+            {
+              id: 10,
+              content:
+                'Summary comment:\n- Issue 1 <!-- tech-audit:111111111111 -->\n- Issue 2 <!-- tech-audit:222222222222 -->\n- Issue 3 <!-- tech-audit:333333333333 -->',
+            },
+          ],
+        },
+      ];
+
+      const markers = extractExistingMarkers(threads);
+      expect(markers.size).toBe(3);
+      expect(markers.has('<!-- tech-audit:111111111111 -->')).toBe(true);
+      expect(markers.has('<!-- tech-audit:222222222222 -->')).toBe(true);
+      expect(markers.has('<!-- tech-audit:333333333333 -->')).toBe(true);
+    });
   });
 
   describe('findFalsePositiveMarksFromThreads and collectFalsePositiveMarks', () => {
@@ -262,6 +283,44 @@ describe('AzureDevOpsPrReporter', () => {
       expect(poster.getPlacement(inlineIssue)).toBe('inline');
       expect(poster.getPlacement(fileIssue)).toBe('file');
       expect(poster.getPlacement(summaryIssue)).toBe('summary');
+    });
+
+    it('builds git diff using PR base branch and head SHA from PR info', async () => {
+      const mockPrInfo = {
+        pullRequestId: 42,
+        title: 'Feature PR',
+        targetRefName: 'refs/heads/develop',
+        sourceRefName: 'refs/heads/feature/xyz',
+        lastMergeSourceCommit: { commitId: 'abc123456789' },
+        repository: { remoteUrl: 'https://dev.azure.com/my-org/my-project/_git/my-repo' },
+      };
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue({
+          ok: true,
+          status: 200,
+          json: vi.fn().mockResolvedValue(mockPrInfo),
+        } as unknown as Response),
+      );
+
+      const diffCommandsRun: Array<string> = [];
+      mockExecAsync.mockImplementation(
+        async (cmd?: string): Promise<{ stdout: string; stderr: string }> => {
+          if (cmd) diffCommandsRun.push(cmd);
+          if (cmd?.includes('git diff')) {
+            return {
+              stdout: '+++ b/src/app.ts\n@@ -1,10 +15,5 @@\n+line 15\n',
+              stderr: '',
+            };
+          }
+          return { stdout: '', stderr: '' };
+        },
+      );
+
+      await azureDevOpsPrReporter.createInlinePoster(mockToken, '42', '/mock/root');
+
+      expect(diffCommandsRun).toContain('git diff -U0 origin/develop...abc123456789');
     });
 
     it('renders a plan with inline, file, and summary comments', async () => {

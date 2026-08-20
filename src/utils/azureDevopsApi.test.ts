@@ -191,6 +191,26 @@ describe('azureDevopsApi', () => {
       });
     });
 
+    it('parses legacy visualstudio.com SSH remote', () => {
+      const remote = 'myorg@vs-ssh.visualstudio.com:v3/myorg/myproject/myrepo';
+      expect(parseAzureRepoFromRemote(remote)).toBe('myrepo');
+      expect(parseAzureRepoContextFromRemote(remote)).toEqual({
+        organizationUrl: 'https://myorg.visualstudio.com',
+        project: 'myproject',
+        repo: 'myrepo',
+      });
+    });
+
+    it('parses legacy visualstudio.com SSH remote with ssh:// scheme and .git suffix', () => {
+      const remote = 'ssh://myorg@vs-ssh.visualstudio.com:v3/myorg/myproject/myrepo.git';
+      expect(parseAzureRepoFromRemote(remote)).toBe('myrepo');
+      expect(parseAzureRepoContextFromRemote(remote)).toEqual({
+        organizationUrl: 'https://myorg.visualstudio.com',
+        project: 'myproject',
+        repo: 'myrepo',
+      });
+    });
+
     it('returns undefined for a GitHub remote', () => {
       expect(parseAzureRepoFromRemote('git@github.com:owner/repo.git')).toBeUndefined();
       expect(parseAzureRepoContextFromRemote('git@github.com:owner/repo.git')).toBeUndefined();
@@ -374,6 +394,53 @@ describe('azureDevopsApi', () => {
       );
 
       expect(files).toEqual(new Set(['src/index.ts', 'package.json']));
+    });
+
+    it('paginates across multiple pages of changed files using nextSkip and nextTop', async () => {
+      const mockIterations = {
+        value: [{ id: 1 }],
+      };
+      const page1Changes = {
+        changeEntries: [{ changeId: 1, item: { path: '/src/file1.ts', isFolder: false } }],
+        nextSkip: 1,
+        nextTop: 1,
+      };
+      const page2Changes = {
+        changeEntries: [{ changeId: 2, item: { path: '/src/file2.ts', isFolder: false } }],
+      };
+
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: vi.fn().mockResolvedValue(mockIterations),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: vi.fn().mockResolvedValue(page1Changes),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: vi.fn().mockResolvedValue(page2Changes),
+        });
+
+      vi.stubGlobal('fetch', fetchMock);
+
+      const files = await fetchAzurePrChangedFiles(
+        'https://dev.azure.com/org',
+        'project',
+        'repo',
+        42,
+        'token',
+      );
+
+      expect(files).toEqual(new Set(['src/file1.ts', 'src/file2.ts']));
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        3,
+        expect.stringContaining('&$skip=1&$top=1'),
+        expect.any(Object),
+      );
     });
   });
 
