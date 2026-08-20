@@ -180,6 +180,22 @@ program
     'Post a real GitHub commit status check for the audit result (usable as a required check)',
   )
   .option(
+    '--diff-aware <mode>',
+    'Diff awareness mode in PR mode: suppress (PR changes only), demote (lower severity for pre-existing), off',
+  )
+  .option(
+    '--only-changed-lines',
+    'Only report issues on lines added/modified in the PR (alias for --diff-aware suppress)',
+  )
+  .option(
+    '--strict-diff',
+    'Strict PR diff mode: only report issues on lines modified in the PR (alias for --diff-aware suppress)',
+  )
+  .option(
+    '--include-outside-diff',
+    'Include comments for issues outside the PR diff when posting PR comments',
+  )
+  .option(
     '--badge-output <path>',
     'Write a shields.io endpoint JSON badge reflecting the score to this path',
   )

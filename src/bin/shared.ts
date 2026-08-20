@@ -26,6 +26,7 @@ import {
   type AuditIssue,
   type AuditResult,
   type Confidence,
+  type DiffAwareMode,
   type FixSuggestion,
   type Severity,
 } from '../types';
@@ -97,6 +98,13 @@ export interface CliOptions {
   issuesOnly?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --set-commit-status flag
   setCommitStatus?: boolean;
+  diffAware?: DiffAwareMode;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --only-changed-lines flag
+  onlyChangedLines?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --strict-diff flag
+  strictDiff?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --include-outside-diff flag
+  includeOutsideDiff?: boolean;
   badgeOutput?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-cache flag
   cache?: boolean;
@@ -741,6 +749,36 @@ async function collectProjectFiles(
   }
 }
 
+function resolveDiffAwareConfig(
+  rawConfig: AuditConfig,
+  options: CliOptions,
+  isPrMode: boolean,
+): AuditConfig['diffAware'] {
+  const rawDiffAware =
+    options.diffAware ??
+    (options.onlyChangedLines === true || options.strictDiff === true ? 'suppress' : undefined);
+
+  if (rawDiffAware !== undefined) {
+    return { ...rawConfig.diffAware, mode: rawDiffAware };
+  }
+  if (isPrMode && rawConfig.diffAware?.mode === undefined) {
+    return { ...rawConfig.diffAware, mode: 'suppress' };
+  }
+  return rawConfig.diffAware;
+}
+
+function applyDiffAwareToConfig(
+  rawConfig: AuditConfig,
+  options: CliOptions,
+  isPrMode: boolean,
+): AuditConfig {
+  const diffAware = resolveDiffAwareConfig(rawConfig, options, isPrMode);
+  if (diffAware !== undefined) {
+    return { ...rawConfig, diffAware };
+  }
+  return rawConfig;
+}
+
 async function buildAuditContext(
   project: ProjectInfo,
   allProjects: ReadonlyArray<ProjectInfo>,
@@ -764,7 +802,10 @@ async function buildAuditContext(
     options.pullRequestHead,
   );
 
-  context.config = await loadConfig(project.path);
+  const rawConfig = await loadConfig(project.path);
+  const loadedConfig = applyDiffAwareToConfig(rawConfig, options, context.isPullRequestMode);
+
+  context.config = loadedConfig;
   if (options.pullRequestTitle !== undefined) {
     context.pullRequestTitle = options.pullRequestTitle;
   }
@@ -1868,7 +1909,16 @@ async function postToGitHub(
       }
     } else if (options.report === 'github-inline-all') {
       const { githubPrReporter } = await import('../reporters/GithubPrReporter');
-      const issuesToPost = result.aspects.flatMap((aspect) => [...aspect.issues]);
+      const poster = await githubPrReporter.createInlinePoster(
+        options.githubToken,
+        options.pullRequestNumber,
+        project.path,
+      );
+      const allIssues = result.aspects.flatMap((aspect) => [...aspect.issues]);
+      const issuesToPost =
+        options.includeOutsideDiff === true
+          ? allIssues
+          : allIssues.filter((issue) => poster.getPlacement(issue) === 'inline');
       const fingerprints = computeFingerprintsByIssue(result);
 
       let fixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
@@ -1891,11 +1941,6 @@ async function postToGitHub(
       }
 
       if (options.dryRun === true) {
-        const poster = await githubPrReporter.createInlinePoster(
-          options.githubToken,
-          options.pullRequestNumber,
-          project.path,
-        );
         printDryRunPlan(poster.renderPlan(issuesToPost, fixes, fingerprints));
         return;
       }
@@ -2004,7 +2049,10 @@ async function selectAndPostAzureIssues(
     choices.push({
       name,
       value: issue,
-      checked: !isPosted && (issue.severity === 'critical' || issue.severity === 'high'),
+      checked:
+        !isPosted &&
+        placement === 'inline' &&
+        (issue.severity === 'critical' || issue.severity === 'high'),
     });
   }
 
@@ -2097,7 +2145,16 @@ async function postToAzureDevOps(
       }
     } else if (options.report === 'azure-inline-all') {
       const { azureDevOpsPrReporter } = await import('../reporters/AzureDevOpsPrReporter');
-      const issuesToPost = result.aspects.flatMap((aspect) => [...aspect.issues]);
+      const poster = await azureDevOpsPrReporter.createInlinePoster(
+        options.azureToken,
+        options.pullRequestNumber,
+        project.path,
+      );
+      const allIssues = result.aspects.flatMap((aspect) => [...aspect.issues]);
+      const issuesToPost =
+        options.includeOutsideDiff === true
+          ? allIssues
+          : allIssues.filter((issue) => poster.getPlacement(issue) === 'inline');
       const fingerprints = computeFingerprintsByIssue(result);
 
       let fixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
@@ -2120,11 +2177,6 @@ async function postToAzureDevOps(
       }
 
       if (options.dryRun === true) {
-        const poster = await azureDevOpsPrReporter.createInlinePoster(
-          options.azureToken,
-          options.pullRequestNumber,
-          project.path,
-        );
         printDryRunPlan(poster.renderPlan(issuesToPost, fixes, fingerprints));
         return;
       }
@@ -2230,7 +2282,8 @@ export async function auditProject(
     ),
   );
 
-  const config = await loadConfig(project.path);
+  const rawConfig = await loadConfig(project.path);
+  const config = applyDiffAwareToConfig(rawConfig, options, Boolean(options.pullRequestBase));
 
   const configIgnorePatterns = config.ignore ?? [];
   const files = await collectProjectFiles(project, allProjects, configIgnorePatterns);
