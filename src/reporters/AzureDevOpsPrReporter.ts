@@ -89,7 +89,7 @@ export function buildIssueMarker(issue: AuditIssue): string {
 }
 
 const falsePositiveMarkerPattern = /<!-- tech-audit-fp:([a-zA-Z0-9_-]+) -->/;
-const issueMarkerPattern = /<!-- tech-audit:([a-f0-9]{12}) -->/;
+const issueMarkerPattern = /<!-- tech-audit:[a-f0-9]{12} -->/g;
 const falsePositiveReplyPattern = /\/tech-audit\s+false-positive:\s*(.+)/i;
 
 /**
@@ -319,16 +319,28 @@ async function getDiffLines(
   repoContext: AzureRepoContext,
   prNumber: number,
   token: string,
+  baseBranch?: string,
+  headSha?: string,
 ): Promise<ReadonlyMap<string, ReadonlySet<number>>> {
   // First try local git diff if projectRoot is present
   if (projectRoot) {
-    try {
-      const { stdout } = await execAsync('git diff -U0 origin/main...HEAD', { cwd: projectRoot });
-      if (stdout.trim().length > 0) {
-        return parseDiffValidLinesFromGitDiff(stdout);
+    const targetRef = baseBranch ? `origin/${baseBranch}` : 'origin/main';
+    const sourceRef = headSha && headSha.length > 0 && headSha !== 'HEAD' ? headSha : 'HEAD';
+    const diffCommands = [
+      `git diff -U0 ${targetRef}...${sourceRef}`,
+      ...(baseBranch ? [`git diff -U0 ${baseBranch}...${sourceRef}`] : []),
+      'git diff -U0 HEAD~1...HEAD',
+    ];
+
+    for (const cmd of diffCommands) {
+      try {
+        const { stdout } = await execAsync(cmd, { cwd: projectRoot });
+        if (stdout.trim().length > 0) {
+          return parseDiffValidLinesFromGitDiff(stdout);
+        }
+      } catch {
+        // Try next diff command
       }
-    } catch {
-      // Fall through to API changed files
     }
   }
 
@@ -360,8 +372,7 @@ export function extractExistingMarkers(
     if (!thread.comments) continue;
     for (const comment of thread.comments) {
       if (!comment.content) continue;
-      const match = issueMarkerPattern.exec(comment.content);
-      if (match) {
+      for (const match of comment.content.matchAll(issueMarkerPattern)) {
         markers.add(match[0]);
       }
     }
@@ -448,6 +459,7 @@ export const azureDevOpsPrReporter = {
     const prNumber = Number(pullRequestNumber);
 
     let commitSha = '';
+    let baseBranch: string | undefined;
     try {
       const prInfo = await fetchAzurePullRequestInfo(
         repoContext.organizationUrl,
@@ -457,6 +469,7 @@ export const azureDevOpsPrReporter = {
         token,
       );
       commitSha = prInfo.headSha;
+      baseBranch = prInfo.baseBranch;
     } catch {
       // Fallback: try az CLI if local
       if (projectRoot) {
@@ -466,6 +479,7 @@ export const azureDevOpsPrReporter = {
           projectRoot,
         );
         if (branches) {
+          baseBranch = branches.baseBranch;
           try {
             const { stdout } = await execAsync('git rev-parse HEAD', { cwd: projectRoot });
             commitSha = stdout.trim();
@@ -477,7 +491,7 @@ export const azureDevOpsPrReporter = {
     }
 
     const [diffLines, existingThreads] = await Promise.all([
-      getDiffLines(projectRoot, repoContext, prNumber, token),
+      getDiffLines(projectRoot, repoContext, prNumber, token, baseBranch, commitSha),
       fetchAzurePrThreads(
         repoContext.organizationUrl,
         repoContext.project,
