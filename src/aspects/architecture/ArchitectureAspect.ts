@@ -9,6 +9,7 @@ import {
   type Severity,
   type AspectId,
 } from '../../types';
+import { parseAiResponse } from '../../utils/aiResponseParser';
 import { runChunkedAiAnalysis } from '../../utils/chunkedAiAnalysis';
 import { chunkDiffText } from '../../utils/diffContext';
 import { buildPullRequestPromptContext } from '../../utils/promptContext';
@@ -97,7 +98,7 @@ export class ArchitectureAspect implements AuditAspect {
         context.aiService,
         systemPrompt,
         prompts,
-        (response) => this.parseAiResponse(response),
+        (response) => parseAiResponse<ArchitectureAnalysisResult>(response),
       );
 
       return this.mergeResults(
@@ -286,32 +287,6 @@ Rules for recommendations:
 - For project-wide issues, point at the most relevant config file (e.g. tsconfig.json for compiler settings, package.json for dependency issues).
 - "recommendation" is a concrete, actionable fix instruction (what to change and to what value), not a restatement of the problem.
 `;
-  }
-
-  private parseAiResponse(response: string): ArchitectureAnalysisResult {
-    try {
-      // 1. Strip markdown code blocks if present
-      let cleanResponse = response.trim();
-      if (cleanResponse.startsWith('```json')) {
-        cleanResponse = cleanResponse.replace(/^```json/, '').replace(/```$/, '');
-      } else if (cleanResponse.startsWith('```')) {
-        cleanResponse = cleanResponse.replace(/^```/, '').replace(/```$/, '');
-      }
-
-      // 2. Find the first JSON object if there's extra text
-      const jsonStart = cleanResponse.indexOf('{');
-      const jsonEnd = cleanResponse.lastIndexOf('}');
-
-      if (jsonStart !== -1 && jsonEnd !== -1 && jsonEnd > jsonStart) {
-        cleanResponse = cleanResponse.slice(jsonStart, jsonEnd + 1);
-        return JSON.parse(cleanResponse) as ArchitectureAnalysisResult;
-      }
-
-      throw new Error('No JSON object found in response');
-    } catch (error) {
-      console.error('Failed to parse AI response. Raw output:', response);
-      throw new Error(`Parse error: ${error instanceof Error ? error.message : String(error)}`);
-    }
   }
 
   private mapRecommendationsToIssues(

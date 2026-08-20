@@ -212,7 +212,7 @@ If no local checkout is found, the tool falls back to cloning the repository (wh
 
 #### Review by Azure DevOps PR URL
 
-You can also review a pull request hosted on Azure DevOps by passing its URL:
+You can review a pull request hosted on Azure DevOps by passing its URL:
 
 ```bash
 npm run review-pr -- "https://dev.azure.com/<org>/<project>/_git/<repo>/pullrequest/123"
@@ -221,18 +221,15 @@ npm run review-pr -- "https://dev.azure.com/<org>/<project>/_git/<repo>/pullrequ
 This will:
 
 1. Parse the URL to determine the organization, project, repo, and PR number (URL-encoded spaces such as `Waste%20Vision` are decoded automatically)
-2. Look for a local checkout of the repository (current directory first, then project history)
-3. Use the `az` CLI (`az repos pr show`) to resolve the base and head branches, then `git fetch` the latest refs
-4. Run the audit locally over the changed files
-
-If the `az` CLI cannot resolve the branches, the tool falls back to interactive base-branch selection.
+2. Look for a local checkout of the repository (current directory first, then project history in `~/.tech-audit-history.json`)
+3. Use the Azure DevOps REST API (or `az repos pr show`) to resolve base/head branches and PR metadata, then `git fetch` the latest refs
+4. If no local checkout is found, automatically clone the repository into a temporary directory using your Azure token
+5. Run the audit over the changed files
+6. Optionally post inline comment threads, summary threads, and commit/PR status checks back to Azure DevOps!
 
 **Prerequisites for Azure DevOps mode:**
 
-- A **local checkout** of the repository is required — cloning from Azure DevOps is not supported.
-- The [Azure CLI](https://learn.microsoft.com/cli/azure/) must be installed and authenticated (`az login`), with the DevOps extension installed (`az extension add --name azure-devops`).
-
-> **Note:** Azure DevOps support is **review-only** — results are not posted back to the PR. Posting comments is currently available for GitHub PRs only.
+- Provide an Azure DevOps token via `--azure-token`, `AZURE_DEVOPS_TOKEN`, `AZURE_DEVOPS_EXT_PAT`, or `SYSTEM_ACCESSTOKEN` (in Azure Pipelines), OR have the [Azure CLI](https://learn.microsoft.com/cli/azure/) authenticated (`az login`).
 
 #### Manual branch selection
 
@@ -248,23 +245,33 @@ npm run review-pr -- --pr-base main --pr-head my-feature-branch
 # Automatically post the results to a GitHub PR
 npm run review-pr -- --pr-base main --pr-number 123 --github-token $GITHUB_TOKEN
 
+# Automatically post the results to an Azure DevOps PR
+npm run review-pr -- --pr-base main --pr-number 123 --azure-token $AZURE_DEVOPS_TOKEN
+
 # Suppress baselined issues and hide low-confidence findings
 npm run review-pr -- --pr-base main --baseline .techauditrc.baseline.json --min-confidence high
 
-# Post a real GitHub commit status check and write a score badge
+# Post a real commit status check (GitHub or Azure DevOps) and write a score badge
 npm run review-pr -- --pr-url https://github.com/owner/repo/pull/123 --github-token $GITHUB_TOKEN \
   --set-commit-status --badge-output tech-audit-badge.json
+
+npm run review-pr -- --pr-url "https://dev.azure.com/org/project/_git/repo/pullrequest/123" \
+  --azure-token $AZURE_DEVOPS_TOKEN --set-commit-status --badge-output tech-audit-badge.json
 ```
 
 See [Configuration](#configuration) for the `--baseline` and `--min-confidence` options.
 
 #### Remote PR review (clone-based)
 
-For repos you don't have locally, use `--pr-url` or `--repo` with `--pr-number`. This clones the repository into a temporary directory and requires a `GITHUB_TOKEN`:
+For repos you don't have locally, use `--pr-url` or `--repo` with `--pr-number`. This clones the repository into a temporary directory:
 
 ```bash
+# GitHub remote PR review
 npm run review-pr -- --pr-url https://github.com/owner/repo/pull/123 --github-token $GITHUB_TOKEN
 npm run review-pr -- --repo owner/repo --pr-number 123 --github-token $GITHUB_TOKEN
+
+# Azure DevOps remote PR review
+npm run review-pr -- --pr-url "https://dev.azure.com/org/project/_git/repo/pullrequest/123" --azure-token $AZURE_DEVOPS_TOKEN
 ```
 
 Alternatively, you can invoke PR mode via the standard audit command:
