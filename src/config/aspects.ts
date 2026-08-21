@@ -35,6 +35,7 @@ import { CodeCompleteAspect } from '../aspects/quality/CodeCompleteAspect';
 import { CommentedCodeAspect } from '../aspects/quality/CommentedCodeAspect';
 import { ComplexityAspect } from '../aspects/quality/ComplexityAspect';
 import { ConsistencyAspect } from '../aspects/quality/ConsistencyAspect';
+import { CssStylingQualityAspect } from '../aspects/quality/CssStylingQualityAspect';
 import { DeadCodeAspect } from '../aspects/quality/DeadCodeAspect';
 import { DocumentationAspect } from '../aspects/quality/DocumentationAspect';
 import { DryAnalysisAspect } from '../aspects/quality/DryAnalysisAspect';
@@ -626,6 +627,17 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'quality',
     isPullRequestRelevant: true,
     create: () => new StructuredLoggingQualityAspect(),
+  },
+  {
+    id: 'css-styling-quality' as AspectId,
+    name: 'CSS / Styling Quality',
+    description:
+      'Flags !important overuse, inline styles instead of classes/tokens, likely-dead CSS selectors, and raw z-index magic values (sprawl)',
+    value: 'css-styling-quality',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasUi,
+    create: () => new CssStylingQualityAspect(),
   },
   {
     id: 'async-patterns' as AspectId,
