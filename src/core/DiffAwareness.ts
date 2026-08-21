@@ -1,6 +1,7 @@
 import path from 'node:path';
 
 import {
+  type AspectId,
   type AspectResult,
   type AuditContext,
   type AuditIssue,
@@ -19,15 +20,32 @@ const demotedSeverities: Readonly<Record<Severity, Severity>> = {
   info: 'info',
 };
 
+const prProcessAspectIds = new Set<string>([
+  'pr-size',
+  'pr-description',
+  'branch-hygiene',
+  'commit-message-quality',
+  'generated-file-edits',
+]);
+
 function classifyIssue(
   issue: AuditIssue,
   rangesByAbsolutePath: ReadonlyMap<string, ReadonlyArray<LineRange>>,
   projectRoot: string,
+  aspectId?: AspectId,
 ): IssueClassification {
-  if (issue.filePath === undefined) {
-    // Project-level findings (missing config, failed tooling) cannot be located
-    // in the diff; leave them untouched.
+  if (issue.isExecutionFailure === true) {
+    // Aspect timeouts/errors report tooling failure, not a finding about the
+    // audited code; never suppress or demote them.
     return 'in-diff';
+  }
+
+  if (issue.filePath === undefined) {
+    if (aspectId !== undefined && prProcessAspectIds.has(aspectId)) {
+      return 'in-diff';
+    }
+    // General project-level findings without a file path are outside the PR diff.
+    return 'pre-existing';
   }
 
   const absolutePath = path.resolve(projectRoot, issue.filePath);
@@ -68,7 +86,7 @@ function processAspectResult(
   const processedIssues: Array<AuditIssue> = [];
 
   for (const issue of result.issues) {
-    if (classifyIssue(issue, rangesByAbsolutePath, projectRoot) === 'in-diff') {
+    if (classifyIssue(issue, rangesByAbsolutePath, projectRoot, result.aspectId) === 'in-diff') {
       processedIssues.push(issue);
       continue;
     }
@@ -87,8 +105,14 @@ function processAspectResult(
   const action = mode === 'demote' ? 'demoted' : 'suppressed';
   const note = `_Diff-aware PR mode: ${action} ${preExistingCount.toString()} pre-existing issue${issueCountSuffix} outside the PR diff._`;
 
+  let updatedSummary = result.summary;
+  if (mode === 'suppress' && processedIssues.length === 0 && result.issues.length > 0) {
+    updatedSummary = `No issues in PR diff (${preExistingCount.toString()} pre-existing issue${issueCountSuffix} suppressed).`;
+  }
+
   return {
     ...result,
+    summary: updatedSummary,
     details: result.details === '' ? note : `${result.details}\n\n${note}`,
     issues: processedIssues,
   };

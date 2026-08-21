@@ -19,7 +19,7 @@ import {
 } from './shared';
 import { getAvailableAspects } from '../config/aspects';
 import { detectProjectProfile, formatProfileSummary } from '../core/ProjectProfileDetector';
-import { type Severity } from '../types';
+import { type DiffAwareMode, type Severity } from '../types';
 import {
   buildAzureAuthHeader,
   fetchAzurePrBranchesWithAzCli,
@@ -120,6 +120,36 @@ async function selectBaseBranch(rootDirectory: string): Promise<string> {
   return baseBranch;
 }
 
+async function selectDiffAwareScope(
+  defaultValue: DiffAwareMode = 'suppress',
+): Promise<DiffAwareMode> {
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const { scope } = (await inquirer.prompt([
+    {
+      type: 'list',
+      name: 'scope',
+      message: 'Select PR review scope:',
+      choices: [
+        {
+          name: 'PR changes only (Recommended — hide pre-existing issues outside diff)',
+          value: 'suppress',
+        },
+        {
+          name: 'All issues in modified files (Include pre-existing issues with demoted severity)',
+          value: 'demote',
+        },
+        {
+          name: 'Full project audit (No diff filtering)',
+          value: 'off',
+        },
+      ],
+      default: defaultValue,
+    },
+  ])) as { scope: DiffAwareMode };
+  return scope;
+}
+
 const program = new Command();
 
 program
@@ -173,6 +203,22 @@ program
   .option(
     '--set-commit-status',
     'Post a real commit/PR status check for the audit result (usable as a required check)',
+  )
+  .option(
+    '--diff-aware <mode>',
+    'Diff awareness mode for PR review: suppress (PR changes only), demote (lower severity for pre-existing), off (full audit)',
+  )
+  .option(
+    '--only-changed-lines',
+    'Only report issues on lines added/modified in the PR (alias for --diff-aware suppress)',
+  )
+  .option(
+    '--strict-diff',
+    'Strict PR diff mode: only report issues on lines modified in the PR (alias for --diff-aware suppress)',
+  )
+  .option(
+    '--include-outside-diff',
+    'Include comments for issues outside the PR diff when posting PR comments',
   )
   .option(
     '--badge-output <path>',
@@ -763,6 +809,17 @@ When a PR URL is passed as the first argument, the tool:
             .map((s) => s.trim().toLowerCase())
             .filter((s): s is Severity => allSeverityLevels.includes(s as Severity))
         : await selectLevelFilter();
+
+      // --- Diff-Aware Scope Selection ---
+      if (!options.diffAware) {
+        if (options.onlyChangedLines === true || options.strictDiff === true) {
+          options.diffAware = 'suppress';
+        } else if (options.nonInteractive === true) {
+          options.diffAware = 'suppress';
+        } else {
+          options.diffAware = await selectDiffAwareScope();
+        }
+      }
 
       if (options.issuesOnly !== true) {
         options.issuesOnly = await selectIssuesOnly(options.report);
