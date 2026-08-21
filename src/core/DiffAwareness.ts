@@ -34,6 +34,12 @@ function classifyIssue(
   projectRoot: string,
   aspectId?: AspectId,
 ): IssueClassification {
+  if (issue.isExecutionFailure === true) {
+    // Aspect timeouts/errors report tooling failure, not a finding about the
+    // audited code; never suppress or demote them.
+    return 'in-diff';
+  }
+
   if (issue.filePath === undefined) {
     if (aspectId !== undefined && prProcessAspectIds.has(aspectId)) {
       return 'in-diff';

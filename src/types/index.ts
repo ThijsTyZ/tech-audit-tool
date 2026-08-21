@@ -38,6 +38,12 @@ export interface AuditIssue {
   readonly details?: string;
   readonly recommendation?: string;
   readonly codeContext?: CodeContext;
+  /**
+   * Set when this issue reports that the aspect itself failed to run (timeout
+   * or thrown error), as opposed to a finding about the audited code. Diff
+   * awareness must never suppress or demote these, regardless of `filePath`.
+   */
+  readonly isExecutionFailure?: boolean;
 }
 
 export interface AspectResult {
