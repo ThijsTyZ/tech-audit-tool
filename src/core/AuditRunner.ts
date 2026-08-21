@@ -262,6 +262,7 @@ export class AuditRunner {
           {
             severity: 'critical',
             message: isTimeout ? 'Aspect execution timed out' : 'Aspect execution failed',
+            isExecutionFailure: true,
           },
         ],
       };
