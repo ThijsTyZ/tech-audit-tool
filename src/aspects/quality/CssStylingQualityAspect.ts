@@ -18,21 +18,43 @@ import { extractChangedLineRangesByFile, type LineRange } from '../../utils/unif
 
 const cssExtensions = ['.css', '.scss', '.sass', '.less'] as const;
 const markupExtensions = ['.tsx', '.jsx', '.vue', '.svelte', '.html'] as const;
+// Broader than markupExtensions: dead-CSS usage search also needs to find
+// class-name references stored in plain script files (e.g. a `theme.ts`
+// constants module), not just markup that renders them.
+const scriptExtensions = ['.ts', '.js'] as const;
 
-const importantPattern = /!\s*important/g;
+const importantPattern = /!\s*important/gi;
 const inlineStylePattern = /\bstyle\s*=\s*(?:\{\{|["'])/g;
-// A raw numeric z-index declaration — excludes `var(...)`, SCSS `$vars`, and
-// Less `@vars`, which are already tied to a shared token.
-const zindexPattern = /\bz-index\s*:\s*(-?\d+)\s*[;}]/g;
-// Excludes file paths and decimals.
-const classSelectorPattern = /(?<=^|[\s,{}>+~&(])\.([A-Za-z_-][\w-]*)/gm;
+// A raw numeric z-index declaration. The boundary after the digits is a plain
+// word boundary rather than a required `;`/`}`, so indentation-based Sass
+// (no semicolons) and a trailing `!important` are both still recognized.
+// Excludes `var(...)`, SCSS `$vars`, and Less `@vars`, which are already tied
+// to a shared token.
+const zindexPattern = /\bz-index\s*:\s*(-?\d+)\b/g;
+const classSelectorPattern = /\.([A-Za-z_-][\w-]*)/g;
 const identifierTokenPattern = /[A-Za-z_][\w-]*/g;
+
+const cssCommentPattern = /\/\*[\s\S]*?\*\//g;
+const urlFunctionPattern = /url\([^)]*\)/gi;
+const quotedStringPattern = /"[^"]*"|'[^']*'/g;
 
 const zindexSprawlThreshold = 3;
 const extremeZindexThreshold = 999;
 
 function findAllMatches(content: string, pattern: RegExp): ReadonlyArray<RegExpMatchArray> {
   return [...content.matchAll(pattern)];
+}
+
+function maskMatches(content: string, pattern: RegExp): string {
+  return content.replace(pattern, (match) => match.replaceAll(/[^\n]/g, ' '));
+}
+
+// Blanks comments, url() contents, and quoted strings before detection runs,
+// preserving length and newlines so reported line numbers stay accurate.
+function sanitizeCssContent(content: string): string {
+  const withoutComments = maskMatches(content, cssCommentPattern);
+  const withoutUrls = maskMatches(withoutComments, urlFunctionPattern);
+  return maskMatches(withoutUrls, quotedStringPattern);
 }
 
 function detectImportantOveruse(
@@ -164,13 +186,14 @@ export class CssStylingQualityAspect implements AuditAspect {
     const cssFiles = await filterSourceFiles(context, gitignoreFilter, [...cssExtensions]);
     const markupFiles = await filterSourceFiles(context, gitignoreFilter, [...markupExtensions]);
 
-    if (cssFiles.length === 0) {
+    if (cssFiles.length === 0 && markupFiles.length === 0) {
       return {
         aspectId: this.id,
         aspectName: this.name,
         score: 100,
         summary: 'No CSS/styling files detected — skipping styling quality checks.',
-        details: 'No .css, .scss, .sass, or .less files were found in the project.',
+        details:
+          'No .css, .scss, .sass, .less, or markup (.tsx, .jsx, .vue, .svelte, .html) files were found in the project.',
         issues: [],
       };
     }
@@ -188,10 +211,11 @@ export class CssStylingQualityAspect implements AuditAspect {
         const content = await context.readFile(file);
         const relativePath = toRelativePosixPath(file, context.projectRoot);
         const lineIndex = buildLineIndex(content);
-        const zindexDeclarations = detectZindexDeclarations(content, lineIndex);
+        const sanitizedContent = sanitizeCssContent(content);
+        const zindexDeclarations = detectZindexDeclarations(sanitizedContent, lineIndex);
 
         perLineIssues.push(
-          ...detectImportantOveruse(content, relativePath, lineIndex),
+          ...detectImportantOveruse(sanitizedContent, relativePath, lineIndex),
           ...buildZindexIssues(zindexDeclarations, relativePath),
         );
 
@@ -201,7 +225,7 @@ export class CssStylingQualityAspect implements AuditAspect {
           }
         }
 
-        allClassSelectors.push(...extractClassSelectors(content, relativePath, lineIndex));
+        allClassSelectors.push(...extractClassSelectors(sanitizedContent, relativePath, lineIndex));
       } catch {
         // Ignore read errors
       }
@@ -227,12 +251,15 @@ export class CssStylingQualityAspect implements AuditAspect {
     // than something meaningfully anchored to a PR's changed lines, so they
     // only run outside PR mode (mirrors FeatureFlagHygieneAspect's dead-flag
     // handling).
-    const holisticIssues: Array<AuditIssue> = context.isPullRequestMode
-      ? []
-      : [
-          ...(await this.detectDeadClassSelectors(context, allClassSelectors, markupFiles)),
-          ...this.detectZindexSprawl(zindexDeclarationsByValue),
-        ];
+    let holisticIssues: Array<AuditIssue> = [];
+    if (!context.isPullRequestMode) {
+      const scriptFiles = await filterSourceFiles(context, gitignoreFilter, [...scriptExtensions]);
+      const usageSearchFiles = [...new Set([...cssFiles, ...markupFiles, ...scriptFiles])];
+      holisticIssues = [
+        ...(await this.detectDeadClassSelectors(context, allClassSelectors, usageSearchFiles)),
+        ...this.detectZindexSprawl(zindexDeclarationsByValue),
+      ];
+    }
 
     const allIssues = [...scopedPerLineIssues, ...holisticIssues];
     const score = calculateDensityScore(allIssues, cssFiles.length + markupFiles.length);
@@ -269,7 +296,7 @@ export class CssStylingQualityAspect implements AuditAspect {
   private async detectDeadClassSelectors(
     context: AuditContext,
     classSelectors: ReadonlyArray<ClassSelectorOccurrence>,
-    markupFiles: ReadonlyArray<string>,
+    usageSearchFiles: ReadonlyArray<string>,
   ): Promise<ReadonlyArray<AuditIssue>> {
     if (classSelectors.length === 0) return [];
 
@@ -278,11 +305,7 @@ export class CssStylingQualityAspect implements AuditAspect {
     // the project references it.
     const occurrenceCounts = new Map<string, number>();
 
-    const gitignoreFilter = await createGitignoreFilter(context);
-    const cssFiles = await filterSourceFiles(context, gitignoreFilter, [...cssExtensions]);
-    const searchFiles = [...new Set([...cssFiles, ...markupFiles])];
-
-    for (const file of searchFiles) {
+    for (const file of usageSearchFiles) {
       try {
         const content = await context.readFile(file);
         countIdentifierTokens(content, occurrenceCounts);
