@@ -52,6 +52,25 @@ describe('CssStylingQualityAspect', () => {
       const result = await aspect.run(context);
       expect(result.issues.find((issue) => issue.message.includes('!important'))).toBeUndefined();
     });
+
+    it('flags !important regardless of casing', async () => {
+      const context = mockContext(['src/styles.css'], {
+        'src/styles.css': '.title {\n  color: red !IMPORTANT;\n}\n',
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues.find((issue) => issue.message.includes('!important'))).toBeDefined();
+    });
+
+    it('does not flag !important that only appears inside a comment', async () => {
+      const context = mockContext(['src/styles.css'], {
+        'src/styles.css': '/* avoid !important and z-index: 9999; */\n.title {\n  color: red;\n}\n',
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues.find((issue) => issue.message.includes('!important'))).toBeUndefined();
+      expect(result.issues.find((issue) => issue.message.includes('z-index'))).toBeUndefined();
+    });
   });
 
   describe('inline styles', () => {
@@ -88,6 +107,17 @@ describe('CssStylingQualityAspect', () => {
       const result = await aspect.run(context);
       expect(result.issues.find((issue) => issue.message.includes('Inline style'))).toBeUndefined();
     });
+
+    it('still checks markup files for inline styles when the project has no CSS files', async () => {
+      const context = mockContext(['src/Widget.tsx'], {
+        'src/Widget.tsx': 'export const Widget = () => <div style={{ color: "red" }} />;',
+      });
+
+      const result = await aspect.run(context);
+      expect(result.summary).not.toContain('skipping');
+      const issue = result.issues.find((foundIssue) => foundIssue.message.includes('Inline style'));
+      expect(issue).toBeDefined();
+    });
   });
 
   describe('likely-dead CSS', () => {
@@ -122,6 +152,35 @@ describe('CssStylingQualityAspect', () => {
 
       const result = await aspect.run(context);
       expect(result.issues.find((issue) => issue.message.includes('title'))).toBeUndefined();
+    });
+
+    it('flags both parts of a compound selector as dead when unused', async () => {
+      const context = mockContext(['src/styles.css'], {
+        'src/styles.css': '.foo.bar {\n  color: red;\n}\n',
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues.find((issue) => issue.message.includes('".foo"'))).toBeDefined();
+      expect(result.issues.find((issue) => issue.message.includes('".bar"'))).toBeDefined();
+    });
+
+    it('does not flag a class referenced only from a plain script file', async () => {
+      const context = mockContext(['src/styles.css', 'src/theme.ts'], {
+        'src/styles.css': '.highlight {\n  color: yellow;\n}\n',
+        'src/theme.ts': "export const highlightClassName = 'highlight';",
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues.find((issue) => issue.message.includes('highlight'))).toBeUndefined();
+    });
+
+    it('does not flag a selector defined only inside a comment as dead', async () => {
+      const context = mockContext(['src/styles.css'], {
+        'src/styles.css': '/* .legacy { color: red; } */\n.widget {\n  color: blue;\n}\n',
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues.find((issue) => issue.message.includes('legacy'))).toBeUndefined();
     });
   });
 
@@ -173,6 +232,27 @@ describe('CssStylingQualityAspect', () => {
       );
       expect(issue).toBeDefined();
     });
+
+    it('flags a z-index value immediately followed by !important', async () => {
+      const context = mockContext(['src/styles.css'], {
+        'src/styles.css': '.modal { z-index: 999 !important; }',
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues.find((issue) => issue.message.includes('z-index'))).toBeDefined();
+      expect(result.issues.find((issue) => issue.message.includes('!important'))).toBeDefined();
+    });
+
+    it('flags a z-index value in Sass indentation syntax with no semicolon', async () => {
+      const context = mockContext(['src/styles.sass'], {
+        'src/styles.sass': '.modal\n  z-index: 42\n  color: red\n',
+      });
+
+      const result = await aspect.run(context);
+      const issue = result.issues.find((foundIssue) => foundIssue.message.includes('z-index'));
+      expect(issue).toBeDefined();
+      expect(issue?.line).toBe(2);
+    });
   });
 
   it('returns a clean result for a well-hygienic stylesheet and component', async () => {
@@ -203,12 +283,16 @@ describe('CssStylingQualityAspect', () => {
       }) as unknown as AuditContext;
 
     it('only reports per-line issues within the changed line ranges', async () => {
+      // `.b`'s !important is pre-existing (unchanged context), so this proves
+      // diff scoping actually filters rather than reporting every match in
+      // the file — the test would still pass with a length-1 assertion even
+      // without scoping if only one !important existed at all.
       const cssContent = [
         '.a {',
         '  color: red !important;',
         '}',
         '.b {',
-        '  color: blue;',
+        '  color: blue !important;',
         '}',
       ].join('\n');
 
@@ -216,13 +300,14 @@ describe('CssStylingQualityAspect', () => {
         'diff --git a/src/styles.css b/src/styles.css',
         '--- a/src/styles.css',
         '+++ b/src/styles.css',
-        '@@ -1,3 +1,6 @@',
+        '@@ -1,6 +1,6 @@',
         ' .a {',
+        '-  color: red;',
         '+  color: red !important;',
         ' }',
-        '+.b {',
-        '+  color: blue;',
-        '+}',
+        ' .b {',
+        '   color: blue !important;',
+        ' }',
       ].join('\n');
 
       const context = mockPrContext(['src/styles.css'], { 'src/styles.css': cssContent }, diff);
@@ -234,19 +319,34 @@ describe('CssStylingQualityAspect', () => {
     });
 
     it('does not run the holistic dead-CSS or z-index sprawl checks in PR mode', async () => {
-      const cssContent = ['.orphan { color: red; }'].join('\n');
+      // This fixture is deliberately built to trigger both holistic checks
+      // outside PR mode, so this test proves they're suppressed here.
+      const cssContent = [
+        '.orphan { color: red; }',
+        '.a { z-index: 1; }',
+        '.b { z-index: 2; }',
+        '.c { z-index: 3; }',
+        '.d { z-index: 4; }',
+      ].join('\n');
       const diff = [
         'diff --git a/src/styles.css b/src/styles.css',
         '--- a/src/styles.css',
         '+++ b/src/styles.css',
-        '@@ -0,0 +1,1 @@',
+        '@@ -0,0 +1,5 @@',
         '+.orphan { color: red; }',
+        '+.a { z-index: 1; }',
+        '+.b { z-index: 2; }',
+        '+.c { z-index: 3; }',
+        '+.d { z-index: 4; }',
       ].join('\n');
 
       const context = mockPrContext(['src/styles.css'], { 'src/styles.css': cssContent }, diff);
 
       const result = await aspect.run(context);
       expect(result.issues.find((issue) => issue.message.includes('likely dead'))).toBeUndefined();
+      expect(
+        result.issues.find((issue) => issue.message.includes('different raw z-index values')),
+      ).toBeUndefined();
     });
   });
 });
