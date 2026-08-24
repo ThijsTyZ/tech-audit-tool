@@ -1,3 +1,4 @@
+import { ApiContractValidationAspect } from '../aspects/architecture/ApiContractValidationAspect';
 import { ArchitectureAspect } from '../aspects/architecture/ArchitectureAspect';
 import { ArchitectureBoundariesAspect } from '../aspects/architecture/ArchitectureBoundariesAspect';
 import { ConcernSeparationAspect } from '../aspects/architecture/ConcernSeparationAspect';
@@ -288,6 +289,17 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'architecture',
     isPullRequestRelevant: true,
     create: () => new SqlMigrationQualityAspect(),
+  },
+  {
+    id: 'api-contract-validation' as AspectId,
+    name: 'API Contract Validation',
+    description:
+      'Validates OpenAPI/Swagger and GraphQL schema contracts, cross-checks them against implemented routes/resolvers, and flags breaking schema changes in PR mode',
+    value: 'api-contract-validation',
+    category: 'architecture',
+    isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasServer,
+    create: () => new ApiContractValidationAspect(),
   },
   {
     id: 'git-hooks' as AspectId,
