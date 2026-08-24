@@ -10,8 +10,9 @@ import {
 import { calculateDensityScore } from '../../utils/aspectScoring';
 import {
   createGitignoreFilter,
-  filterSourceFiles,
+  fileFilters,
   toRelativePosixPath,
+  type GitignoreFilter,
 } from '../../utils/fileFilters';
 import { buildLineIndex, getLineNumber } from '../../utils/lineIndex';
 import { extractAddedLines } from '../../utils/unifiedDiff';
@@ -29,6 +30,71 @@ function escapeForRegExp(value: string): string {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * All project source files matching the given extensions, regardless of PR
+ * mode. Cross-checking a contract against the implementation needs the full
+ * picture — routes/resolvers defined in files the current PR didn't touch are
+ * still part of what the contract must match. The diff-aware layer
+ * (`applyDiffAwareness`) demotes/suppresses issues on unchanged lines
+ * afterwards, so aspects don't need to pre-scope their own scanning to stay
+ * PR-focused.
+ */
+function listAllSourceFiles(
+  context: AuditContext,
+  gitignoreFilter: GitignoreFilter,
+  extensions: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  return context.files.filter((file) => {
+    const relativePosixPath = toRelativePosixPath(file, context.projectRoot);
+    return (
+      !gitignoreFilter.ignores(relativePosixPath) &&
+      extensions.some((extension) => file.endsWith(extension)) &&
+      fileFilters.isSourceFile(file)
+    );
+  });
+}
+
+interface DeletedContractFiles {
+  readonly openApi: ReadonlyArray<string>;
+  readonly graphQl: ReadonlyArray<string>;
+}
+
+/**
+ * Contract/schema files that were removed by this PR: present in the diff's
+ * changed paths but no longer in the current tree, so `loadOpenApiContracts`/
+ * `loadGraphQlSchemaFiles` (which read from `context.files`) never see them.
+ * Without this, deleting the only contract file looks like "no contract" and
+ * the deletion — the most breaking change possible — goes unreported.
+ */
+async function findDeletedContractFiles(
+  context: AuditContext,
+  gitignoreFilter: GitignoreFilter,
+  existingOpenApiPaths: ReadonlySet<string>,
+  existingGraphQlPaths: ReadonlySet<string>,
+): Promise<DeletedContractFiles> {
+  if (!context.isPullRequestMode) return { openApi: [], graphQl: [] };
+
+  const changedFiles = await context.getChangedFiles();
+  const openApi: Array<string> = [];
+  const graphQl: Array<string> = [];
+
+  for (const file of changedFiles) {
+    const relativePath = toRelativePosixPath(file, context.projectRoot);
+    if (gitignoreFilter.ignores(relativePath)) continue;
+
+    if (openApiFileNamePattern.test(relativePath) && !existingOpenApiPaths.has(relativePath)) {
+      openApi.push(relativePath);
+    } else if (
+      graphQlFileExtensionPattern.test(relativePath) &&
+      !existingGraphQlPaths.has(relativePath)
+    ) {
+      graphQl.push(relativePath);
+    }
+  }
+
+  return { openApi, graphQl };
 }
 
 // ---------------------------------------------------------------------------
@@ -94,8 +160,8 @@ function findOperationLine(content: string, rawPathKey: string, method: string):
 
 async function loadOpenApiContracts(
   context: AuditContext,
+  gitignoreFilter: GitignoreFilter,
 ): Promise<ReadonlyArray<ParsedOpenApiContract>> {
-  const gitignoreFilter = await createGitignoreFilter(context);
   const contractFiles = context.files.filter((file) => {
     const relativePath = toRelativePosixPath(file, context.projectRoot);
     return !gitignoreFilter.ignores(relativePath) && openApiFileNamePattern.test(relativePath);
@@ -236,8 +302,8 @@ interface GraphQlSchemaFile {
 
 async function loadGraphQlSchemaFiles(
   context: AuditContext,
+  gitignoreFilter: GitignoreFilter,
 ): Promise<ReadonlyArray<GraphQlSchemaFile>> {
-  const gitignoreFilter = await createGitignoreFilter(context);
   const schemaFiles = context.files.filter((file) => {
     const relativePath = toRelativePosixPath(file, context.projectRoot);
     return !gitignoreFilter.ignores(relativePath) && graphQlFileExtensionPattern.test(relativePath);
@@ -289,21 +355,30 @@ function validateGraphQlStructure(files: ReadonlyArray<GraphQlSchemaFile>): Arra
   return issues;
 }
 
-/** Finds the char index just after a balanced block's opening brace, scanning from `fromIndex`. */
+/** Finds the balanced block starting at an opening bracket, scanning from `openIndex`. */
+function extractBalancedBlock(
+  content: string,
+  openIndex: number,
+  openChar: '{' | '(',
+  closeChar: '}' | ')',
+): { readonly block: string; readonly endIndex: number } {
+  let depth = 0;
+  for (let index = openIndex; index < content.length; index += 1) {
+    const character = content.charAt(index);
+    if (character === openChar) depth += 1;
+    else if (character === closeChar) {
+      depth -= 1;
+      if (depth === 0) return { block: content.slice(openIndex + 1, index), endIndex: index };
+    }
+  }
+  return { block: content.slice(openIndex + 1), endIndex: content.length };
+}
+
 function extractBraceBlock(
   content: string,
   openBraceIndex: number,
 ): { readonly block: string; readonly endIndex: number } {
-  let depth = 0;
-  for (let index = openBraceIndex; index < content.length; index += 1) {
-    const character = content.charAt(index);
-    if (character === '{') depth += 1;
-    else if (character === '}') {
-      depth -= 1;
-      if (depth === 0) return { block: content.slice(openBraceIndex + 1, index), endIndex: index };
-    }
-  }
-  return { block: content.slice(openBraceIndex + 1), endIndex: content.length };
+  return extractBalancedBlock(content, openBraceIndex, '{', '}');
 }
 
 const topLevelKeyPattern =
@@ -467,8 +542,38 @@ function extractNestStyleRoutes(
 }
 
 const resolverMapObjectPattern = /\b(Query|Mutation|Subscription)\s*:\s*\{/g;
-const resolverDecoratorPattern =
-  /@(Query|Mutation|Subscription)\([^)]*\)\s*(?:\w+\s+)*([A-Za-z_]\w*)\s*\(/g;
+const resolverDecoratorMarkerPattern = /@(Query|Mutation|Subscription)\s*\(/g;
+const decoratorNameOptionPattern = /\bname\s*:\s*['"`]([^'"`]+)['"`]/;
+const methodNameAfterDecoratorPattern = /^\s*(?:\w+\s+)*([A-Za-z_]\w*)\s*\(/;
+
+// Extracts the field a Query/Mutation/Subscription decorator resolves,
+// honoring an explicit name option and falling back to the decorated
+// method's name. Scans the decorator's argument list with balanced-paren
+// matching rather than a single regex, so a decorator whose argument list
+// itself contains parens is still handled correctly.
+function extractResolverDecoratorFields(
+  content: string,
+  filePath: string,
+  lineIndex: ReadonlyArray<number>,
+): Array<GraphQlRootField> {
+  const fields: Array<GraphQlRootField> = [];
+
+  for (const match of content.matchAll(resolverDecoratorMarkerPattern)) {
+    const type = match[1];
+    if (type !== 'Query' && type !== 'Mutation' && type !== 'Subscription') continue;
+
+    const openParenIndex = match.index + match[0].length - 1;
+    const { block, endIndex } = extractBalancedBlock(content, openParenIndex, '(', ')');
+    const explicitName = decoratorNameOptionPattern.exec(block)?.[1];
+    const methodMatch = methodNameAfterDecoratorPattern.exec(content.slice(endIndex + 1));
+    const field = explicitName ?? methodMatch?.[1];
+    if (field === undefined) continue;
+
+    fields.push({ type, field, filePath, line: getLineNumber(lineIndex, match.index) });
+  }
+
+  return fields;
+}
 
 function extractResolverFields(
   content: string,
@@ -488,17 +593,7 @@ function extractResolverFields(
     }
   }
 
-  for (const match of content.matchAll(resolverDecoratorPattern)) {
-    const type = match[1];
-    const field = match[2];
-    if (
-      (type !== 'Query' && type !== 'Mutation' && type !== 'Subscription') ||
-      field === undefined
-    ) {
-      continue;
-    }
-    fields.push({ type, field, filePath, line: getLineNumber(lineIndex, match.index) });
-  }
+  fields.push(...extractResolverDecoratorFields(content, filePath, lineIndex));
 
   return fields;
 }
@@ -642,10 +737,19 @@ function extractRemovedLines(diffText: string): ReadonlyArray<RemovedDiffLine> {
   return removedLines;
 }
 
-const openApiPathKeyLinePattern = /^\s{2}(\/[^:\s]*):\s*$/;
-const openApiOperationIdLinePattern = /^\s*operationId:\s*(\S+)/;
-const graphQlTypeDeclLinePattern = /^\s*(?:extend\s+)?type\s+(\w+)\s*\{/;
-const graphQlFieldLinePattern = /^\s*([A-Za-z_]\w*)\s*(?:\([^)]*\))?\s*:\s*([\w[\]!]+)/;
+// YAML-style path key, any indentation: `  /legacy:`
+const openApiYamlPathKeyLinePattern = /^\s*(\/[^:\s]*):\s*$/;
+// JSON-style path key, any indentation: `  "/legacy": {`
+const openApiJsonPathKeyLinePattern = /^\s*"(\/[^"]*)"\s*:\s*\{\s*$/;
+// operationId, YAML (`operationId: getLegacy`) or JSON (`"operationId": "getLegacy",`)
+const openApiOperationIdLinePattern = /^\s*"?operationId"?\s*:\s*"?([\w.-]+)"?,?\s*$/;
+
+function extractOpenApiRemovedPathKey(content: string): string | undefined {
+  return (
+    openApiYamlPathKeyLinePattern.exec(content)?.[1] ??
+    openApiJsonPathKeyLinePattern.exec(content)?.[1]
+  );
+}
 
 function detectOpenApiBreakingChanges(diffText: string, filePath: string): Array<AuditIssue> {
   const removedLines = extractRemovedLines(diffText);
@@ -655,12 +759,12 @@ function detectOpenApiBreakingChanges(diffText: string, filePath: string): Array
   for (const { anchorLine, content } of removedLines) {
     if (addedTextSet.has(content.trim())) continue;
 
-    const pathMatch = openApiPathKeyLinePattern.exec(content);
-    if (pathMatch?.[1]) {
+    const removedPath = extractOpenApiRemovedPathKey(content);
+    if (removedPath !== undefined) {
       issues.push({
         severity: 'high',
         confidence: 'medium',
-        message: `OpenAPI contract removed path "${pathMatch[1]}" — breaking change for any client still calling it.`,
+        message: `OpenAPI contract removed path "${removedPath}" — breaking change for any client still calling it.`,
         filePath,
         line: anchorLine,
         recommendation:
@@ -686,28 +790,208 @@ function detectOpenApiBreakingChanges(diffText: string, filePath: string): Array
   return issues;
 }
 
+interface GraphQlDiffLine {
+  readonly kind: 'added' | 'removed';
+  readonly anchorLine: number;
+  readonly blockKind: 'type' | 'input' | undefined;
+  readonly blockName: string | undefined;
+  readonly content: string;
+}
+
+const graphQlBlockDeclPattern = /^\s*(?:extend\s+)?(type|input)\s+(\w+)\s*\{/;
+const graphQlFieldLinePattern = /^\s*([A-Za-z_]\w*)\s*(?:\(([^)]*)\))?\s*:\s*([\w[\]!]+)/;
+const graphQlArgumentPattern = /^\s*([A-Za-z_]\w*)\s*:\s*([\w[\]!]+)/;
+
+/**
+ * Walks a unified diff, classifying each removed/added line and tagging it
+ * with the enclosing `type`/`input` block — tracked via brace depth across
+ * context and changed lines, reset per hunk since a hunk's start may not be
+ * visible. Field comparisons key on (block name, field name) so a field named
+ * e.g. "id" added under one type can't mask a same-named field removed under
+ * a different type (GraphQL type names are globally unique, so the bare name
+ * is enough to disambiguate).
+ */
+interface BlockTrackerState {
+  braceDepth: number;
+  blockKind: 'type' | 'input' | undefined;
+  blockName: string | undefined;
+  blockBodyDepth: number | undefined;
+}
+
+function createBlockTrackerState(): BlockTrackerState {
+  return { braceDepth: 0, blockKind: undefined, blockName: undefined, blockBodyDepth: undefined };
+}
+
+function resetBlockTrackerState(state: BlockTrackerState): void {
+  state.braceDepth = 0;
+  state.blockKind = undefined;
+  state.blockName = undefined;
+  state.blockBodyDepth = undefined;
+}
+
+/** Updates block-context tracking for one diff line: detects entering a new `type`/`input` block and leaving it via brace depth. */
+function updateBlockTracker(content: string, state: BlockTrackerState): void {
+  const blockMatch = graphQlBlockDeclPattern.exec(content);
+  if (blockMatch?.[1] && blockMatch[2]) {
+    state.blockKind = blockMatch[1] === 'input' ? 'input' : 'type';
+    state.blockName = blockMatch[2];
+    state.blockBodyDepth = state.braceDepth + 1;
+  }
+
+  for (const character of content) {
+    if (character === '{') {
+      state.braceDepth++;
+    } else if (character === '}') {
+      state.braceDepth--;
+      if (state.blockBodyDepth !== undefined && state.braceDepth < state.blockBodyDepth) {
+        state.blockKind = undefined;
+        state.blockName = undefined;
+        state.blockBodyDepth = undefined;
+      }
+    }
+  }
+}
+
+function scanGraphQlDiffLines(diffText: string): ReadonlyArray<GraphQlDiffLine> {
+  const lines: Array<GraphQlDiffLine> = [];
+  let newFileLineNumber = 0;
+  let isInsideHunk = false;
+  const state = createBlockTrackerState();
+
+  for (const rawLine of diffText.split('\n')) {
+    const hunkMatch = hunkHeaderPattern.exec(rawLine);
+    if (hunkMatch) {
+      const capturedLineNumber = hunkMatch[1];
+      newFileLineNumber = capturedLineNumber === undefined ? 0 : Number(capturedLineNumber);
+      isInsideHunk = true;
+      resetBlockTrackerState(state);
+      continue;
+    }
+    if (rawLine.startsWith('diff ')) {
+      isInsideHunk = false;
+      continue;
+    }
+    if (!isInsideHunk || rawLine.startsWith('\\')) continue;
+
+    const marker = rawLine.charAt(0);
+    const content = rawLine.slice(1);
+    updateBlockTracker(content, state);
+
+    const { blockKind, blockName } = state;
+    if (marker === '-') {
+      lines.push({ kind: 'removed', anchorLine: newFileLineNumber, blockKind, blockName, content });
+    } else if (marker === '+') {
+      lines.push({ kind: 'added', anchorLine: newFileLineNumber, blockKind, blockName, content });
+      newFileLineNumber++;
+    } else {
+      newFileLineNumber++;
+    }
+  }
+
+  return lines;
+}
+
+function parseGraphQlArguments(argumentsText: string): ReadonlyMap<string, string> {
+  const result = new Map<string, string>();
+  if (argumentsText.trim() === '') return result;
+  for (const rawArgument of argumentsText.split(',')) {
+    const match = graphQlArgumentPattern.exec(rawArgument);
+    if (match?.[1] && match[2]) result.set(match[1], match[2]);
+  }
+  return result;
+}
+
+/**
+ * Flags argument-level breaking changes on a field whose signature appears on
+ * both sides of the diff: an existing argument tightened to non-null, or a
+ * new argument added as required. Unlike a field's own return type,
+ * nullability on an argument (input position) is always breaking when
+ * tightened — a caller that omits it, or passes null, now fails.
+ */
+function compareGraphQlArguments(
+  removedArgumentsText: string | undefined,
+  addedArgumentsText: string | undefined,
+  qualifiedFieldName: string,
+  filePath: string,
+  line: number,
+): Array<AuditIssue> {
+  if (removedArgumentsText === undefined && addedArgumentsText === undefined) return [];
+
+  const removedArguments = parseGraphQlArguments(removedArgumentsText ?? '');
+  const addedArguments = parseGraphQlArguments(addedArgumentsText ?? '');
+  const issues: Array<AuditIssue> = [];
+
+  for (const [argumentName, removedType] of removedArguments) {
+    const addedType = addedArguments.get(argumentName);
+    if (addedType === `${removedType}!`) {
+      issues.push({
+        severity: 'high',
+        confidence: 'low',
+        message: `GraphQL argument "${qualifiedFieldName}(${argumentName})" changed from nullable ${removedType} to non-null ${addedType} — breaking change for clients not passing it.`,
+        filePath,
+        line,
+        recommendation:
+          'Give the argument a default value, or keep it nullable, instead of making an existing argument required.',
+      });
+    }
+  }
+
+  for (const [argumentName, addedType] of addedArguments) {
+    if (removedArguments.has(argumentName)) continue;
+    if (addedType.endsWith('!')) {
+      issues.push({
+        severity: 'high',
+        confidence: 'low',
+        message: `GraphQL argument "${qualifiedFieldName}(${argumentName})" was added as required (${addedType}) — breaking change for existing callers that don't pass it.`,
+        filePath,
+        line,
+        recommendation:
+          'Make new arguments optional (or give them a default value) to keep the change backward-compatible.',
+      });
+    }
+  }
+
+  return issues;
+}
+
+interface GraphQlDiffFieldEntry {
+  readonly type: string;
+  readonly argumentsText: string | undefined;
+}
+
 function detectGraphQlBreakingChanges(diffText: string, filePath: string): Array<AuditIssue> {
-  const removedLines = extractRemovedLines(diffText);
-  const addedLines = extractAddedLines(diffText);
+  const diffLines = scanGraphQlDiffLines(diffText);
+  const removedLines = diffLines.filter((line) => line.kind === 'removed');
+  const addedLines = diffLines.filter((line) => line.kind === 'added');
+
   const addedTypeNames = new Set(
-    addedLines.map((line) => graphQlTypeDeclLinePattern.exec(line.content)?.[1]).filter(Boolean),
+    addedLines
+      .map((line) => graphQlBlockDeclPattern.exec(line.content)?.[2])
+      .filter((name): name is string => name !== undefined),
   );
-  const addedFieldTypeByName = new Map<string, string>();
+
+  const addedFieldByKey = new Map<string, GraphQlDiffFieldEntry>();
   for (const line of addedLines) {
     const match = graphQlFieldLinePattern.exec(line.content);
-    if (match?.[1] && match[2]) addedFieldTypeByName.set(match[1], match[2]);
+    const fieldName = match?.[1];
+    const fieldType = match?.[3];
+    if (fieldName === undefined || fieldType === undefined) continue;
+    addedFieldByKey.set(`${line.blockName ?? ''}.${fieldName}`, {
+      type: fieldType,
+      argumentsText: match?.[2],
+    });
   }
 
   const issues: Array<AuditIssue> = [];
 
-  for (const { anchorLine, content } of removedLines) {
-    const typeMatch = graphQlTypeDeclLinePattern.exec(content);
-    if (typeMatch?.[1]) {
-      if (!addedTypeNames.has(typeMatch[1])) {
+  for (const { anchorLine, content, blockKind, blockName } of removedLines) {
+    const blockMatch = graphQlBlockDeclPattern.exec(content);
+    if (blockMatch?.[1] && blockMatch[2]) {
+      if (!addedTypeNames.has(blockMatch[2])) {
         issues.push({
           severity: 'high',
           confidence: 'medium',
-          message: `GraphQL type "${typeMatch[1]}" was removed from the schema — breaking change for any query/mutation using it.`,
+          message: `GraphQL ${blockMatch[1]} "${blockMatch[2]}" was removed from the schema — breaking change for any query/mutation using it.`,
           filePath,
           line: anchorLine,
           recommendation:
@@ -719,40 +1003,60 @@ function detectGraphQlBreakingChanges(diffText: string, filePath: string): Array
 
     const fieldMatch = graphQlFieldLinePattern.exec(content);
     const fieldName = fieldMatch?.[1];
-    const removedType = fieldMatch?.[2];
+    const removedType = fieldMatch?.[3];
     if (fieldName === undefined || removedType === undefined) continue;
 
-    const addedType = addedFieldTypeByName.get(fieldName);
-    if (addedType === undefined) {
+    const key = `${blockName ?? ''}.${fieldName}`;
+    const qualifiedFieldName = blockName === undefined ? fieldName : `${blockName}.${fieldName}`;
+    const added = addedFieldByKey.get(key);
+
+    if (added === undefined) {
       issues.push({
         severity: 'high',
         confidence: 'low',
-        message: `GraphQL field "${fieldName}" was removed from the schema — breaking change for any client selecting it.`,
+        message: `GraphQL field "${qualifiedFieldName}" was removed from the schema — breaking change for any client selecting it.`,
         filePath,
         line: anchorLine,
         recommendation:
           'Deprecate the field with @deprecated before removing it, rather than removing it outright.',
       });
-    } else if (addedType === `${removedType}!`) {
-      issues.push({
-        severity: 'medium',
-        confidence: 'low',
-        message: `GraphQL field "${fieldName}" changed from nullable ${removedType} to non-null ${addedType} — breaking for clients not always providing/expecting a value.`,
-        filePath,
-        line: anchorLine,
-        recommendation:
-          'Avoid tightening nullability on an existing field; introduce a new field instead if it must be required.',
-      });
-    } else if (addedType !== removedType) {
-      issues.push({
-        severity: 'high',
-        confidence: 'low',
-        message: `GraphQL field "${fieldName}" changed type from ${removedType} to ${addedType} — breaking change.`,
-        filePath,
-        line: anchorLine,
-        recommendation:
-          "Introduce a new field for the new type instead of changing an existing field's type.",
-      });
+    } else if (added.type !== removedType) {
+      const isNullabilityTightening = added.type === `${removedType}!`;
+      if (isNullabilityTightening && blockKind === 'input') {
+        issues.push({
+          severity: 'medium',
+          confidence: 'low',
+          message: `GraphQL input field "${qualifiedFieldName}" changed from nullable ${removedType} to non-null ${added.type} — breaking for clients not always providing a value.`,
+          filePath,
+          line: anchorLine,
+          recommendation:
+            'Avoid tightening nullability on an existing input field; introduce a new field instead if it must be required.',
+        });
+      } else if (!isNullabilityTightening) {
+        issues.push({
+          severity: 'high',
+          confidence: 'low',
+          message: `GraphQL field "${qualifiedFieldName}" changed type from ${removedType} to ${added.type} — breaking change.`,
+          filePath,
+          line: anchorLine,
+          recommendation:
+            "Introduce a new field for the new type instead of changing an existing field's type.",
+        });
+      }
+      // Nullability tightened on an output field (`type`, not `input`) is
+      // backward-compatible — existing clients still get a value — so no issue.
+    }
+
+    if (added !== undefined) {
+      issues.push(
+        ...compareGraphQlArguments(
+          fieldMatch?.[2],
+          added.argumentsText,
+          qualifiedFieldName,
+          filePath,
+          anchorLine,
+        ),
+      );
     }
   }
 
@@ -768,12 +1072,25 @@ export class ApiContractValidationAspect implements AuditAspect {
   public readonly name = 'API Contract Validation';
 
   public async run(context: AuditContext): Promise<AspectResult> {
+    const gitignoreFilter = await createGitignoreFilter(context);
     const [openApiContracts, graphQlSchemaFiles] = await Promise.all([
-      loadOpenApiContracts(context),
-      loadGraphQlSchemaFiles(context),
+      loadOpenApiContracts(context, gitignoreFilter),
+      loadGraphQlSchemaFiles(context, gitignoreFilter),
     ]);
+    const deletedContractFiles = await findDeletedContractFiles(
+      context,
+      gitignoreFilter,
+      new Set(openApiContracts.map((contract) => contract.filePath)),
+      new Set(graphQlSchemaFiles.map((file) => file.filePath)),
+    );
 
-    if (openApiContracts.length === 0 && graphQlSchemaFiles.length === 0) {
+    const hasAnyContract =
+      openApiContracts.length > 0 ||
+      graphQlSchemaFiles.length > 0 ||
+      deletedContractFiles.openApi.length > 0 ||
+      deletedContractFiles.graphQl.length > 0;
+
+    if (!hasAnyContract) {
       return {
         aspectId: this.id,
         aspectName: this.name,
@@ -785,9 +1102,8 @@ export class ApiContractValidationAspect implements AuditAspect {
       };
     }
 
-    const gitignoreFilter = await createGitignoreFilter(context);
     const sourceExtensions = ['.ts', '.tsx', '.js', '.jsx'];
-    const sourceFiles = await filterSourceFiles(context, gitignoreFilter, sourceExtensions);
+    const sourceFiles = listAllSourceFiles(context, gitignoreFilter, sourceExtensions);
 
     const issues: Array<AuditIssue> = [];
     const scannedFileCount =
@@ -839,7 +1155,12 @@ export class ApiContractValidationAspect implements AuditAspect {
 
     if (context.isPullRequestMode) {
       issues.push(
-        ...(await this.detectBreakingChanges(context, openApiContracts, graphQlSchemaFiles)),
+        ...(await this.detectBreakingChanges(
+          context,
+          openApiContracts,
+          graphQlSchemaFiles,
+          deletedContractFiles,
+        )),
       );
     }
 
@@ -863,6 +1184,7 @@ export class ApiContractValidationAspect implements AuditAspect {
     context: AuditContext,
     openApiContracts: ReadonlyArray<ParsedOpenApiContract>,
     graphQlSchemaFiles: ReadonlyArray<GraphQlSchemaFile>,
+    deletedContractFiles: DeletedContractFiles,
   ): Promise<Array<AuditIssue>> {
     const changedFiles = await context.getChangedFiles();
     const changedRelativePaths = new Set(
@@ -871,21 +1193,31 @@ export class ApiContractValidationAspect implements AuditAspect {
 
     const issues: Array<AuditIssue> = [];
 
-    for (const contract of openApiContracts) {
-      if (!changedRelativePaths.has(contract.filePath)) continue;
+    const openApiPathsToCheck = [
+      ...openApiContracts
+        .filter((contract) => changedRelativePaths.has(contract.filePath))
+        .map((contract) => contract.filePath),
+      ...deletedContractFiles.openApi,
+    ];
+    for (const filePath of openApiPathsToCheck) {
       try {
-        const diff = await context.getDiff(contract.filePath);
-        issues.push(...detectOpenApiBreakingChanges(diff, contract.filePath));
+        const diff = await context.getDiff(filePath);
+        issues.push(...detectOpenApiBreakingChanges(diff, filePath));
       } catch {
         // Ignore diff errors
       }
     }
 
-    for (const file of graphQlSchemaFiles) {
-      if (!changedRelativePaths.has(file.filePath)) continue;
+    const graphQlPathsToCheck = [
+      ...graphQlSchemaFiles
+        .filter((file) => changedRelativePaths.has(file.filePath))
+        .map((file) => file.filePath),
+      ...deletedContractFiles.graphQl,
+    ];
+    for (const filePath of graphQlPathsToCheck) {
       try {
-        const diff = await context.getDiff(file.filePath);
-        issues.push(...detectGraphQlBreakingChanges(diff, file.filePath));
+        const diff = await context.getDiff(filePath);
+        issues.push(...detectGraphQlBreakingChanges(diff, filePath));
       } catch {
         // Ignore diff errors
       }
