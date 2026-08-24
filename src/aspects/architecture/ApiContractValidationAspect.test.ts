@@ -179,6 +179,48 @@ describe('ApiContractValidationAspect', () => {
       expect(breakingChange?.message).toContain('/legacy');
       expect(breakingChange?.severity).toBe('high');
     });
+
+    it('detects a removed path in a JSON contract in PR mode', async () => {
+      const finalJson = JSON.stringify(
+        {
+          openapi: '3.0.0',
+          info: { title: 'Test API', version: '1.0.0' },
+          paths: { '/users': { get: { responses: { '200': { description: 'OK' } } } } },
+        },
+        null,
+        2,
+      );
+
+      const diff = [
+        'diff --git a/openapi.json b/openapi.json',
+        '--- a/openapi.json',
+        '+++ b/openapi.json',
+        '@@ -3,6 +3,10 @@',
+        '   "info": { "title": "Test API", "version": "1.0.0" },',
+        '   "paths": {',
+        '-    "/legacy": {',
+        '-      "get": { "responses": { "200": { "description": "OK" } } }',
+        '-    },',
+        '     "/users": {',
+        '       "get": { "responses": { "200": { "description": "OK" } } }',
+        '     }',
+      ].join('\n');
+
+      const context = mockContext(
+        ['/test/openapi.json'],
+        { '/test/openapi.json': finalJson },
+        {
+          isPullRequestMode: true,
+          getChangedFiles: async () => ['/test/openapi.json'],
+          getDiff: async () => diff,
+        },
+      );
+
+      const result = await aspect.run(context);
+      const breakingChange = result.issues.find((issue) => issue.message.includes('removed path'));
+      expect(breakingChange).toBeDefined();
+      expect(breakingChange?.message).toContain('/legacy');
+    });
   });
 
   describe('GraphQL', () => {
@@ -283,7 +325,38 @@ describe('ApiContractValidationAspect', () => {
       expect(breakingChange?.severity).toBe('high');
     });
 
-    it('detects a field tightened to non-null in PR mode as a breaking change', async () => {
+    it('detects an input field tightened to non-null in PR mode as a breaking change', async () => {
+      const finalSchema = ['input UserFilter {', '  name: String!', '}'].join('\n');
+      const diff = [
+        'diff --git a/schema.graphql b/schema.graphql',
+        '--- a/schema.graphql',
+        '+++ b/schema.graphql',
+        '@@ -1,3 +1,3 @@',
+        ' input UserFilter {',
+        '-  name: String',
+        '+  name: String!',
+        ' }',
+      ].join('\n');
+
+      const context = mockContext(
+        ['/test/schema.graphql'],
+        { '/test/schema.graphql': finalSchema },
+        {
+          isPullRequestMode: true,
+          getChangedFiles: async () => ['/test/schema.graphql'],
+          getDiff: async () => diff,
+        },
+      );
+
+      const result = await aspect.run(context);
+      const breakingChange = result.issues.find((issue) =>
+        issue.message.includes('changed from nullable'),
+      );
+      expect(breakingChange).toBeDefined();
+      expect(breakingChange?.message).toContain('UserFilter.name');
+    });
+
+    it('does not flag an output field tightened to non-null (backward-compatible)', async () => {
       const finalSchema = ['type Query {', '  count: Int!', '}'].join('\n');
       const diff = [
         'diff --git a/schema.graphql b/schema.graphql',
@@ -307,11 +380,166 @@ describe('ApiContractValidationAspect', () => {
       );
 
       const result = await aspect.run(context);
-      const breakingChange = result.issues.find((issue) =>
-        issue.message.includes('changed from nullable'),
-      );
-      expect(breakingChange).toBeDefined();
-      expect(breakingChange?.message).toContain('count');
+      const breakingChange = result.issues.find((issue) => issue.message.includes('count'));
+      expect(breakingChange).toBeUndefined();
     });
+
+    it('detects an argument tightened to non-null as a breaking change', async () => {
+      const finalSchema = ['type Query {', '  search(q: String!): [String!]!', '}'].join('\n');
+      const diff = [
+        'diff --git a/schema.graphql b/schema.graphql',
+        '--- a/schema.graphql',
+        '+++ b/schema.graphql',
+        '@@ -1,3 +1,3 @@',
+        ' type Query {',
+        '-  search(q: String): [String!]!',
+        '+  search(q: String!): [String!]!',
+        ' }',
+      ].join('\n');
+
+      const context = mockContext(
+        ['/test/schema.graphql'],
+        { '/test/schema.graphql': finalSchema },
+        {
+          isPullRequestMode: true,
+          getChangedFiles: async () => ['/test/schema.graphql'],
+          getDiff: async () => diff,
+        },
+      );
+
+      const result = await aspect.run(context);
+      const breakingChange = result.issues.find((issue) => issue.message.includes('argument'));
+      expect(breakingChange).toBeDefined();
+      expect(breakingChange?.message).toContain('Query.search(q)');
+    });
+
+    it('does not let a same-named field on another type mask a removal', async () => {
+      const finalSchema = ['type Post {', '  id: ID!', '}'].join('\n');
+      const diff = [
+        'diff --git a/schema.graphql b/schema.graphql',
+        '--- a/schema.graphql',
+        '+++ b/schema.graphql',
+        '@@ -1,7 +1,3 @@',
+        '-type User {',
+        '-  id: ID!',
+        '-}',
+        '-',
+        ' type Post {',
+        '   id: ID!',
+        ' }',
+      ].join('\n');
+
+      const context = mockContext(
+        ['/test/schema.graphql'],
+        { '/test/schema.graphql': finalSchema },
+        {
+          isPullRequestMode: true,
+          getChangedFiles: async () => ['/test/schema.graphql'],
+          getDiff: async () => diff,
+        },
+      );
+
+      const result = await aspect.run(context);
+      const removedType = result.issues.find((issue) => issue.message.includes('type "User"'));
+      expect(removedType).toBeDefined();
+    });
+
+    it('extracts a @Query(() => Type) decorator resolver despite the nested parens', async () => {
+      const schema = ['type Query {', '  users: [User!]!', '}'].join('\n');
+      const resolverTs = [
+        '@Resolver()',
+        'class UserResolver {',
+        '  @Query(() => [User])',
+        '  users() {',
+        '    return [];',
+        '  }',
+        '}',
+      ].join('\n');
+
+      const context = mockContext(['/test/schema.graphql', '/test/src/resolver.ts'], {
+        '/test/schema.graphql': schema,
+        '/test/src/resolver.ts': resolverTs,
+      });
+
+      const result = await aspect.run(context);
+      const missingResolver = result.issues.find((issue) =>
+        issue.message.includes('no matching resolver was found'),
+      );
+      expect(missingResolver).toBeUndefined();
+    });
+  });
+
+  it('detects breaking changes when a PR deletes the only contract file', async () => {
+    const diff = [
+      'diff --git a/openapi.yaml b/openapi.yaml',
+      '--- a/openapi.yaml',
+      '+++ /dev/null',
+      '@@ -1,7 +0,0 @@',
+      '-openapi: 3.0.0',
+      '-info:',
+      '-  title: Test API',
+      '-  version: 1.0.0',
+      '-paths:',
+      '-  /users:',
+      '-    get:',
+    ].join('\n');
+
+    const context = mockContext(
+      [],
+      {},
+      {
+        isPullRequestMode: true,
+        getChangedFiles: async () => ['/test/openapi.yaml'],
+        getDiff: async () => diff,
+      },
+    );
+
+    const result = await aspect.run(context);
+    const breakingChange = result.issues.find((issue) => issue.message.includes('removed path'));
+    expect(breakingChange).toBeDefined();
+  });
+
+  it('builds the route index from the whole project in PR mode, not just changed files', async () => {
+    const openApiYaml = [
+      'openapi: 3.0.0',
+      'info:',
+      '  title: Test API',
+      '  version: 1.0.0',
+      'paths:',
+      '  /users:',
+      '    get:',
+      '      responses:',
+      "        '200':",
+      '          description: OK',
+      '  /posts:',
+      '    get:',
+      '      responses:',
+      "        '200':",
+      '          description: OK',
+    ].join('\n');
+    // This PR only touches routesUsers.ts. routesPosts.ts implements /posts
+    // but is untouched — its route must still count toward the implementation
+    // index, or /posts would wrongly look unimplemented.
+    const routesUsersTs = "app.get('/users', handler);";
+    const routesPostsTs = "app.get('/posts', handler);";
+
+    const context = mockContext(
+      ['/test/openapi.yaml', '/test/src/routesUsers.ts', '/test/src/routesPosts.ts'],
+      {
+        '/test/openapi.yaml': openApiYaml,
+        '/test/src/routesUsers.ts': routesUsersTs,
+        '/test/src/routesPosts.ts': routesPostsTs,
+      },
+      {
+        isPullRequestMode: true,
+        getChangedFiles: async () => ['/test/src/routesUsers.ts'],
+      },
+    );
+
+    const result = await aspect.run(context);
+    const missingInCode = result.issues.find((issue) =>
+      issue.message.includes('no matching route was found in code'),
+    );
+    expect(missingInCode).toBeUndefined();
   });
 });

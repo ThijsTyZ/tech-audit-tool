@@ -122,6 +122,28 @@ describe('ProjectProfileDetector', () => {
       expect(profile.hasUi).toBe(false);
     });
 
+    it.each([
+      '@apollo/server',
+      'apollo-server',
+      'apollo-server-express',
+      'apollo-server-fastify',
+      'graphql-yoga',
+      'mercurius',
+      'express-graphql',
+    ])('should detect hasServer for the GraphQL server dependency %s', async (dependencyName) => {
+      mocks.readFile.mockImplementation((filePath: string) => {
+        if (filePath.endsWith('package.json')) {
+          return Promise.resolve(makePackageJson({ [dependencyName]: '^1.0.0' }, {}));
+        }
+        return Promise.reject(new Error('ENOENT'));
+      });
+      mocks.access.mockImplementation(() => Promise.reject(new Error('ENOENT')));
+
+      const profile = await detectProjectProfile('/test/graphql-server-project');
+
+      expect(profile.hasServer).toBe(true);
+    });
+
     it('should detect a CLI-only JavaScript project', async () => {
       mocks.readFile.mockImplementation((filePath: string) => {
         if (filePath.endsWith('package.json')) {
