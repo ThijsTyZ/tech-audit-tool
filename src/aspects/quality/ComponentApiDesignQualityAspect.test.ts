@@ -90,6 +90,28 @@ describe('ComponentApiDesignQualityAspect', () => {
       const issue = result.issues.find((foundIssue) => foundIssue.message.includes('has 9 props'));
       expect(issue).toBeDefined();
     });
+
+    it('flags a function-declaration component whose props type is imported from another file', async () => {
+      const context = mockContext(['src/Widget.tsx', 'src/types.ts'], {
+        'src/types.ts': `
+          export interface WidgetProps {
+            a: string; b: string; c: string; d: string; e: string;
+            f: string; g: string; h: string; i: string;
+          }
+        `,
+        'src/Widget.tsx': `
+          import { WidgetProps } from './types';
+          export function Widget(props: WidgetProps) {
+            return <div>{props.a}</div>;
+          }
+        `,
+      });
+
+      const result = await aspect.run(context);
+      const issue = result.issues.find((foundIssue) => foundIssue.message.includes('has 9 props'));
+      expect(issue).toBeDefined();
+      expect(issue?.filePath).toBe('src/Widget.tsx');
+    });
   });
 
   describe('boolean-prop explosion', () => {
@@ -211,6 +233,75 @@ describe('ComponentApiDesignQualityAspect', () => {
       ).toBeUndefined();
     });
 
+    it('detects a forwarding chain using props.property member access for non-destructured components', async () => {
+      const context = mockContext(
+        ['src/Page.tsx', 'src/Section.tsx', 'src/Panel.tsx', 'src/Label.tsx'],
+        {
+          'src/Page.tsx': `
+            import { Section } from './Section';
+            export function Page(props: { title: string }) {
+              return <Section title={props.title} />;
+            }
+          `,
+          'src/Section.tsx': `
+            import { Panel } from './Panel';
+            export function Section(props: { title: string }) {
+              return <Panel title={props.title} />;
+            }
+          `,
+          'src/Panel.tsx': `
+            import { Label } from './Label';
+            export function Panel(props: { title: string }) {
+              return <Label title={props.title} />;
+            }
+          `,
+          'src/Label.tsx': `
+            export const Label = ({ title }: { title: string }) => <span>{title}</span>;
+          `,
+        },
+      );
+
+      const result = await aspect.run(context);
+      const issue = result.issues.find((foundIssue) =>
+        foundIssue.message.includes('drilled unchanged'),
+      );
+      expect(issue).toBeDefined();
+      expect(issue?.message).toContain('Page -> Section -> Panel');
+    });
+
+    it('follows a forwarding chain through a default-exported and an aliased-imported component', async () => {
+      const context = mockContext(
+        ['src/Page.tsx', 'src/Section.tsx', 'src/Panel.tsx', 'src/Label.tsx'],
+        {
+          // Default export, imported under its own name.
+          'src/Page.tsx': `
+            import Section from './Section';
+            export const Page = ({ title }: { title: string }) => <Section title={title} />;
+          `,
+          'src/Section.tsx': `
+            import { Panel as UiPanel } from './Panel';
+            const Section = ({ title }: { title: string }) => <UiPanel title={title} />;
+            export default Section;
+          `,
+          // Named export, imported under an alias.
+          'src/Panel.tsx': `
+            import { Label } from './Label';
+            export const Panel = ({ title }: { title: string }) => <Label title={title} />;
+          `,
+          'src/Label.tsx': `
+            export const Label = ({ title }: { title: string }) => <span>{title}</span>;
+          `,
+        },
+      );
+
+      const result = await aspect.run(context);
+      const issue = result.issues.find((foundIssue) =>
+        foundIssue.message.includes('drilled unchanged'),
+      );
+      expect(issue).toBeDefined();
+      expect(issue?.message).toContain('Page -> Section -> Panel');
+    });
+
     it('does not run prop-drilling detection in PR mode', async () => {
       const context = mockContext(
         ['src/Page.tsx', 'src/Section.tsx', 'src/Panel.tsx', 'src/Label.tsx'],
@@ -279,6 +370,51 @@ describe('ComponentApiDesignQualityAspect', () => {
       const baseContext = mockContext(
         ['src/Widget.tsx'],
         { 'src/Widget.tsx': wideComponentContent },
+        true,
+      );
+      const context: AuditContext = { ...baseContext, getDiff: async () => diff };
+
+      const result = await aspect.run(context);
+      expect(result.issues.some((issue) => issue.message.includes('has 9 props'))).toBe(true);
+    });
+
+    it('flags a component when only the props interface member line (not the component declaration line) is touched by the diff', async () => {
+      const widgetContent = [
+        'interface WidgetProps {',
+        '  a: string;',
+        '  b: string;',
+        '  c: string;',
+        '  d: string;',
+        '  e: string;',
+        '  f: string;',
+        '  g: string;',
+        '  h: string;',
+        '  i: string;',
+        '}',
+        'export function Widget(props: WidgetProps) {',
+        '  return <div>{props.a}</div>;',
+        '}',
+      ].join('\n');
+
+      // Only the newly-added `i` member is part of the diff — the component's
+      // own declaration line (`export function Widget...`) is unchanged context.
+      const diff = [
+        'diff --git a/src/Widget.tsx b/src/Widget.tsx',
+        '--- a/src/Widget.tsx',
+        '+++ b/src/Widget.tsx',
+        '@@ -8,6 +8,7 @@',
+        '   g: string;',
+        '   h: string;',
+        '+  i: string;',
+        ' }',
+        ' export function Widget(props: WidgetProps) {',
+        '   return <div>{props.a}</div>;',
+        ' }',
+      ].join('\n');
+
+      const baseContext = mockContext(
+        ['src/Widget.tsx'],
+        { 'src/Widget.tsx': widgetContent },
         true,
       );
       const context: AuditContext = { ...baseContext, getDiff: async () => diff };
