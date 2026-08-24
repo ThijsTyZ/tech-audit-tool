@@ -1,5 +1,11 @@
 import path from 'node:path';
-import { Node, SyntaxKind, type ParameterDeclaration, type SourceFile, type Type } from 'ts-morph';
+import {
+  Node,
+  SyntaxKind,
+  type ObjectBindingPattern,
+  type ParameterDeclaration,
+  type SourceFile,
+} from 'ts-morph';
 
 import {
   type AspectId,
@@ -38,6 +44,28 @@ interface ComponentRecord {
   readonly name: string;
   /** Maps a prop name to the child JSX tag name it's forwarded to unchanged. */
   readonly forwardsByProperty: ReadonlyMap<string, string>;
+}
+
+/** Where a component/type import's local binding actually resolves to. */
+interface ImportBinding {
+  readonly resolvedPath: string;
+  readonly exportedName: string;
+}
+
+interface ResolvedTypeMember {
+  readonly name: string;
+  readonly isBoolean: boolean;
+  readonly line: number;
+}
+
+interface ResolvedPropsType {
+  readonly members: ReadonlyArray<ResolvedTypeMember>;
+  /**
+   * Lines, in the file currently being analyzed, whose edit should count as
+   * touching this props shape for PR-mode scoping. Empty when the type is
+   * declared in a different file (that file's own diff governs its lines).
+   */
+  readonly relevantLines: ReadonlyArray<number>;
 }
 
 function isPascalCase(name: string): boolean {
@@ -98,65 +126,177 @@ function findComponentFunctions(sourceFile: SourceFile): ReadonlyArray<Component
   return candidates;
 }
 
-/**
- * Prop names for a component's single props parameter — from the destructuring
- * pattern when destructured (`{ foo, bar }`), otherwise from the resolved
- * type's own properties (`props: WidgetProps`).
- */
-function extractPropertyNames(parameter: ParameterDeclaration): ReadonlyArray<string> {
-  const nameNode = parameter.getNameNode();
-  if (Node.isObjectBindingPattern(nameNode)) {
-    const names: Array<string> = [];
-    for (const element of nameNode.getElements()) {
-      if (element.getDotDotDotToken() !== undefined) continue;
-      names.push(element.getName());
-    }
-    return names;
+function extractDestructuredPropertyNames(pattern: ObjectBindingPattern): ReadonlyArray<string> {
+  const names: Array<string> = [];
+  for (const element of pattern.getElements()) {
+    if (element.getDotDotDotToken() !== undefined) continue;
+    names.push(element.getName());
   }
-
-  return parameter
-    .getType()
-    .getProperties()
-    .map((property) => property.getName());
+  return names;
 }
 
-function isBooleanIshType(type: Type): boolean {
-  if (type.isBoolean() || type.isBooleanLiteral()) return true;
-  if (!type.isUnion()) return false;
+function isBooleanTypePart(part: string): boolean {
+  return part === 'boolean' || part === 'true' || part === 'false';
+}
 
-  const unionTypes = type.getUnionTypes();
-  const hasBoolean = unionTypes.some(
-    (memberType) => memberType.isBoolean() || memberType.isBooleanLiteral(),
-  );
-  const isBooleanOrUndefinedOnly = unionTypes.every(
-    (memberType) =>
-      memberType.isBoolean() || memberType.isBooleanLiteral() || memberType.isUndefined(),
+function isBooleanTypeNode(typeNode: Node | undefined): boolean {
+  if (typeNode === undefined) return false;
+
+  const parts = typeNode
+    .getText()
+    .split('|')
+    .map((part) => part.trim());
+
+  const hasBoolean = parts.some((part) => isBooleanTypePart(part));
+  const isBooleanOrUndefinedOnly = parts.every(
+    (part) => isBooleanTypePart(part) || part === 'undefined',
   );
   return hasBoolean && isBooleanOrUndefinedOnly;
 }
 
-/**
- * Resolves each prop name's declared type (when available) to decide whether
- * it's boolean-shaped. Falls back to an `is`/`has`/`can`/... naming
- * convention when no type information can be resolved (untyped JS props).
- */
-function extractBooleanPropertyNames(
-  parameter: ParameterDeclaration,
-  propertyNames: ReadonlyArray<string>,
-): ReadonlyArray<string> {
-  const properties = parameter.getType().getProperties();
-  if (properties.length === 0) {
-    return propertyNames.filter((name) => booleanNamingPattern.test(name));
+function membersFromTypeLiteral(typeLiteral: Node): ReadonlyArray<ResolvedTypeMember> {
+  const members: Array<ResolvedTypeMember> = [];
+  if (!Node.isTypeLiteral(typeLiteral)) return members;
+
+  for (const member of typeLiteral.getMembers()) {
+    if (!Node.isPropertySignature(member)) continue;
+    members.push({
+      name: member.getName(),
+      isBoolean: isBooleanTypeNode(member.getTypeNode()),
+      line: member.getStartLineNumber(),
+    });
+  }
+  return members;
+}
+
+/** Resolves a named type (interface or `type X = { ... }`) declared within `sourceFile` itself. */
+function findLocalNamedType(
+  sourceFile: SourceFile,
+  typeName: string,
+):
+  | { readonly members: ReadonlyArray<ResolvedTypeMember>; readonly declarationLine: number }
+  | undefined {
+  const interfaceDeclaration = sourceFile.getInterface(typeName);
+  if (interfaceDeclaration !== undefined) {
+    const members: Array<ResolvedTypeMember> = [];
+    for (const member of interfaceDeclaration.getMembers()) {
+      if (!Node.isPropertySignature(member)) continue;
+      members.push({
+        name: member.getName(),
+        isBoolean: isBooleanTypeNode(member.getTypeNode()),
+        line: member.getStartLineNumber(),
+      });
+    }
+    return { members, declarationLine: interfaceDeclaration.getStartLineNumber() };
   }
 
-  const booleanPropertyNames = new Set<string>();
-  for (const property of properties) {
-    if (isBooleanIshType(property.getTypeAtLocation(parameter))) {
-      booleanPropertyNames.add(property.getName());
+  const typeAlias = sourceFile.getTypeAlias(typeName);
+  if (typeAlias !== undefined) {
+    const aliasedTypeNode = typeAlias.getTypeNode();
+    if (aliasedTypeNode !== undefined && Node.isTypeLiteral(aliasedTypeNode)) {
+      return {
+        members: membersFromTypeLiteral(aliasedTypeNode),
+        declarationLine: typeAlias.getStartLineNumber(),
+      };
     }
   }
 
-  return propertyNames.filter((name) => booleanPropertyNames.has(name));
+  return undefined;
+}
+
+/**
+ * Resolves a named type imported from another project file by reading and
+ * parsing that file directly — the shared, isolated per-file `ts-morph`
+ * project used by this aspect has dependency resolution disabled, so the
+ * type checker alone can't see across files (`getType()` returns `any` for
+ * an imported props type).
+ */
+async function resolveImportedTypeMembers(
+  context: AuditContext,
+  graph: ProjectGraph,
+  relativePath: string,
+  typeName: string,
+): Promise<ReadonlyArray<ResolvedTypeMember> | undefined> {
+  const module = graph.modules.get(relativePath);
+  if (module === undefined) return undefined;
+
+  const importEntry = module.imports.find((entry) => entry.importedNames.includes(typeName));
+  if (importEntry === undefined) return undefined;
+
+  let importedContent: string;
+  try {
+    importedContent = await context.readFile(importEntry.resolvedPath);
+  } catch {
+    return undefined;
+  }
+
+  const importedSourceFile = parseSourceFile(importEntry.resolvedPath, importedContent);
+  if (importedSourceFile === undefined) return undefined;
+
+  try {
+    return findLocalNamedType(importedSourceFile, typeName)?.members;
+  } finally {
+    disposeSourceFile(importedSourceFile);
+  }
+}
+
+/**
+ * Resolves a component's props parameter to its member shape — from an
+ * inline type literal, a same-file interface/type alias, or (falling back)
+ * one imported from another project file.
+ */
+async function resolvePropsTypeMembers(
+  context: AuditContext,
+  graph: ProjectGraph,
+  sourceFile: SourceFile,
+  relativePath: string,
+  parameter: ParameterDeclaration,
+): Promise<ResolvedPropsType | undefined> {
+  const typeNode = parameter.getTypeNode();
+  if (typeNode === undefined) return undefined;
+
+  if (Node.isTypeLiteral(typeNode)) {
+    const members = membersFromTypeLiteral(typeNode);
+    return { members, relevantLines: members.map((member) => member.line) };
+  }
+
+  if (Node.isTypeReference(typeNode)) {
+    const typeName = typeNode.getTypeName().getText();
+
+    const local = findLocalNamedType(sourceFile, typeName);
+    if (local !== undefined) {
+      return {
+        members: local.members,
+        relevantLines: [local.declarationLine, ...local.members.map((member) => member.line)],
+      };
+    }
+
+    const importedMembers = await resolveImportedTypeMembers(
+      context,
+      graph,
+      relativePath,
+      typeName,
+    );
+    if (importedMembers !== undefined) {
+      return { members: importedMembers, relevantLines: [] };
+    }
+  }
+
+  return undefined;
+}
+
+function resolveBooleanPropertyNames(
+  propertyNames: ReadonlyArray<string>,
+  resolvedProps: ResolvedPropsType | undefined,
+): ReadonlyArray<string> {
+  if (resolvedProps === undefined || resolvedProps.members.length === 0) {
+    return propertyNames.filter((name) => booleanNamingPattern.test(name));
+  }
+
+  const booleanNames = new Set(
+    resolvedProps.members.filter((member) => member.isBoolean).map((member) => member.name),
+  );
+  return propertyNames.filter((name) => booleanNames.has(name));
 }
 
 function buildComponentIssues(
@@ -207,12 +347,16 @@ function getEnclosingJsxTagName(attribute: Node): string | undefined {
 
 /**
  * Finds, for each of a component's own props, whether it's forwarded
- * unchanged (`<Child foo={foo} />`) to a single PascalCase (component) JSX
- * child — the passthrough pattern prop-drilling chains are built from.
+ * unchanged to a single PascalCase (component) JSX child — either as a bare
+ * identifier (`<Child foo={foo} />`, destructured props) or as a member
+ * access on the props parameter itself (`<Child foo={props.foo} />`,
+ * non-destructured props) — the passthrough pattern prop-drilling chains
+ * are built from.
  */
 function findForwardingEdges(
   bodyNode: Node,
   ownPropertyNames: ReadonlyArray<string>,
+  propsParameterName: string | undefined,
 ): ReadonlyMap<string, string> {
   const ownPropertyNameSet = new Set(ownPropertyNames);
   const forwardsByProperty = new Map<string, string>();
@@ -225,8 +369,17 @@ function findForwardingEdges(
     if (initializer === undefined || !Node.isJsxExpression(initializer)) continue;
 
     const expression = initializer.getExpression();
-    if (expression === undefined || !Node.isIdentifier(expression)) continue;
-    if (expression.getText() !== attributeName) continue;
+    if (expression === undefined) continue;
+
+    const isDirectIdentifierMatch =
+      Node.isIdentifier(expression) && expression.getText() === attributeName;
+    const isPropertyAccessMatch =
+      propsParameterName !== undefined &&
+      Node.isPropertyAccessExpression(expression) &&
+      expression.getExpression().getText() === propsParameterName &&
+      expression.getName() === attributeName;
+
+    if (!isDirectIdentifierMatch && !isPropertyAccessMatch) continue;
 
     const tagName = getEnclosingJsxTagName(attribute);
     if (tagName === undefined || !isPascalCase(tagName)) continue;
@@ -235,6 +388,95 @@ function findForwardingEdges(
   }
 
   return forwardsByProperty;
+}
+
+/**
+ * Resolves a default import's local declared name — e.g. `Button`, whether
+ * it was declared as a named default-exported function or assigned to a
+ * variable and exported separately — by reading and parsing the target file.
+ * The project graph collapses every default export to the literal name
+ * `'default'`, which can't be matched back against a component's own
+ * declared name.
+ */
+async function resolveDefaultExportLocalName(
+  context: AuditContext,
+  resolvedPath: string,
+): Promise<string | undefined> {
+  let content: string;
+  try {
+    content = await context.readFile(resolvedPath);
+  } catch {
+    return undefined;
+  }
+
+  const targetSourceFile = parseSourceFile(resolvedPath, content);
+  if (targetSourceFile === undefined) return undefined;
+
+  try {
+    const symbol = targetSourceFile.getDefaultExportSymbol();
+    const [declaration] = symbol?.getDeclarations() ?? [];
+    if (declaration === undefined) return undefined;
+
+    if (Node.isExportAssignment(declaration)) {
+      const expression = declaration.getExpression();
+      return Node.isIdentifier(expression) ? expression.getText() : undefined;
+    }
+
+    if (Node.isFunctionDeclaration(declaration) || Node.isClassDeclaration(declaration)) {
+      return declaration.getName();
+    }
+
+    return undefined;
+  } finally {
+    disposeSourceFile(targetSourceFile);
+  }
+}
+
+/**
+ * Maps each of a file's imported local JSX identifiers (default, named, or
+ * aliased named imports) to the file/name they actually resolve to. The
+ * project graph alone isn't enough here: it records a default import's
+ * source name as the literal string `'default'` and a named import's source
+ * name as its *original* (pre-`as`) export name — neither matches the local
+ * JSX tag name for a default or aliased import.
+ */
+async function buildLocalImportBindings(
+  context: AuditContext,
+  sourceFile: SourceFile,
+  graph: ProjectGraph,
+  relativePath: string,
+): Promise<ReadonlyMap<string, ImportBinding>> {
+  const module = graph.modules.get(relativePath);
+  if (module === undefined) return new Map();
+
+  const resolvedPathBySpecifier = new Map<string, string>();
+  for (const importEntry of module.imports) {
+    resolvedPathBySpecifier.set(importEntry.specifier, importEntry.resolvedPath);
+  }
+
+  const bindings = new Map<string, ImportBinding>();
+
+  for (const importDeclaration of sourceFile.getImportDeclarations()) {
+    const specifier = importDeclaration.getModuleSpecifierValue();
+    const resolvedPath = resolvedPathBySpecifier.get(specifier);
+    if (resolvedPath === undefined) continue;
+
+    const defaultImport = importDeclaration.getDefaultImport();
+    if (defaultImport !== undefined) {
+      const exportedName = await resolveDefaultExportLocalName(context, resolvedPath);
+      if (exportedName !== undefined) {
+        bindings.set(defaultImport.getText(), { resolvedPath, exportedName });
+      }
+    }
+
+    for (const namedImport of importDeclaration.getNamedImports()) {
+      const exportedName = namedImport.getName();
+      const localName = namedImport.getAliasNode()?.getText() ?? exportedName;
+      bindings.set(localName, { resolvedPath, exportedName });
+    }
+  }
+
+  return bindings;
 }
 
 interface ComponentKeyRef {
@@ -248,19 +490,17 @@ function componentKey(reference: ComponentKeyRef): string {
 
 function resolveForwardTarget(
   graph: ProjectGraph,
+  importBindingsByFile: ReadonlyMap<string, ReadonlyMap<string, ImportBinding>>,
   filePath: string,
   tagName: string,
 ): ComponentKeyRef | undefined {
-  const module = graph.modules.get(filePath);
-  if (module === undefined) return undefined;
-
-  for (const importEntry of module.imports) {
-    if (importEntry.importedNames.includes(tagName)) {
-      return { filePath: importEntry.resolvedPath, name: tagName };
-    }
+  const binding = importBindingsByFile.get(filePath)?.get(tagName);
+  if (binding !== undefined) {
+    return { filePath: binding.resolvedPath, name: binding.exportedName };
   }
 
-  if (module.exports.some((exportEntry) => exportEntry.name === tagName)) {
+  const module = graph.modules.get(filePath);
+  if (module?.exports.some((exportEntry) => exportEntry.name === tagName)) {
     return { filePath, name: tagName };
   }
 
@@ -270,6 +510,7 @@ function resolveForwardTarget(
 function followForwardingChain(
   componentsByKey: ReadonlyMap<string, ComponentRecord>,
   graph: ProjectGraph,
+  importBindingsByFile: ReadonlyMap<string, ReadonlyMap<string, ImportBinding>>,
   startKey: string,
   propertyName: string,
 ): ReadonlyArray<string> {
@@ -284,7 +525,7 @@ function followForwardingChain(
     const tagName = current.forwardsByProperty.get(propertyName);
     if (tagName === undefined) break;
 
-    const target = resolveForwardTarget(graph, current.filePath, tagName);
+    const target = resolveForwardTarget(graph, importBindingsByFile, current.filePath, tagName);
     if (target === undefined) break;
 
     const targetKey = componentKey(target);
@@ -306,6 +547,7 @@ function followForwardingChain(
 function detectPropertyDrilling(
   components: ReadonlyArray<ComponentRecord>,
   graph: ProjectGraph,
+  importBindingsByFile: ReadonlyMap<string, ReadonlyMap<string, ImportBinding>>,
 ): ReadonlyArray<AuditIssue> {
   const componentsByKey = new Map<string, ComponentRecord>();
   for (const component of components) {
@@ -315,7 +557,7 @@ function detectPropertyDrilling(
   const forwardTargets = new Set<string>();
   for (const component of components) {
     for (const [propertyName, tagName] of component.forwardsByProperty) {
-      const target = resolveForwardTarget(graph, component.filePath, tagName);
+      const target = resolveForwardTarget(graph, importBindingsByFile, component.filePath, tagName);
       if (target === undefined) continue;
       forwardTargets.add(`${componentKey(target)}::${propertyName}`);
     }
@@ -330,7 +572,13 @@ function detectPropertyDrilling(
     for (const propertyName of component.forwardsByProperty.keys()) {
       if (forwardTargets.has(`${startKey}::${propertyName}`)) continue;
 
-      const chain = followForwardingChain(componentsByKey, graph, startKey, propertyName);
+      const chain = followForwardingChain(
+        componentsByKey,
+        graph,
+        importBindingsByFile,
+        startKey,
+        propertyName,
+      );
       const hopCount = chain.length - 1;
       if (hopCount < propertyDrillingHopThreshold) continue;
 
@@ -369,18 +617,85 @@ async function getChangedRangesByFile(
   }
 }
 
-function filterIssuesToChangedRanges(
-  issues: ReadonlyArray<AuditIssue>,
-  changedRangesByFile: ReadonlyMap<string, ReadonlyArray<LineRange>>,
-  projectRoot: string,
-): ReadonlyArray<AuditIssue> {
-  return issues.filter((issue) => {
-    const { line, filePath } = issue;
-    if (line === undefined || filePath === undefined) return false;
-    const ranges = changedRangesByFile.get(path.resolve(projectRoot, filePath));
-    if (!ranges) return false;
-    return ranges.some((range) => line >= range.start && line <= range.end);
-  });
+function isTouchedByDiff(
+  relevantLines: ReadonlyArray<number>,
+  changedRanges: ReadonlyArray<LineRange> | undefined,
+): boolean {
+  if (changedRanges === undefined) return false;
+  return relevantLines.some((line) =>
+    changedRanges.some((range) => line >= range.start && line <= range.end),
+  );
+}
+
+interface ComponentProcessingResult {
+  readonly issues: ReadonlyArray<AuditIssue>;
+  readonly record: ComponentRecord | undefined;
+}
+
+/**
+ * Resolves one candidate's props shape, decides (in PR mode) whether the
+ * diff actually touches it, and builds its wide-prop/boolean-explosion
+ * issues plus (outside PR mode) its forwarding record for prop-drilling.
+ * Returns `undefined` when the candidate isn't a usable component (its
+ * props shape can't be determined, or — in PR mode — the diff doesn't touch it).
+ */
+async function processComponentCandidate(
+  context: AuditContext,
+  graph: ProjectGraph,
+  sourceFile: SourceFile,
+  relativePath: string,
+  candidate: ComponentCandidate,
+  changedRanges: ReadonlyArray<LineRange> | undefined,
+): Promise<ComponentProcessingResult | undefined> {
+  const nameNode = candidate.parameter.getNameNode();
+  const resolvedProps = await resolvePropsTypeMembers(
+    context,
+    graph,
+    sourceFile,
+    relativePath,
+    candidate.parameter,
+  );
+
+  let propertyNames: ReadonlyArray<string>;
+  if (Node.isObjectBindingPattern(nameNode)) {
+    propertyNames = extractDestructuredPropertyNames(nameNode);
+  } else if (resolvedProps === undefined) {
+    return undefined;
+  } else {
+    propertyNames = resolvedProps.members.map((member) => member.name);
+  }
+  if (propertyNames.length === 0) return undefined;
+
+  if (context.isPullRequestMode) {
+    const relevantLines = [
+      candidate.line,
+      candidate.parameter.getStartLineNumber(),
+      ...(resolvedProps?.relevantLines ?? []),
+    ];
+    if (!isTouchedByDiff(relevantLines, changedRanges)) return undefined;
+  }
+
+  const booleanPropertyNames = resolveBooleanPropertyNames(propertyNames, resolvedProps);
+  const issues = buildComponentIssues(
+    candidate.name,
+    relativePath,
+    candidate.line,
+    propertyNames,
+    booleanPropertyNames,
+  );
+
+  if (context.isPullRequestMode) {
+    return { issues, record: undefined };
+  }
+
+  const propsParameterName = Node.isIdentifier(nameNode) ? nameNode.getText() : undefined;
+  const record: ComponentRecord = {
+    filePath: relativePath,
+    name: candidate.name,
+    forwardsByProperty: findForwardingEdges(candidate.bodyNode, propertyNames, propsParameterName),
+  };
+
+  return { issues, record };
 }
 
 function calculateComponentApiScore(
@@ -417,12 +732,14 @@ export class ComponentApiDesignQualityAspect implements AuditAspect {
       };
     }
 
+    const graph = await context.getProjectGraph();
     const changedRangesByFile = context.isPullRequestMode
       ? await getChangedRangesByFile(context)
       : undefined;
 
     const perComponentIssues: Array<AuditIssue> = [];
     const componentRecords: Array<ComponentRecord> = [];
+    const importBindingsByFile = new Map<string, ReadonlyMap<string, ImportBinding>>();
     let componentCount = 0;
 
     for (const file of componentFiles) {
@@ -433,30 +750,31 @@ export class ComponentApiDesignQualityAspect implements AuditAspect {
         if (!sourceFile) continue;
 
         try {
+          const changedRanges = changedRangesByFile?.get(
+            path.resolve(context.projectRoot, relativePath),
+          );
+
           for (const candidate of findComponentFunctions(sourceFile)) {
-            const propertyNames = extractPropertyNames(candidate.parameter);
-            if (propertyNames.length === 0) continue;
+            const result = await processComponentCandidate(
+              context,
+              graph,
+              sourceFile,
+              relativePath,
+              candidate,
+              changedRanges,
+            );
+            if (result === undefined) continue;
 
             componentCount += 1;
-            const booleanPropertyNames = extractBooleanPropertyNames(
-              candidate.parameter,
-              propertyNames,
-            );
-            perComponentIssues.push(
-              ...buildComponentIssues(
-                candidate.name,
-                relativePath,
-                candidate.line,
-                propertyNames,
-                booleanPropertyNames,
-              ),
-            );
+            perComponentIssues.push(...result.issues);
+            if (result.record !== undefined) componentRecords.push(result.record);
+          }
 
-            componentRecords.push({
-              filePath: relativePath,
-              name: candidate.name,
-              forwardsByProperty: findForwardingEdges(candidate.bodyNode, propertyNames),
-            });
+          if (!context.isPullRequestMode) {
+            importBindingsByFile.set(
+              relativePath,
+              await buildLocalImportBindings(context, sourceFile, graph, relativePath),
+            );
           }
         } finally {
           disposeSourceFile(sourceFile);
@@ -466,18 +784,14 @@ export class ComponentApiDesignQualityAspect implements AuditAspect {
       }
     }
 
-    const scopedPerComponentIssues = changedRangesByFile
-      ? filterIssuesToChangedRanges(perComponentIssues, changedRangesByFile, context.projectRoot)
-      : perComponentIssues;
-
     // Prop-drilling is a whole-project, cross-file heuristic (it follows
     // forwarding chains across the import graph), so — like other holistic
     // checks in this codebase — it only runs outside PR mode.
     const propertyDrillingIssues = context.isPullRequestMode
       ? []
-      : detectPropertyDrilling(componentRecords, await context.getProjectGraph());
+      : detectPropertyDrilling(componentRecords, graph, importBindingsByFile);
 
-    const allIssues = [...scopedPerComponentIssues, ...propertyDrillingIssues];
+    const allIssues = [...perComponentIssues, ...propertyDrillingIssues];
     const score = calculateComponentApiScore(allIssues, componentCount);
 
     return {
