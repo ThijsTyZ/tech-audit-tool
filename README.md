@@ -4,7 +4,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 81 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 82 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -40,6 +40,7 @@ The tool currently ships 81 audit aspects, organized by category. The canonical 
 - **Risk Hotspot Map** (`risk-hotspot-map`) — Ranks files that are both frequently changed (git churn) and highly complex, pinpointing where bugs are likely to cluster
 - **Structured Logging Quality** (`structured-logging-quality`) — Flags console.\* left in production code, unstructured logging where a structured logger is available, PII in log calls, and server handlers logging without a correlation/request ID
 - **CSS / Styling Quality** (`css-styling-quality`) — Flags `!important` overuse, inline styles instead of classes/tokens, likely-dead CSS selectors, and raw z-index magic values (sprawl)
+- **Component API Design Quality** (`component-api-design-quality`) — Flags components with too many props, boolean-prop explosion (suggest a variant/union prop instead), and props drilled unchanged through several intermediate components
 - **Async/Await Anti-Patterns** (`async-patterns`) — Detects common async/await mistakes like await-in-loop, unnecessary async, mixed styles
 - **Bundle Size Analysis** (`bundle-size`) — Identifies large dependencies, missing tree-shaking support, and known heavy packages
 - **Bundle Budget Enforcement** (`bundle-budget`) — Enforces per-route/chunk size budgets against the build output and fails on size regressions versus a recorded baseline
