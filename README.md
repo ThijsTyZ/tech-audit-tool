@@ -4,7 +4,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 81 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 82 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -71,6 +71,7 @@ The tool currently ships 81 audit aspects, organized by category. The canonical 
 - **Architecture Analysis (AI)** (`architecture-analysis`) — AI-powered architecture and design review
 - **Concern Separation** (`concern-separation`) — Detects API calls in components, global state, mixed state management
 - **SQL / Migration Quality** (`sql-migration-quality`) — Flags destructive migrations without a rollback path, foreign keys missing an index, `SELECT *` queries, and multi-statement writes without a transaction
+- **API Contract Validation** (`api-contract-validation`) — Validates OpenAPI/Swagger and GraphQL schema contracts, cross-checks them against implemented routes/resolvers, and flags breaking schema changes in PR mode
 
 ### Process
 

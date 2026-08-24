@@ -114,6 +114,13 @@ export async function detectProjectProfile(projectDirectory: string): Promise<Pr
     'koa',
     'hono',
     '@hono/node-server',
+    '@apollo/server',
+    'apollo-server',
+    'apollo-server-express',
+    'apollo-server-fastify',
+    'graphql-yoga',
+    'mercurius',
+    'express-graphql',
   );
 
   const hasDocker = await hasAnyFile(projectDirectory, [
