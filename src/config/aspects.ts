@@ -35,6 +35,7 @@ import { CircularDependencyAspect } from '../aspects/quality/CircularDependencyA
 import { CodeCompleteAspect } from '../aspects/quality/CodeCompleteAspect';
 import { CommentedCodeAspect } from '../aspects/quality/CommentedCodeAspect';
 import { ComplexityAspect } from '../aspects/quality/ComplexityAspect';
+import { ComponentApiDesignQualityAspect } from '../aspects/quality/ComponentApiDesignQualityAspect';
 import { ConsistencyAspect } from '../aspects/quality/ConsistencyAspect';
 import { CssStylingQualityAspect } from '../aspects/quality/CssStylingQualityAspect';
 import { DeadCodeAspect } from '../aspects/quality/DeadCodeAspect';
@@ -650,6 +651,17 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isPullRequestRelevant: true,
     relevance: (profile) => profile.hasUi,
     create: () => new CssStylingQualityAspect(),
+  },
+  {
+    id: 'component-api-design-quality' as AspectId,
+    name: 'Component API Design Quality',
+    description:
+      'Flags components with too many props, boolean-prop explosion (suggest a variant/union prop instead), and props drilled unchanged through several intermediate components',
+    value: 'component-api-design-quality',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasUi,
+    create: () => new ComponentApiDesignQualityAspect(),
   },
   {
     id: 'async-patterns' as AspectId,

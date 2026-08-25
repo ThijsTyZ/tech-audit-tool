@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { Project, ScriptKind, type Node, type SourceFile } from 'ts-morph';
 
 /**
@@ -34,8 +35,15 @@ function scriptKindFor(filePath: string): ScriptKind {
 export function parseSourceFile(filePath: string, content: string): SourceFile | undefined {
   const scriptKind = scriptKindFor(filePath);
   // A fresh, unique in-memory path per call avoids collisions when the same
-  // filePath is parsed more than once (e.g. across aspects, or re-runs).
-  const uniquePath = `${filePath}.${randomUUID()}.tmp`;
+  // filePath is parsed more than once (e.g. across aspects, or re-runs). The
+  // uuid is inserted before the extension (rather than appended after it) so
+  // the path still ends in a real extension — the TS checker classifies a
+  // file's script kind from its extension for some operations (e.g. resolving
+  // a parameter's full type via `Node.getType()`) independently of the
+  // explicit `scriptKind` passed to `createSourceFile`, and a non-standard
+  // trailing extension like `.tmp` silently degrades those to `any`.
+  const { dir, name, ext } = path.posix.parse(filePath);
+  const uniquePath = path.posix.join(dir, `${name}.${randomUUID()}${ext}`);
 
   try {
     const sourceFile = project.createSourceFile(uniquePath, content, {
