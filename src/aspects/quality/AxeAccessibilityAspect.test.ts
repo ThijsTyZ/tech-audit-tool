@@ -126,20 +126,66 @@ describe('AxeAccessibilityAspect', () => {
     expect(result.issues[0]?.filePath).toBe('src/Logo.tsx');
     expect(result.issues[0]?.confidence).toBe('medium');
 
-    const sentPayload = (dockerUtilities.runDockerContainer as Mock).mock.calls[0]?.[2] as Record<
-      string,
-      string
-    >;
-    const fragments = JSON.parse(sentPayload['AXE_FRAGMENTS_JSON'] ?? '[]') as Array<{
+    const stdinPayload = (dockerUtilities.runDockerContainer as Mock).mock.calls[0]?.[3] as string;
+    const fragments = JSON.parse(stdinPayload) as Array<{
       id: string;
       html: string;
+      isFullDocument: boolean;
     }>;
     expect(fragments).toHaveLength(1);
+    expect(fragments[0]?.isFullDocument).toBe(false);
     expect(fragments[0]?.html).toContain('class="wrapper"');
     expect(fragments[0]?.html).not.toContain('className');
     expect(fragments[0]?.html).toContain('<img src="logo.png"');
     expect(fragments[0]?.html).toContain('</img>');
     expect(fragments[0]?.html).not.toContain('/>');
+  });
+
+  it('marks HTML fragments as full documents and JSX/Vue fragments as partial', async () => {
+    const context = mockContext(['/test/public/index.html'], {
+      '/test/public/index.html': '<img src="logo.png" alt="Logo">',
+    });
+
+    (dockerUtilities.runDockerContainer as Mock).mockReturnValue(
+      mockAxeOutput('public/index.html', []),
+    );
+
+    await aspect.run(context);
+
+    const stdinPayload = (dockerUtilities.runDockerContainer as Mock).mock.calls[0]?.[3] as string;
+    const fragments = JSON.parse(stdinPayload) as Array<{ id: string; isFullDocument: boolean }>;
+    expect(fragments).toHaveLength(1);
+    expect(fragments[0]?.isFullDocument).toBe(true);
+  });
+
+  it('does not truncate a Vue root template containing a nested <template v-if> block', async () => {
+    const vueSfc = [
+      '<template>',
+      '  <div>',
+      '    <template v-if="loading">',
+      '      <span>Loading</span>',
+      '    </template>',
+      '    <img src="logo.png">',
+      '  </div>',
+      '</template>',
+    ].join('\n');
+
+    const context = mockContext(['/test/src/App.vue'], {
+      '/test/src/App.vue': vueSfc,
+    });
+
+    (dockerUtilities.runDockerContainer as Mock).mockReturnValue(
+      mockAxeOutput('src/App.vue', [imageAltViolation]),
+    );
+
+    await aspect.run(context);
+
+    const stdinPayload = (dockerUtilities.runDockerContainer as Mock).mock.calls[0]?.[3] as string;
+    const fragments = JSON.parse(stdinPayload) as Array<{ id: string; html: string }>;
+    expect(fragments).toHaveLength(1);
+    // The image after the nested <template v-if> block must still be present
+    // — a non-nesting-aware match would have stopped at the nested close tag.
+    expect(fragments[0]?.html).toContain('src="logo.png"');
   });
 
   it('reports no issues when axe finds nothing', async () => {
@@ -205,5 +251,34 @@ describe('AxeAccessibilityAspect', () => {
     const result = await aspect.run(context);
     expect(result.score).toBe(0);
     expect(result.summary).toContain('Failed to run axe-core');
+  });
+
+  it('surfaces a per-fragment axe/jsdom failure as an issue instead of a false-clean result', async () => {
+    const context = mockContext(['/test/public/index.html'], {
+      '/test/public/index.html': '<img src="logo.png">',
+    });
+
+    (dockerUtilities.runDockerContainer as Mock).mockReturnValue(
+      JSON.stringify([{ id: 'public/index.html', error: 'jsdom failed to parse', violations: [] }]),
+    );
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.isExecutionFailure).toBe(true);
+    expect(result.issues[0]?.message).toContain('jsdom failed to parse');
+    expect(result.score).toBeLessThan(100);
+  });
+
+  it('surfaces a missing fragment result as an issue instead of a false-clean result', async () => {
+    const context = mockContext(['/test/public/index.html'], {
+      '/test/public/index.html': '<img src="logo.png">',
+    });
+
+    // The container returned results for a different (or no) fragment id.
+    (dockerUtilities.runDockerContainer as Mock).mockReturnValue(JSON.stringify([]));
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.isExecutionFailure).toBe(true);
   });
 });
