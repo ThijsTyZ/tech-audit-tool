@@ -4,6 +4,11 @@ FROM node:20-alpine
 # scripts that assume it available from failing outright.
 RUN apk add --no-cache git bash
 
+# corepack lets the runner install with the audited project's own declared/locked
+# package manager (npm/yarn/pnpm) instead of always forcing npm.
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable
+
 WORKDIR /audit
 
 # Pre-fetch Stryker + the supported test-runner plugins into npm's cache so the

@@ -3,6 +3,10 @@
 // sandbox, the mutation report) happens in /workspace instead, which is copied
 // from /project so the host's checkout is never modified.
 //
+// MUTATION_SUBPROJECT_PATH (relative to /project, defaults to '.') selects the
+// package to test inside a monorepo — mirroring the ESLINT_SUBPROJECT_PATH
+// convention used by the other Docker-based aspects.
+//
 // Always prints exactly one line of JSON to stdout as the last thing it does:
 //   { status: 'skipped', reason }                                   — unsupported project
 //   { status: 'error', message }                                    — install/run failure
@@ -17,7 +21,7 @@ const { execSync } = require('child_process');
 
 const PROJECT_DIR = '/project';
 const WORKSPACE_DIR = '/workspace';
-const REPORT_PATH = path.join(WORKSPACE_DIR, 'reports', 'mutation', 'mutation.json');
+const REPORT_RELATIVE_PATH = 'reports/mutation/mutation.json';
 
 const strykerConfigNames = [
   'stryker.conf.json',
@@ -30,6 +34,8 @@ const strykerConfigNames = [
 ];
 
 const sourceDirCandidates = ['src', 'lib', 'app', 'components', 'pages'];
+const mutableExtensions = ['.jsx', '.tsx', '.js', '.ts', '.mjs', '.cjs', '.vue'];
+const excludedBaseSuffixes = ['.test', '.spec', '.d', '.stories'];
 const maxExamplesPerFile = 5;
 
 function log(message) {
@@ -78,10 +84,44 @@ function copyProjectToWorkspace() {
   });
 }
 
-function buildMutatePatterns(workspaceDir) {
-  const existingDirs = sourceDirCandidates.filter((dir) =>
-    fs.existsSync(path.join(workspaceDir, dir)),
-  );
+function detectSourceDirs(dir) {
+  return sourceDirCandidates.filter((candidate) => fs.existsSync(path.join(dir, candidate)));
+}
+
+function isMutableCandidateFile(fileName) {
+  const extension = mutableExtensions.find((candidate) => fileName.endsWith(candidate));
+  if (!extension) return false;
+  const base = fileName.slice(0, fileName.length - extension.length);
+  return !excludedBaseSuffixes.some((suffix) => base.endsWith(suffix));
+}
+
+function walkForMutableFile(dir) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (const entry of entries) {
+    if (entry.name === 'node_modules' || entry.name === '.git') continue;
+    const entryPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (walkForMutableFile(entryPath)) return true;
+    } else if (entry.isFile() && isMutableCandidateFile(entry.name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasMutableFiles(projectDir, sourceDirs) {
+  const searchRoots =
+    sourceDirs.length > 0 ? sourceDirs.map((dir) => path.join(projectDir, dir)) : [projectDir];
+  return searchRoots.some((searchRoot) => walkForMutableFile(searchRoot));
+}
+
+function buildMutatePatterns(projectDir) {
+  const existingDirs = detectSourceDirs(projectDir);
   const roots = existingDirs.length > 0 ? existingDirs : ['.'];
   const patterns = roots.map((dir) =>
     dir === '.' ? '**/*.{js,jsx,ts,tsx,mjs,cjs,vue}' : `${dir}/**/*.{js,jsx,ts,tsx,mjs,cjs,vue}`,
@@ -99,18 +139,50 @@ function buildMutatePatterns(workspaceDir) {
   ];
 }
 
-function writeStrykerConfig(workspaceDir, testRunner) {
+function writeStrykerConfig(projectDir, testRunner) {
   const config = {
     $schema: './node_modules/@stryker-mutator/core/schema/stryker-schema.json',
     packageManager: 'npm',
     testRunner,
     reporters: ['json'],
-    mutate: buildMutatePatterns(workspaceDir),
+    mutate: buildMutatePatterns(projectDir),
     concurrency: 2,
     timeoutMS: 60_000,
     ignoreStatic: true,
   };
-  fs.writeFileSync(path.join(workspaceDir, 'stryker.config.json'), JSON.stringify(config, null, 2));
+  fs.writeFileSync(path.join(projectDir, 'stryker.config.json'), JSON.stringify(config, null, 2));
+}
+
+function packageManagerNameFrom(packageJson) {
+  const declared = packageJson && packageJson.packageManager;
+  if (typeof declared !== 'string') return undefined;
+  const name = declared.split('@')[0];
+  return name === 'pnpm' || name === 'yarn' || name === 'npm' ? name : undefined;
+}
+
+function detectPackageManager(installRoot, installRootPackageJson, subProjectPackageJson) {
+  const declared =
+    packageManagerNameFrom(installRootPackageJson) ?? packageManagerNameFrom(subProjectPackageJson);
+  if (declared) return declared;
+  if (fs.existsSync(path.join(installRoot, 'pnpm-lock.yaml'))) return 'pnpm';
+  if (fs.existsSync(path.join(installRoot, 'yarn.lock'))) return 'yarn';
+  return 'npm';
+}
+
+function installCommandFor(packageManager) {
+  switch (packageManager) {
+    case 'pnpm':
+      return 'corepack pnpm install --no-frozen-lockfile';
+    case 'yarn':
+      return 'corepack yarn install';
+    default:
+      return 'npm install --no-audit --no-fund';
+  }
+}
+
+function hasWorkspacesField(packageJson) {
+  const workspaces = packageJson && packageJson.workspaces;
+  return Array.isArray(workspaces) || (typeof workspaces === 'object' && workspaces !== null);
 }
 
 function summarizeReport(report) {
@@ -194,13 +266,16 @@ function summarizeReport(report) {
 }
 
 function main() {
-  const packageJson = readJson(path.join(PROJECT_DIR, 'package.json'));
-  if (!packageJson) {
+  const subProjectPath = process.env.MUTATION_SUBPROJECT_PATH || '.';
+  const projectSubDir = path.join(PROJECT_DIR, subProjectPath);
+
+  const subProjectPackageJson = readJson(path.join(projectSubDir, 'package.json'));
+  if (!subProjectPackageJson) {
     emit({ status: 'skipped', reason: 'No package.json found at the project root.' });
     return;
   }
 
-  const testRunner = detectTestRunner(packageJson);
+  const testRunner = detectTestRunner(subProjectPackageJson);
   if (!testRunner) {
     emit({
       status: 'skipped',
@@ -212,16 +287,28 @@ function main() {
   log('Copying project into a writable workspace...');
   copyProjectToWorkspace();
 
+  const workspaceSubDir = path.join(WORKSPACE_DIR, subProjectPath);
+  const sourceDirs = detectSourceDirs(workspaceSubDir);
+  if (!hasMutableFiles(workspaceSubDir, sourceDirs)) {
+    emit({ status: 'skipped', reason: 'No mutable source files found to mutation test.' });
+    return;
+  }
+
+  const rootPackageJson = readJson(path.join(WORKSPACE_DIR, 'package.json'));
+  const installRoot =
+    subProjectPath !== '.' && hasWorkspacesField(rootPackageJson) ? WORKSPACE_DIR : workspaceSubDir;
+  const packageManager = detectPackageManager(installRoot, rootPackageJson, subProjectPackageJson);
+
   try {
-    log('Installing project dependencies...');
-    run('npm install --no-audit --no-fund', WORKSPACE_DIR);
+    log(`Installing project dependencies with ${packageManager}...`);
+    run(installCommandFor(packageManager), installRoot);
 
     const runnerPackage =
       testRunner === 'vitest' ? '@stryker-mutator/vitest-runner' : '@stryker-mutator/jest-runner';
     log(`Installing Stryker (${testRunner} runner)...`);
     run(
       `npm install --no-audit --no-fund --no-save @stryker-mutator/core ${runnerPackage}`,
-      WORKSPACE_DIR,
+      workspaceSubDir,
     );
   } catch (error) {
     emit({
@@ -232,16 +319,19 @@ function main() {
   }
 
   const hasExistingConfig = strykerConfigNames.some((name) =>
-    fs.existsSync(path.join(WORKSPACE_DIR, name)),
+    fs.existsSync(path.join(workspaceSubDir, name)),
   );
   if (!hasExistingConfig) {
     log('No Stryker config found — generating one from the project layout.');
-    writeStrykerConfig(WORKSPACE_DIR, testRunner);
+    writeStrykerConfig(workspaceSubDir, testRunner);
   }
 
   log('Running Stryker (this can take a while)...');
   try {
-    run('npx stryker run --reporters json', WORKSPACE_DIR);
+    run(
+      `npx stryker run --reporters json --jsonReporter.fileName ${REPORT_RELATIVE_PATH}`,
+      workspaceSubDir,
+    );
   } catch (error) {
     // Stryker exits non-zero when the mutation score is below a configured break
     // threshold even though the report was written successfully, so a thrown
@@ -250,7 +340,7 @@ function main() {
     log(`Stryker exited with an error, checking for a report anyway: ${error.message}`);
   }
 
-  const report = readJson(REPORT_PATH);
+  const report = readJson(path.join(workspaceSubDir, REPORT_RELATIVE_PATH));
   if (!report) {
     emit({ status: 'error', message: 'Stryker did not produce a mutation report.' });
     return;

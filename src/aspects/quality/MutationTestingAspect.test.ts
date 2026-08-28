@@ -17,6 +17,7 @@ function mockContext(
     projectRoot: '/test',
     files: [],
     isPullRequestMode: false,
+    config: {},
     readFile: async (filePath: string) =>
       filePath === 'package.json' && packageJsonContent !== undefined ? packageJsonContent : '',
     fileExists: async (filePath: string) =>
@@ -127,5 +128,53 @@ describe('MutationTestingAspect', () => {
 
     expect(result.score).toBe(0);
     expect(result.details).toContain('Docker daemon is not running.');
+  });
+
+  it('returns a score of 0 with an execution-failure issue when package.json is malformed', async () => {
+    const result = await aspect.run(mockContext('{ not valid json'));
+
+    expect(result.score).toBe(0);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.isExecutionFailure).toBe(true);
+    expect(dockerUtilities.runDockerContainer).not.toHaveBeenCalled();
+  });
+
+  it('resolves the aspect timeout from config and passes it to the Docker call', async () => {
+    (dockerUtilities.runDockerContainer as Mock).mockReturnValue(
+      JSON.stringify({ status: 'skipped', reason: 'n/a' }),
+    );
+
+    await aspect.run(
+      mockContext(vitestPackageJson, {
+        config: { aspectTimeouts: { 'mutation-testing': 1_800_000 } },
+      } as Partial<AuditContext>),
+    );
+
+    expect(dockerUtilities.runDockerContainer).toHaveBeenCalledWith(
+      expect.any(String),
+      '/test',
+      expect.any(Object),
+      1_800_000,
+    );
+  });
+
+  it('mounts the monorepo root and passes the subproject path when auditing a workspace package', async () => {
+    (dockerUtilities.runDockerContainer as Mock).mockReturnValue(
+      JSON.stringify({ status: 'skipped', reason: 'n/a' }),
+    );
+
+    await aspect.run(
+      mockContext(vitestPackageJson, {
+        projectRoot: '/repo/packages/app',
+        monorepoRoot: '/repo',
+      } as Partial<AuditContext>),
+    );
+
+    expect(dockerUtilities.runDockerContainer).toHaveBeenCalledWith(
+      expect.any(String),
+      '/repo',
+      { MUTATION_SUBPROJECT_PATH: 'packages/app' },
+      expect.any(Number),
+    );
   });
 });

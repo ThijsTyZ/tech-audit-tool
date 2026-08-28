@@ -111,6 +111,24 @@ describe('docker utils', () => {
         runDockerContainer('test-image', '/project/path');
       }).toThrowErrorMatchingSnapshot();
     });
+
+    it('should default to a 10-minute timeout', () => {
+      runDockerContainer('test-image', '/project/path');
+
+      expect(execSync).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ timeout: 10 * 60 * 1000 }),
+      );
+    });
+
+    it('should honor a custom timeout when provided', () => {
+      runDockerContainer('test-image', '/project/path', {}, 30 * 60 * 1000);
+
+      expect(execSync).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ timeout: 30 * 60 * 1000 }),
+      );
+    });
   });
 
   describe('ensureDockerImage', () => {
