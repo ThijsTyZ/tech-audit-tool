@@ -48,6 +48,7 @@ import { I18nReadinessAspect } from '../aspects/quality/I18nReadinessAspect';
 import { ImageOptimizationAspect } from '../aspects/quality/ImageOptimizationAspect';
 import { LocalePitfallsAspect } from '../aspects/quality/LocalePitfallsAspect';
 import { MagicValuesAspect } from '../aspects/quality/MagicValuesAspect';
+import { MutationTestingAspect } from '../aspects/quality/MutationTestingAspect';
 import { NamingAnalysisAspect } from '../aspects/quality/NamingAnalysisAspect';
 import { OnboardingReadinessAspect } from '../aspects/quality/OnboardingReadinessAspect';
 import { OrmAntiPatternsAspect } from '../aspects/quality/OrmAntiPatternsAspect';
@@ -570,6 +571,18 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isPullRequestRelevant: true,
     relevance: (profile) => profile.hasTestingSetup,
     create: () => new TestQualityAspect(),
+  },
+  {
+    id: 'mutation-testing' as AspectId,
+    name: 'Mutation Testing (Stryker)',
+    description:
+      'Runs Stryker mutation testing via Docker (Jest/Vitest projects) and scores how many mutants the test suite kills, surfacing surviving-mutant hotspots',
+    value: 'mutation-testing',
+    category: 'quality',
+    isDockerRequired: true,
+    isLocalToolingRequired: true,
+    relevance: (profile) => profile.hasTestingSetup,
+    create: () => new MutationTestingAspect(),
   },
   {
     id: 'performance-anti-patterns' as AspectId,
