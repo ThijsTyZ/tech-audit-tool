@@ -46,6 +46,13 @@ interface SuccessRunnerResult {
 
 type RunnerResult = SkippedRunnerResult | ErrorRunnerResult | SuccessRunnerResult;
 
+type PackageJsonReadResult =
+  | { readonly status: 'missing' }
+  | { readonly status: 'invalid' }
+  | { readonly status: 'found'; readonly value: Record<string, unknown> };
+
+const defaultAspectTimeoutMs = 180_000;
+
 function isRunnerResult(value: unknown): value is RunnerResult {
   return (
     typeof value === 'object' &&
@@ -87,12 +94,15 @@ export class MutationTestingAspect implements AuditAspect {
   private readonly dockerImageName = 'stryker-audit:v1.0.0';
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    const packageJson = await this.readPackageJson(context);
-    if (packageJson === undefined) {
+    const packageJsonResult = await this.readPackageJson(context);
+    if (packageJsonResult.status === 'missing') {
       return this.skippedResult('No package.json found; mutation testing is not applicable.');
     }
+    if (packageJsonResult.status === 'invalid') {
+      return this.failureResult('package.json exists but could not be parsed as JSON.');
+    }
 
-    if (!this.hasSupportedTestRunner(packageJson)) {
+    if (!this.hasSupportedTestRunner(packageJsonResult.value)) {
       return this.skippedResult(
         'No supported test runner detected (Stryker support here covers Jest and Vitest); skipping mutation testing.',
       );
@@ -102,7 +112,15 @@ export class MutationTestingAspect implements AuditAspect {
       const dockerfilePath = path.join(__dirname, '../../../docker/Dockerfile.stryker');
       ensureDockerImage(dockerfilePath, this.dockerImageName);
 
-      const output = runDockerContainer(this.dockerImageName, context.projectRoot);
+      const mountRoot = context.monorepoRoot ?? context.projectRoot;
+      const subProjectPath = path.relative(mountRoot, context.projectRoot) || '.';
+
+      const output = runDockerContainer(
+        this.dockerImageName,
+        mountRoot,
+        { MUTATION_SUBPROJECT_PATH: subProjectPath },
+        this.resolveTimeoutMs(context),
+      );
       const result: unknown = JSON.parse(output);
 
       if (!isRunnerResult(result)) {
@@ -116,15 +134,24 @@ export class MutationTestingAspect implements AuditAspect {
   }
 
   // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
-  private async readPackageJson(
-    context: AuditContext,
-  ): Promise<Record<string, unknown> | undefined> {
-    if (!(await context.fileExists('package.json'))) return undefined;
+  private async readPackageJson(context: AuditContext): Promise<PackageJsonReadResult> {
+    if (!(await context.fileExists('package.json'))) return { status: 'missing' };
     try {
-      return JSON.parse(await context.readFile('package.json')) as Record<string, unknown>;
+      return {
+        status: 'found',
+        value: JSON.parse(await context.readFile('package.json')) as Record<string, unknown>,
+      };
     } catch {
-      return undefined;
+      return { status: 'invalid' };
     }
+  }
+
+  private resolveTimeoutMs(context: AuditContext): number {
+    return (
+      context.config.aspectTimeouts?.[this.id] ??
+      context.config.aspectTimeoutMs ??
+      defaultAspectTimeoutMs
+    );
   }
 
   // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion

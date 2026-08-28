@@ -68,12 +68,15 @@ export function imageExists(imageName: string): boolean {
 /**
  * Run Docker container and return output
  */
+const defaultDockerTimeoutMs = 10 * 60 * 1000;
+
 export function runDockerContainer(
   imageName: string,
   projectPath: string,
   environmentVariables: Readonly<Record<string, string>> = {},
+  timeoutMs: number = defaultDockerTimeoutMs,
 ): string {
-  const dockerTimeoutMs = 10 * 60 * 1000;
+  const dockerTimeoutMs = timeoutMs;
   try {
     // Build environment variable flags
     const environmentFlags = Object.entries(environmentVariables)
