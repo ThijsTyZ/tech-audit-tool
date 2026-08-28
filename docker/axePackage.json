@@ -1,0 +1,9 @@
+{
+  "name": "axe-audit-docker",
+  "version": "1.0.0",
+  "description": "axe-core accessibility audit Docker container dependencies",
+  "dependencies": {
+    "axe-core": "^4.10.0",
+    "jsdom": "^25.0.1"
+  }
+}

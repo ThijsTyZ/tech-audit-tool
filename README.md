@@ -4,7 +4,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 82 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 83 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -45,6 +45,7 @@ The tool currently ships 82 audit aspects, organized by category. The canonical 
 - **Bundle Size Analysis** (`bundle-size`) — Identifies large dependencies, missing tree-shaking support, and known heavy packages
 - **Bundle Budget Enforcement** (`bundle-budget`) — Enforces per-route/chunk size budgets against the build output and fails on size regressions versus a recorded baseline
 - **Accessibility (a11y)** (`accessibility`) — Detects missing alt attributes, clickable non-interactive elements, and other a11y issues
+- **Deep Accessibility (axe-core)** (`axe-accessibility`) — Runs real axe-core WCAG rule evaluation (Docker) against markup extracted from `.html` files, Vue `<template>` blocks, and JSX/TSX return trees, reporting violations with rule IDs and severities
 - **Image / Asset Optimization** (`image-optimization`) — Flags large raster image assets, `<img>` tags without a loading attribute, and projects that offer no modern image formats (WebP/AVIF)
 - **Magic Values Detection** (`magic-values`) — Finds magic numbers and repeated string literals
 - **Scalability Analysis** (`scalability`) — Checks caching strategy, AI API optimization, background job processing

@@ -66,12 +66,17 @@ export function imageExists(imageName: string): boolean {
 }
 
 /**
- * Run Docker container and return output
+ * Run Docker container and return output. When `stdinInput` is provided, it is
+ * streamed to the container's stdin (with `-i`) instead of being embedded in
+ * the command line — large payloads passed as `-e` values or CLI arguments
+ * risk exceeding the OS's single-argument/command-line length limit (e.g.
+ * Linux's 128KiB `MAX_ARG_STRLEN`), which stdin isn't subject to.
  */
 export function runDockerContainer(
   imageName: string,
   projectPath: string,
   environmentVariables: Readonly<Record<string, string>> = {},
+  stdinInput?: string,
 ): string {
   const dockerTimeoutMs = 10 * 60 * 1000;
   try {
@@ -86,6 +91,7 @@ export function runDockerContainer(
 
     const command: ReadonlyArray<string> = [
       'docker run --rm',
+      stdinInput === undefined ? '' : '-i',
       environmentFlags,
       `-v "${projectPath}:/project:ro"`,
       imageName,
@@ -98,7 +104,8 @@ export function runDockerContainer(
       encoding: 'utf8',
       maxBuffer: 50 * 1024 * 1024, // 50MB buffer
       timeout: dockerTimeoutMs,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: stdinInput === undefined ? ['ignore', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
+      input: stdinInput,
     });
   } catch (error) {
     const execError = error as {

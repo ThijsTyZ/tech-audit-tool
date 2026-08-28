@@ -29,6 +29,7 @@ import { TestCoverageAspect } from '../aspects/process/TestCoverageAspect';
 import { AccessibilityAspect } from '../aspects/quality/AccessibilityAspect';
 import { AiReadinessAspect } from '../aspects/quality/AiReadinessAspect';
 import { AsyncPatternsAspect } from '../aspects/quality/AsyncPatternsAspect';
+import { AxeAccessibilityAspect } from '../aspects/quality/AxeAccessibilityAspect';
 import { BundleBudgetAspect } from '../aspects/quality/BundleBudgetAspect';
 import { BundleSizeAspect } from '../aspects/quality/BundleSizeAspect';
 import { CircularDependencyAspect } from '../aspects/quality/CircularDependencyAspect';
@@ -695,6 +696,18 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isPullRequestRelevant: true,
     relevance: (profile) => profile.hasUi,
     create: () => new AccessibilityAspect(),
+  },
+  {
+    id: 'axe-accessibility' as AspectId,
+    name: 'Deep Accessibility (axe-core)',
+    description:
+      'Runs real axe-core WCAG rule evaluation (Docker) against markup extracted from .html files, Vue <template> blocks, and JSX/TSX return trees, reporting violations with rule IDs and severities',
+    value: 'axe-accessibility',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    isDockerRequired: true,
+    relevance: (profile) => profile.hasUi,
+    create: () => new AxeAccessibilityAspect(),
   },
   {
     id: 'image-optimization' as AspectId,
