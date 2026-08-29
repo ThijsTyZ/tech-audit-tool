@@ -1,0 +1,16 @@
+FROM node:20-alpine
+
+# Install dependencies in /audit directory
+WORKDIR /audit
+
+# Copy package file (axe-core + jsdom only — a separate, smaller dependency
+# set from the ESLint image sharing this build context)
+COPY axePackage.json ./package.json
+
+# Install dependencies
+RUN npm install --production --ignore-scripts
+
+# Copy the axe-core runner script
+COPY axeRunner.js ./
+
+ENTRYPOINT ["node", "/audit/axeRunner.js"]

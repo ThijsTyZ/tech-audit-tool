@@ -154,7 +154,7 @@ describe('MutationTestingAspect', () => {
       expect.any(String),
       '/test',
       expect.any(Object),
-      1_800_000,
+      { timeoutMs: 1_800_000 },
     );
   });
 
@@ -174,7 +174,7 @@ describe('MutationTestingAspect', () => {
       expect.any(String),
       '/repo',
       { MUTATION_SUBPROJECT_PATH: 'packages/app' },
-      expect.any(Number),
+      expect.objectContaining({ timeoutMs: expect.any(Number) as number }),
     );
   });
 });
