@@ -119,7 +119,7 @@ export class MutationTestingAspect implements AuditAspect {
         this.dockerImageName,
         mountRoot,
         { MUTATION_SUBPROJECT_PATH: subProjectPath },
-        this.resolveTimeoutMs(context),
+        { timeoutMs: this.resolveTimeoutMs(context) },
       );
       const result: unknown = JSON.parse(output);
 

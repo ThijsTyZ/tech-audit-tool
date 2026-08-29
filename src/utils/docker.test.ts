@@ -122,12 +122,34 @@ describe('docker utils', () => {
     });
 
     it('should honor a custom timeout when provided', () => {
-      runDockerContainer('test-image', '/project/path', {}, 30 * 60 * 1000);
+      runDockerContainer('test-image', '/project/path', {}, { timeoutMs: 30 * 60 * 1000 });
 
       expect(execSync).toHaveBeenCalledWith(
         expect.any(String),
         expect.objectContaining({ timeout: 30 * 60 * 1000 }),
       );
+    });
+
+    it('should pass stdin input with -i and pipe stdio, without embedding it in the command', () => {
+      runDockerContainer('test-image', '/project/path', {}, { stdinInput: '{"large":"payload"}' });
+
+      const expectedCommand = 'docker run --rm -i -v "/project/path:/project:ro" test-image';
+
+      expect(execSync).toHaveBeenCalledWith(
+        expectedCommand,
+        expect.objectContaining({
+          stdio: ['pipe', 'pipe', 'pipe'],
+          input: '{"large":"payload"}',
+        }),
+      );
+    });
+
+    it('should not add -i or pipe stdin when no stdin input is given', () => {
+      runDockerContainer('test-image', '/project/path');
+
+      const [command, options] = vi.mocked(execSync).mock.calls[0] ?? [];
+      expect((command ?? '').split(' ')).not.toContain('-i');
+      expect(options).toMatchObject({ stdio: ['ignore', 'pipe', 'pipe'] });
     });
   });
 
