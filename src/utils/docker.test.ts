@@ -112,8 +112,26 @@ describe('docker utils', () => {
       }).toThrowErrorMatchingSnapshot();
     });
 
+    it('should default to a 10-minute timeout', () => {
+      runDockerContainer('test-image', '/project/path');
+
+      expect(execSync).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ timeout: 10 * 60 * 1000 }),
+      );
+    });
+
+    it('should honor a custom timeout when provided', () => {
+      runDockerContainer('test-image', '/project/path', {}, { timeoutMs: 30 * 60 * 1000 });
+
+      expect(execSync).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ timeout: 30 * 60 * 1000 }),
+      );
+    });
+
     it('should pass stdin input with -i and pipe stdio, without embedding it in the command', () => {
-      runDockerContainer('test-image', '/project/path', {}, '{"large":"payload"}');
+      runDockerContainer('test-image', '/project/path', {}, { stdinInput: '{"large":"payload"}' });
 
       const expectedCommand = 'docker run --rm -i -v "/project/path:/project:ro" test-image';
 

@@ -1,0 +1,23 @@
+FROM node:20-alpine
+
+# git is required by some projects' postinstall/husky hooks; bash keeps npm lifecycle
+# scripts that assume it available from failing outright.
+RUN apk add --no-cache git bash
+
+# corepack lets the runner install with the audited project's own declared/locked
+# package manager (npm/yarn/pnpm) instead of always forcing npm.
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable
+
+WORKDIR /audit
+
+# Pre-fetch Stryker + the supported test-runner plugins into npm's cache so the
+# per-run install (against the audited project's own package.json) resolves them
+# from cache instead of the registry.
+COPY strykerPackage.json ./package.json
+RUN npm install --ignore-scripts
+
+COPY strykerRunner.js ./
+
+WORKDIR /project
+ENTRYPOINT ["node", "/audit/strykerRunner.js"]
