@@ -32,6 +32,7 @@ The tool currently ships 83 audit aspects, organized by category. The canonical 
 - **Dead Code Detection** (`dead-code`) — Finds unused exports, functions, and variables
 - **Test Adequacy (PR)** (`test-adequacy`) — Checks if PR changes have adequate test coverage
 - **Test Quality** (`test-quality`) — Detects test smells: skipped/focused tests, missing or trivial assertions, snapshot-only tests, oversized snapshots, and flakiness signals (real timers, real clock, randomness, real network, shared mutable state)
+- **Mutation Testing (Stryker)** (`mutation-testing`) — Runs Stryker mutation testing via Docker (Jest/Vitest projects) and scores how many mutants the test suite kills, surfacing surviving-mutant hotspots; full-audit only, gracefully skips when no supported test runner is detected
 - **Performance Anti-Patterns** (`performance-anti-patterns`) — Detects N+1 queries, memory leaks, slow patterns
 - **ORM Anti-Patterns** (`orm-anti-patterns`) — Flags N+1 queries and lazy relation access inside loops, and full-entity fetches without field scoping (Prisma/TypeORM/Sequelize)
 - **Feature-Flag Hygiene** (`feature-flag-hygiene`) — Flags stale flags hardcoded to always-on/off, flags with no cleanup/expiry metadata, and mismatches between flags referenced in code and flags defined in the flag config
@@ -594,8 +595,8 @@ PR mode, so this gate is a no-op for standalone `audit` runs.
 
 Each aspect runs under a timeout; when it is exceeded the audit stops waiting for that aspect, scores it `0`,
 and reports a `critical` "Aspect execution timed out" issue. On large codebases the
-ESLint-based aspects (e.g. `strict-eslint`, `sonarjs`, `vue-eslint`) or the AI aspects can
-exceed the defaults — raise the limits to give them more room.
+ESLint-based aspects (e.g. `strict-eslint`, `sonarjs`, `vue-eslint`), `mutation-testing`, or the
+AI aspects can exceed the defaults — raise the limits to give them more room.
 
 | Field               | Applies to                                        | Default         |
 | ------------------- | ------------------------------------------------- | --------------- |
@@ -609,7 +610,8 @@ exceed the defaults — raise the limits to give them more room.
   "aiAspectTimeoutMs": 600000,
   "aspectTimeouts": {
     "strict-eslint": 900000,
-    "sonarjs": 900000
+    "sonarjs": 900000,
+    "mutation-testing": 1800000
   }
 }
 ```

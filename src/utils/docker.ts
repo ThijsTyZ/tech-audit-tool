@@ -72,13 +72,20 @@ export function imageExists(imageName: string): boolean {
  * risk exceeding the OS's single-argument/command-line length limit (e.g.
  * Linux's 128KiB `MAX_ARG_STRLEN`), which stdin isn't subject to.
  */
+const defaultDockerTimeoutMs = 10 * 60 * 1000;
+
+export interface RunDockerContainerOptions {
+  readonly timeoutMs?: number;
+  readonly stdinInput?: string;
+}
+
 export function runDockerContainer(
   imageName: string,
   projectPath: string,
   environmentVariables: Readonly<Record<string, string>> = {},
-  stdinInput?: string,
+  options: RunDockerContainerOptions = {},
 ): string {
-  const dockerTimeoutMs = 10 * 60 * 1000;
+  const { timeoutMs: dockerTimeoutMs = defaultDockerTimeoutMs, stdinInput } = options;
   try {
     // Build environment variable flags
     const environmentFlags = Object.entries(environmentVariables)

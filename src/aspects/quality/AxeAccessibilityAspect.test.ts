@@ -126,7 +126,11 @@ describe('AxeAccessibilityAspect', () => {
     expect(result.issues[0]?.filePath).toBe('src/Logo.tsx');
     expect(result.issues[0]?.confidence).toBe('medium');
 
-    const stdinPayload = (dockerUtilities.runDockerContainer as Mock).mock.calls[0]?.[3] as string;
+    const stdinPayload = (
+      (dockerUtilities.runDockerContainer as Mock).mock.calls[0]?.[3] as {
+        stdinInput: string;
+      }
+    ).stdinInput;
     const fragments = JSON.parse(stdinPayload) as Array<{
       id: string;
       html: string;
@@ -152,7 +156,11 @@ describe('AxeAccessibilityAspect', () => {
 
     await aspect.run(context);
 
-    const stdinPayload = (dockerUtilities.runDockerContainer as Mock).mock.calls[0]?.[3] as string;
+    const stdinPayload = (
+      (dockerUtilities.runDockerContainer as Mock).mock.calls[0]?.[3] as {
+        stdinInput: string;
+      }
+    ).stdinInput;
     const fragments = JSON.parse(stdinPayload) as Array<{ id: string; isFullDocument: boolean }>;
     expect(fragments).toHaveLength(1);
     expect(fragments[0]?.isFullDocument).toBe(true);
@@ -180,7 +188,11 @@ describe('AxeAccessibilityAspect', () => {
 
     await aspect.run(context);
 
-    const stdinPayload = (dockerUtilities.runDockerContainer as Mock).mock.calls[0]?.[3] as string;
+    const stdinPayload = (
+      (dockerUtilities.runDockerContainer as Mock).mock.calls[0]?.[3] as {
+        stdinInput: string;
+      }
+    ).stdinInput;
     const fragments = JSON.parse(stdinPayload) as Array<{ id: string; html: string }>;
     expect(fragments).toHaveLength(1);
     // The image after the nested <template v-if> block must still be present

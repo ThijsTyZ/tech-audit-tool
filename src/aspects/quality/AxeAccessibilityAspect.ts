@@ -315,7 +315,14 @@ export class AxeAccessibilityAspect implements AuditAspect {
             isFullDocument: fragment.isFullDocument,
           })),
         );
-        const output = runDockerContainer(this.dockerImageName, mountRoot, {}, stdinPayload);
+        const output = runDockerContainer(
+          this.dockerImageName,
+          mountRoot,
+          {},
+          {
+            stdinInput: stdinPayload,
+          },
+        );
         const batchResults = JSON.parse(output) as ReadonlyArray<AxeFragmentResult>;
         for (const result of batchResults) {
           resultsById.set(result.id, result);
