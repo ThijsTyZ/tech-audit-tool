@@ -476,7 +476,7 @@ When a PR URL is passed as the first argument, the tool:
 
       console.log(chalk.blue(`MR #${String(mrIid)} from ${projectPath}`));
 
-      const localPath = findLocalProjectByGitlabRepo(projectPath);
+      const localPath = findLocalProjectByGitlabRepo(host, projectPath);
 
       if (localPath) {
         console.log(chalk.blue(`Found local checkout: ${localPath}`));
@@ -588,7 +588,7 @@ When a PR URL is passed as the first argument, the tool:
 
         const cloneResult = await cloneForPullRequestReview(
           { ...mrInfo, number: mrInfo.iid },
-          buildGitlabGitAuthHeader(token.token),
+          buildGitlabGitAuthHeader(token),
           { shouldInstallDeps: options.installDeps },
         );
 

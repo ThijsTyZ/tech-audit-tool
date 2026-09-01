@@ -307,6 +307,34 @@ describe('GitlabMrReporter', () => {
       expect(poster.getPlacement(summaryIssue)).toBe('summary');
     });
 
+    it('aborts instead of posting when fetching existing discussions fails', async () => {
+      const fetchMock = vi.fn().mockImplementation((url: string): Promise<unknown> => {
+        if (url.includes('/merge_requests/42/discussions')) {
+          return Promise.resolve({
+            ok: false,
+            status: 403,
+            statusText: 'Forbidden',
+            text: (): Promise<string> => Promise.resolve('insufficient permissions'),
+          });
+        }
+        if (url.includes('/merge_requests/42/changes')) {
+          return Promise.resolve({
+            ok: true,
+            json: (): Promise<unknown> => Promise.resolve({ changes: [] }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          json: (): Promise<unknown> => Promise.resolve({ iid: 42 }),
+        });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(gitlabMrReporter.createInlinePoster(mockToken, '42', undefined)).rejects.toThrow(
+        /GitLab API error fetching discussions/,
+      );
+    });
+
     it('renders a plan with inline, file, and summary comments', async () => {
       stubBasicFetch();
 

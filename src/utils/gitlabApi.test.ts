@@ -75,6 +75,11 @@ describe('gitlabApi', () => {
         /Invalid GitLab MR URL/,
       );
     });
+
+    it('preserves a plain-http scheme for a self-managed instance', () => {
+      const result = parseGitlabMrUrl('http://gitlab.internal/group/project/-/merge_requests/5');
+      expect(result.host).toBe('http://gitlab.internal');
+    });
   });
 
   describe('normalizeGitlabHost', () => {
@@ -117,6 +122,38 @@ describe('gitlabApi', () => {
       expect(parseGitlabRepoContextFromRemote(remote)).toEqual({
         host: 'https://gitlab.example.com',
         projectPath: 'group/project',
+      });
+    });
+
+    it('preserves a plain-http scheme for a self-managed HTTPS remote', () => {
+      const remote = 'http://gitlab.internal/group/project.git';
+      expect(parseGitlabRepoContextFromRemote(remote)).toEqual({
+        host: 'http://gitlab.internal',
+        projectPath: 'group/project',
+      });
+    });
+
+    it('parses an explicit ssh:// remote with a custom port, discarding the port', () => {
+      const remote = 'ssh://git@gitlab.example.com:2222/group/project.git';
+      expect(parseGitlabRepoContextFromRemote(remote)).toEqual({
+        host: 'https://gitlab.example.com',
+        projectPath: 'group/project',
+      });
+    });
+
+    it('parses an explicit ssh:// remote without a port', () => {
+      const remote = 'ssh://git@gitlab.example.com/group/project.git';
+      expect(parseGitlabRepoContextFromRemote(remote)).toEqual({
+        host: 'https://gitlab.example.com',
+        projectPath: 'group/project',
+      });
+    });
+
+    it('parses a nested subgroup ssh:// remote with a custom port', () => {
+      const remote = 'ssh://git@gitlab.example.com:2222/group/subgroup/project.git';
+      expect(parseGitlabRepoContextFromRemote(remote)).toEqual({
+        host: 'https://gitlab.example.com',
+        projectPath: 'group/subgroup/project',
       });
     });
   });
@@ -179,9 +216,18 @@ describe('gitlabApi', () => {
   });
 
   describe('buildGitlabGitAuthHeader', () => {
-    it('formats a token as Basic base64(oauth2:token)', () => {
+    it('formats a PRIVATE-TOKEN as Basic base64(oauth2:token)', () => {
       const expectedBase64 = Buffer.from('oauth2:my-token').toString('base64');
-      expect(buildGitlabGitAuthHeader('my-token')).toBe(`Basic ${expectedBase64}`);
+      expect(buildGitlabGitAuthHeader({ token: 'my-token', headerName: 'PRIVATE-TOKEN' })).toBe(
+        `Basic ${expectedBase64}`,
+      );
+    });
+
+    it('formats a JOB-TOKEN as Basic base64(gitlab-ci-token:token)', () => {
+      const expectedBase64 = Buffer.from('gitlab-ci-token:job-token-value').toString('base64');
+      expect(buildGitlabGitAuthHeader({ token: 'job-token-value', headerName: 'JOB-TOKEN' })).toBe(
+        `Basic ${expectedBase64}`,
+      );
     });
   });
 

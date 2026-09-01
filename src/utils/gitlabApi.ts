@@ -123,11 +123,13 @@ interface GitlabApiProjectResponse {
 }
 /* eslint-enable @typescript-eslint/naming-convention */
 
-const gitlabMrUrlRegex = /^https?:\/\/([^/]+)\/(.+)\/-\/merge_requests\/(\d+)/;
+const gitlabMrUrlRegex = /^(https?):\/\/([^/]+)\/(.+)\/-\/merge_requests\/(\d+)/;
 
-const gitlabHttpsRemoteRegex = /^https?:\/\/(?:[^@/]+@)?([^/]+)\/(.+?)(?:\.git)?\/?$/;
+const gitlabHttpsRemoteRegex = /^(https?):\/\/(?:[^@/]+@)?([^/]+)\/(.+?)(?:\.git)?\/?$/;
 
-const gitlabSshRemoteRegex = /^(?:ssh:\/\/)?(?:[^@/]+@)?([^/:]+)[:/](.+?)(?:\.git)?\/?$/;
+const gitlabSshUrlRemoteRegex = /^ssh:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+?)(?:\.git)?\/?$/;
+
+const gitlabScpRemoteRegex = /^(?:[^@/]+@)?([^/:]+):(.+?)(?:\.git)?\/?$/;
 
 function tryDecodeUriComponent(value: string): string | undefined {
   try {
@@ -159,7 +161,21 @@ export function normalizeGitlabHost(rawHostOrUrl: string): string {
 export function parseGitlabRepoContextFromRemote(remoteUrl: string): GitlabRepoContext | undefined {
   const httpsMatch = gitlabHttpsRemoteRegex.exec(remoteUrl);
   if (httpsMatch) {
-    const [, host, projectPath] = httpsMatch;
+    const [, scheme, host, projectPath] = httpsMatch;
+    if (scheme && host && projectPath) {
+      return {
+        host: `${scheme}://${tryDecodeUriComponent(host) ?? host}`,
+        projectPath: tryDecodeUriComponent(projectPath) ?? projectPath,
+      };
+    }
+  }
+
+  // SSH remotes carry no scheme for the web/API host, which is served over HTTPS on
+  // gitlab.com and virtually every self-managed instance — unlike the HTTPS remote
+  // case above, there is no signal in the URL to preserve here.
+  const sshUrlMatch = gitlabSshUrlRemoteRegex.exec(remoteUrl);
+  if (sshUrlMatch) {
+    const [, host, projectPath] = sshUrlMatch;
     if (host && projectPath) {
       return {
         host: `https://${tryDecodeUriComponent(host) ?? host}`,
@@ -168,9 +184,9 @@ export function parseGitlabRepoContextFromRemote(remoteUrl: string): GitlabRepoC
     }
   }
 
-  const sshMatch = gitlabSshRemoteRegex.exec(remoteUrl);
-  if (sshMatch) {
-    const [, host, projectPath] = sshMatch;
+  const scpMatch = gitlabScpRemoteRegex.exec(remoteUrl);
+  if (scpMatch) {
+    const [, host, projectPath] = scpMatch;
     if (host && projectPath) {
       return {
         host: `https://${tryDecodeUriComponent(host) ?? host}`,
@@ -244,11 +260,14 @@ export function resolveGitlabToken(explicitToken?: string): GitlabResolvedToken 
 
 /**
  * Build the `Authorization` header value used to authenticate `git clone`/`git fetch`
- * over HTTPS with a GitLab token, following GitLab's documented `oauth2:<token>` Basic
- * auth scheme for personal/project access tokens and CI job tokens alike.
+ * over HTTPS with a GitLab token, using GitLab's documented Basic auth username for
+ * each token kind: `oauth2` for personal/project access tokens (`PRIVATE-TOKEN`), and
+ * `gitlab-ci-token` for the CI job token (`JOB-TOKEN`) — GitLab rejects `oauth2` as the
+ * username for `CI_JOB_TOKEN`-based git authentication.
  */
-export function buildGitlabGitAuthHeader(token: string): string {
-  const base64Auth = Buffer.from(`oauth2:${token.trim()}`).toString('base64');
+export function buildGitlabGitAuthHeader(token: GitlabResolvedToken): string {
+  const username = token.headerName === 'JOB-TOKEN' ? 'gitlab-ci-token' : 'oauth2';
+  const base64Auth = Buffer.from(`${username}:${token.token.trim()}`).toString('base64');
   return `Basic ${base64Auth}`;
 }
 
@@ -275,8 +294,8 @@ export function parseGitlabMrUrl(input: string): GitlabMrInfo {
     );
   }
 
-  const [, host, projectPath, mrIid] = match;
-  if (!host || !projectPath || !mrIid) {
+  const [, scheme, host, projectPath, mrIid] = match;
+  if (!scheme || !host || !projectPath || !mrIid) {
     throw new Error(
       `Invalid GitLab MR URL: ${input}. Expected format: ` +
         'https://<host>/<namespace>/<project>/-/merge_requests/<iid>',
@@ -284,7 +303,7 @@ export function parseGitlabMrUrl(input: string): GitlabMrInfo {
   }
 
   return {
-    host: `https://${host}`,
+    host: `${scheme}://${host}`,
     projectPath: tryDecodeUriComponent(projectPath) ?? projectPath,
     mrIid: Number(mrIid),
   };

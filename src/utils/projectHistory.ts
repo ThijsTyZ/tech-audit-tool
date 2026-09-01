@@ -257,11 +257,17 @@ export function findLocalProjectByAzureRepo(repo: string): string | undefined {
 }
 
 /**
- * Find a local project checkout that matches the given GitLab project path
- * (`<namespace>/<project>`, which may include nested subgroups).
+ * Find a local project checkout that matches the given GitLab host and project path
+ * (`<namespace>/<project>`, which may include nested subgroups). Matching on project
+ * path alone would conflate identically-named projects on different GitLab instances
+ * (e.g. gitlab.com vs. a self-managed host), so both must match.
  * Checks cwd first, then searches project history.
  */
-export function findLocalProjectByGitlabRepo(projectPath: string): string | undefined {
+export function findLocalProjectByGitlabRepo(
+  host: string,
+  projectPath: string,
+): string | undefined {
+  const targetHost = host.toLowerCase();
   const targetProjectPath = projectPath.toLowerCase();
 
   const isMatch = (directory: string): boolean => {
@@ -276,7 +282,10 @@ export function findLocalProjectByGitlabRepo(projectPath: string): string | unde
       return false;
     }
     const detected = parseGitlabRepoContextFromRemote(remoteUrl);
-    return detected?.projectPath.toLowerCase() === targetProjectPath;
+    return (
+      detected?.host.toLowerCase() === targetHost &&
+      detected.projectPath.toLowerCase() === targetProjectPath
+    );
   };
 
   // Check cwd first
