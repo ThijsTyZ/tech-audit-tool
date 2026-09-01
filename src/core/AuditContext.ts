@@ -25,76 +25,44 @@ export class FileSystemAuditContext implements AuditContext {
     public config: AuditConfig = {},
     public pullRequestBase?: string,
     public pullRequestHead = 'HEAD',
+    /**
+     * Treats staged (git-index) changes as the "changed set", for the local
+     * pre-commit fast mode. Takes precedence over `pullRequestBase`/`pullRequestHead`.
+     */
+    public useStagedChanges = false,
   ) {}
 
   public get isPullRequestMode(): boolean {
-    return Boolean(this.pullRequestBase);
+    return this.useStagedChanges || Boolean(this.pullRequestBase);
   }
 
   public async getChangedFiles(): Promise<ReadonlyArray<string>> {
+    if (this.useStagedChanges) {
+      return this.resolveChangedFiles(['diff', '--cached', '--name-only', '--diff-filter=ACMR']);
+    }
+
     if (!this.isPullRequestMode || !this.pullRequestBase) {
       return [];
     }
 
-    if (this.changedFilesCache !== null) {
-      return this.changedFilesCache;
-    }
-
-    try {
-      const output = await this.execGitCommand([
-        'diff',
-        '--name-only',
-        this.pullRequestBase,
-        this.pullRequestHead,
-      ]);
-      this.changedFilesCache = output
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0)
-        // Make paths absolute relative to monorepo root or project root
-        // Note: git diff outputs paths relative to the git root.
-        .map((file) => path.resolve(this.monorepoRoot ?? this.projectRoot, file))
-        // Filter to only include files that are actually in this project's scope
-        .filter((file) => {
-          const relativeToProject = path.relative(this.projectRoot, file);
-          const isWithinProjectRoot =
-            relativeToProject === '' ||
-            (!relativeToProject.startsWith('..') && !path.isAbsolute(relativeToProject));
-          return isWithinProjectRoot;
-        });
-      return this.changedFilesCache;
-    } catch (error) {
-      console.error('Failed to get changed files from git:', error);
-      return [];
-    }
+    return this.resolveChangedFiles([
+      'diff',
+      '--name-only',
+      this.pullRequestBase,
+      this.pullRequestHead,
+    ]);
   }
 
   public async getDiff(filePath?: string): Promise<string> {
+    if (this.useStagedChanges) {
+      return this.resolveDiff(filePath, ['diff', '--cached']);
+    }
+
     if (!this.isPullRequestMode || !this.pullRequestBase) {
       return '';
     }
 
-    const cacheKey = filePath ?? '';
-    const cached = this.diffCache.get(cacheKey);
-    if (cached !== undefined) {
-      return cached;
-    }
-
-    try {
-      const gitArguments = ['diff', this.pullRequestBase, this.pullRequestHead];
-      if (filePath) {
-        const normalizedPath = path.isAbsolute(filePath)
-          ? path.relative(this.projectRoot, filePath)
-          : filePath;
-        gitArguments.push('--', normalizedPath);
-      }
-      const result = await this.execGitCommand(gitArguments);
-      this.diffCache.set(cacheKey, result);
-      return result;
-    } catch (error) {
-      console.error('Failed to get diff from git:', error);
-      return '';
-    }
+    return this.resolveDiff(filePath, ['diff', this.pullRequestBase, this.pullRequestHead]);
   }
 
   public async getPullRequestCommits(): Promise<ReadonlyArray<string>> {
@@ -188,5 +156,61 @@ export class FileSystemAuditContext implements AuditContext {
     const execFileAsync = promisify(execFile);
     const { stdout } = await execFileAsync('git', gitArguments, { cwd: this.projectRoot });
     return stdout;
+  }
+
+  private async resolveChangedFiles(gitArguments: Array<string>): Promise<ReadonlyArray<string>> {
+    if (this.changedFilesCache !== null) {
+      return this.changedFilesCache;
+    }
+
+    try {
+      const output = await this.execGitCommand(gitArguments);
+      this.changedFilesCache = output
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        // Make paths absolute relative to monorepo root or project root
+        // Note: git diff outputs paths relative to the git root.
+        .map((file) => path.resolve(this.monorepoRoot ?? this.projectRoot, file))
+        // Filter to only include files that are actually in this project's scope
+        .filter((file) => {
+          const relativeToProject = path.relative(this.projectRoot, file);
+          const isWithinProjectRoot =
+            relativeToProject === '' ||
+            (!relativeToProject.startsWith('..') && !path.isAbsolute(relativeToProject));
+          return isWithinProjectRoot;
+        });
+      return this.changedFilesCache;
+    } catch (error) {
+      console.error('Failed to get changed files from git:', error);
+      return [];
+    }
+  }
+
+  private async resolveDiff(
+    filePath: string | undefined,
+    baseGitArguments: ReadonlyArray<string>,
+  ): Promise<string> {
+    const cacheKey = filePath ?? '';
+    const cached = this.diffCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    try {
+      const gitArguments = [...baseGitArguments];
+      if (filePath) {
+        const normalizedPath = path.isAbsolute(filePath)
+          ? path.relative(this.projectRoot, filePath)
+          : filePath;
+        gitArguments.push('--', normalizedPath);
+      }
+      const result = await this.execGitCommand(gitArguments);
+      this.diffCache.set(cacheKey, result);
+      return result;
+    } catch (error) {
+      console.error('Failed to get diff from git:', error);
+      return '';
+    }
   }
 }
