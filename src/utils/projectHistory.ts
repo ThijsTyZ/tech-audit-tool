@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { parseAzureRepoFromRemote } from './azureDevopsApi';
 import { detectRepoFromGitRemote } from './githubApi';
+import { parseGitlabRepoContextFromRemote } from './gitlabApi';
 
 export interface ProjectHistoryEntry {
   path: string;
@@ -236,6 +237,55 @@ export function findLocalProjectByAzureRepo(repo: string): string | undefined {
     }
     const detectedRepo = parseAzureRepoFromRemote(remoteUrl);
     return detectedRepo?.toLowerCase() === targetRepo;
+  };
+
+  // Check cwd first
+  const cwd = process.cwd();
+  if (isMatch(cwd)) {
+    return cwd;
+  }
+
+  // Check project history
+  const history = loadHistory();
+  for (const project of history.projects) {
+    if (fs.existsSync(project.path) && isMatch(project.path)) {
+      return project.path;
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Find a local project checkout that matches the given GitLab host and project path
+ * (`<namespace>/<project>`, which may include nested subgroups). Matching on project
+ * path alone would conflate identically-named projects on different GitLab instances
+ * (e.g. gitlab.com vs. a self-managed host), so both must match.
+ * Checks cwd first, then searches project history.
+ */
+export function findLocalProjectByGitlabRepo(
+  host: string,
+  projectPath: string,
+): string | undefined {
+  const targetHost = host.toLowerCase();
+  const targetProjectPath = projectPath.toLowerCase();
+
+  const isMatch = (directory: string): boolean => {
+    let remoteUrl: string;
+    try {
+      // eslint-disable-next-line sonarjs/no-os-command-from-path
+      remoteUrl = execFileSync('git', ['config', '--get', 'remote.origin.url'], {
+        cwd: directory,
+        encoding: 'utf8',
+      }).trim();
+    } catch {
+      return false;
+    }
+    const detected = parseGitlabRepoContextFromRemote(remoteUrl);
+    return (
+      detected?.host.toLowerCase() === targetHost &&
+      detected.projectPath.toLowerCase() === targetProjectPath
+    );
   };
 
   // Check cwd first
