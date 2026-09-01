@@ -94,6 +94,17 @@ export class FileSystemAuditContext implements AuditContext {
   }
 
   public async readFile(filePath: string): Promise<string> {
+    if (this.useStagedChanges) {
+      // Read the staged blob (git index), not the working tree: a partially
+      // staged file's on-disk content can differ from what will actually be
+      // committed, which would let staged problems go undetected or unstaged
+      // ones block the commit.
+      const relativePath = path.isAbsolute(filePath)
+        ? path.relative(this.projectRoot, filePath)
+        : filePath;
+      return this.execGitCommand(['show', `:${relativePath}`]);
+    }
+
     const fullPath = path.resolve(this.projectRoot, filePath);
     return fs.readFile(fullPath, 'utf8');
   }
