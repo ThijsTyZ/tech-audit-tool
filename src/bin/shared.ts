@@ -31,6 +31,7 @@ import {
   type Severity,
 } from '../types';
 import { allConfidenceLevels } from '../utils/confidenceFilter';
+import { type GitlabResolvedToken } from '../utils/gitlabApi';
 import { computeIssueFingerprint } from '../utils/issueFingerprint';
 import { allSeverityLevels, filterResultsByLevel } from '../utils/levelFilter';
 import { resolveCacheFilePath, ResultCache } from '../utils/resultCache';
@@ -57,6 +58,7 @@ export interface CliOptions {
   pullRequestHead?: string;
   githubToken?: string;
   azureToken?: string;
+  gitlabToken?: string;
   pullRequestNumber?: string;
   pullRequestUrl?: string;
   pullRequestTitle?: string;
@@ -938,6 +940,17 @@ async function openPullRequestPage(options: CliOptions, projectPath: string): Pr
       } catch (error) {
         console.debug('Could not determine Azure DevOps PR URL to open:', error);
       }
+    } else if (
+      options.gitlabToken !== undefined ||
+      options.report === 'gitlab-inline-all' ||
+      options.report === 'gitlab-inline-select'
+    ) {
+      try {
+        const { gitlabMrReporter } = await import('../reporters/GitlabMrReporter');
+        url = await gitlabMrReporter.getPullRequestUrl(options.pullRequestNumber, projectPath);
+      } catch (error) {
+        console.debug('Could not determine GitLab MR URL to open:', error);
+      }
     } else {
       try {
         const { githubPrReporter } = await import('../reporters/GithubPrReporter');
@@ -1649,6 +1662,51 @@ async function ingestFalsePositiveMarksFromPr(
     }
   }
 
+  const { resolveGitlabToken, detectGitlabRepoFromGitRemote } = await import('../utils/gitlabApi');
+  const gitlabToken = resolveGitlabToken(options.gitlabToken);
+
+  if (gitlabToken) {
+    let gitlabRepoContext;
+    try {
+      gitlabRepoContext = detectGitlabRepoFromGitRemote(project.path);
+    } catch {
+      gitlabRepoContext = undefined;
+    }
+
+    if (gitlabRepoContext) {
+      const { collectFalsePositiveMarks: collectGitlabFalsePositiveMarks } =
+        await import('../reporters/GitlabMrReporter');
+      const marks = await collectGitlabFalsePositiveMarks(
+        gitlabRepoContext.host,
+        gitlabRepoContext.projectPath,
+        options.pullRequestNumber,
+        gitlabToken,
+      );
+
+      if (marks.length > 0) {
+        const { addFalsePositive } = await import('../core/FalsePositives');
+        for (const mark of marks) {
+          await addFalsePositive(
+            project.path,
+            {
+              fingerprint: mark.fingerprint,
+              reason: mark.reason,
+              markedBy: mark.markedBy,
+              markedAt: new Date().toISOString(),
+            },
+            falsePositivesPath,
+          );
+        }
+        console.log(
+          chalk.gray(
+            `Recorded ${marks.length.toString()} new false-positive mark(s) from GitLab MR discussions.`,
+          ),
+        );
+        return;
+      }
+    }
+  }
+
   const { resolveGithubToken, detectRepoFromGitRemote } = await import('../utils/githubApi');
   const token = resolveGithubToken(options.githubToken);
   if (!token) return;
@@ -1768,6 +1826,75 @@ async function setPullRequestCommitStatus(
     return;
   }
 
+  const { resolveGitlabToken, detectGitlabRepoFromGitRemote, createGitlabCommitStatus } =
+    await import('../utils/gitlabApi');
+  const gitlabToken = resolveGitlabToken(options.gitlabToken);
+
+  if (
+    gitlabToken &&
+    (options.report === 'gitlab-inline-all' ||
+      options.report === 'gitlab-inline-select' ||
+      options.gitlabToken !== undefined ||
+      options.pullRequestUrl?.includes('/-/merge_requests/'))
+  ) {
+    let gitlabRepoContext;
+    try {
+      gitlabRepoContext = detectGitlabRepoFromGitRemote(project.path);
+    } catch (error) {
+      console.warn(
+        chalk.yellow('Warning: Could not determine GitLab repo context. Skipping.'),
+        error,
+      );
+      return;
+    }
+
+    if (!options.pullRequestNumber) {
+      console.warn(chalk.yellow('Warning: MR number required for GitLab commit status. Skipping.'));
+      return;
+    }
+    const mrIid = Number(options.pullRequestNumber);
+
+    let sha: string | undefined;
+    try {
+      const { fetchGitlabMergeRequestInfo } = await import('../utils/gitlabApi');
+      const mrInfo = await fetchGitlabMergeRequestInfo(
+        gitlabRepoContext.host,
+        gitlabRepoContext.projectPath,
+        mrIid,
+        gitlabToken,
+      );
+      sha = mrInfo.headSha;
+    } catch (error) {
+      console.warn(
+        chalk.yellow(
+          'Warning: Could not fetch MR head SHA from GitLab, falling back to local HEAD.',
+        ),
+        error,
+      );
+      sha = await resolveLocalHeadCommitSha(project.path);
+    }
+    if (!sha) {
+      console.warn(chalk.yellow('Warning: Could not resolve HEAD commit SHA. Skipping.'));
+      return;
+    }
+
+    try {
+      await createGitlabCommitStatus({
+        host: gitlabRepoContext.host,
+        projectPath: gitlabRepoContext.projectPath,
+        sha,
+        token: gitlabToken,
+        state: isBelowThreshold || isOverBudget ? 'failed' : 'success',
+        description: description.slice(0, 140),
+        contextName: context,
+      });
+      console.log(chalk.green('GitLab commit status posted.'));
+    } catch (error) {
+      console.error(chalk.red('Failed to set GitLab commit status:'), error);
+    }
+    return;
+  }
+
   const { resolveGithubToken, detectRepoFromGitRemote, createCommitStatus } =
     await import('../utils/githubApi');
 
@@ -1775,7 +1902,7 @@ async function setPullRequestCommitStatus(
   if (!token) {
     console.warn(
       chalk.yellow(
-        'Warning: --set-commit-status requires a GitHub token (--github-token, GITHUB_TOKEN, or `gh auth login`) or Azure DevOps token (--azure-token). Skipping.',
+        'Warning: --set-commit-status requires a GitHub token (--github-token, GITHUB_TOKEN, or `gh auth login`), Azure DevOps token (--azure-token), or GitLab token (--gitlab-token). Skipping.',
       ),
     );
     return;
@@ -2207,6 +2334,233 @@ async function postToAzureDevOps(
   }
 }
 
+async function selectAndPostGitlabIssues(
+  result: AuditResult,
+  token: GitlabResolvedToken,
+  mergeRequestNumber: string,
+  projectPath: string,
+  aiService: AiService | undefined,
+  options: CliOptions,
+): Promise<void> {
+  const { gitlabMrReporter } = await import('../reporters/GitlabMrReporter');
+
+  console.log(chalk.cyan('Preparing GitLab MR diff context...'));
+  const poster = await gitlabMrReporter.createInlinePoster(token, mergeRequestNumber, projectPath);
+
+  const allIssues = result.aspects.flatMap((aspect) => [...aspect.issues]);
+  if (allIssues.length === 0) {
+    console.log(chalk.green('No issues found — nothing to post.'));
+    return;
+  }
+  const fingerprints = computeFingerprintsByIssue(result);
+
+  if (isNonInteractiveModeEnabled) {
+    let ciFixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
+    if (options.suggestFixes === true && aiService) {
+      const issuesWithFile = allIssues.filter((issue) => issue.filePath !== undefined);
+      ciFixes = await generateFixesForIssues(
+        issuesWithFile,
+        aiService,
+        projectPath,
+        result.projectName,
+      );
+    }
+    if (options.dryRun === true) {
+      printDryRunPlan(poster.renderPlan(allIssues, ciFixes, fingerprints));
+      return;
+    }
+    logBatchResult(await poster.postBatch(allIssues, ciFixes, fingerprints));
+    return;
+  }
+
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const { Separator } = inquirer;
+
+  const placementAnnotation: Readonly<Record<CommentPlacement, string>> = {
+    inline: '',
+    file: chalk.yellow(' (outside diff → file-level)'),
+    summary: chalk.yellow(' (not in MR → summary)'),
+  };
+
+  const severityRank = (severity: Severity): number => allSeverityLevels.indexOf(severity);
+  const sortedIssues = allIssues.toSorted(
+    (a, b) => severityRank(a.severity) - severityRank(b.severity),
+  );
+
+  const choices: Array<
+    { name: string; value: AuditIssue; checked: boolean } | InstanceType<typeof Separator>
+  > = [];
+  let currentSeverity: Severity | undefined;
+  for (const issue of sortedIssues) {
+    if (issue.severity !== currentSeverity) {
+      currentSeverity = issue.severity;
+      choices.push(new Separator(`── ${currentSeverity.toUpperCase()} ${'─'.repeat(50)}`));
+    }
+
+    const placement = poster.getPlacement(issue);
+    const isPosted = poster.isAlreadyPosted(issue);
+    const location = formatIssueLocation(issue);
+    const colorFunction = severityColor[issue.severity] ?? chalk.white;
+    const name =
+      colorFunction(issue.message) +
+      (location === undefined ? '' : chalk.dim(` — ${location}`)) +
+      placementAnnotation[placement] +
+      (isPosted ? chalk.gray(' (already posted)') : '');
+
+    choices.push({
+      name,
+      value: issue,
+      checked:
+        !isPosted &&
+        placement === 'inline' &&
+        (issue.severity === 'critical' || issue.severity === 'high'),
+    });
+  }
+
+  const { selectedIssues } = (await inquirer.prompt([
+    {
+      type: 'checkbox',
+      name: 'selectedIssues',
+      message: 'Select issues to post as GitLab MR comments:',
+      choices,
+      pageSize: 20,
+    },
+  ])) as { selectedIssues: ReadonlyArray<AuditIssue> };
+
+  if (selectedIssues.length === 0) {
+    console.log(chalk.yellow('No issues selected to post.'));
+    return;
+  }
+
+  let fixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
+  const shouldGenerateFixes = await shouldRunFixSuggestions(
+    aiService,
+    options,
+    'Generate AI fix suggestions for the selected issues?',
+    true,
+  );
+  if (shouldGenerateFixes && aiService) {
+    console.log(chalk.cyan('Generating AI fix suggestions for selected issues...'));
+    const issuesWithFile = selectedIssues.filter((issue) => issue.filePath !== undefined);
+    fixes = await generateFixesForIssues(
+      issuesWithFile,
+      aiService,
+      projectPath,
+      result.projectName,
+    );
+    console.log(chalk.green(`Generated ${String(fixes.size)} fix suggestion(s).`));
+  }
+
+  if (options.dryRun === true) {
+    printDryRunPlan(poster.renderPlan(selectedIssues, fixes, fingerprints));
+    return;
+  }
+
+  logBatchResult(await poster.postBatch(selectedIssues, fixes, fingerprints));
+}
+
+async function postToGitlab(
+  result: AuditResult,
+  project: ProjectInfo,
+  options: CliOptions,
+  aiService: AiService | undefined,
+): Promise<void> {
+  const isInlineMode =
+    options.report === 'gitlab-inline-all' || options.report === 'gitlab-inline-select';
+
+  if (!isInlineMode) return;
+  if (!options.pullRequestNumber) return;
+
+  const { resolveGitlabToken } = await import('../utils/gitlabApi');
+  const resolvedToken = resolveGitlabToken(options.gitlabToken);
+
+  if (!resolvedToken) {
+    console.error(
+      chalk.red(
+        'Cannot post MR comments: no GitLab token available. ' +
+          'Set GITLAB_TOKEN, CI_JOB_TOKEN, or pass --gitlab-token.',
+      ),
+    );
+    return;
+  }
+
+  try {
+    if (options.report === 'gitlab-inline-select') {
+      await selectAndPostGitlabIssues(
+        result,
+        resolvedToken,
+        options.pullRequestNumber,
+        project.path,
+        aiService,
+        options,
+      );
+      if (options.dryRun !== true) {
+        console.log(
+          chalk.green(`Done posting selected inline GitLab MR comments for ${project.name}`),
+        );
+      }
+    } else if (options.report === 'gitlab-inline-all') {
+      const { gitlabMrReporter } = await import('../reporters/GitlabMrReporter');
+      const poster = await gitlabMrReporter.createInlinePoster(
+        resolvedToken,
+        options.pullRequestNumber,
+        project.path,
+      );
+      const allIssues = result.aspects.flatMap((aspect) => [...aspect.issues]);
+      const issuesToPost =
+        options.includeOutsideDiff === true
+          ? allIssues
+          : allIssues.filter((issue) => poster.getPlacement(issue) === 'inline');
+      const fingerprints = computeFingerprintsByIssue(result);
+
+      let fixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
+      const shouldGenerateFixes = await shouldRunFixSuggestions(
+        aiService,
+        options,
+        'Generate AI fix suggestions for the issues being posted?',
+        true,
+      );
+      if (shouldGenerateFixes && aiService) {
+        console.log(chalk.cyan('Generating AI fix suggestions for issues to post...'));
+        const issuesWithFile = issuesToPost.filter((issue) => issue.filePath !== undefined);
+        fixes = await generateFixesForIssues(
+          issuesWithFile,
+          aiService,
+          project.path,
+          result.projectName,
+        );
+        console.log(chalk.green(`Generated ${String(fixes.size)} fix suggestion(s).`));
+      }
+
+      if (options.dryRun === true) {
+        printDryRunPlan(poster.renderPlan(issuesToPost, fixes, fingerprints));
+        return;
+      }
+
+      const batchResult = await gitlabMrReporter.postInlineComments(
+        result,
+        resolvedToken,
+        options.pullRequestNumber,
+        project.path,
+        issuesToPost,
+        fixes,
+        fingerprints,
+      );
+      logBatchResult(batchResult);
+      console.log(
+        chalk.green(`Successfully posted inline MR comments to GitLab for ${project.name}`),
+      );
+    }
+
+    if (options.dryRun !== true) {
+      await openPullRequestPage(options, project.path);
+    }
+  } catch (error) {
+    console.error(chalk.red(`Failed to post MR comment to GitLab for ${project.name}:`), error);
+  }
+}
+
 export async function assertDockerIsRunning(
   filteredAspectIds: ReadonlyArray<AspectId>,
   availableAspects: ReadonlyArray<AspectMetadata>,
@@ -2471,6 +2825,14 @@ export async function auditProject(
 
   if (isAzureInlineMode) {
     await postToAzureDevOps(result, project, options, aiService);
+    return;
+  }
+
+  const isGitlabInlineMode =
+    options.report === 'gitlab-inline-all' || options.report === 'gitlab-inline-select';
+
+  if (isGitlabInlineMode) {
+    await postToGitlab(result, project, options, aiService);
     return;
   }
 
