@@ -355,6 +355,33 @@ Inputs (all optional except none — everything has a sensible default):
 ![Tech Audit Score](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/<owner>/<repo>/<branch>/tech-audit-badge.json)
 ```
 
+### Pre-commit Fast Mode
+
+Catch issues on staged changes before they even reach CI, with a lightweight local audit that runs as a git pre-commit hook:
+
+```bash
+# Install into .husky/pre-commit (or .git/hooks/pre-commit if Husky isn't used)
+npx tech-audit-precommit --install
+
+# Run it manually against whatever is currently staged
+npx tech-audit-precommit
+```
+
+By default it runs only the subset of PR-relevant aspects that need no Docker, local tooling, AI, network access, or build output — keeping it fast enough for every commit. It scopes analysis to the staged file set only, the same way `--pr-base`/`--pr-head` scope a PR review to changed files.
+
+```bash
+# Block the commit when a staged-file issue is at or above this severity
+npx tech-audit-precommit --fail-on high
+
+# Block the commit when the overall score is below this value
+npx tech-audit-precommit --fail-under 70
+
+# Run every PR-relevant aspect instead of the fast subset (slower; may need Docker/AI/network)
+npx tech-audit-precommit --all-pr-aspects
+```
+
+Without `--fail-on`/`--fail-under`, the hook is informational only — it prints findings but never blocks the commit.
+
 ### AI Report Review
 
 After running an audit, you can let AI review the report for quality, accuracy, and consistency of findings:
