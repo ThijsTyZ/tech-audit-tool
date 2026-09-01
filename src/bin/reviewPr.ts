@@ -34,9 +34,17 @@ import {
   parseGithubPrUrl,
   resolveGithubToken,
 } from '../utils/githubApi';
+import {
+  buildGitlabGitAuthHeader,
+  fetchGitlabMrBranchesWithGlabCli,
+  fetchGitlabMergeRequestInfo,
+  parseGitlabMrUrl,
+  resolveGitlabToken,
+} from '../utils/gitlabApi';
 import { allSeverityLevels } from '../utils/levelFilter';
 import {
   findLocalProjectByAzureRepo,
+  findLocalProjectByGitlabRepo,
   findLocalProjectByRepo,
   getLastBaseBranch,
   getProjectHistoryEntry,
@@ -156,7 +164,10 @@ program
   .name('review-pr')
   .description('Interactive PR review tool — audit changes between two branches')
   .version('1.0.0')
-  .argument('[directory-or-url]', 'Directory to audit, or a GitHub / Azure DevOps PR URL')
+  .argument(
+    '[directory-or-url]',
+    'Directory to audit, or a GitHub / Azure DevOps / GitLab PR or MR URL',
+  )
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--provider <provider>', 'AI Provider (anthropic or openai)')
@@ -166,8 +177,9 @@ program
   .option('--pr-head <branch>', 'Head branch for PR review (defaults to HEAD)')
   .option('--github-token <token>', 'GitHub Token for posting PR comments')
   .option('--azure-token <token>', 'Azure DevOps Token (PAT) for posting PR comments')
+  .option('--gitlab-token <token>', 'GitLab Token (PAT) for posting MR comments')
   .option('--pr-number <number>', 'Pull Request number for posting comments')
-  .option('--pr-url <url>', 'PR URL (GitHub or Azure DevOps)')
+  .option('--pr-url <url>', 'PR URL (GitHub, Azure DevOps, or GitLab)')
   .option('--repo <owner/repo>', 'GitHub repository (use with --pr-number for remote review)')
   .option('--install-deps', 'Install dependencies in cloned repo for tooling-dependent aspects')
   .option(
@@ -234,15 +246,19 @@ Examples:
   # Review an Azure DevOps PR by URL (uses local checkout if available, falls back to clone)
   $ review-pr "https://dev.azure.com/org/project/_git/repo/pullrequest/123"
 
+  # Review a GitLab MR by URL (uses local checkout if available, falls back to clone)
+  $ review-pr "https://gitlab.com/group/project/-/merge_requests/123"
+
   # Interactive mode: select project directory and branches
   $ review-pr
 
   # Review a local directory with a specific base branch
   $ review-pr ./my-project --pr-base main
 
-  # Remote review (clones the repo, requires GITHUB_TOKEN or AZURE_DEVOPS_TOKEN)
+  # Remote review (clones the repo, requires GITHUB_TOKEN, AZURE_DEVOPS_TOKEN, or GITLAB_TOKEN)
   $ review-pr --pr-url https://github.com/owner/repo/pull/123 --github-token $GITHUB_TOKEN
   $ review-pr --pr-url "https://dev.azure.com/org/project/_git/repo/pullrequest/123" --azure-token $AZURE_TOKEN
+  $ review-pr --pr-url "https://gitlab.com/group/project/-/merge_requests/123" --gitlab-token $GITLAB_TOKEN
 
   # CI mode (e.g. GitHub Actions / Azure Pipelines): no prompts, fail the job below a score of 70
   $ review-pr --pr-url $PR_URL --non-interactive --fail-under 70
@@ -282,6 +298,15 @@ When a PR URL is passed as the first argument, the tool:
       ),
     );
 
+    const isPositionalGitlabUrl = Boolean(
+      directoryOrUrl && /^https?:\/\/[^/]+\/.+\/-\/merge_requests\/\d+/.test(directoryOrUrl),
+    );
+
+    const isFlagGitlabUrl = Boolean(
+      options.pullRequestUrl &&
+      /^https?:\/\/[^/]+\/.+\/-\/merge_requests\/\d+/.test(options.pullRequestUrl),
+    );
+
     const isFlagRemoteMode = Boolean(
       options.pullRequestUrl ||
       (options.repo && options.pullRequestNumber) ||
@@ -295,6 +320,10 @@ When a PR URL is passed as the first argument, the tool:
     const azureUrl =
       (isPositionalAzureUrl ? directoryOrUrl : undefined) ??
       (isFlagRemoteMode && isFlagAzureUrl ? options.pullRequestUrl : undefined);
+
+    const gitlabMrUrl =
+      (isPositionalGitlabUrl ? directoryOrUrl : undefined) ??
+      (isFlagRemoteMode && isFlagGitlabUrl ? options.pullRequestUrl : undefined);
 
     if (azureUrl) {
       // --- Azure DevOps PR URL Mode: local-first, fall back to clone ---
@@ -436,6 +465,144 @@ When a PR URL is passed as the first argument, the tool:
         options.pullRequestTitle = prInfo.title;
         if (prInfo.description !== undefined) {
           options.pullRequestDescription = prInfo.description;
+        }
+
+        console.log(chalk.green('Repository cloned successfully'));
+      }
+    } else if (gitlabMrUrl) {
+      // --- GitLab MR URL Mode: local-first, fall back to clone ---
+      const parsed = parseGitlabMrUrl(gitlabMrUrl);
+      const { host, projectPath, mrIid } = parsed;
+
+      console.log(chalk.blue(`MR #${String(mrIid)} from ${projectPath}`));
+
+      const localPath = findLocalProjectByGitlabRepo(host, projectPath);
+
+      if (localPath) {
+        console.log(chalk.blue(`Found local checkout: ${localPath}`));
+        rootDirectory = localPath;
+
+        const token = resolveGitlabToken(options.gitlabToken);
+        if (token) {
+          options.gitlabToken = token.token;
+        }
+
+        let branches:
+          | { headBranch: string; baseBranch: string; title?: string; description?: string }
+          | undefined;
+
+        if (token) {
+          try {
+            const mrInfo = await fetchGitlabMergeRequestInfo(host, projectPath, mrIid, token);
+            branches = {
+              baseBranch: mrInfo.baseBranch,
+              headBranch: mrInfo.headBranch,
+              ...(mrInfo.title ? { title: mrInfo.title } : {}),
+              ...(mrInfo.description ? { description: mrInfo.description } : {}),
+            };
+          } catch {
+            branches = undefined;
+          }
+        }
+
+        if (!branches) {
+          branches = fetchGitlabMrBranchesWithGlabCli(mrIid, localPath);
+        }
+
+        if (branches) {
+          console.log(chalk.blue(`Branches: ${branches.headBranch} → ${branches.baseBranch}`));
+          if (branches.title !== undefined) {
+            console.log(chalk.blue(`MR: ${branches.title}`));
+            options.pullRequestTitle = branches.title;
+          }
+          if (branches.description !== undefined) {
+            options.pullRequestDescription = branches.description;
+          }
+
+          // Fetch remote refs so we have up-to-date origin/<branch>
+          try {
+            execSync(`git fetch origin ${branches.headBranch} ${branches.baseBranch}`, {
+              cwd: localPath,
+              encoding: 'utf8',
+              stdio: 'pipe',
+            });
+          } catch {
+            console.log(chalk.yellow('Warning: git fetch failed, using existing local refs'));
+          }
+
+          options.pullRequestBase = `origin/${branches.baseBranch}`;
+          options.pullRequestHead = `origin/${branches.headBranch}`;
+          options.pullRequestNumber = String(mrIid);
+
+          console.log(chalk.green('Using local checkout for MR review'));
+        } else {
+          // glab CLI and API failed — fall back to interactive branch selection
+          console.log(
+            chalk.yellow(
+              'Could not fetch MR branch info via GitLab API or glab CLI, using interactive selection',
+            ),
+          );
+
+          if (!options.pullRequestBase) {
+            if (options.nonInteractive === true) {
+              console.error(
+                chalk.red(
+                  'Error: could not determine MR branches via GitLab API or glab CLI; ' +
+                    '--non-interactive requires --pr-base in this case.',
+                ),
+              );
+              process.exit(1);
+            }
+            options.pullRequestBase = await selectBaseBranch(rootDirectory);
+          }
+          saveLastBaseBranch(rootDirectory, options.pullRequestBase);
+
+          if (!options.pullRequestHead) {
+            options.pullRequestHead = 'HEAD';
+          }
+          options.pullRequestNumber = String(mrIid);
+        }
+      } else {
+        // --- No local checkout: remote clone flow for GitLab ---
+        const token = resolveGitlabToken(options.gitlabToken);
+        if (!token) {
+          console.error(
+            chalk.red(
+              'Error: No local checkout found for GitLab repo ' +
+                `"${projectPath}" and a GitLab token is required to clone. ` +
+                'Provide via --gitlab-token, GITLAB_TOKEN, ' +
+                'or run from within the project directory.',
+            ),
+          );
+          process.exit(1);
+        }
+
+        console.log(chalk.blue(`No local checkout found. Cloning ${projectPath}...`));
+        const mrInfo = await fetchGitlabMergeRequestInfo(host, projectPath, mrIid, token);
+        console.log(chalk.blue(`MR: ${mrInfo.title}`));
+        console.log(chalk.blue(`Branches: ${mrInfo.headBranch} → ${mrInfo.baseBranch}`));
+
+        if (mrInfo.isFromFork) {
+          console.log(chalk.yellow('Note: This MR is from a fork'));
+        }
+
+        const cloneResult = await cloneForPullRequestReview(
+          { ...mrInfo, number: mrInfo.iid },
+          buildGitlabGitAuthHeader(token),
+          { shouldInstallDeps: options.installDeps },
+        );
+
+        rootDirectory = cloneResult.cloneDirectory;
+        cloneCleanup = cloneResult.cleanup;
+        isRemoteReview = true;
+
+        options.pullRequestBase = cloneResult.baseBranchRef;
+        options.pullRequestHead = 'HEAD';
+        options.gitlabToken = token.token;
+        options.pullRequestNumber = String(mrIid);
+        options.pullRequestTitle = mrInfo.title;
+        if (mrInfo.description !== undefined) {
+          options.pullRequestDescription = mrInfo.description;
         }
 
         console.log(chalk.green('Repository cloned successfully'));
@@ -709,6 +876,7 @@ When a PR URL is passed as the first argument, the tool:
       // --- Provider & Posting Info ---
       const githubToken = resolveGithubToken(options.githubToken);
       const azureToken = resolveAzureDevOpsToken(options.azureToken);
+      const gitlabResolvedToken = resolveGitlabToken(options.gitlabToken);
       const pullRequestNumber =
         options.pullRequestNumber ??
         process.env['PR_NUMBER'] ??
@@ -723,12 +891,24 @@ When a PR URL is passed as the first argument, the tool:
           /^https?:\/\/(?:dev\.azure\.com|[^.]+\.visualstudio\.com)/.test(options.pullRequestUrl)),
       );
 
+      const isGitlabMr = Boolean(
+        !isAzurePr &&
+        (isPositionalGitlabUrl ||
+          isFlagGitlabUrl ||
+          (gitlabResolvedToken && !githubToken) ||
+          (options.pullRequestUrl && /\/-\/merge_requests\/\d+/.test(options.pullRequestUrl))),
+      );
+
       if (isAzurePr && azureToken && pullRequestNumber) {
         options.azureToken = azureToken;
         options.pullRequestNumber = pullRequestNumber;
         console.log(
           chalk.blue(`Azure DevOps PR #${pullRequestNumber} — will post comments after audit`),
         );
+      } else if (isGitlabMr && gitlabResolvedToken && pullRequestNumber) {
+        options.gitlabToken = gitlabResolvedToken.token;
+        options.pullRequestNumber = pullRequestNumber;
+        console.log(chalk.blue(`GitLab MR #${pullRequestNumber} — will post comments after audit`));
       } else if (githubToken && pullRequestNumber) {
         options.githubToken = githubToken;
         options.pullRequestNumber = pullRequestNumber;
@@ -739,6 +919,8 @@ When a PR URL is passed as the first argument, the tool:
       if (!options.report && options.nonInteractive === true) {
         if (isAzurePr && azureToken && pullRequestNumber) {
           options.report = 'azure-inline-all';
+        } else if (isGitlabMr && gitlabResolvedToken && pullRequestNumber) {
+          options.report = 'gitlab-inline-all';
         } else if (githubToken && pullRequestNumber) {
           options.report = 'github-inline-all';
         } else {
@@ -760,6 +942,11 @@ When a PR URL is passed as the first argument, the tool:
           choices.push(
             { name: 'Create PR comment for all issues', value: 'azure-inline-all' },
             { name: 'Create PR comment for selected issues', value: 'azure-inline-select' },
+          );
+        } else if (isGitlabMr && pullRequestNumber) {
+          choices.push(
+            { name: 'Create MR comment for all issues', value: 'gitlab-inline-all' },
+            { name: 'Create MR comment for selected issues', value: 'gitlab-inline-select' },
           );
         } else if (pullRequestNumber) {
           choices.push(
@@ -797,6 +984,17 @@ When a PR URL is passed as the first argument, the tool:
             chalk.yellow(
               'Warning: No Azure DevOps token found. Set AZURE_DEVOPS_TOKEN, SYSTEM_ACCESSTOKEN, ' +
                 'pass --azure-token, or run `az login` to post PR comments.',
+            ),
+          );
+        }
+
+        const isGitlabInlineFormat =
+          format === 'gitlab-inline-all' || format === 'gitlab-inline-select';
+        if (isGitlabInlineFormat && !gitlabResolvedToken) {
+          console.log(
+            chalk.yellow(
+              'Warning: No GitLab token found. Set GITLAB_TOKEN, ' +
+                'pass --gitlab-token to post MR comments.',
             ),
           );
         }

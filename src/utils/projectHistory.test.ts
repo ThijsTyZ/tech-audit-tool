@@ -4,6 +4,7 @@ import {
   loadHistory,
   saveHistory,
   addProjectToHistory,
+  findLocalProjectByGitlabRepo,
   findLocalProjectByRepo,
   getProjectChoices,
   getHistoryPath,
@@ -28,6 +29,7 @@ const mocks = vi.hoisted(() => ({
     basename: vi.fn(),
   },
   detectRepoFromGitRemote: vi.fn(),
+  execFileSync: vi.fn(),
 }));
 
 vi.mock('node:fs', () => ({
@@ -48,6 +50,10 @@ vi.mock('node:path', async () => {
     ...mocks.path,
   };
 });
+
+vi.mock('node:child_process', () => ({
+  execFileSync: mocks.execFileSync,
+}));
 
 vi.mock('./githubApi', () => ({
   detectRepoFromGitRemote: mocks.detectRepoFromGitRemote,
@@ -633,6 +639,60 @@ describe('projectHistory', () => {
       expect(result).toBe('/valid/project');
       // detectRepoFromGitRemote called for cwd + /valid/project (skips /deleted/project)
       expect(mocks.detectRepoFromGitRemote).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('findLocalProjectByGitlabRepo', () => {
+    let cwdSpy: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      mocks.execFileSync.mockReset();
+      cwdSpy = vi.spyOn(process, 'cwd') as unknown as ReturnType<typeof vi.fn>;
+    });
+
+    afterEach(() => {
+      cwdSpy.mockRestore();
+    });
+
+    it('returns cwd when both host and project path match', () => {
+      cwdSpy.mockReturnValue('/current/working/dir');
+      mocks.execFileSync.mockReturnValue('https://gitlab.com/my-group/my-project.git\n');
+
+      const result = findLocalProjectByGitlabRepo('https://gitlab.com', 'my-group/my-project');
+
+      expect(result).toBe('/current/working/dir');
+    });
+
+    it('does not match a same-named project on a different GitLab host', () => {
+      cwdSpy.mockReturnValue('/other/dir');
+      mocks.execFileSync.mockReturnValue('https://gitlab.com/group/project.git\n');
+      mocks.fs.existsSync.mockReturnValue(false);
+
+      const result = findLocalProjectByGitlabRepo('https://gitlab.example.com', 'group/project');
+
+      expect(result).toBeUndefined();
+    });
+
+    it('searches project history when cwd does not match', () => {
+      cwdSpy.mockReturnValue('/other/dir');
+      mocks.execFileSync
+        .mockImplementationOnce((): never => {
+          throw new Error('not a git repo');
+        })
+        .mockReturnValueOnce('https://gitlab.example.com/target-group/target-project.git\n');
+
+      const history = {
+        projects: [{ path: '/projects/target', name: 'target', lastAudited: 'date' }],
+      };
+      mocks.fs.existsSync.mockReturnValue(true);
+      mocks.fs.readFileSync.mockReturnValue(JSON.stringify(history));
+
+      const result = findLocalProjectByGitlabRepo(
+        'https://gitlab.example.com',
+        'target-group/target-project',
+      );
+
+      expect(result).toBe('/projects/target');
     });
   });
 });
