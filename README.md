@@ -236,6 +236,27 @@ This will:
 
 - Provide an Azure DevOps token via `--azure-token`, `AZURE_DEVOPS_TOKEN`, `AZURE_DEVOPS_EXT_PAT`, or `SYSTEM_ACCESSTOKEN` (in Azure Pipelines), OR have the [Azure CLI](https://learn.microsoft.com/cli/azure/) authenticated (`az login`).
 
+#### Review by GitLab MR URL
+
+You can review a merge request hosted on GitLab (gitlab.com or self-managed) by passing its URL:
+
+```bash
+npm run review-pr -- "https://gitlab.com/<namespace>/<project>/-/merge_requests/123"
+```
+
+This will:
+
+1. Parse the URL to determine the host, project path (including nested subgroups), and MR IID
+2. Look for a local checkout of the repository (current directory first, then project history in `~/.tech-audit-history.json`)
+3. Use the GitLab REST API (or `glab mr view`) to resolve base/head branches and MR metadata, then `git fetch` the latest refs
+4. If no local checkout is found, automatically clone the repository into a temporary directory using your GitLab token
+5. Run the audit over the changed files
+6. Optionally post inline discussion threads, summary discussions, and commit/pipeline status checks back to GitLab!
+
+**Prerequisites for GitLab mode:**
+
+- Provide a GitLab token via `--gitlab-token`, `GITLAB_TOKEN`, or `CI_JOB_TOKEN` (automatically available in GitLab CI).
+
 #### Manual branch selection
 
 You can also pass options directly to skip the interactive prompts:
@@ -253,15 +274,21 @@ npm run review-pr -- --pr-base main --pr-number 123 --github-token $GITHUB_TOKEN
 # Automatically post the results to an Azure DevOps PR
 npm run review-pr -- --pr-base main --pr-number 123 --azure-token $AZURE_DEVOPS_TOKEN
 
+# Automatically post the results to a GitLab MR
+npm run review-pr -- --pr-base main --pr-number 123 --gitlab-token $GITLAB_TOKEN
+
 # Suppress baselined issues and hide low-confidence findings
 npm run review-pr -- --pr-base main --baseline .techauditrc.baseline.json --min-confidence high
 
-# Post a real commit status check (GitHub or Azure DevOps) and write a score badge
+# Post a real commit status check (GitHub, Azure DevOps, or GitLab) and write a score badge
 npm run review-pr -- --pr-url https://github.com/owner/repo/pull/123 --github-token $GITHUB_TOKEN \
   --set-commit-status --badge-output tech-audit-badge.json
 
 npm run review-pr -- --pr-url "https://dev.azure.com/org/project/_git/repo/pullrequest/123" \
   --azure-token $AZURE_DEVOPS_TOKEN --set-commit-status --badge-output tech-audit-badge.json
+
+npm run review-pr -- --pr-url "https://gitlab.com/group/project/-/merge_requests/123" \
+  --gitlab-token $GITLAB_TOKEN --set-commit-status --badge-output tech-audit-badge.json
 ```
 
 See [Configuration](#configuration) for the `--baseline` and `--min-confidence` options.
@@ -282,7 +309,7 @@ npm run review-pr -- --pr-base main --diff-aware demote
 # Full project audit (disable diff filtering)
 npm run review-pr -- --pr-base main --diff-aware off
 
-# Include comments for outside-diff issues when posting to GitHub / Azure DevOps PRs
+# Include comments for outside-diff issues when posting to GitHub / Azure DevOps / GitLab PRs
 npm run review-pr -- --pr-base main --include-outside-diff
 ```
 
@@ -297,6 +324,9 @@ npm run review-pr -- --repo owner/repo --pr-number 123 --github-token $GITHUB_TO
 
 # Azure DevOps remote PR review
 npm run review-pr -- --pr-url "https://dev.azure.com/org/project/_git/repo/pullrequest/123" --azure-token $AZURE_DEVOPS_TOKEN
+
+# GitLab remote MR review
+npm run review-pr -- --pr-url "https://gitlab.com/group/project/-/merge_requests/123" --gitlab-token $GITLAB_TOKEN
 ```
 
 Alternatively, you can invoke PR mode via the standard audit command:
@@ -421,13 +451,15 @@ Without the flag, interactive runs ask whether to generate the summary after the
 
 ## Environment Variables
 
-| Variable            | Description                                          |
-| ------------------- | ---------------------------------------------------- |
-| `ANTHROPIC_API_KEY` | API key for Anthropic Claude AI provider             |
-| `OPENAI_API_KEY`    | API key for OpenAI GPT provider                      |
-| `AI_PROVIDER`       | Force AI provider (`anthropic` or `openai`)          |
-| `GITHUB_TOKEN`      | GitHub personal access token for posting PR comments |
-| `PR_NUMBER`         | Pull request number (for CI/CD automation)           |
+| Variable             | Description                                                  |
+| -------------------- | ------------------------------------------------------------ |
+| `ANTHROPIC_API_KEY`  | API key for Anthropic Claude AI provider                     |
+| `OPENAI_API_KEY`     | API key for OpenAI GPT provider                              |
+| `AI_PROVIDER`        | Force AI provider (`anthropic` or `openai`)                  |
+| `GITHUB_TOKEN`       | GitHub personal access token for posting PR comments         |
+| `AZURE_DEVOPS_TOKEN` | Azure DevOps PAT for posting PR comments                     |
+| `GITLAB_TOKEN`       | GitLab personal/project access token for posting MR comments |
+| `PR_NUMBER`          | Pull request number (for CI/CD automation)                   |
 
 ## Configuration
 
