@@ -483,5 +483,60 @@ describe('FileSystemAuditContext', () => {
       expect(execGitCommandSpy).toHaveBeenCalledWith(['diff', '--cached', '--', 'src/index.ts']);
       expect(diff).toBe('mock staged diff');
     });
+
+    it('reads file content from the git index rather than the working tree', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        'HEAD',
+        true,
+      );
+
+      const execGitCommandSpy = vi
+        .spyOn(
+          context as unknown as {
+            execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+          },
+          'execGitCommand',
+        )
+        .mockResolvedValue('staged content');
+
+      const content = await context.readFile('src/index.ts');
+
+      expect(execGitCommandSpy).toHaveBeenCalledWith(['show', ':src/index.ts']);
+      expect(content).toBe('staged content');
+    });
+
+    it('normalizes an absolute file path to a repo-relative one for git show', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        'HEAD',
+        true,
+      );
+
+      const execGitCommandSpy = vi
+        .spyOn(
+          context as unknown as {
+            execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+          },
+          'execGitCommand',
+        )
+        .mockResolvedValue('staged content');
+
+      await context.readFile(`${mockProjectRoot}/src/index.ts`);
+
+      expect(execGitCommandSpy).toHaveBeenCalledWith(['show', ':src/index.ts']);
+    });
   });
 });
