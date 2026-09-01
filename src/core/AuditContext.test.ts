@@ -406,4 +406,82 @@ describe('FileSystemAuditContext', () => {
       expect(indexDiffAgain).toBe('diff for index.ts');
     });
   });
+
+  describe('staged changes mode', () => {
+    it('sets isPullRequestMode to true when useStagedChanges is set, even without a pullRequestBase', () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        'HEAD',
+        true,
+      );
+      expect(context.isPullRequestMode).toBe(true);
+    });
+
+    it('reads changed files from the git index instead of a base/head range', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        mockProjectRoot,
+        {},
+        undefined,
+        'HEAD',
+        true,
+      );
+
+      const execGitCommandSpy = vi
+        .spyOn(
+          context as unknown as {
+            execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+          },
+          'execGitCommand',
+        )
+        .mockResolvedValue('src/index.ts\n');
+
+      const files = await context.getChangedFiles();
+
+      expect(execGitCommandSpy).toHaveBeenCalledWith([
+        'diff',
+        '--cached',
+        '--name-only',
+        '--diff-filter=ACMR',
+      ]);
+      expect(files).toEqual([path.resolve(mockProjectRoot, 'src/index.ts')]);
+    });
+
+    it('reads the diff against the git index instead of a base/head range', async () => {
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        'HEAD',
+        true,
+      );
+
+      const execGitCommandSpy = vi
+        .spyOn(
+          context as unknown as {
+            execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+          },
+          'execGitCommand',
+        )
+        .mockResolvedValue('mock staged diff');
+
+      const diff = await context.getDiff('src/index.ts');
+
+      expect(execGitCommandSpy).toHaveBeenCalledWith(['diff', '--cached', '--', 'src/index.ts']);
+      expect(diff).toBe('mock staged diff');
+    });
+  });
 });
