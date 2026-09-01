@@ -478,11 +478,13 @@ export const gitlabMrReporter = {
       }
     }
 
+    // Discussions must fetch successfully: swallowing a transient error or missing
+    // read permission here would make dedup see no existing markers and repost every
+    // issue on the next run, so a failure here aborts the whole posting operation
+    // instead (callers already wrap createInlinePoster in a try/catch).
     const [{ diffLines, diffRefs }, existingDiscussions] = await Promise.all([
       getDiffLines(projectRoot, repoContext, mrIid, token, baseBranch, commitSha),
-      fetchGitlabMrDiscussions(repoContext.host, repoContext.projectPath, mrIid, token).catch(
-        () => [] as ReadonlyArray<GitlabDiscussion>,
-      ),
+      fetchGitlabMrDiscussions(repoContext.host, repoContext.projectPath, mrIid, token),
     ]);
 
     const existingMarkers = extractExistingMarkers(existingDiscussions);
