@@ -14,6 +14,8 @@ import {
   detectPnpmWorkspaces,
   discoverProjects,
   filterAspectsByConfig,
+  getAiService,
+  selectAiProvider,
   selectAspectIds,
   selectIssuesOnly,
   selectProjectsToAudit,
@@ -571,5 +573,63 @@ describe('selectAspectIds', () => {
     setNonInteractiveMode(true);
     const result = await selectAspectIds(aspects, undefined, undefined, false);
     expect(result).toEqual(['typescript', 'eslint', 'secrets']);
+  });
+});
+
+describe('AI provider selection (Ollama)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete process.env['ANTHROPIC_API_KEY'];
+    delete process.env['OPENAI_API_KEY'];
+    delete process.env['AI_PROVIDER'];
+    setNonInteractiveMode(false);
+  });
+
+  describe('getAiService', () => {
+    it('returns an Ollama service when --provider ollama is explicit, even without a key', async () => {
+      const { OllamaService } = await import('../services/OllamaService');
+      const aiService = getAiService({ provider: 'ollama' });
+      expect(aiService).toBeInstanceOf(OllamaService);
+    });
+
+    it('prefers an explicit ollama provider over a configured Anthropic key', async () => {
+      const { OllamaService } = await import('../services/OllamaService');
+      const aiService = getAiService({ provider: 'ollama', anthropicKey: 'test-key' });
+      expect(aiService).toBeInstanceOf(OllamaService);
+    });
+  });
+
+  describe('selectAiProvider', () => {
+    it('uses Ollama directly when explicitly requested (no availability probe needed)', async () => {
+      setNonInteractiveMode(true);
+      const { OllamaService } = await import('../services/OllamaService');
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+
+      const aiService = await selectAiProvider({ provider: 'ollama' });
+
+      expect(aiService).toBeInstanceOf(OllamaService);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('auto-detects and falls back to a local Ollama server when no cloud key is set', async () => {
+      setNonInteractiveMode(true);
+      const { OllamaService } = await import('../services/OllamaService');
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
+
+      const aiService = await selectAiProvider({});
+
+      expect(aiService).toBeInstanceOf(OllamaService);
+    });
+
+    it('returns undefined when no cloud key is set and no local Ollama server is reachable', async () => {
+      setNonInteractiveMode(true);
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('ECONNREFUSED')));
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      const aiService = await selectAiProvider({});
+
+      expect(aiService).toBeUndefined();
+    });
   });
 });

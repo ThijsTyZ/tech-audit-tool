@@ -177,7 +177,7 @@ program
   )
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
-  .option('--provider <provider>', 'AI Provider (anthropic or openai)')
+  .option('--provider <provider>', 'AI Provider (anthropic, openai, or ollama)')
   .option('--output <file>', 'Output report filename')
   .option('--report <type>', 'Report format (markdown, html, prompt)')
   .option('--pr-base <branch>', 'Base branch for PR review (e.g., main)')

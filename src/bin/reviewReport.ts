@@ -197,7 +197,7 @@ program
   .argument('[report-file]', 'Path to the Markdown audit report to review')
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
-  .option('--provider <provider>', 'AI Provider (anthropic or openai)')
+  .option('--provider <provider>', 'AI Provider (anthropic, openai, or ollama)')
   .option('--output <file>', 'Output review filename')
   .action(async (reportFile: string | undefined, options: CliOptions): Promise<void> => {
     console.log(chalk.cyan.bold('\n📋 Audit Report Review\n'));

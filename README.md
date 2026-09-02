@@ -148,6 +148,28 @@ npm link
 tech-audit .
 ```
 
+### AI Providers
+
+AI-powered aspects (and PR/report review) work with Anthropic Claude, OpenAI GPT, or a local
+[Ollama](https://ollama.com) server — AI is entirely optional and every aspect degrades
+gracefully when no provider is available.
+
+```bash
+# Anthropic (default when ANTHROPIC_API_KEY is set)
+npm run audit -- . --anthropic-key $ANTHROPIC_API_KEY
+
+# OpenAI
+npm run audit -- . --openai-key $OPENAI_API_KEY --provider openai
+
+# Local Ollama (no API key needed) — start it first with `ollama serve`
+npm run audit -- . --provider ollama
+```
+
+With no `--provider` flag and no cloud API key configured, the tool automatically checks for a
+local Ollama server on `http://localhost:11434` and uses it if one responds. Set `OLLAMA_HOST` to
+point at a non-default address, and `OLLAMA_MODEL` to pick a model (e.g. `codellama`, `mistral`) —
+otherwise you'll be prompted to pick from the models you have installed locally.
+
 ### Non-interactive / CI Mode
 
 For CI/CD pipelines, skip every interactive prompt with `--ci` (alias `--non-interactive`):
@@ -485,7 +507,9 @@ Without the flag, interactive runs ask whether to generate the summary after the
 | --------------------- | ----------------------------------------------------------------------- |
 | `ANTHROPIC_API_KEY`   | API key for Anthropic Claude AI provider                                |
 | `OPENAI_API_KEY`      | API key for OpenAI GPT provider                                         |
-| `AI_PROVIDER`         | Force AI provider (`anthropic` or `openai`)                             |
+| `AI_PROVIDER`         | Force AI provider (`anthropic`, `openai`, or `ollama`)                  |
+| `OLLAMA_HOST`         | Ollama server URL (default `http://localhost:11434`)                    |
+| `OLLAMA_MODEL`        | Ollama model to use (e.g. `llama3`, `codellama`, `mistral`)             |
 | `GITHUB_TOKEN`        | GitHub personal access token for posting PR comments                    |
 | `AZURE_DEVOPS_TOKEN`  | Azure DevOps PAT for posting PR comments                                |
 | `GITLAB_TOKEN`        | GitLab personal/project access token for posting MR comments            |
