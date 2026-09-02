@@ -130,7 +130,7 @@ program
   .argument('[directory]', 'Directory to audit')
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
-  .option('--provider <provider>', 'AI Provider (anthropic or openai)')
+  .option('--provider <provider>', 'AI Provider (anthropic, openai, or ollama)')
   .option('--output <file>', 'Output report filename')
   .option('--report <type>', 'Report format (markdown, html, prompt, json, sarif)')
   .option('--pr-base <branch>', 'Base branch for Pull Request review (e.g., main)')
@@ -244,6 +244,15 @@ Examples:
       options.openaiKey ??
       process.env['OPENAI_API_KEY'],
     );
+    if (!hasAiKeys && !options.provider && !process.env['AI_PROVIDER']) {
+      // No cloud key and no explicit provider: probe for a local Ollama server before
+      // computing available aspects, so AI-only aspects aren't silently excluded when
+      // Ollama would otherwise be auto-detected later (in selectAiProvider/getAiService).
+      const { isOllamaAvailable } = await import('../services/OllamaService');
+      if (await isOllamaAvailable()) {
+        options.provider = 'ollama';
+      }
+    }
     const baseAiService = getAiService(options);
     const availableAspects = getAvailableAspects(baseAiService || (hasAiKeys ? {} : undefined));
 
