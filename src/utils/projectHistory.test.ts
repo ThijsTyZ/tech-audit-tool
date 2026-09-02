@@ -4,6 +4,7 @@ import {
   loadHistory,
   saveHistory,
   addProjectToHistory,
+  findLocalProjectByBitbucketRepo,
   findLocalProjectByGitlabRepo,
   findLocalProjectByRepo,
   getProjectChoices,
@@ -691,6 +692,57 @@ describe('projectHistory', () => {
         'https://gitlab.example.com',
         'target-group/target-project',
       );
+
+      expect(result).toBe('/projects/target');
+    });
+  });
+
+  describe('findLocalProjectByBitbucketRepo', () => {
+    let cwdSpy: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      mocks.execFileSync.mockReset();
+      cwdSpy = vi.spyOn(process, 'cwd') as unknown as ReturnType<typeof vi.fn>;
+    });
+
+    afterEach(() => {
+      cwdSpy.mockRestore();
+    });
+
+    it('returns cwd when both workspace and repo slug match', () => {
+      cwdSpy.mockReturnValue('/current/working/dir');
+      mocks.execFileSync.mockReturnValue('https://bitbucket.org/my-workspace/my-repo.git\n');
+
+      const result = findLocalProjectByBitbucketRepo('my-workspace', 'my-repo');
+
+      expect(result).toBe('/current/working/dir');
+    });
+
+    it('does not match a same-named repo in a different workspace', () => {
+      cwdSpy.mockReturnValue('/other/dir');
+      mocks.execFileSync.mockReturnValue('https://bitbucket.org/workspace-a/repo.git\n');
+      mocks.fs.existsSync.mockReturnValue(false);
+
+      const result = findLocalProjectByBitbucketRepo('workspace-b', 'repo');
+
+      expect(result).toBeUndefined();
+    });
+
+    it('searches project history when cwd does not match', () => {
+      cwdSpy.mockReturnValue('/other/dir');
+      mocks.execFileSync
+        .mockImplementationOnce((): never => {
+          throw new Error('not a git repo');
+        })
+        .mockReturnValueOnce('https://bitbucket.org/target-workspace/target-repo.git\n');
+
+      const history = {
+        projects: [{ path: '/projects/target', name: 'target', lastAudited: 'date' }],
+      };
+      mocks.fs.existsSync.mockReturnValue(true);
+      mocks.fs.readFileSync.mockReturnValue(JSON.stringify(history));
+
+      const result = findLocalProjectByBitbucketRepo('target-workspace', 'target-repo');
 
       expect(result).toBe('/projects/target');
     });
