@@ -130,7 +130,7 @@ program
   .argument('[directory]', 'Directory to audit')
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
-  .option('--provider <provider>', 'AI Provider (anthropic or openai)')
+  .option('--provider <provider>', 'AI Provider (anthropic, openai, or ollama)')
   .option('--output <file>', 'Output report filename')
   .option('--report <type>', 'Report format (markdown, html, prompt, json, sarif)')
   .option('--pr-base <branch>', 'Base branch for Pull Request review (e.g., main)')
