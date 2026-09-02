@@ -2840,7 +2840,7 @@ async function postToBitbucket(
     console.error(
       chalk.red(
         'Cannot post PR comments: no Bitbucket credentials available. ' +
-          'Set BITBUCKET_TOKEN, or BITBUCKET_USERNAME + BITBUCKET_APP_PASSWORD, or pass --bitbucket-token.',
+          'Set BITBUCKET_TOKEN, or BITBUCKET_EMAIL + BITBUCKET_API_TOKEN, or pass --bitbucket-token.',
       ),
     );
     return;

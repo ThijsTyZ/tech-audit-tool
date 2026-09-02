@@ -42,7 +42,7 @@ export interface BitbucketCommitStatusOptions {
 
 /**
  * Resolved Bitbucket auth: either a Bearer token (repository/workspace access token)
- * or Basic auth username/app-password credentials.
+ * or Basic auth email/API-token credentials.
  */
 export type BitbucketResolvedToken =
   | { readonly kind: 'bearer'; readonly token: string }
@@ -199,8 +199,11 @@ export function detectBitbucketRepoFromGitRemote(cwd?: string): BitbucketRepoCon
 
 /**
  * Resolves Bitbucket auth in order of preference: explicit flag value / BITBUCKET_TOKEN
- * (a repository or workspace access token, sent as a Bearer token) → BITBUCKET_USERNAME +
- * BITBUCKET_APP_PASSWORD (Basic auth, Bitbucket's traditional App Password auth).
+ * (a repository or workspace access token, sent as a Bearer token) → BITBUCKET_EMAIL +
+ * BITBUCKET_API_TOKEN (Basic auth using an Atlassian account API token). App passwords
+ * are not supported here: Atlassian retired them for Bitbucket Cloud on 2026-06-09 in
+ * favor of scoped API tokens, authenticated the same way but with the account email as
+ * the username.
  */
 export function resolveBitbucketToken(explicitToken?: string): BitbucketResolvedToken | undefined {
   if (explicitToken) return { kind: 'bearer', token: explicitToken };
@@ -208,9 +211,9 @@ export function resolveBitbucketToken(explicitToken?: string): BitbucketResolved
   const environmentToken = process.env['BITBUCKET_TOKEN'];
   if (environmentToken) return { kind: 'bearer', token: environmentToken };
 
-  const username = process.env['BITBUCKET_USERNAME'];
-  const appPassword = process.env['BITBUCKET_APP_PASSWORD'];
-  if (username && appPassword) return { kind: 'basic', username, password: appPassword };
+  const email = process.env['BITBUCKET_EMAIL'];
+  const apiToken = process.env['BITBUCKET_API_TOKEN'];
+  if (email && apiToken) return { kind: 'basic', username: email, password: apiToken };
 
   return undefined;
 }
@@ -235,7 +238,7 @@ function buildBitbucketHeaders(token: BitbucketResolvedToken): Record<string, st
 /**
  * Build the `Authorization` header value used to authenticate `git clone`/`git fetch`
  * over HTTPS with Bitbucket credentials. Basic auth works directly with either
- * `username:app_password` or `x-token-auth:<access-token>` as the username:password
+ * `email:api_token` or `x-token-auth:<access-token>` as the username:password
  * pair — the latter is Bitbucket's documented convention for authenticating git
  * operations with a repository/workspace access token that has no associated username.
  */

@@ -30,8 +30,8 @@ describe('bitbucketApi', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     delete process.env['BITBUCKET_TOKEN'];
-    delete process.env['BITBUCKET_USERNAME'];
-    delete process.env['BITBUCKET_APP_PASSWORD'];
+    delete process.env['BITBUCKET_EMAIL'];
+    delete process.env['BITBUCKET_API_TOKEN'];
     delete process.env['BITBUCKET_WORKSPACE'];
     delete process.env['BITBUCKET_REPO_SLUG'];
   });
@@ -148,19 +148,19 @@ describe('bitbucketApi', () => {
       expect(resolveBitbucketToken()).toEqual({ kind: 'bearer', token: 'env-token' });
     });
 
-    it('returns BITBUCKET_USERNAME + BITBUCKET_APP_PASSWORD as basic auth', () => {
-      process.env['BITBUCKET_USERNAME'] = 'my-user';
-      process.env['BITBUCKET_APP_PASSWORD'] = 'my-app-password';
+    it('returns BITBUCKET_EMAIL + BITBUCKET_API_TOKEN as basic auth', () => {
+      process.env['BITBUCKET_EMAIL'] = 'my-user@example.com';
+      process.env['BITBUCKET_API_TOKEN'] = 'my-api-token';
       expect(resolveBitbucketToken()).toEqual({
         kind: 'basic',
-        username: 'my-user',
-        password: 'my-app-password',
+        username: 'my-user@example.com',
+        password: 'my-api-token',
       });
     });
 
     it('prefers explicit/env token over basic auth env vars', () => {
-      process.env['BITBUCKET_USERNAME'] = 'my-user';
-      process.env['BITBUCKET_APP_PASSWORD'] = 'my-app-password';
+      process.env['BITBUCKET_EMAIL'] = 'my-user@example.com';
+      process.env['BITBUCKET_API_TOKEN'] = 'my-api-token';
       expect(resolveBitbucketToken('explicit-token')).toEqual({
         kind: 'bearer',
         token: 'explicit-token',

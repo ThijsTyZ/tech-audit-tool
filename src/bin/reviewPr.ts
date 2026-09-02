@@ -651,7 +651,7 @@ When a PR URL is passed as the first argument, the tool:
         const token = resolveBitbucketToken(options.bitbucketToken);
         // Only a bearer-style token collapses to a single string that
         // --bitbucket-token/BITBUCKET_TOKEN can round-trip through; basic-auth
-        // credentials (BITBUCKET_USERNAME + BITBUCKET_APP_PASSWORD) stay in the
+        // credentials (BITBUCKET_EMAIL + BITBUCKET_API_TOKEN) stay in the
         // environment and are re-resolved from there downstream.
         if (token?.kind === 'bearer') {
           options.bitbucketToken = token.token;
@@ -738,7 +738,7 @@ When a PR URL is passed as the first argument, the tool:
               'Error: No local checkout found for Bitbucket repo ' +
                 `"${repoSlug}" and Bitbucket credentials are required to clone. ` +
                 'Provide via --bitbucket-token, BITBUCKET_TOKEN, or ' +
-                'BITBUCKET_USERNAME + BITBUCKET_APP_PASSWORD, ' +
+                'BITBUCKET_EMAIL + BITBUCKET_API_TOKEN, ' +
                 'or run from within the project directory.',
             ),
           );
@@ -1199,8 +1199,8 @@ When a PR URL is passed as the first argument, the tool:
         if (isBitbucketInlineFormat && !bitbucketResolvedToken) {
           console.log(
             chalk.yellow(
-              'Warning: No Bitbucket credentials found. Set BITBUCKET_TOKEN, or BITBUCKET_USERNAME ' +
-                '+ BITBUCKET_APP_PASSWORD, or pass --bitbucket-token to post PR comments.',
+              'Warning: No Bitbucket credentials found. Set BITBUCKET_TOKEN, or BITBUCKET_EMAIL ' +
+                '+ BITBUCKET_API_TOKEN, or pass --bitbucket-token to post PR comments.',
             ),
           );
         }

@@ -276,7 +276,7 @@ This will:
 
 **Prerequisites for Bitbucket mode:**
 
-- Provide Bitbucket credentials via `--bitbucket-token`/`BITBUCKET_TOKEN` (a repository or workspace access token, sent as a Bearer token), OR `BITBUCKET_USERNAME` + `BITBUCKET_APP_PASSWORD` (Basic auth using a Bitbucket [App Password](https://support.atlassian.com/bitbucket-cloud/docs/app-passwords/)).
+- Provide Bitbucket credentials via `--bitbucket-token`/`BITBUCKET_TOKEN` (a repository or workspace access token, sent as a Bearer token), OR `BITBUCKET_EMAIL` + `BITBUCKET_API_TOKEN` (Basic auth using an [Atlassian account API token](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/) — Bitbucket Cloud app passwords were retired on 2026-06-09).
 
 #### Manual branch selection
 
@@ -481,18 +481,18 @@ Without the flag, interactive runs ask whether to generate the summary after the
 
 ## Environment Variables
 
-| Variable                 | Description                                                           |
-| ------------------------ | --------------------------------------------------------------------- |
-| `ANTHROPIC_API_KEY`      | API key for Anthropic Claude AI provider                              |
-| `OPENAI_API_KEY`         | API key for OpenAI GPT provider                                       |
-| `AI_PROVIDER`            | Force AI provider (`anthropic` or `openai`)                           |
-| `GITHUB_TOKEN`           | GitHub personal access token for posting PR comments                  |
-| `AZURE_DEVOPS_TOKEN`     | Azure DevOps PAT for posting PR comments                              |
-| `GITLAB_TOKEN`           | GitLab personal/project access token for posting MR comments          |
-| `BITBUCKET_TOKEN`        | Bitbucket repository/workspace access token for posting PR comments   |
-| `BITBUCKET_USERNAME`     | Bitbucket username, used with `BITBUCKET_APP_PASSWORD` for Basic auth |
-| `BITBUCKET_APP_PASSWORD` | Bitbucket App Password, used with `BITBUCKET_USERNAME` for Basic auth |
-| `PR_NUMBER`              | Pull request number (for CI/CD automation)                            |
+| Variable              | Description                                                             |
+| --------------------- | ----------------------------------------------------------------------- |
+| `ANTHROPIC_API_KEY`   | API key for Anthropic Claude AI provider                                |
+| `OPENAI_API_KEY`      | API key for OpenAI GPT provider                                         |
+| `AI_PROVIDER`         | Force AI provider (`anthropic` or `openai`)                             |
+| `GITHUB_TOKEN`        | GitHub personal access token for posting PR comments                    |
+| `AZURE_DEVOPS_TOKEN`  | Azure DevOps PAT for posting PR comments                                |
+| `GITLAB_TOKEN`        | GitLab personal/project access token for posting MR comments            |
+| `BITBUCKET_TOKEN`     | Bitbucket repository/workspace access token for posting PR comments     |
+| `BITBUCKET_EMAIL`     | Atlassian account email, used with `BITBUCKET_API_TOKEN` for Basic auth |
+| `BITBUCKET_API_TOKEN` | Atlassian account API token, used with `BITBUCKET_EMAIL` for Basic auth |
+| `PR_NUMBER`           | Pull request number (for CI/CD automation)                              |
 
 ## Configuration
 
