@@ -1,4 +1,4 @@
-import { exec } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
@@ -23,7 +23,7 @@ import {
 } from '../utils/bitbucketApi';
 import { getLanguageFromFilePath } from '../utils/languageDetection';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 interface InlineableIssue extends AuditIssue {
   readonly filePath: string;
@@ -255,25 +255,21 @@ function formatSummaryIssueBody(
   return lines.join('\n');
 }
 
-function formatSummaryBody(
-  issues: ReadonlyArray<AuditIssue>,
+// Posted one per outside-diff issue (never bundled into a single multi-issue comment):
+// bundling would embed multiple `tech-audit-fp:<fingerprint>` markers in one comment body,
+// and a false-positive reply has no way to say which fingerprint it targets, so it would
+// always resolve to whichever marker regex matched first — silently misattributing the
+// suppression. One issue per comment keeps the marker (and any false-positive reply to it)
+// unambiguous.
+function formatOutsideDiffCommentBody(
+  issue: AuditIssue,
   repoContext: BitbucketRepoContext,
   commitSha: string,
-  fixes?: ReadonlyMap<AuditIssue, FixSuggestion>,
-  fingerprints?: ReadonlyMap<AuditIssue, string>,
+  fix?: FixSuggestion,
+  fingerprint?: string,
 ): string {
-  const sections = issues
-    .map((issue) =>
-      formatSummaryIssueBody(
-        issue,
-        repoContext,
-        commitSha,
-        fixes?.get(issue),
-        fingerprints?.get(issue),
-      ),
-    )
-    .join('\n\n---\n\n');
-  return `> ⚠️ ${String(issues.length)} issue(s) are outside the PR diff and could not be posted as inline comments:\n\n${sections}`;
+  const issueBody = formatSummaryIssueBody(issue, repoContext, commitSha, fix, fingerprint);
+  return `> ⚠️ This issue is outside the PR diff and could not be posted as an inline comment:\n\n${issueBody}`;
 }
 
 function isInlineableIssue(issue: AuditIssue): issue is InlineableIssue {
@@ -337,15 +333,17 @@ async function getDiffLines(
   if (projectRoot) {
     const targetRef = baseBranch ? `origin/${baseBranch}` : 'origin/main';
     const sourceRef = headSha && headSha.length > 0 && headSha !== 'HEAD' ? headSha : 'HEAD';
-    const diffCommands = [
-      `git diff -U0 ${targetRef}...${sourceRef}`,
-      ...(baseBranch ? [`git diff -U0 ${baseBranch}...${sourceRef}`] : []),
-      'git diff -U0 HEAD~1...HEAD',
+    const diffArgumentSets: ReadonlyArray<ReadonlyArray<string>> = [
+      ['diff', '-U0', `${targetRef}...${sourceRef}`],
+      ...(baseBranch ? [['diff', '-U0', `${baseBranch}...${sourceRef}`]] : []),
+      ['diff', '-U0', 'HEAD~1...HEAD'],
     ];
 
-    for (const cmd of diffCommands) {
+    for (const commandArguments of diffArgumentSets) {
       try {
-        const { stdout } = await execAsync(cmd, { cwd: projectRoot });
+        // execFile (no shell) — targetRef/baseBranch/sourceRef come from the PR API
+        // and must never be interpolated into a shell command string.
+        const { stdout } = await execFileAsync('git', commandArguments, { cwd: projectRoot });
         if (stdout.trim().length > 0) {
           return parseDiffValidLinesFromGitDiff(stdout);
         }
@@ -456,7 +454,9 @@ export const bitbucketPrReporter = {
       // No CLI fallback for Bitbucket (unlike glab/az) — fall back to local HEAD only.
       if (projectRoot) {
         try {
-          const { stdout } = await execAsync('git rev-parse HEAD', { cwd: projectRoot });
+          const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+            cwd: projectRoot,
+          });
           commitSha = stdout.trim();
         } catch {
           commitSha = 'HEAD';
@@ -540,15 +540,18 @@ export const bitbucketPrReporter = {
               fingerprints?.get(issue),
             ),
           })),
+          ...summaryIssues.map((issue) => ({
+            placement: 'summary' as const,
+            target: issue.filePath ?? 'PR summary comment',
+            body: formatOutsideDiffCommentBody(
+              issue,
+              repoContext,
+              commitSha,
+              fixes?.get(issue),
+              fingerprints?.get(issue),
+            ),
+          })),
         ];
-
-        if (summaryIssues.length > 0) {
-          comments.push({
-            placement: 'summary',
-            target: 'PR summary comment',
-            body: formatSummaryBody(summaryIssues, repoContext, commitSha, fixes, fingerprints),
-          });
-        }
 
         return { comments, skippedAlreadyPosted };
       },
@@ -605,27 +608,27 @@ export const bitbucketPrReporter = {
           );
         }
 
-        if (summaryIssues.length > 0) {
-          const summaryBody = formatSummaryBody(
-            summaryIssues,
+        for (const issue of summaryIssues) {
+          const body = formatOutsideDiffCommentBody(
+            issue,
             repoContext,
             commitSha,
-            fixes,
-            fingerprints,
+            fixes?.get(issue),
+            fingerprints?.get(issue),
           );
           await createBitbucketComment(
             repoContext.workspace,
             repoContext.repoSlug,
             prId,
             token,
-            summaryBody,
+            body,
           );
         }
 
         return {
           postedInline: inlineIssues.length,
           postedFileLevel: fileLevelIssues.length,
-          postedSummary: summaryIssues.length > 0 ? 1 : 0,
+          postedSummary: summaryIssues.length,
           skippedAlreadyPosted,
         };
       },

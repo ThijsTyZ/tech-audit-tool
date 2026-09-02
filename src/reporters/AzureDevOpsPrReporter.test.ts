@@ -13,14 +13,20 @@ import {
 
 const { mockExecAsync } = vi.hoisted(() => ({
   mockExecAsync:
-    vi.fn<(command?: string, options?: unknown) => Promise<{ stdout: string; stderr: string }>>(),
+    vi.fn<
+      (
+        file?: string,
+        commandArguments?: ReadonlyArray<string>,
+        options?: unknown,
+      ) => Promise<{ stdout: string; stderr: string }>
+    >(),
 }));
 
 vi.mock('node:child_process', () => {
   const customPromisifySymbol = Symbol.for('nodejs.util.promisify.custom');
-  const execMock = vi.fn();
-  (execMock as unknown as Record<symbol, unknown>)[customPromisifySymbol] = mockExecAsync;
-  return { exec: execMock };
+  const execFileMock = vi.fn();
+  (execFileMock as unknown as Record<symbol, unknown>)[customPromisifySymbol] = mockExecAsync;
+  return { execFile: execFileMock };
 });
 
 const { mockGenerateMarkdown } = vi.hoisted(() => ({
@@ -264,14 +270,17 @@ describe('AzureDevOpsPrReporter', () => {
 
     it('classifies placements correctly with git diff', async () => {
       mockExecAsync.mockImplementation(
-        async (cmd?: string): Promise<{ stdout: string; stderr: string }> => {
-          if (cmd?.includes('git diff')) {
+        async (
+          _file?: string,
+          commandArguments?: ReadonlyArray<string>,
+        ): Promise<{ stdout: string; stderr: string }> => {
+          if (commandArguments?.[0] === 'diff') {
             return {
               stdout: '+++ b/src/app.ts\n@@ -1,10 +15,5 @@\n+line 15\n+line 16\n',
               stderr: '',
             };
           }
-          if (cmd?.includes('git rev-parse HEAD')) {
+          if (commandArguments?.[0] === 'rev-parse') {
             return { stdout: 'commit-sha-123\n', stderr: '' };
           }
           return { stdout: '', stderr: '' };
@@ -306,9 +315,12 @@ describe('AzureDevOpsPrReporter', () => {
 
       const diffCommandsRun: Array<string> = [];
       mockExecAsync.mockImplementation(
-        async (cmd?: string): Promise<{ stdout: string; stderr: string }> => {
-          if (cmd) diffCommandsRun.push(cmd);
-          if (cmd?.includes('git diff')) {
+        async (
+          file?: string,
+          commandArguments?: ReadonlyArray<string>,
+        ): Promise<{ stdout: string; stderr: string }> => {
+          if (commandArguments) diffCommandsRun.push([file, ...commandArguments].join(' '));
+          if (commandArguments?.[0] === 'diff') {
             return {
               stdout: '+++ b/src/app.ts\n@@ -1,10 +15,5 @@\n+line 15\n',
               stderr: '',
@@ -325,8 +337,11 @@ describe('AzureDevOpsPrReporter', () => {
 
     it('renders a plan with inline, file, and summary comments', async () => {
       mockExecAsync.mockImplementation(
-        async (cmd?: string): Promise<{ stdout: string; stderr: string }> => {
-          if (cmd?.includes('git diff')) {
+        async (
+          _file?: string,
+          commandArguments?: ReadonlyArray<string>,
+        ): Promise<{ stdout: string; stderr: string }> => {
+          if (commandArguments?.[0] === 'diff') {
             return {
               stdout: '+++ b/src/app.ts\n@@ -1,10 +15,5 @@\n+line 15\n+line 16\n',
               stderr: '',
@@ -368,6 +383,42 @@ describe('AzureDevOpsPrReporter', () => {
 
       expect(plan.comments[2]?.placement).toBe('summary');
       expect(plan.comments[2]?.target).toBe('PR summary thread');
+    });
+
+    it('posts one thread per outside-diff issue so false-positive markers stay unambiguous', async () => {
+      mockExecAsync.mockImplementation(
+        async (
+          _file?: string,
+          commandArguments?: ReadonlyArray<string>,
+        ): Promise<{ stdout: string; stderr: string }> => {
+          if (commandArguments?.[0] === 'diff') {
+            return {
+              stdout: '+++ b/src/app.ts\n@@ -1,10 +15,5 @@\n+line 15\n+line 16\n',
+              stderr: '',
+            };
+          }
+          return { stdout: 'commit-123\n', stderr: '' };
+        },
+      );
+
+      const secondSummaryIssue: AuditIssue = {
+        message: 'Second summary issue',
+        severity: 'low',
+      };
+      const fingerprintMap = new Map<AuditIssue, string>([
+        [summaryIssue, 'fp-summary-1'],
+        [secondSummaryIssue, 'fp-summary-2'],
+      ]);
+
+      const poster = await azureDevOpsPrReporter.createInlinePoster(mockToken, '42', '/mock/root');
+      const plan = poster.renderPlan([summaryIssue, secondSummaryIssue], undefined, fingerprintMap);
+
+      const summaryComments = plan.comments.filter((comment) => comment.placement === 'summary');
+      expect(summaryComments).toHaveLength(2);
+      expect(summaryComments[0]?.body).toContain('<!-- tech-audit-fp:fp-summary-1 -->');
+      expect(summaryComments[0]?.body).not.toContain('fp-summary-2');
+      expect(summaryComments[1]?.body).toContain('<!-- tech-audit-fp:fp-summary-2 -->');
+      expect(summaryComments[1]?.body).not.toContain('fp-summary-1');
     });
 
     it('postBatch posts threads to Azure DevOps and skips already posted issues', async () => {

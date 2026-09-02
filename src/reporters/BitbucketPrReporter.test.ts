@@ -13,14 +13,20 @@ import {
 
 const { mockExecAsync } = vi.hoisted(() => ({
   mockExecAsync:
-    vi.fn<(command?: string, options?: unknown) => Promise<{ stdout: string; stderr: string }>>(),
+    vi.fn<
+      (
+        file?: string,
+        commandArguments?: ReadonlyArray<string>,
+        options?: unknown,
+      ) => Promise<{ stdout: string; stderr: string }>
+    >(),
 }));
 
 vi.mock('node:child_process', () => {
   const customPromisifySymbol = Symbol.for('nodejs.util.promisify.custom');
-  const execMock = vi.fn();
-  (execMock as unknown as Record<symbol, unknown>)[customPromisifySymbol] = mockExecAsync;
-  return { exec: execMock };
+  const execFileMock = vi.fn();
+  (execFileMock as unknown as Record<symbol, unknown>)[customPromisifySymbol] = mockExecAsync;
+  return { execFile: execFileMock };
 });
 
 const { mockGenerateMarkdown } = vi.hoisted(() => ({
@@ -362,6 +368,29 @@ describe('BitbucketPrReporter', () => {
 
       expect(plan.comments[2]?.placement).toBe('summary');
       expect(plan.comments[2]?.target).toBe('PR summary comment');
+    });
+
+    it('posts one comment per outside-diff issue so false-positive markers stay unambiguous', async () => {
+      stubBasicFetch();
+
+      const secondSummaryIssue: AuditIssue = {
+        message: 'Second summary issue',
+        severity: 'low',
+      };
+      const fingerprintMap = new Map<AuditIssue, string>([
+        [summaryIssue, 'fp-summary-1'],
+        [secondSummaryIssue, 'fp-summary-2'],
+      ]);
+
+      const poster = await bitbucketPrReporter.createInlinePoster(mockToken, '42', undefined);
+      const plan = poster.renderPlan([summaryIssue, secondSummaryIssue], undefined, fingerprintMap);
+
+      const summaryComments = plan.comments.filter((comment) => comment.placement === 'summary');
+      expect(summaryComments).toHaveLength(2);
+      expect(summaryComments[0]?.body).toContain('<!-- tech-audit-fp:fp-summary-1 -->');
+      expect(summaryComments[0]?.body).not.toContain('fp-summary-2');
+      expect(summaryComments[1]?.body).toContain('<!-- tech-audit-fp:fp-summary-2 -->');
+      expect(summaryComments[1]?.body).not.toContain('fp-summary-1');
     });
 
     it('postBatch posts comments to Bitbucket and skips already posted issues', async () => {
