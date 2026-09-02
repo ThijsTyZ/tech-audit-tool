@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { parseAzureRepoFromRemote } from './azureDevopsApi';
+import { parseBitbucketRepoContextFromRemote } from './bitbucketApi';
 import { detectRepoFromGitRemote } from './githubApi';
 import { parseGitlabRepoContextFromRemote } from './gitlabApi';
 
@@ -285,6 +286,54 @@ export function findLocalProjectByGitlabRepo(
     return (
       detected?.host.toLowerCase() === targetHost &&
       detected.projectPath.toLowerCase() === targetProjectPath
+    );
+  };
+
+  // Check cwd first
+  const cwd = process.cwd();
+  if (isMatch(cwd)) {
+    return cwd;
+  }
+
+  // Check project history
+  const history = loadHistory();
+  for (const project of history.projects) {
+    if (fs.existsSync(project.path) && isMatch(project.path)) {
+      return project.path;
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Find a local project checkout that matches the given Bitbucket workspace and repo
+ * slug. Matching on repo slug alone would conflate identically-named repos in
+ * different workspaces, so both must match.
+ * Checks cwd first, then searches project history.
+ */
+export function findLocalProjectByBitbucketRepo(
+  workspace: string,
+  repoSlug: string,
+): string | undefined {
+  const targetWorkspace = workspace.toLowerCase();
+  const targetRepoSlug = repoSlug.toLowerCase();
+
+  const isMatch = (directory: string): boolean => {
+    let remoteUrl: string;
+    try {
+      // eslint-disable-next-line sonarjs/no-os-command-from-path
+      remoteUrl = execFileSync('git', ['config', '--get', 'remote.origin.url'], {
+        cwd: directory,
+        encoding: 'utf8',
+      }).trim();
+    } catch {
+      return false;
+    }
+    const detected = parseBitbucketRepoContextFromRemote(remoteUrl);
+    return (
+      detected?.workspace.toLowerCase() === targetWorkspace &&
+      detected.repoSlug.toLowerCase() === targetRepoSlug
     );
   };
 
