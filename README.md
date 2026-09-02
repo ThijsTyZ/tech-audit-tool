@@ -257,6 +257,27 @@ This will:
 
 - Provide a GitLab token via `--gitlab-token`, `GITLAB_TOKEN`, or `CI_JOB_TOKEN` (automatically available in GitLab CI).
 
+#### Review by Bitbucket PR URL
+
+You can review a pull request hosted on Bitbucket Cloud by passing its URL:
+
+```bash
+npm run review-pr -- "https://bitbucket.org/<workspace>/<repo>/pull-requests/123"
+```
+
+This will:
+
+1. Parse the URL to determine the workspace, repo slug, and PR ID
+2. Look for a local checkout of the repository (current directory first, then project history in `~/.tech-audit-history.json`)
+3. Use the Bitbucket Cloud REST API 2.0 to resolve base/head branches and PR metadata, then `git fetch` the latest refs (Bitbucket has no equivalent of `gh`/`glab`/`az`, so there is no CLI fallback — API access requires credentials)
+4. If no local checkout is found, automatically clone the repository into a temporary directory using your Bitbucket credentials
+5. Run the audit over the changed files
+6. Optionally post inline comments, summary comments, and build status checks back to Bitbucket!
+
+**Prerequisites for Bitbucket mode:**
+
+- Provide Bitbucket credentials via `--bitbucket-token`/`BITBUCKET_TOKEN` (a repository or workspace access token, sent as a Bearer token), OR `BITBUCKET_USERNAME` + `BITBUCKET_APP_PASSWORD` (Basic auth using a Bitbucket [App Password](https://support.atlassian.com/bitbucket-cloud/docs/app-passwords/)).
+
 #### Manual branch selection
 
 You can also pass options directly to skip the interactive prompts:
@@ -277,10 +298,13 @@ npm run review-pr -- --pr-base main --pr-number 123 --azure-token $AZURE_DEVOPS_
 # Automatically post the results to a GitLab MR
 npm run review-pr -- --pr-base main --pr-number 123 --gitlab-token $GITLAB_TOKEN
 
+# Automatically post the results to a Bitbucket PR
+npm run review-pr -- --pr-base main --pr-number 123 --bitbucket-token $BITBUCKET_TOKEN
+
 # Suppress baselined issues and hide low-confidence findings
 npm run review-pr -- --pr-base main --baseline .techauditrc.baseline.json --min-confidence high
 
-# Post a real commit status check (GitHub, Azure DevOps, or GitLab) and write a score badge
+# Post a real commit status check (GitHub, Azure DevOps, GitLab, or Bitbucket) and write a score badge
 npm run review-pr -- --pr-url https://github.com/owner/repo/pull/123 --github-token $GITHUB_TOKEN \
   --set-commit-status --badge-output tech-audit-badge.json
 
@@ -289,6 +313,9 @@ npm run review-pr -- --pr-url "https://dev.azure.com/org/project/_git/repo/pullr
 
 npm run review-pr -- --pr-url "https://gitlab.com/group/project/-/merge_requests/123" \
   --gitlab-token $GITLAB_TOKEN --set-commit-status --badge-output tech-audit-badge.json
+
+npm run review-pr -- --pr-url "https://bitbucket.org/workspace/repo/pull-requests/123" \
+  --bitbucket-token $BITBUCKET_TOKEN --set-commit-status --badge-output tech-audit-badge.json
 ```
 
 See [Configuration](#configuration) for the `--baseline` and `--min-confidence` options.
@@ -309,7 +336,7 @@ npm run review-pr -- --pr-base main --diff-aware demote
 # Full project audit (disable diff filtering)
 npm run review-pr -- --pr-base main --diff-aware off
 
-# Include comments for outside-diff issues when posting to GitHub / Azure DevOps / GitLab PRs
+# Include comments for outside-diff issues when posting to GitHub / Azure DevOps / GitLab / Bitbucket PRs
 npm run review-pr -- --pr-base main --include-outside-diff
 ```
 
@@ -327,6 +354,9 @@ npm run review-pr -- --pr-url "https://dev.azure.com/org/project/_git/repo/pullr
 
 # GitLab remote MR review
 npm run review-pr -- --pr-url "https://gitlab.com/group/project/-/merge_requests/123" --gitlab-token $GITLAB_TOKEN
+
+# Bitbucket remote PR review
+npm run review-pr -- --pr-url "https://bitbucket.org/workspace/repo/pull-requests/123" --bitbucket-token $BITBUCKET_TOKEN
 ```
 
 Alternatively, you can invoke PR mode via the standard audit command:
@@ -451,15 +481,18 @@ Without the flag, interactive runs ask whether to generate the summary after the
 
 ## Environment Variables
 
-| Variable             | Description                                                  |
-| -------------------- | ------------------------------------------------------------ |
-| `ANTHROPIC_API_KEY`  | API key for Anthropic Claude AI provider                     |
-| `OPENAI_API_KEY`     | API key for OpenAI GPT provider                              |
-| `AI_PROVIDER`        | Force AI provider (`anthropic` or `openai`)                  |
-| `GITHUB_TOKEN`       | GitHub personal access token for posting PR comments         |
-| `AZURE_DEVOPS_TOKEN` | Azure DevOps PAT for posting PR comments                     |
-| `GITLAB_TOKEN`       | GitLab personal/project access token for posting MR comments |
-| `PR_NUMBER`          | Pull request number (for CI/CD automation)                   |
+| Variable                 | Description                                                           |
+| ------------------------ | --------------------------------------------------------------------- |
+| `ANTHROPIC_API_KEY`      | API key for Anthropic Claude AI provider                              |
+| `OPENAI_API_KEY`         | API key for OpenAI GPT provider                                       |
+| `AI_PROVIDER`            | Force AI provider (`anthropic` or `openai`)                           |
+| `GITHUB_TOKEN`           | GitHub personal access token for posting PR comments                  |
+| `AZURE_DEVOPS_TOKEN`     | Azure DevOps PAT for posting PR comments                              |
+| `GITLAB_TOKEN`           | GitLab personal/project access token for posting MR comments          |
+| `BITBUCKET_TOKEN`        | Bitbucket repository/workspace access token for posting PR comments   |
+| `BITBUCKET_USERNAME`     | Bitbucket username, used with `BITBUCKET_APP_PASSWORD` for Basic auth |
+| `BITBUCKET_APP_PASSWORD` | Bitbucket App Password, used with `BITBUCKET_USERNAME` for Basic auth |
+| `PR_NUMBER`              | Pull request number (for CI/CD automation)                            |
 
 ## Configuration
 

@@ -30,6 +30,7 @@ import {
   type FixSuggestion,
   type Severity,
 } from '../types';
+import { type BitbucketResolvedToken } from '../utils/bitbucketApi';
 import { allConfidenceLevels } from '../utils/confidenceFilter';
 import { type GitlabResolvedToken } from '../utils/gitlabApi';
 import { computeIssueFingerprint } from '../utils/issueFingerprint';
@@ -59,6 +60,7 @@ export interface CliOptions {
   githubToken?: string;
   azureToken?: string;
   gitlabToken?: string;
+  bitbucketToken?: string;
   pullRequestNumber?: string;
   pullRequestUrl?: string;
   pullRequestTitle?: string;
@@ -951,6 +953,17 @@ async function openPullRequestPage(options: CliOptions, projectPath: string): Pr
       } catch (error) {
         console.debug('Could not determine GitLab MR URL to open:', error);
       }
+    } else if (
+      options.bitbucketToken !== undefined ||
+      options.report === 'bitbucket-inline-all' ||
+      options.report === 'bitbucket-inline-select'
+    ) {
+      try {
+        const { bitbucketPrReporter } = await import('../reporters/BitbucketPrReporter');
+        url = await bitbucketPrReporter.getPullRequestUrl(options.pullRequestNumber, projectPath);
+      } catch (error) {
+        console.debug('Could not determine Bitbucket PR URL to open:', error);
+      }
     } else {
       try {
         const { githubPrReporter } = await import('../reporters/GithubPrReporter');
@@ -1707,6 +1720,52 @@ async function ingestFalsePositiveMarksFromPr(
     }
   }
 
+  const { resolveBitbucketToken, detectBitbucketRepoFromGitRemote } =
+    await import('../utils/bitbucketApi');
+  const bitbucketToken = resolveBitbucketToken(options.bitbucketToken);
+
+  if (bitbucketToken) {
+    let bitbucketRepoContext;
+    try {
+      bitbucketRepoContext = detectBitbucketRepoFromGitRemote(project.path);
+    } catch {
+      bitbucketRepoContext = undefined;
+    }
+
+    if (bitbucketRepoContext) {
+      const { collectFalsePositiveMarks: collectBitbucketFalsePositiveMarks } =
+        await import('../reporters/BitbucketPrReporter');
+      const marks = await collectBitbucketFalsePositiveMarks(
+        bitbucketRepoContext.workspace,
+        bitbucketRepoContext.repoSlug,
+        options.pullRequestNumber,
+        bitbucketToken,
+      );
+
+      if (marks.length > 0) {
+        const { addFalsePositive } = await import('../core/FalsePositives');
+        for (const mark of marks) {
+          await addFalsePositive(
+            project.path,
+            {
+              fingerprint: mark.fingerprint,
+              reason: mark.reason,
+              markedBy: mark.markedBy,
+              markedAt: new Date().toISOString(),
+            },
+            falsePositivesPath,
+          );
+        }
+        console.log(
+          chalk.gray(
+            `Recorded ${marks.length.toString()} new false-positive mark(s) from Bitbucket PR comments.`,
+          ),
+        );
+        return;
+      }
+    }
+  }
+
   const { resolveGithubToken, detectRepoFromGitRemote } = await import('../utils/githubApi');
   const token = resolveGithubToken(options.githubToken);
   if (!token) return;
@@ -1895,6 +1954,77 @@ async function setPullRequestCommitStatus(
     return;
   }
 
+  const { resolveBitbucketToken, detectBitbucketRepoFromGitRemote, createBitbucketCommitStatus } =
+    await import('../utils/bitbucketApi');
+  const bitbucketToken = resolveBitbucketToken(options.bitbucketToken);
+
+  if (
+    bitbucketToken &&
+    (options.report === 'bitbucket-inline-all' ||
+      options.report === 'bitbucket-inline-select' ||
+      options.bitbucketToken !== undefined ||
+      options.pullRequestUrl?.includes('bitbucket.org'))
+  ) {
+    let bitbucketRepoContext;
+    try {
+      bitbucketRepoContext = detectBitbucketRepoFromGitRemote(project.path);
+    } catch (error) {
+      console.warn(
+        chalk.yellow('Warning: Could not determine Bitbucket repo context. Skipping.'),
+        error,
+      );
+      return;
+    }
+
+    if (!options.pullRequestNumber) {
+      console.warn(
+        chalk.yellow('Warning: PR number required for Bitbucket commit status. Skipping.'),
+      );
+      return;
+    }
+    const bitbucketPrId = Number(options.pullRequestNumber);
+
+    let sha: string | undefined;
+    try {
+      const { fetchBitbucketPullRequestInfo } = await import('../utils/bitbucketApi');
+      const prInfo = await fetchBitbucketPullRequestInfo(
+        bitbucketRepoContext.workspace,
+        bitbucketRepoContext.repoSlug,
+        bitbucketPrId,
+        bitbucketToken,
+      );
+      sha = prInfo.headSha;
+    } catch (error) {
+      console.warn(
+        chalk.yellow(
+          'Warning: Could not fetch PR head SHA from Bitbucket, falling back to local HEAD.',
+        ),
+        error,
+      );
+      sha = await resolveLocalHeadCommitSha(project.path);
+    }
+    if (!sha) {
+      console.warn(chalk.yellow('Warning: Could not resolve HEAD commit SHA. Skipping.'));
+      return;
+    }
+
+    try {
+      await createBitbucketCommitStatus({
+        workspace: bitbucketRepoContext.workspace,
+        repoSlug: bitbucketRepoContext.repoSlug,
+        sha,
+        token: bitbucketToken,
+        state: isBelowThreshold || isOverBudget ? 'FAILED' : 'SUCCESSFUL',
+        description: description.slice(0, 140),
+        name: context,
+      });
+      console.log(chalk.green('Bitbucket commit status posted.'));
+    } catch (error) {
+      console.error(chalk.red('Failed to set Bitbucket commit status:'), error);
+    }
+    return;
+  }
+
   const { resolveGithubToken, detectRepoFromGitRemote, createCommitStatus } =
     await import('../utils/githubApi');
 
@@ -1902,7 +2032,7 @@ async function setPullRequestCommitStatus(
   if (!token) {
     console.warn(
       chalk.yellow(
-        'Warning: --set-commit-status requires a GitHub token (--github-token, GITHUB_TOKEN, or `gh auth login`), Azure DevOps token (--azure-token), or GitLab token (--gitlab-token). Skipping.',
+        'Warning: --set-commit-status requires a GitHub token (--github-token, GITHUB_TOKEN, or `gh auth login`), Azure DevOps token (--azure-token), GitLab token (--gitlab-token), or Bitbucket token (--bitbucket-token). Skipping.',
       ),
     );
     return;
@@ -2561,6 +2691,237 @@ async function postToGitlab(
   }
 }
 
+async function selectAndPostBitbucketIssues(
+  result: AuditResult,
+  token: BitbucketResolvedToken,
+  pullRequestNumber: string,
+  projectPath: string,
+  aiService: AiService | undefined,
+  options: CliOptions,
+): Promise<void> {
+  const { bitbucketPrReporter } = await import('../reporters/BitbucketPrReporter');
+
+  console.log(chalk.cyan('Preparing Bitbucket PR diff context...'));
+  const poster = await bitbucketPrReporter.createInlinePoster(
+    token,
+    pullRequestNumber,
+    projectPath,
+  );
+
+  const allIssues = result.aspects.flatMap((aspect) => [...aspect.issues]);
+  if (allIssues.length === 0) {
+    console.log(chalk.green('No issues found — nothing to post.'));
+    return;
+  }
+  const fingerprints = computeFingerprintsByIssue(result);
+
+  if (isNonInteractiveModeEnabled) {
+    let ciFixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
+    if (options.suggestFixes === true && aiService) {
+      const issuesWithFile = allIssues.filter((issue) => issue.filePath !== undefined);
+      ciFixes = await generateFixesForIssues(
+        issuesWithFile,
+        aiService,
+        projectPath,
+        result.projectName,
+      );
+    }
+    if (options.dryRun === true) {
+      printDryRunPlan(poster.renderPlan(allIssues, ciFixes, fingerprints));
+      return;
+    }
+    logBatchResult(await poster.postBatch(allIssues, ciFixes, fingerprints));
+    return;
+  }
+
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+  const { Separator } = inquirer;
+
+  const placementAnnotation: Readonly<Record<CommentPlacement, string>> = {
+    inline: '',
+    file: chalk.yellow(' (outside diff → file-level)'),
+    summary: chalk.yellow(' (not in PR → summary)'),
+  };
+
+  const severityRank = (severity: Severity): number => allSeverityLevels.indexOf(severity);
+  const sortedIssues = allIssues.toSorted(
+    (a, b) => severityRank(a.severity) - severityRank(b.severity),
+  );
+
+  const choices: Array<
+    { name: string; value: AuditIssue; checked: boolean } | InstanceType<typeof Separator>
+  > = [];
+  let currentSeverity: Severity | undefined;
+  for (const issue of sortedIssues) {
+    if (issue.severity !== currentSeverity) {
+      currentSeverity = issue.severity;
+      choices.push(new Separator(`── ${currentSeverity.toUpperCase()} ${'─'.repeat(50)}`));
+    }
+
+    const placement = poster.getPlacement(issue);
+    const isPosted = poster.isAlreadyPosted(issue);
+    const location = formatIssueLocation(issue);
+    const colorFunction = severityColor[issue.severity] ?? chalk.white;
+    const name =
+      colorFunction(issue.message) +
+      (location === undefined ? '' : chalk.dim(` — ${location}`)) +
+      placementAnnotation[placement] +
+      (isPosted ? chalk.gray(' (already posted)') : '');
+
+    choices.push({
+      name,
+      value: issue,
+      checked:
+        !isPosted &&
+        placement === 'inline' &&
+        (issue.severity === 'critical' || issue.severity === 'high'),
+    });
+  }
+
+  const { selectedIssues } = (await inquirer.prompt([
+    {
+      type: 'checkbox',
+      name: 'selectedIssues',
+      message: 'Select issues to post as Bitbucket PR comments:',
+      choices,
+      pageSize: 20,
+    },
+  ])) as { selectedIssues: ReadonlyArray<AuditIssue> };
+
+  if (selectedIssues.length === 0) {
+    console.log(chalk.yellow('No issues selected to post.'));
+    return;
+  }
+
+  let fixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
+  const shouldGenerateFixes = await shouldRunFixSuggestions(
+    aiService,
+    options,
+    'Generate AI fix suggestions for the selected issues?',
+    true,
+  );
+  if (shouldGenerateFixes && aiService) {
+    console.log(chalk.cyan('Generating AI fix suggestions for selected issues...'));
+    const issuesWithFile = selectedIssues.filter((issue) => issue.filePath !== undefined);
+    fixes = await generateFixesForIssues(
+      issuesWithFile,
+      aiService,
+      projectPath,
+      result.projectName,
+    );
+    console.log(chalk.green(`Generated ${String(fixes.size)} fix suggestion(s).`));
+  }
+
+  if (options.dryRun === true) {
+    printDryRunPlan(poster.renderPlan(selectedIssues, fixes, fingerprints));
+    return;
+  }
+
+  logBatchResult(await poster.postBatch(selectedIssues, fixes, fingerprints));
+}
+
+async function postToBitbucket(
+  result: AuditResult,
+  project: ProjectInfo,
+  options: CliOptions,
+  aiService: AiService | undefined,
+): Promise<void> {
+  const isInlineMode =
+    options.report === 'bitbucket-inline-all' || options.report === 'bitbucket-inline-select';
+
+  if (!isInlineMode) return;
+  if (!options.pullRequestNumber) return;
+
+  const { resolveBitbucketToken } = await import('../utils/bitbucketApi');
+  const resolvedToken = resolveBitbucketToken(options.bitbucketToken);
+
+  if (!resolvedToken) {
+    console.error(
+      chalk.red(
+        'Cannot post PR comments: no Bitbucket credentials available. ' +
+          'Set BITBUCKET_TOKEN, or BITBUCKET_USERNAME + BITBUCKET_APP_PASSWORD, or pass --bitbucket-token.',
+      ),
+    );
+    return;
+  }
+
+  try {
+    if (options.report === 'bitbucket-inline-select') {
+      await selectAndPostBitbucketIssues(
+        result,
+        resolvedToken,
+        options.pullRequestNumber,
+        project.path,
+        aiService,
+        options,
+      );
+      if (options.dryRun !== true) {
+        console.log(
+          chalk.green(`Done posting selected inline Bitbucket PR comments for ${project.name}`),
+        );
+      }
+    } else if (options.report === 'bitbucket-inline-all') {
+      const { bitbucketPrReporter } = await import('../reporters/BitbucketPrReporter');
+      const poster = await bitbucketPrReporter.createInlinePoster(
+        resolvedToken,
+        options.pullRequestNumber,
+        project.path,
+      );
+      const allIssues = result.aspects.flatMap((aspect) => [...aspect.issues]);
+      const issuesToPost =
+        options.includeOutsideDiff === true
+          ? allIssues
+          : allIssues.filter((issue) => poster.getPlacement(issue) === 'inline');
+      const fingerprints = computeFingerprintsByIssue(result);
+
+      let fixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
+      const shouldGenerateFixes = await shouldRunFixSuggestions(
+        aiService,
+        options,
+        'Generate AI fix suggestions for the issues being posted?',
+        true,
+      );
+      if (shouldGenerateFixes && aiService) {
+        console.log(chalk.cyan('Generating AI fix suggestions for issues to post...'));
+        const issuesWithFile = issuesToPost.filter((issue) => issue.filePath !== undefined);
+        fixes = await generateFixesForIssues(
+          issuesWithFile,
+          aiService,
+          project.path,
+          result.projectName,
+        );
+        console.log(chalk.green(`Generated ${String(fixes.size)} fix suggestion(s).`));
+      }
+
+      if (options.dryRun === true) {
+        printDryRunPlan(poster.renderPlan(issuesToPost, fixes, fingerprints));
+        return;
+      }
+
+      const batchResult = await bitbucketPrReporter.postInlineComments(
+        result,
+        resolvedToken,
+        options.pullRequestNumber,
+        project.path,
+        issuesToPost,
+        fixes,
+        fingerprints,
+      );
+      logBatchResult(batchResult);
+      console.log(
+        chalk.green(`Successfully posted inline PR comments to Bitbucket for ${project.name}`),
+      );
+    }
+
+    if (options.dryRun !== true) {
+      await openPullRequestPage(options, project.path);
+    }
+  } catch (error) {
+    console.error(chalk.red(`Failed to post PR comment to Bitbucket for ${project.name}:`), error);
+  }
+}
+
 export async function assertDockerIsRunning(
   filteredAspectIds: ReadonlyArray<AspectId>,
   availableAspects: ReadonlyArray<AspectMetadata>,
@@ -2833,6 +3194,14 @@ export async function auditProject(
 
   if (isGitlabInlineMode) {
     await postToGitlab(result, project, options, aiService);
+    return;
+  }
+
+  const isBitbucketInlineMode =
+    options.report === 'bitbucket-inline-all' || options.report === 'bitbucket-inline-select';
+
+  if (isBitbucketInlineMode) {
+    await postToBitbucket(result, project, options, aiService);
     return;
   }
 
