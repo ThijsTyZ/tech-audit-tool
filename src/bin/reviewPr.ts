@@ -28,6 +28,12 @@ import {
   resolveAzureDevOpsToken,
 } from '../utils/azureDevopsApi';
 import {
+  buildBitbucketGitAuthHeader,
+  fetchBitbucketPullRequestInfo,
+  parseBitbucketPrUrl,
+  resolveBitbucketToken,
+} from '../utils/bitbucketApi';
+import {
   detectRepoFromGitRemote,
   fetchPrBranchesWithGhCli,
   fetchPullRequestInfo,
@@ -44,6 +50,7 @@ import {
 import { allSeverityLevels } from '../utils/levelFilter';
 import {
   findLocalProjectByAzureRepo,
+  findLocalProjectByBitbucketRepo,
   findLocalProjectByGitlabRepo,
   findLocalProjectByRepo,
   getLastBaseBranch,
@@ -166,7 +173,7 @@ program
   .version('1.0.0')
   .argument(
     '[directory-or-url]',
-    'Directory to audit, or a GitHub / Azure DevOps / GitLab PR or MR URL',
+    'Directory to audit, or a GitHub / Azure DevOps / GitLab / Bitbucket PR or MR URL',
   )
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
@@ -178,8 +185,12 @@ program
   .option('--github-token <token>', 'GitHub Token for posting PR comments')
   .option('--azure-token <token>', 'Azure DevOps Token (PAT) for posting PR comments')
   .option('--gitlab-token <token>', 'GitLab Token (PAT) for posting MR comments')
+  .option(
+    '--bitbucket-token <token>',
+    'Bitbucket repository/workspace access token for posting PR comments',
+  )
   .option('--pr-number <number>', 'Pull Request number for posting comments')
-  .option('--pr-url <url>', 'PR URL (GitHub, Azure DevOps, or GitLab)')
+  .option('--pr-url <url>', 'PR URL (GitHub, Azure DevOps, GitLab, or Bitbucket)')
   .option('--repo <owner/repo>', 'GitHub repository (use with --pr-number for remote review)')
   .option('--install-deps', 'Install dependencies in cloned repo for tooling-dependent aspects')
   .option(
@@ -249,16 +260,20 @@ Examples:
   # Review a GitLab MR by URL (uses local checkout if available, falls back to clone)
   $ review-pr "https://gitlab.com/group/project/-/merge_requests/123"
 
+  # Review a Bitbucket PR by URL (uses local checkout if available, falls back to clone)
+  $ review-pr "https://bitbucket.org/workspace/repo/pull-requests/123"
+
   # Interactive mode: select project directory and branches
   $ review-pr
 
   # Review a local directory with a specific base branch
   $ review-pr ./my-project --pr-base main
 
-  # Remote review (clones the repo, requires GITHUB_TOKEN, AZURE_DEVOPS_TOKEN, or GITLAB_TOKEN)
+  # Remote review (clones the repo, requires GITHUB_TOKEN, AZURE_DEVOPS_TOKEN, GITLAB_TOKEN, or BITBUCKET_TOKEN)
   $ review-pr --pr-url https://github.com/owner/repo/pull/123 --github-token $GITHUB_TOKEN
   $ review-pr --pr-url "https://dev.azure.com/org/project/_git/repo/pullrequest/123" --azure-token $AZURE_TOKEN
   $ review-pr --pr-url "https://gitlab.com/group/project/-/merge_requests/123" --gitlab-token $GITLAB_TOKEN
+  $ review-pr --pr-url "https://bitbucket.org/workspace/repo/pull-requests/123" --bitbucket-token $BITBUCKET_TOKEN
 
   # CI mode (e.g. GitHub Actions / Azure Pipelines): no prompts, fail the job below a score of 70
   $ review-pr --pr-url $PR_URL --non-interactive --fail-under 70
@@ -307,6 +322,15 @@ When a PR URL is passed as the first argument, the tool:
       /^https?:\/\/[^/]+\/.+\/-\/merge_requests\/\d+/.test(options.pullRequestUrl),
     );
 
+    const isPositionalBitbucketUrl = Boolean(
+      directoryOrUrl && /^https?:\/\/bitbucket\.org\/.+\/pull-requests\/\d+/.test(directoryOrUrl),
+    );
+
+    const isFlagBitbucketUrl = Boolean(
+      options.pullRequestUrl &&
+      /^https?:\/\/bitbucket\.org\/.+\/pull-requests\/\d+/.test(options.pullRequestUrl),
+    );
+
     const isFlagRemoteMode = Boolean(
       options.pullRequestUrl ||
       (options.repo && options.pullRequestNumber) ||
@@ -324,6 +348,10 @@ When a PR URL is passed as the first argument, the tool:
     const gitlabMrUrl =
       (isPositionalGitlabUrl ? directoryOrUrl : undefined) ??
       (isFlagRemoteMode && isFlagGitlabUrl ? options.pullRequestUrl : undefined);
+
+    const bitbucketPrUrl =
+      (isPositionalBitbucketUrl ? directoryOrUrl : undefined) ??
+      (isFlagRemoteMode && isFlagBitbucketUrl ? options.pullRequestUrl : undefined);
 
     if (azureUrl) {
       // --- Azure DevOps PR URL Mode: local-first, fall back to clone ---
@@ -607,6 +635,148 @@ When a PR URL is passed as the first argument, the tool:
 
         console.log(chalk.green('Repository cloned successfully'));
       }
+    } else if (bitbucketPrUrl) {
+      // --- Bitbucket PR URL Mode: local-first, fall back to clone ---
+      const parsed = parseBitbucketPrUrl(bitbucketPrUrl);
+      const { workspace, repoSlug, prId } = parsed;
+
+      console.log(chalk.blue(`PR #${String(prId)} from ${workspace}/${repoSlug}`));
+
+      const localPath = findLocalProjectByBitbucketRepo(workspace, repoSlug);
+
+      if (localPath) {
+        console.log(chalk.blue(`Found local checkout: ${localPath}`));
+        rootDirectory = localPath;
+
+        const token = resolveBitbucketToken(options.bitbucketToken);
+        // Only a bearer-style token collapses to a single string that
+        // --bitbucket-token/BITBUCKET_TOKEN can round-trip through; basic-auth
+        // credentials (BITBUCKET_USERNAME + BITBUCKET_APP_PASSWORD) stay in the
+        // environment and are re-resolved from there downstream.
+        if (token?.kind === 'bearer') {
+          options.bitbucketToken = token.token;
+        }
+
+        let branches:
+          | { headBranch: string; baseBranch: string; title?: string; description?: string }
+          | undefined;
+
+        if (token) {
+          try {
+            const prInfo = await fetchBitbucketPullRequestInfo(workspace, repoSlug, prId, token);
+            branches = {
+              baseBranch: prInfo.baseBranch,
+              headBranch: prInfo.headBranch,
+              ...(prInfo.title ? { title: prInfo.title } : {}),
+              ...(prInfo.description ? { description: prInfo.description } : {}),
+            };
+          } catch {
+            branches = undefined;
+          }
+        }
+
+        if (branches) {
+          console.log(chalk.blue(`Branches: ${branches.headBranch} → ${branches.baseBranch}`));
+          if (branches.title !== undefined) {
+            console.log(chalk.blue(`PR: ${branches.title}`));
+            options.pullRequestTitle = branches.title;
+          }
+          if (branches.description !== undefined) {
+            options.pullRequestDescription = branches.description;
+          }
+
+          // Fetch remote refs so we have up-to-date origin/<branch>
+          try {
+            execSync(`git fetch origin ${branches.headBranch} ${branches.baseBranch}`, {
+              cwd: localPath,
+              encoding: 'utf8',
+              stdio: 'pipe',
+            });
+          } catch {
+            console.log(chalk.yellow('Warning: git fetch failed, using existing local refs'));
+          }
+
+          options.pullRequestBase = `origin/${branches.baseBranch}`;
+          options.pullRequestHead = `origin/${branches.headBranch}`;
+          options.pullRequestNumber = String(prId);
+
+          console.log(chalk.green('Using local checkout for PR review'));
+        } else {
+          // No token, or the Bitbucket API call failed — Bitbucket has no CLI
+          // fallback to try, so fall back straight to interactive branch selection
+          console.log(
+            chalk.yellow(
+              'Could not fetch PR branch info via Bitbucket API, using interactive selection',
+            ),
+          );
+
+          if (!options.pullRequestBase) {
+            if (options.nonInteractive === true) {
+              console.error(
+                chalk.red(
+                  'Error: could not determine PR branches via Bitbucket API; ' +
+                    '--non-interactive requires --pr-base in this case.',
+                ),
+              );
+              process.exit(1);
+            }
+            options.pullRequestBase = await selectBaseBranch(rootDirectory);
+          }
+          saveLastBaseBranch(rootDirectory, options.pullRequestBase);
+
+          if (!options.pullRequestHead) {
+            options.pullRequestHead = 'HEAD';
+          }
+          options.pullRequestNumber = String(prId);
+        }
+      } else {
+        // --- No local checkout: remote clone flow for Bitbucket ---
+        const token = resolveBitbucketToken(options.bitbucketToken);
+        if (!token) {
+          console.error(
+            chalk.red(
+              'Error: No local checkout found for Bitbucket repo ' +
+                `"${repoSlug}" and Bitbucket credentials are required to clone. ` +
+                'Provide via --bitbucket-token, BITBUCKET_TOKEN, or ' +
+                'BITBUCKET_USERNAME + BITBUCKET_APP_PASSWORD, ' +
+                'or run from within the project directory.',
+            ),
+          );
+          process.exit(1);
+        }
+
+        console.log(chalk.blue(`No local checkout found. Cloning ${workspace}/${repoSlug}...`));
+        const prInfo = await fetchBitbucketPullRequestInfo(workspace, repoSlug, prId, token);
+        console.log(chalk.blue(`PR: ${prInfo.title}`));
+        console.log(chalk.blue(`Branches: ${prInfo.headBranch} → ${prInfo.baseBranch}`));
+
+        if (prInfo.isFromFork) {
+          console.log(chalk.yellow('Note: This PR is from a fork'));
+        }
+
+        const cloneResult = await cloneForPullRequestReview(
+          { ...prInfo, number: prInfo.id },
+          buildBitbucketGitAuthHeader(token),
+          { shouldInstallDeps: options.installDeps },
+        );
+
+        rootDirectory = cloneResult.cloneDirectory;
+        cloneCleanup = cloneResult.cleanup;
+        isRemoteReview = true;
+
+        options.pullRequestBase = cloneResult.baseBranchRef;
+        options.pullRequestHead = 'HEAD';
+        if (token.kind === 'bearer') {
+          options.bitbucketToken = token.token;
+        }
+        options.pullRequestNumber = String(prId);
+        options.pullRequestTitle = prInfo.title;
+        if (prInfo.description !== undefined) {
+          options.pullRequestDescription = prInfo.description;
+        }
+
+        console.log(chalk.green('Repository cloned successfully'));
+      }
     } else if (isPositionalGithubUrl && directoryOrUrl) {
       // --- Smart GitHub PR URL Mode: local-first, fall back to clone ---
       const parsed = parseGithubPrUrl(directoryOrUrl);
@@ -877,6 +1047,7 @@ When a PR URL is passed as the first argument, the tool:
       const githubToken = resolveGithubToken(options.githubToken);
       const azureToken = resolveAzureDevOpsToken(options.azureToken);
       const gitlabResolvedToken = resolveGitlabToken(options.gitlabToken);
+      const bitbucketResolvedToken = resolveBitbucketToken(options.bitbucketToken);
       const pullRequestNumber =
         options.pullRequestNumber ??
         process.env['PR_NUMBER'] ??
@@ -899,6 +1070,15 @@ When a PR URL is passed as the first argument, the tool:
           (options.pullRequestUrl && /\/-\/merge_requests\/\d+/.test(options.pullRequestUrl))),
       );
 
+      const isBitbucketPr = Boolean(
+        !isAzurePr &&
+        !isGitlabMr &&
+        (isPositionalBitbucketUrl ||
+          isFlagBitbucketUrl ||
+          (bitbucketResolvedToken && !githubToken) ||
+          options.pullRequestUrl?.includes('bitbucket.org')),
+      );
+
       if (isAzurePr && azureToken && pullRequestNumber) {
         options.azureToken = azureToken;
         options.pullRequestNumber = pullRequestNumber;
@@ -909,6 +1089,14 @@ When a PR URL is passed as the first argument, the tool:
         options.gitlabToken = gitlabResolvedToken.token;
         options.pullRequestNumber = pullRequestNumber;
         console.log(chalk.blue(`GitLab MR #${pullRequestNumber} — will post comments after audit`));
+      } else if (isBitbucketPr && bitbucketResolvedToken && pullRequestNumber) {
+        if (bitbucketResolvedToken.kind === 'bearer') {
+          options.bitbucketToken = bitbucketResolvedToken.token;
+        }
+        options.pullRequestNumber = pullRequestNumber;
+        console.log(
+          chalk.blue(`Bitbucket PR #${pullRequestNumber} — will post comments after audit`),
+        );
       } else if (githubToken && pullRequestNumber) {
         options.githubToken = githubToken;
         options.pullRequestNumber = pullRequestNumber;
@@ -921,6 +1109,8 @@ When a PR URL is passed as the first argument, the tool:
           options.report = 'azure-inline-all';
         } else if (isGitlabMr && gitlabResolvedToken && pullRequestNumber) {
           options.report = 'gitlab-inline-all';
+        } else if (isBitbucketPr && bitbucketResolvedToken && pullRequestNumber) {
+          options.report = 'bitbucket-inline-all';
         } else if (githubToken && pullRequestNumber) {
           options.report = 'github-inline-all';
         } else {
@@ -947,6 +1137,11 @@ When a PR URL is passed as the first argument, the tool:
           choices.push(
             { name: 'Create MR comment for all issues', value: 'gitlab-inline-all' },
             { name: 'Create MR comment for selected issues', value: 'gitlab-inline-select' },
+          );
+        } else if (isBitbucketPr && pullRequestNumber) {
+          choices.push(
+            { name: 'Create PR comment for all issues', value: 'bitbucket-inline-all' },
+            { name: 'Create PR comment for selected issues', value: 'bitbucket-inline-select' },
           );
         } else if (pullRequestNumber) {
           choices.push(
@@ -995,6 +1190,17 @@ When a PR URL is passed as the first argument, the tool:
             chalk.yellow(
               'Warning: No GitLab token found. Set GITLAB_TOKEN, ' +
                 'pass --gitlab-token to post MR comments.',
+            ),
+          );
+        }
+
+        const isBitbucketInlineFormat =
+          format === 'bitbucket-inline-all' || format === 'bitbucket-inline-select';
+        if (isBitbucketInlineFormat && !bitbucketResolvedToken) {
+          console.log(
+            chalk.yellow(
+              'Warning: No Bitbucket credentials found. Set BITBUCKET_TOKEN, or BITBUCKET_USERNAME ' +
+                '+ BITBUCKET_APP_PASSWORD, or pass --bitbucket-token to post PR comments.',
             ),
           );
         }
