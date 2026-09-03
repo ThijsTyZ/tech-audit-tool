@@ -417,17 +417,19 @@ jobs:
 
 Inputs (all optional except none — everything has a sensible default):
 
-| Input               | Description                                                                                      | Default                    |
-| ------------------- | ------------------------------------------------------------------------------------------------ | -------------------------- |
-| `pr-url`            | Full PR URL to review                                                                            | auto-detected              |
-| `fail-under`        | Fail the job (and the commit status) below this score                                            | unset (never fails)        |
-| `github-token`      | Token for API calls, commit status, and PR comments                                              | `${{ github.token }}`      |
-| `anthropic-api-key` | Enables AI-powered aspects (Anthropic)                                                           | unset (AI aspects skipped) |
-| `openai-api-key`    | Enables AI-powered aspects (OpenAI), used instead of Anthropic when set                          | unset                      |
-| `report`            | Report format (`markdown`, `html`, `json`, `sarif`, `github-inline-all`, `github-inline-select`) | `markdown`                 |
-| `set-commit-status` | Post a real commit status check for the audit result                                             | `true`                     |
-| `badge-output`      | Path to write a shields.io endpoint JSON badge                                                   | unset (skipped)            |
-| `extra-args`        | Additional raw CLI arguments                                                                     | unset                      |
+| Input               | Description                                                                                             | Default                    |
+| ------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `pr-url`            | Full PR URL to review                                                                                   | auto-detected              |
+| `fail-under`        | Fail the job (and the commit status) below this score                                                   | unset (never fails)        |
+| `github-token`      | Token for API calls, commit status, and PR comments                                                     | `${{ github.token }}`      |
+| `anthropic-api-key` | Enables AI-powered aspects (Anthropic)                                                                  | unset (AI aspects skipped) |
+| `openai-api-key`    | Enables AI-powered aspects (OpenAI), used instead of Anthropic when set                                 | unset                      |
+| `report`            | Report format (`markdown`, `html`, `json`, `sarif`, `pdf`, `github-inline-all`, `github-inline-select`) | `markdown`                 |
+| `set-commit-status` | Post a real commit status check for the audit result                                                    | `true`                     |
+| `badge-output`      | Path to write a shields.io endpoint JSON badge                                                          | unset (skipped)            |
+| `slack-webhook`     | Slack incoming webhook URL to post an audit summary to                                                  | unset (skipped)            |
+| `teams-webhook`     | Microsoft Teams incoming webhook URL to post an audit summary to                                        | unset (skipped)            |
+| `extra-args`        | Additional raw CLI arguments                                                                            | unset                      |
 
 **Setting up a required status check:** the action posts a commit status under the `tech-audit` context (via `--set-commit-status`). In the repo's branch protection settings (Settings → Branches → your branch ruleset), add `tech-audit` to "Require status checks to pass before merging" so PRs below the `fail-under` threshold cannot be merged.
 
@@ -436,6 +438,21 @@ Inputs (all optional except none — everything has a sensible default):
 ```markdown
 ![Tech Audit Score](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/<owner>/<repo>/<branch>/tech-audit-badge.json)
 ```
+
+### Notifications & PDF Report
+
+Post an audit summary (overall score + top issues) to a Slack or Microsoft Teams channel via an incoming webhook, and/or generate a management-friendly PDF report alongside the usual Markdown/HTML/JSON output:
+
+```bash
+# Post to Slack and/or Teams (also works with review-pr and the GitHub Action)
+tech-audit --ci --all-aspects --fail-under 70 --slack-webhook $SLACK_WEBHOOK_URL .
+tech-audit --ci --all-aspects --fail-under 70 --teams-webhook $TEAMS_WEBHOOK_URL .
+
+# Generate a PDF report instead of Markdown/HTML
+tech-audit --report pdf .
+```
+
+Webhook URLs can also be set via the `SLACK_WEBHOOK_URL` / `TEAMS_WEBHOOK_URL` environment variables instead of flags. Notifications fire whenever a webhook is configured, regardless of the chosen `--report` format, so you can e.g. write an HTML report to disk while also pinging a Slack channel.
 
 ### Pre-commit Fast Mode
 
@@ -517,6 +534,8 @@ Without the flag, interactive runs ask whether to generate the summary after the
 | `BITBUCKET_EMAIL`     | Atlassian account email, used with `BITBUCKET_API_TOKEN` for Basic auth |
 | `BITBUCKET_API_TOKEN` | Atlassian account API token, used with `BITBUCKET_EMAIL` for Basic auth |
 | `PR_NUMBER`           | Pull request number (for CI/CD automation)                              |
+| `SLACK_WEBHOOK_URL`   | Slack incoming webhook URL for audit summary notifications              |
+| `TEAMS_WEBHOOK_URL`   | Microsoft Teams incoming webhook URL for audit summary notifications    |
 
 ## Configuration
 
