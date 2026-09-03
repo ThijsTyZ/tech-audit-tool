@@ -541,6 +541,43 @@ Without the flag, interactive runs ask whether to generate the summary after the
 
 You can configure the tool by creating a `.techauditrc.json` file in the root of your project.
 
+### Shared Policy (org defaults + per-repo override)
+
+Define a quality policy once and inherit it across every repo with `extends`. Each
+`.techauditrc.json` can pull in one or more shared policy files; they are deep-merged
+in order and **this repo's file always wins** on any key it sets.
+
+```json
+{
+  "extends": "@acme/tech-audit-policy",
+  "thresholds": { "overall": 75 }
+}
+```
+
+An `extends` entry is resolved as, in order:
+
+- a path relative to this config file — `"./policies/org.json"`, `"../shared/base.json"`;
+- an absolute path;
+- an npm package specifier — `"@acme/tech-audit-policy"` resolves to
+  `node_modules/@acme/tech-audit-policy/.techauditrc.json`, so an org can publish and
+  version its policy as a package.
+
+Use an array to layer policies — later entries override earlier ones, and the repo's
+own keys override them all:
+
+```json
+{
+  "extends": ["@acme/tech-audit-policy", "./team-overrides.json"]
+}
+```
+
+Merge rules: nested objects (`thresholds`, `weights`, `gate`, …) are merged key by
+key, so a repo can raise `thresholds.overall` without discarding the org's
+`thresholds.critical`. Arrays and scalars are replaced wholesale. A shared policy may
+itself use `extends`; circular references are detected and ignored with a warning.
+Profiles still apply after merging, so `"profile"` set in a shared policy fills in any
+defaults the merged config leaves unset.
+
 ### License Checks
 
 Customize allowed and high-risk licenses:
