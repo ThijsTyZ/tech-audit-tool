@@ -34,6 +34,28 @@ function getScoreEmoji(score: number): string {
   return '🔴';
 }
 
+/**
+ * Escapes Slack's `mrkdwn` control characters. Issue messages and aspect names
+ * originate from the audited project's source, so a finding containing e.g.
+ * `<!channel>` or `<@user>` must not be interpreted as a link or mention.
+ */
+function escapeSlackText(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+const webhookRequestTimeoutMs = 10_000;
+const slackSectionTextLimit = 3000;
+
+/** Truncates to Slack's 3,000-character section text limit, keeping whole lines. */
+function truncateForSlack(text: string): string {
+  if (text.length <= slackSectionTextLimit) return text;
+  const truncationSuffix = '\n_… truncated_';
+  const truncated = text.slice(0, slackSectionTextLimit - truncationSuffix.length);
+  const lastNewline = truncated.lastIndexOf('\n');
+  const safeTruncated = lastNewline > 0 ? truncated.slice(0, lastNewline) : truncated;
+  return `${safeTruncated}${truncationSuffix}`;
+}
+
 function collectTopIssues(
   result: AuditResult,
   limit: number,
@@ -68,11 +90,16 @@ export const slackNotifier = {
     if (topIssues.length > 0) {
       const issueLines = topIssues.map(({ aspectName, issue }) => {
         const emoji = severityEmoji[issue.severity];
-        return `${emoji} *[${issue.severity.toUpperCase()}]* ${issue.message} _(${aspectName})_`;
+        const message = escapeSlackText(issue.message);
+        const name = escapeSlackText(aspectName);
+        return `${emoji} *[${issue.severity.toUpperCase()}]* ${message} _(${name})_`;
       });
       blocks.push({
         type: 'section',
-        text: { type: 'mrkdwn', text: `*Top Issues:*\n${issueLines.join('\n')}` },
+        text: {
+          type: 'mrkdwn',
+          text: truncateForSlack(`*Top Issues:*\n${issueLines.join('\n')}`),
+        },
       });
     } else {
       blocks.push({ type: 'section', text: { type: 'mrkdwn', text: 'No issues found. ✅' } });
@@ -102,6 +129,7 @@ export const slackNotifier = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(webhookRequestTimeoutMs),
     });
 
     if (!response.ok) {

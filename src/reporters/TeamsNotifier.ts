@@ -34,6 +34,8 @@ const severityOrder: Readonly<Record<Severity, number>> = {
   info: 4,
 };
 
+const webhookRequestTimeoutMs = 10_000;
+
 function getThemeColor(score: number): string {
   if (score >= 70) return '2EB67D';
   if (score >= 50) return 'ECB22E';
@@ -106,6 +108,7 @@ export const teamsNotifier = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(webhookRequestTimeoutMs),
     });
 
     if (!response.ok) {
