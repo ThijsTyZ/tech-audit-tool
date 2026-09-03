@@ -2150,8 +2150,11 @@ async function writeBadgeFile(
  * but never abort the audit.
  */
 async function sendWebhookNotifications(result: AuditResult, options: CliOptions): Promise<void> {
-  const slackWebhookUrl = options.slackWebhook ?? process.env['SLACK_WEBHOOK_URL'];
-  const teamsWebhookUrl = options.teamsWebhook ?? process.env['TEAMS_WEBHOOK_URL'];
+  // Falsy check (not `!== undefined`): the GitHub Action always sets
+  // SLACK_WEBHOOK_URL/TEAMS_WEBHOOK_URL from their inputs, which GitHub Actions
+  // resolves to an empty string (not unset) when the caller left the input blank.
+  const slackWebhookUrl = options.slackWebhook || process.env['SLACK_WEBHOOK_URL'] || undefined;
+  const teamsWebhookUrl = options.teamsWebhook || process.env['TEAMS_WEBHOOK_URL'] || undefined;
   if (slackWebhookUrl === undefined && teamsWebhookUrl === undefined) return;
 
   const reportUrl = options.pullRequestUrl;

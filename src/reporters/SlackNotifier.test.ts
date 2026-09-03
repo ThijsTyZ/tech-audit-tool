@@ -72,6 +72,53 @@ describe('slackNotifier', () => {
       const payload = slackNotifier.buildMessage(makeResult({ isPullRequestMode: true }));
       expect(payload.text).toContain('PR review');
     });
+
+    it('escapes Slack mrkdwn control characters in issue messages and aspect names', () => {
+      const payload = slackNotifier.buildMessage(
+        makeResult({
+          aspects: [
+            {
+              aspectId: 'npm-audit' as AspectId,
+              aspectName: '<!channel> Audit',
+              score: 40,
+              summary: '',
+              details: '',
+              issues: [{ severity: 'critical', message: 'Ping <@U123> & fix this' }],
+            },
+          ],
+        }),
+      );
+      const issuesBlock = payload.blocks.find((block) => block.text?.text.includes('Top Issues'));
+      const text = issuesBlock?.text?.text ?? '';
+      expect(text).not.toContain('<!channel>');
+      expect(text).not.toContain('<@U123>');
+      expect(text).toContain('&lt;!channel&gt;');
+      expect(text).toContain('&lt;@U123&gt;');
+      expect(text).toContain('&amp;');
+    });
+
+    it('truncates the top-issues section to stay under Slack’s 3,000-character limit', () => {
+      const manyIssues = Array.from({ length: 5 }, (_unused, index) => ({
+        severity: 'low' as const,
+        message: `Issue number ${index.toString()} `.repeat(50),
+      }));
+      const payload = slackNotifier.buildMessage(
+        makeResult({
+          aspects: [
+            {
+              aspectId: 'npm-audit' as AspectId,
+              aspectName: 'NPM Audit',
+              score: 40,
+              summary: '',
+              details: '',
+              issues: manyIssues,
+            },
+          ],
+        }),
+      );
+      const issuesBlock = payload.blocks.find((block) => block.text?.text.includes('Top Issues'));
+      expect(issuesBlock?.text?.text.length ?? 0).toBeLessThanOrEqual(3000);
+    });
   });
 
   describe('sendNotification', () => {
@@ -105,6 +152,13 @@ describe('slackNotifier', () => {
       const requestBody = (options as { body?: string } | undefined)?.body ?? '';
       const body = JSON.parse(requestBody) as { text: string };
       expect(body.text).toContain('test-project');
+    });
+
+    it('bounds the request with a timeout signal', async () => {
+      await slackNotifier.sendNotification('https://hooks.slack.com/services/xxx', makeResult());
+
+      const [, options] = vi.mocked(fetch).mock.calls[0] ?? [];
+      expect((options as { signal?: AbortSignal } | undefined)?.signal).toBeInstanceOf(AbortSignal);
     });
 
     it('throws when the webhook responds with a non-ok status', async () => {

@@ -102,6 +102,13 @@ describe('teamsNotifier', () => {
       expect(body.title).toContain('test-project');
     });
 
+    it('bounds the request with a timeout signal', async () => {
+      await teamsNotifier.sendNotification('https://outlook.office.com/webhook/xxx', makeResult());
+
+      const [, options] = vi.mocked(fetch).mock.calls[0] ?? [];
+      expect((options as { signal?: AbortSignal } | undefined)?.signal).toBeInstanceOf(AbortSignal);
+    });
+
     it('throws when the webhook responds with a non-ok status', async () => {
       vi.stubGlobal(
         'fetch',
