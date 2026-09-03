@@ -114,6 +114,8 @@ export interface CliOptions {
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-cache flag
   cache?: boolean;
   cachePath?: string;
+  slackWebhook?: string;
+  teamsWebhook?: string;
 }
 
 let isNonInteractiveModeEnabled = false;
@@ -829,7 +831,7 @@ async function buildAuditContext(
   return { context };
 }
 
-function generateReport(
+async function generateReport(
   result: AuditResult,
   format: string | undefined,
   reporters: {
@@ -854,13 +856,19 @@ function generateReport(
       ) => string;
     };
     sarifReporter: { generateSarif: (result: AuditResult) => string };
+    pdfReporter: {
+      generatePdf: (
+        result: AuditResult,
+        aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
+      ) => Promise<Buffer>;
+    };
   },
   config?: AuditConfig,
   aspectCategories?: ReadonlyMap<AspectId, AuditCategory>,
   scoreComparison?: ScoreComparison,
   projectRoot?: string,
   issuesOnly = false,
-): { content: string; extension: string } {
+): Promise<{ content: string | Buffer; extension: string }> {
   if (format === 'html') {
     return {
       content: reporters.htmlReporter.generateHtml(
@@ -881,6 +889,12 @@ function generateReport(
   }
   if (format === 'sarif') {
     return { content: reporters.sarifReporter.generateSarif(result), extension: 'sarif' };
+  }
+  if (format === 'pdf') {
+    return {
+      content: await reporters.pdfReporter.generatePdf(result, aspectCategories),
+      extension: 'pdf',
+    };
   }
   return {
     content: reporters.reportGenerator.generateMarkdown(
@@ -1138,7 +1152,7 @@ async function runStakeholderSummary(
 async function writeReportToFile(
   reportsDirectory: string,
   outputFilename: string,
-  reportContent: string,
+  reportContent: string | Buffer,
   project: ProjectInfo,
   addProjectToHistory: (projectPath: string, name: string) => void,
   options: CliOptions,
@@ -2128,6 +2142,44 @@ async function writeBadgeFile(
   }
 }
 
+/**
+ * Posts the audit summary to Slack and/or Microsoft Teams incoming webhooks, when
+ * configured via `--slack-webhook`/`SLACK_WEBHOOK_URL` or
+ * `--teams-webhook`/`TEAMS_WEBHOOK_URL`. Runs regardless of `--report` format so it
+ * fires alongside file-based reports and PR-posting modes alike. Failures are logged
+ * but never abort the audit.
+ */
+async function sendWebhookNotifications(result: AuditResult, options: CliOptions): Promise<void> {
+  // Falsy check (not `!== undefined`): the GitHub Action always sets
+  // SLACK_WEBHOOK_URL/TEAMS_WEBHOOK_URL from their inputs, which GitHub Actions
+  // resolves to an empty string (not unset) when the caller left the input blank.
+  const slackWebhookUrl = options.slackWebhook || process.env['SLACK_WEBHOOK_URL'] || undefined;
+  const teamsWebhookUrl = options.teamsWebhook || process.env['TEAMS_WEBHOOK_URL'] || undefined;
+  if (slackWebhookUrl === undefined && teamsWebhookUrl === undefined) return;
+
+  const reportUrl = options.pullRequestUrl;
+
+  if (slackWebhookUrl !== undefined) {
+    try {
+      const { slackNotifier } = await import('../reporters/SlackNotifier');
+      await slackNotifier.sendNotification(slackWebhookUrl, result, reportUrl);
+      console.log(chalk.green('Slack notification sent.'));
+    } catch (error) {
+      console.error(chalk.red('Failed to send Slack notification:'), error);
+    }
+  }
+
+  if (teamsWebhookUrl !== undefined) {
+    try {
+      const { teamsNotifier } = await import('../reporters/TeamsNotifier');
+      await teamsNotifier.sendNotification(teamsWebhookUrl, result, reportUrl);
+      console.log(chalk.green('Teams notification sent.'));
+    } catch (error) {
+      console.error(chalk.red('Failed to send Teams notification:'), error);
+    }
+  }
+}
+
 async function postToGitHub(
   result: AuditResult,
   project: ProjectInfo,
@@ -2998,6 +3050,7 @@ export async function auditProject(
   const { jsonReporter } = await import('../reporters/JsonReporter');
   const { promptReporter } = await import('../reporters/PromptReporter');
   const { sarifReporter } = await import('../reporters/SarifReporter');
+  const { pdfReporter } = await import('../reporters/PdfReporter');
   const { AuditRunner } = await import('../core/AuditRunner');
   const { addProjectToHistory } = await import('../utils/projectHistory');
 
@@ -3155,6 +3208,7 @@ export async function auditProject(
   applyBudgetGate(budgetOverruns);
   await setPullRequestCommitStatus(result, project, allProjects.length, options, budgetOverruns);
   await writeBadgeFile(result, project, allProjects.length, options);
+  await sendWebhookNotifications(result, options);
 
   // Score history: record and compare with previous run (skip in PR mode)
   let scoreComparison: ScoreComparison | undefined;
@@ -3215,7 +3269,7 @@ export async function auditProject(
     return;
   }
 
-  const { content: reportContent, extension } = generateReport(
+  const { content: reportContent, extension } = await generateReport(
     result,
     options.report,
     {
@@ -3224,6 +3278,7 @@ export async function auditProject(
       promptReporter,
       reportGenerator,
       sarifReporter,
+      pdfReporter,
     },
     config,
     aspectCategoryMap,
