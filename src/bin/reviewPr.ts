@@ -179,7 +179,7 @@ program
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--provider <provider>', 'AI Provider (anthropic, openai, or ollama)')
   .option('--output <file>', 'Output report filename')
-  .option('--report <type>', 'Report format (markdown, html, prompt)')
+  .option('--report <type>', 'Report format (markdown, html, prompt, pdf)')
   .option('--pr-base <branch>', 'Base branch for PR review (e.g., main)')
   .option('--pr-head <branch>', 'Head branch for PR review (defaults to HEAD)')
   .option('--github-token <token>', 'GitHub Token for posting PR comments')
@@ -246,6 +246,14 @@ program
   .option(
     '--badge-output <path>',
     'Write a shields.io endpoint JSON badge reflecting the score to this path',
+  )
+  .option(
+    '--slack-webhook <url>',
+    'Slack incoming webhook URL to post a review summary to (or set SLACK_WEBHOOK_URL)',
+  )
+  .option(
+    '--teams-webhook <url>',
+    'Microsoft Teams incoming webhook URL to post a review summary to (or set TEAMS_WEBHOOK_URL)',
   )
   .addHelpText(
     'after',

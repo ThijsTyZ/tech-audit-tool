@@ -98,6 +98,7 @@ async function selectReportFormat(): Promise<string> {
         { name: 'Markdown', value: 'markdown' },
         { name: 'HTML', value: 'html' },
         { name: 'AI Prompt', value: 'prompt' },
+        { name: 'PDF', value: 'pdf' },
       ],
       default: 'markdown',
     },
@@ -132,7 +133,7 @@ program
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--provider <provider>', 'AI Provider (anthropic, openai, or ollama)')
   .option('--output <file>', 'Output report filename')
-  .option('--report <type>', 'Report format (markdown, html, prompt, json, sarif)')
+  .option('--report <type>', 'Report format (markdown, html, prompt, json, sarif, pdf)')
   .option('--pr-base <branch>', 'Base branch for Pull Request review (e.g., main)')
   .option('--pr-head <branch>', 'Head branch for Pull Request review (defaults to HEAD)')
   .option('--github-token <token>', 'GitHub Token for posting PR comments')
@@ -206,6 +207,14 @@ program
   .option(
     '--cache-path <path>',
     'Path to the aspect result cache file (overrides config cache.path)',
+  )
+  .option(
+    '--slack-webhook <url>',
+    'Slack incoming webhook URL to post an audit summary to (or set SLACK_WEBHOOK_URL)',
+  )
+  .option(
+    '--teams-webhook <url>',
+    'Microsoft Teams incoming webhook URL to post an audit summary to (or set TEAMS_WEBHOOK_URL)',
   )
   .addHelpText(
     'after',
