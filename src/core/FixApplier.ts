@@ -60,7 +60,10 @@ function countOccurrences(haystack: string, needle: string): number {
       break;
     }
     count += 1;
-    fromIndex = matchIndex + needle.length;
+    // Advance by one character, not by `needle.length`, so overlapping
+    // occurrences (e.g. `aa` in `aaa`) are both counted — an overlapping
+    // snippet is ambiguous and must not be treated as a unique match.
+    fromIndex = matchIndex + 1;
   }
 
   return count;

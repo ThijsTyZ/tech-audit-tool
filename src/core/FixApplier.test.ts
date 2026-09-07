@@ -163,8 +163,8 @@ describe('describeSkipReason', () => {
 });
 
 describe('fixApplier.countOccurrences', () => {
-  it('counts non-overlapping occurrences', () => {
-    expect(fixApplier.countOccurrences('aaaa', 'aa')).toBe(2);
+  it('counts overlapping occurrences so ambiguous snippets are not treated as unique', () => {
+    expect(fixApplier.countOccurrences('aaaa', 'aa')).toBe(3);
     expect(fixApplier.countOccurrences('abcabc', 'bc')).toBe(2);
     expect(fixApplier.countOccurrences('abc', '')).toBe(0);
   });

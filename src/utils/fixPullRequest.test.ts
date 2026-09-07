@@ -48,6 +48,9 @@ describe('openFixPullRequest', () => {
       command: 'git',
       commandArguments: ['add', '--', 'src/a.ts', 'src/b.ts'],
     });
+    // commit must carry the same pathspec so unrelated pre-staged changes are not swept in
+    const commitCall = calls.find((call) => call.commandArguments[0] === 'commit');
+    expect(commitCall?.commandArguments.slice(-3)).toEqual(['--', 'src/a.ts', 'src/b.ts']);
   });
 
   it('throws when there are no changed files', () => {
