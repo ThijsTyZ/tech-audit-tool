@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { defaultHourlyRate, estimateTechDebt, formatCost } from './TechDebt';
 import { type AspectId, type AspectResult, type AuditCategory, type Severity } from '../types';
+import { defaultHourlyRate, estimateTechDebt, formatCost } from './TechDebt';
 
 function aspect(
   aspectId: string,
@@ -77,6 +77,26 @@ describe('estimateTechDebt', () => {
     expect(estimate.totalHours).toBe(6);
     expect(estimate.totalCost).toBe(600);
     expect(estimate.currency).toBe('USD');
+  });
+
+  it('derives cost from the unrounded hours so fractional weights are not distorted', () => {
+    const estimate = estimateTechDebt([aspect('quality', ['low'])], categories, {
+      hoursBySeverity: { low: 0.25 },
+    });
+
+    expect(estimate.totalHours).toBe(0.25);
+    // round(0.25 * 85) = 21, not round(0.3 * 85) = 26
+    expect(estimate.totalCost).toBe(21);
+  });
+
+  it('counts a configured non-zero info weight', () => {
+    const estimate = estimateTechDebt([aspect('quality', ['info', 'info'])], categories, {
+      hoursBySeverity: { info: 1.5 },
+    });
+
+    expect(estimate.hoursBySeverity).toEqual({ info: 3 });
+    expect(estimate.totalHours).toBe(3);
+    expect(estimate.issueCount).toBe(2);
   });
 
   it('returns a zero estimate for a clean codebase', () => {

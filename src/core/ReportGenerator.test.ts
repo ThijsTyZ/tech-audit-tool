@@ -191,6 +191,22 @@ describe('reportGenerator', () => {
       expect(markdown).toContain('**By category:** quality 2.5h · security 12h');
     });
 
+    it('includes a configured non-zero info row so the table reconciles with the total', () => {
+      const result = makeResult({
+        techDebt: {
+          totalHours: 3,
+          totalCost: 255,
+          currency: 'EUR',
+          hourlyRate: 85,
+          issueCount: 2,
+          hoursBySeverity: { info: 3 },
+          hoursByCategory: { quality: 3 },
+        },
+      });
+      const markdown = reportGenerator.generateMarkdown(result);
+      expect(markdown).toContain('| info | 3 |');
+    });
+
     it('shows the trend when the score comparison carries a tech-debt delta', () => {
       const result = makeResult({
         techDebt: {

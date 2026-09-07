@@ -29,8 +29,8 @@ export interface TechDebtOptions {
   readonly currency?: string;
 }
 
-function roundToOneDecimal(value: number): number {
-  return Math.round(value * 10) / 10;
+function roundHours(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 function resolveHoursBySeverity(
@@ -95,19 +95,19 @@ export function estimateTechDebt(
 
   const roundedBySeverity: Partial<Record<Severity, number>> = {};
   for (const [severity, hours] of Object.entries(hoursBySeverity)) {
-    roundedBySeverity[severity as Severity] = roundToOneDecimal(hours);
+    roundedBySeverity[severity as Severity] = roundHours(hours);
   }
 
   const roundedByCategory: Partial<Record<AuditCategory, number>> = {};
   for (const [category, hours] of Object.entries(hoursByCategory)) {
-    roundedByCategory[category as AuditCategory] = roundToOneDecimal(hours);
+    roundedByCategory[category as AuditCategory] = roundHours(hours);
   }
 
-  const roundedTotalHours = roundToOneDecimal(totalHours);
-
   return {
-    totalHours: roundedTotalHours,
-    totalCost: Math.round(roundedTotalHours * hourlyRate),
+    totalHours: roundHours(totalHours),
+    // Cost is derived from the unrounded sum so fractional per-severity weights
+    // (e.g. `low: 0.25`) aren't distorted by the display rounding of totalHours.
+    totalCost: Math.round(totalHours * hourlyRate),
     currency,
     hourlyRate,
     issueCount,

@@ -332,7 +332,7 @@ export const reportGenerator = {
     }
     section.push('');
 
-    const severityRows: ReadonlyArray<Severity> = ['critical', 'high', 'medium', 'low'];
+    const severityRows: ReadonlyArray<Severity> = ['critical', 'high', 'medium', 'low', 'info'];
     const shownSeverities = severityRows.filter(
       (severity) => (techDebt.hoursBySeverity[severity] ?? 0) > 0,
     );
