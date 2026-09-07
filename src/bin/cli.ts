@@ -209,6 +209,14 @@ program
     'Path to the aspect result cache file (overrides config cache.path)',
   )
   .option(
+    '--hourly-rate <amount>',
+    'Engineering hourly rate for the tech-debt cost estimate (overrides config techDebt.hourlyRate)',
+  )
+  .option(
+    '--debt-currency <code>',
+    'Currency code shown next to the tech-debt cost estimate (overrides config techDebt.currency)',
+  )
+  .option(
     '--slack-webhook <url>',
     'Slack incoming webhook URL to post an audit summary to (or set SLACK_WEBHOOK_URL)',
   )
