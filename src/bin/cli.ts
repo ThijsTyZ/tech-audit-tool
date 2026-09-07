@@ -146,6 +146,14 @@ program
   .option('--review', 'Run AI review of the audit report after completion')
   .option('--suggest-fixes', 'Generate AI-powered fix suggestions for found issues')
   .option(
+    '--apply-fixes',
+    'Apply high-confidence AI fix suggestions directly to the working tree (implies --suggest-fixes)',
+  )
+  .option(
+    '--fix-pr',
+    'Apply high-confidence AI fixes and open a GitHub pull request with them (implies --apply-fixes)',
+  )
+  .option(
     '--explain-score',
     'Generate an AI-written non-technical summary of the audit for stakeholders',
   )
