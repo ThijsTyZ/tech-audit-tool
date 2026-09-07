@@ -70,7 +70,10 @@ export function openFixPullRequest(options: OpenFixPullRequestOptions): OpenFixP
 
   runner.run('git', ['checkout', '-b', branch], cwd);
   runner.run('git', ['add', '--', ...changedFiles], cwd);
-  runner.run('git', ['commit', '-m', commitMessage], cwd);
+  // Pass the pathspec to `commit` too: without it, any change the user had
+  // pre-staged would be swept into the fix commit. With it, only `changedFiles`
+  // are committed and unrelated staged changes stay staged but uncommitted.
+  runner.run('git', ['commit', '-m', commitMessage, '--', ...changedFiles], cwd);
 
   try {
     runner.run('git', ['push', '-u', 'origin', branch], cwd);
