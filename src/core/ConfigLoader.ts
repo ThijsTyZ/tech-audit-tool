@@ -14,6 +14,7 @@ import {
   type PrSizeFileTypeWeights,
   type SbomConfig,
 } from '../types';
+import { resolveLayeredConfig } from './policyResolver';
 
 const configFiles = ['.techauditrc.json'];
 
@@ -984,7 +985,8 @@ export async function loadConfig(projectRoot: string): Promise<AuditConfig> {
       await fs.access(configPath);
       const content = await fs.readFile(configPath);
       const parsed = JSON.parse(content.toString()) as AuditConfig;
-      let config = validateAndSanitizeConfig(parsed, configPath);
+      const layered = await resolveLayeredConfig(parsed, configPath, projectRoot);
+      let config = validateAndSanitizeConfig(layered, configPath);
 
       if (config.profile !== undefined) {
         if (validProfiles.has(config.profile)) {

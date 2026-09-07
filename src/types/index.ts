@@ -184,6 +184,16 @@ export type CategoryWeights = Partial<Readonly<Record<AuditCategory, number>>>;
 export type AuditProfile = 'prototype' | 'startup' | 'production' | 'enterprise';
 
 export interface AuditConfig {
+  /**
+   * One or more shared policy files to inherit from. Each entry is a path
+   * relative to this config file (`./org-policy.json`), an absolute path, or an
+   * npm package specifier resolved from the project's `node_modules` (which is
+   * expected to contain a `.techauditrc.json` at the package root). Policies are
+   * merged in order — later entries in the array override earlier ones — and
+   * this file's own keys always win. Nested `extends` is supported; circular
+   * references are detected and ignored.
+   */
+  readonly extends?: string | ReadonlyArray<string>;
   readonly profile?: AuditProfile;
   readonly aspects?: {
     readonly enabled?: ReadonlyArray<string>;

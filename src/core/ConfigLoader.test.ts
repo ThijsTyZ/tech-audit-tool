@@ -681,6 +681,45 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('layered policy ("extends")', () => {
+    it('inherits an org policy and lets the repo file override it', async () => {
+      const files: Readonly<Record<string, unknown>> = {
+        '/project/.techauditrc.json': {
+          extends: './org-policy.json',
+          thresholds: { overall: 70 },
+        },
+        '/project/org-policy.json': {
+          thresholds: { overall: 90 },
+          weights: { security: 3 },
+          concurrency: 2,
+        },
+      };
+
+      mockFs.access.mockImplementation(async (target) => {
+        if (Object.hasOwn(files, target as string)) {
+          return undefined;
+        }
+        const error = new Error('ENOENT') as Error & { code: string };
+        error.code = 'ENOENT';
+        throw error;
+      });
+      mockFs.readFile.mockImplementation(async (target) => {
+        const content = files[target as string];
+        if (content === undefined) {
+          throw new Error(`unexpected read: ${target as string}`);
+        }
+        return Buffer.from(JSON.stringify(content));
+      });
+
+      const config = await loadConfig('/project');
+
+      expect(config.thresholds).toEqual({ overall: 70 });
+      expect(config.weights).toEqual({ security: 3 });
+      expect(config.concurrency).toBe(2);
+      expect('extends' in config).toBe(false);
+    });
+  });
+
   it('warns on invalid JSON in config file', async () => {
     mockFs.access.mockResolvedValue(undefined);
     mockFs.readFile.mockResolvedValue(Buffer.from('{ invalid json }'));
