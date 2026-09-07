@@ -14,6 +14,8 @@ export interface ScoreHistoryEntry {
     readonly aspectName: string;
     readonly score: number;
   }>;
+  /** Estimated remediation hours at this point in time (see `TechDebtEstimate`). */
+  readonly techDebtHours?: number;
 }
 
 export interface ScoreHistoryFile {
@@ -35,6 +37,10 @@ export interface ScoreComparison {
   readonly aspectDeltas: ReadonlyArray<AspectDelta>;
   readonly isRegression: boolean;
   readonly regressionThreshold: number;
+  /** Estimated remediation hours recorded on the previous audit, when present. */
+  readonly previousTechDebtHours?: number;
+  /** Current minus previous remediation hours; negative means debt was paid down. */
+  readonly techDebtHoursDelta?: number;
 }
 
 export function getHistoryFilePath(historyDirectory: string): string {
@@ -57,6 +63,13 @@ function isScoreHistoryEntry(value: unknown): value is ScoreHistoryEntry {
     typeof scoreHistoryEntry['timestamp'] !== 'string' ||
     typeof scoreHistoryEntry['overallScore'] !== 'number' ||
     !Array.isArray(scoreHistoryEntry['aspects'])
+  ) {
+    return false;
+  }
+
+  if (
+    scoreHistoryEntry['techDebtHours'] !== undefined &&
+    typeof scoreHistoryEntry['techDebtHours'] !== 'number'
   ) {
     return false;
   }
@@ -154,6 +167,7 @@ export function createHistoryEntry(result: AuditResult): ScoreHistoryEntry {
       aspectName: aspect.aspectName,
       score: aspect.score,
     })),
+    ...(result.techDebt === undefined ? {} : { techDebtHours: result.techDebt.totalHours }),
   };
 }
 
@@ -232,12 +246,23 @@ export function compareWithPrevious(
 
   const isRegression = overallDelta <= -regressionThreshold;
 
+  const techDebtTrend: {
+    previousTechDebtHours?: number;
+    techDebtHoursDelta?: number;
+  } = {};
+  if (previous.techDebtHours !== undefined && result.techDebt !== undefined) {
+    techDebtTrend.previousTechDebtHours = previous.techDebtHours;
+    techDebtTrend.techDebtHoursDelta =
+      Math.round((result.techDebt.totalHours - previous.techDebtHours) * 10) / 10;
+  }
+
   return {
     overallDelta,
     previousOverallScore: previous.overallScore,
     aspectDeltas,
     isRegression,
     regressionThreshold,
+    ...techDebtTrend,
   };
 }
 

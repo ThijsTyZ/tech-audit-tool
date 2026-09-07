@@ -518,6 +518,32 @@ npm run audit -- . --explain-score
 
 Without the flag, interactive runs ask whether to generate the summary after the report is written.
 
+### Tech Debt in Time / Money
+
+Outside PR mode, every audit also estimates the **remediation effort** implied by the open
+issues, expressed in both hours and money. Each issue is costed by a fixed hours-per-severity
+heuristic (critical 8h, high 4h, medium 2h, low 0.5h, info 0h by default) times an hourly rate.
+The figure is printed to the console, added to the Markdown/HTML report as a **Tech Debt**
+section, and recorded in the score history so the report can show whether debt grew or was paid
+down since the last audit.
+
+```bash
+# Override the rate and currency for this run
+npm run audit -- . --hourly-rate 120 --debt-currency USD
+```
+
+Or configure it in `.techauditrc.json`:
+
+```json
+{
+  "techDebt": {
+    "hourlyRate": 95,
+    "currency": "GBP",
+    "hoursBySeverity": { "critical": 12, "high": 6 }
+  }
+}
+```
+
 ## Environment Variables
 
 | Variable              | Description                                                             |

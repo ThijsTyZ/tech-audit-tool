@@ -681,6 +681,49 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('techDebt validation', () => {
+    it('accepts a valid techDebt config', async () => {
+      const configData = {
+        techDebt: {
+          hourlyRate: 120,
+          currency: 'USD',
+          hoursBySeverity: { critical: 12, low: 0.25 },
+        },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+
+      expect(config.techDebt).toEqual(configData.techDebt);
+    });
+
+    it('drops an invalid hourlyRate and unknown severity keys, keeping the rest', async () => {
+      const configData = {
+        techDebt: { hourlyRate: -5, hoursBySeverity: { critical: 10, bogus: 3 } },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('techDebt.hourlyRate'));
+      expect(config.techDebt).toEqual({ hoursBySeverity: { critical: 10 } });
+    });
+
+    it('ignores a non-object techDebt value and warns', async () => {
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify({ techDebt: 85 })));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('techDebt'));
+      expect(config.techDebt).toBeUndefined();
+    });
+  });
+
   describe('layered policy ("extends")', () => {
     it('inherits an org policy and lets the repo file override it', async () => {
       const files: Readonly<Record<string, unknown>> = {
