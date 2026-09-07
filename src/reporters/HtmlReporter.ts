@@ -881,11 +881,12 @@ export const htmlReporter = {
       return '';
     }
 
-    const severityRows: ReadonlyArray<'critical' | 'high' | 'medium' | 'low'> = [
+    const severityRows: ReadonlyArray<'critical' | 'high' | 'medium' | 'low' | 'info'> = [
       'critical',
       'high',
       'medium',
       'low',
+      'info',
     ];
     const rowsHtml = severityRows
       .filter((severity) => (techDebt.hoursBySeverity[severity] ?? 0) > 0)
