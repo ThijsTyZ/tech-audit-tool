@@ -68,6 +68,26 @@ export interface QualityDebt {
   readonly byCategory: Partial<Readonly<Record<AuditCategory, number>>>;
 }
 
+/**
+ * Remediation effort implied by the open issues, translated into hours and a
+ * money figure so quality trade-offs can be discussed with non-engineers.
+ * Heuristic: each issue costs a fixed number of hours based on its severity
+ * (configurable via `techDebt.hoursBySeverity`), times an hourly rate.
+ */
+export interface TechDebtEstimate {
+  /** Estimated hours to clear every counted issue. */
+  readonly totalHours: number;
+  /** `totalHours` valued at `hourlyRate`, rounded to whole currency units. */
+  readonly totalCost: number;
+  /** ISO 4217-style currency code used for `totalCost` (free-form; not validated). */
+  readonly currency: string;
+  readonly hourlyRate: number;
+  /** Number of issues that contributed non-zero hours. */
+  readonly issueCount: number;
+  readonly hoursBySeverity: Partial<Readonly<Record<Severity, number>>>;
+  readonly hoursByCategory: Partial<Readonly<Record<AuditCategory, number>>>;
+}
+
 export interface AuditResult {
   readonly projectName: string;
   readonly timestamp: string;
@@ -77,6 +97,7 @@ export interface AuditResult {
   readonly productionReadiness?: ProductionReadiness;
   readonly filesScanned?: ReadonlyArray<string>;
   readonly qualityDebt?: QualityDebt;
+  readonly techDebt?: TechDebtEstimate;
 }
 
 /** A single resolved import edge from one project file to another. */
@@ -223,6 +244,17 @@ export interface AuditConfig {
   readonly cache?: CacheConfig;
   readonly sbom?: SbomConfig;
   readonly bundleBudget?: BundleBudgetConfig;
+  readonly techDebt?: TechDebtConfig;
+}
+
+/** Tunes the tech-debt-in-time/money estimate (`AuditResult.techDebt`). */
+export interface TechDebtConfig {
+  /** Cost of one engineering hour, in `currency`. Defaults to 85. */
+  readonly hourlyRate?: number;
+  /** Currency code shown alongside the cost figure. Defaults to `EUR`. */
+  readonly currency?: string;
+  /** Overrides the default remediation-hours-per-issue weighting by severity. */
+  readonly hoursBySeverity?: Partial<Readonly<Record<Severity, number>>>;
 }
 
 export interface CacheConfig {
