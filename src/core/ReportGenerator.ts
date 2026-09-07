@@ -7,8 +7,10 @@ import {
   type AspectId,
   type AuditIssue,
   type AuditCategory,
+  type TechDebtEstimate,
 } from '../types';
 import { type AspectDelta, type ScoreComparison } from './ScoreHistory';
+import { formatCost } from './TechDebt';
 
 export const reportGenerator = {
   generateMarkdown(
@@ -53,6 +55,11 @@ export const reportGenerator = {
     // Quality budget
     if (result.qualityDebt !== undefined) {
       this.addQualityBudgetSection(lines, result.qualityDebt, config?.gate?.budget);
+    }
+
+    // Tech debt in time / money
+    if (result.techDebt !== undefined) {
+      this.addTechDebtSection(lines, result.techDebt, scoreComparison);
     }
 
     // Threshold warnings
@@ -296,6 +303,57 @@ export const reportGenerator = {
       }
       lines.push('');
     }
+  },
+
+  addTechDebtSection(
+    lines: Array<string>,
+    techDebt: TechDebtEstimate,
+    scoreComparison?: ScoreComparison,
+  ): void {
+    const section: Array<string> = [
+      '## 🧮 Tech Debt',
+      '',
+      `**Estimated remediation effort:** ${techDebt.totalHours.toString()} hours ` +
+        `≈ ${formatCost(techDebt.totalCost, techDebt.currency)} ` +
+        `(at ${formatCost(techDebt.hourlyRate, techDebt.currency)}/hour, ${techDebt.issueCount.toString()} issues)`,
+    ];
+
+    if (scoreComparison?.techDebtHoursDelta !== undefined) {
+      const delta = scoreComparison.techDebtHoursDelta;
+      let trendText: string;
+      if (delta > 0) {
+        trendText = `▲ ${delta.toString()} hours added since last audit`;
+      } else if (delta < 0) {
+        trendText = `▼ ${Math.abs(delta).toString()} hours paid down since last audit`;
+      } else {
+        trendText = 'unchanged since last audit';
+      }
+      section.push(`**Trend:** ${trendText}`);
+    }
+    section.push('');
+
+    const severityRows: ReadonlyArray<Severity> = ['critical', 'high', 'medium', 'low'];
+    const shownSeverities = severityRows.filter(
+      (severity) => (techDebt.hoursBySeverity[severity] ?? 0) > 0,
+    );
+    if (shownSeverities.length > 0) {
+      section.push('| Severity | Hours |', '|---|---|');
+      for (const severity of shownSeverities) {
+        section.push(`| ${severity} | ${(techDebt.hoursBySeverity[severity] ?? 0).toString()} |`);
+      }
+      section.push('');
+    }
+
+    const categories = Object.keys(techDebt.hoursByCategory).toSorted((a, b) => a.localeCompare(b));
+    if (categories.length > 0) {
+      const parts = categories.map(
+        (category) =>
+          `${category} ${(techDebt.hoursByCategory[category as AuditCategory] ?? 0).toString()}h`,
+      );
+      section.push(`**By category:** ${parts.join(' · ')}`, '');
+    }
+
+    lines.push(...section);
   },
 
   addThresholdWarnings(

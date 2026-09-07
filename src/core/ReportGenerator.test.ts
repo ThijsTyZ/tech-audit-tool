@@ -166,6 +166,54 @@ describe('reportGenerator', () => {
     });
   });
 
+  describe('generateMarkdown with tech debt', () => {
+    it('omits the tech-debt section when no estimate is present', () => {
+      const markdown = reportGenerator.generateMarkdown(makeResult());
+      expect(markdown).not.toContain('Tech Debt');
+    });
+
+    it('renders hours, cost and a severity breakdown', () => {
+      const result = makeResult({
+        techDebt: {
+          totalHours: 14.5,
+          totalCost: 1233,
+          currency: 'EUR',
+          hourlyRate: 85,
+          issueCount: 4,
+          hoursBySeverity: { critical: 8, high: 4, medium: 2, low: 0.5 },
+          hoursByCategory: { security: 12, quality: 2.5 },
+        },
+      });
+      const markdown = reportGenerator.generateMarkdown(result);
+      expect(markdown).toContain('## 🧮 Tech Debt');
+      expect(markdown).toContain('14.5 hours ≈ EUR 1,233');
+      expect(markdown).toContain('| critical | 8 |');
+      expect(markdown).toContain('**By category:** quality 2.5h · security 12h');
+    });
+
+    it('shows the trend when the score comparison carries a tech-debt delta', () => {
+      const result = makeResult({
+        techDebt: {
+          totalHours: 10,
+          totalCost: 850,
+          currency: 'EUR',
+          hourlyRate: 85,
+          issueCount: 3,
+          hoursBySeverity: { high: 8, low: 2 },
+          hoursByCategory: { security: 10 },
+        },
+      });
+      const markdown = reportGenerator.generateMarkdown(result, undefined, undefined, {
+        aspectDeltas: [],
+        isRegression: false,
+        regressionThreshold: 10,
+        previousTechDebtHours: 16,
+        techDebtHoursDelta: -6,
+      });
+      expect(markdown).toContain('**Trend:** ▼ 6 hours paid down since last audit');
+    });
+  });
+
   describe('generateMarkdown with score comparison (trend section)', () => {
     it('does not include trend section when no comparison is provided', () => {
       const result = makeResult();
