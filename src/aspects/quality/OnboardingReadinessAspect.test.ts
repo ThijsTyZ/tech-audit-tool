@@ -8,6 +8,10 @@ interface ContextOptions {
   readonly files: ReadonlyArray<string>;
   readonly fileContentMap: Record<string, string>;
   readonly aiService?: AiService;
+  readonly execCommandWithArgs?: (
+    command: string,
+    commandArguments: ReadonlyArray<string>,
+  ) => Promise<string>;
 }
 
 function mockContext(options: ContextOptions): AuditContext {
@@ -20,7 +24,34 @@ function mockContext(options: ContextOptions): AuditContext {
     fileExists: async (path: string) => path in options.fileContentMap,
     getChangedFiles: async () => options.files,
     getDiff: async () => '',
+    execCommandWithArgs:
+      options.execCommandWithArgs ??
+      (async (): Promise<string> => {
+        throw new Error('git unavailable');
+      }),
   } as unknown as AuditContext;
+}
+
+const authorPrefix = '\u0001';
+
+/**
+ * Builds `git log --name-only --pretty=format:%an` style output from a
+ * list of [author, ...files] commits, newest first.
+ */
+function gitLog(commits: ReadonlyArray<readonly [string, ...Array<string>]>): string {
+  return commits
+    .map(([author, ...files]) => `${authorPrefix}${author}\n${files.join('\n')}\n`)
+    .join('\n');
+}
+
+function gitExec(
+  logOutput: string,
+  totalCommits: number,
+): (command: string, commandArguments: ReadonlyArray<string>) => Promise<string> {
+  return async (_command, commandArguments) => {
+    if (commandArguments.includes('rev-list')) return `${totalCommits.toString()}\n`;
+    return logOutput;
+  };
 }
 
 const lowCoverageSource = [
@@ -353,5 +384,175 @@ describe('OnboardingReadinessAspect', () => {
     const result = await aspect.run(context);
     expect(result.score).toBe(100);
     expect(result.issues).toHaveLength(0);
+  });
+
+  it('should render the contributing factors table in the details', async () => {
+    const context = mockContext({
+      files: ['src/users.ts', 'docs/adr/0001-use-postgres.md'],
+      fileContentMap: {
+        'src/users.ts': fullyDocumentedSource,
+        'docs/adr/0001-use-postgres.md': '# 1. Use Postgres',
+        'README.md': '# Project',
+      },
+    });
+
+    const result = await aspect.run(context);
+    expect(result.details).toContain('| Factor | Rating | Notes |');
+    expect(result.details).toContain('Knowledge distribution (bus factor)');
+    expect(result.summary).toContain('contributing factor(s)');
+  });
+
+  describe('bus factor', () => {
+    const filesFromCommits = (
+      commits: ReadonlyArray<readonly [string, ...Array<string>]>,
+    ): ReadonlyArray<string> => [
+      ...new Set(commits.flatMap(([, ...files]) => files.filter((file) => file.endsWith('.ts')))),
+    ];
+
+    const runWithHistory = async (
+      commits: ReadonlyArray<readonly [string, ...Array<string>]>,
+      extraFiles: ReadonlyArray<string> = ['README.md', 'docs/adr/0001.md'],
+    ): ReturnType<OnboardingReadinessAspect['run']> => {
+      const log = gitLog(commits);
+      const context = mockContext({
+        files: [...filesFromCommits(commits), ...extraFiles],
+        fileContentMap: { 'README.md': '# Project', 'docs/adr/0001.md': '# ADR' },
+        execCommandWithArgs: gitExec(log, commits.length),
+      });
+      return aspect.run(context);
+    };
+
+    it('should flag a bus factor of 1 when a single contributor dominates history', async () => {
+      const result = await runWithHistory([
+        ['Alice', 'src/core/a.ts', 'src/core/b.ts'],
+        ['Alice', 'src/core/a.ts'],
+        ['Alice', 'src/api/x.ts'],
+        ['Alice', 'src/api/y.ts'],
+        ['Alice', 'src/core/c.ts'],
+        ['Alice', 'src/ui/z.ts'],
+        ['Bob', 'src/core/a.ts'],
+      ]);
+
+      const busFactorIssue = result.issues.find((issue) =>
+        issue.message.includes('Bus factor of 1'),
+      );
+      expect(busFactorIssue).toBeDefined();
+      expect(busFactorIssue?.severity).toBe('medium');
+      expect(result.score).toBeLessThan(100);
+      expect(result.details).toContain('Bus factor 1');
+    });
+
+    it('should not flag bus factor for a healthy, well-distributed history', async () => {
+      const result = await runWithHistory([
+        ['Alice', 'src/core/a.ts'],
+        ['Bob', 'src/core/b.ts'],
+        ['Carol', 'src/api/x.ts'],
+        ['Dave', 'src/ui/z.ts'],
+        ['Erin', 'src/core/e.ts'],
+        ['Alice', 'src/api/z.ts'],
+        ['Bob', 'src/api/y.ts'],
+        ['Carol', 'src/core/c.ts'],
+        ['Dave', 'src/core/d.ts'],
+        ['Erin', 'src/ui/w.ts'],
+      ]);
+
+      expect(result.issues.some((issue) => issue.message.includes('Bus factor'))).toBe(false);
+      expect(result.details).toContain('Bus factor 3');
+    });
+
+    it('should flag an area owned by a single contributor even when the project is healthy overall', async () => {
+      const result = await runWithHistory([
+        ['Alice', 'src/payments/a.ts'],
+        ['Alice', 'src/payments/b.ts'],
+        ['Alice', 'src/payments/c.ts'],
+        ['Alice', 'src/payments/d.ts'],
+        ['Alice', 'src/payments/e.ts'],
+        ['Bob', 'src/core/a.ts'],
+        ['Bob', 'src/core/b.ts'],
+        ['Bob', 'src/core/c.ts'],
+        ['Bob', 'src/core/d.ts'],
+        ['Carol', 'src/core/e.ts'],
+        ['Carol', 'src/ui/a.ts'],
+        ['Carol', 'src/ui/b.ts'],
+        ['Carol', 'src/ui/c.ts'],
+        ['Dave', 'src/api/a.ts'],
+        ['Dave', 'src/api/b.ts'],
+        ['Dave', 'src/api/c.ts'],
+        ['Dave', 'src/api/d.ts'],
+        ['Erin', 'src/api/e.ts'],
+        ['Erin', 'src/api/f.ts'],
+        ['Erin', 'src/core/f.ts'],
+      ]);
+
+      const areaIssue = result.issues.find((issue) =>
+        issue.message.includes('Knowledge concentration in `src/payments`'),
+      );
+      expect(areaIssue).toBeDefined();
+      expect(areaIssue?.severity).toBe('info');
+      expect(result.issues.some((issue) => issue.message.includes('Bus factor of'))).toBe(false);
+    });
+
+    it('should ignore bot committers when measuring the bus factor', async () => {
+      const result = await runWithHistory([
+        ['Alice', 'src/core/a.ts'],
+        ['Alice', 'src/core/b.ts'],
+        ['Alice', 'src/core/c.ts'],
+        ['renovate[bot]', 'src/core/a.ts'],
+        ['github-actions[bot]', 'src/core/b.ts'],
+      ]);
+
+      expect(result.issues.some((issue) => issue.message.includes('Only one contributor'))).toBe(
+        true,
+      );
+      expect(result.issues.some((issue) => issue.message.includes('Bus factor of 1'))).toBe(false);
+    });
+
+    it('should mark knowledge distribution as not assessed outside a git repository', async () => {
+      const context = mockContext({
+        files: ['src/users.ts', 'docs/adr/0001.md', 'README.md'],
+        fileContentMap: { 'README.md': '# Project', 'docs/adr/0001.md': '# ADR' },
+      });
+
+      const result = await aspect.run(context);
+      expect(result.details).toContain('Git history unavailable');
+      expect(result.issues.some((issue) => issue.message.includes('Bus factor'))).toBe(false);
+    });
+  });
+
+  describe('test runnability', () => {
+    it('should flag test files that have no runnable test script', async () => {
+      const context = mockContext({
+        files: ['src/users.ts', 'src/users.test.ts', 'package.json', 'docs/adr/0001.md'],
+        fileContentMap: {
+          'package.json': JSON.stringify({ scripts: { build: 'tsc' } }),
+          'README.md': '# Project',
+          'docs/adr/0001.md': '# ADR',
+        },
+      });
+
+      const result = await aspect.run(context);
+      const issue = result.issues.find((candidate) =>
+        candidate.message.includes('no runnable `test` script'),
+      );
+      expect(issue).toBeDefined();
+      expect(issue?.severity).toBe('low');
+    });
+
+    it('should not flag test runnability when a real test script is defined', async () => {
+      const context = mockContext({
+        files: ['src/users.ts', 'src/users.test.ts', 'package.json', 'docs/adr/0001.md'],
+        fileContentMap: {
+          'package.json': JSON.stringify({ scripts: { test: 'vitest run' } }),
+          'README.md': '# Project',
+          'docs/adr/0001.md': '# ADR',
+        },
+      });
+
+      const result = await aspect.run(context);
+      expect(result.issues.some((candidate) => candidate.message.includes('`test` script'))).toBe(
+        false,
+      );
+      expect(result.details).toContain('A runnable `test` script is defined');
+    });
   });
 });
