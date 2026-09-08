@@ -7,6 +7,7 @@ import { parse as parseYaml } from 'yaml';
 import { type AspectMetadata } from '../config/aspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
+import { type AppliedFix } from '../core/FixApplier';
 import { type ProjectProfile } from '../core/ProjectProfileDetector';
 import { computeQualityDebt } from '../core/QualityDebt';
 import { type ScoreComparison } from '../core/ScoreHistory';
@@ -30,6 +31,7 @@ import {
   type Confidence,
   type DiffAwareMode,
   type FixSuggestion,
+  type FixSuggestionsResult,
   type Severity,
 } from '../types';
 import { type BitbucketResolvedToken } from '../utils/bitbucketApi';
@@ -76,6 +78,10 @@ export interface CliOptions {
   review?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --suggest-fixes flag
   suggestFixes?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --apply-fixes flag
+  applyFixes?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --fix-pr flag
+  fixPr?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --explain-score flag
   explainScore?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-history flag
@@ -1059,6 +1065,16 @@ function createProjectFileReader(projectRoot: string): (filePath: string) => Pro
   };
 }
 
+function createProjectFileWriter(
+  projectRoot: string,
+): (filePath: string, content: string) => Promise<void> {
+  return async (filePath: string, content: string): Promise<void> => {
+    const fs = await import('node:fs/promises');
+    const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(projectRoot, filePath);
+    await fs.writeFile(absolutePath, content, 'utf8');
+  };
+}
+
 async function shouldRunFixSuggestions(
   aiService: AiService | undefined,
   options: CliOptions,
@@ -1066,7 +1082,9 @@ async function shouldRunFixSuggestions(
   promptDefault = false,
 ): Promise<boolean> {
   if (!aiService) return false;
-  if (options.suggestFixes === true) return true;
+  if (options.suggestFixes === true || options.applyFixes === true || options.fixPr === true) {
+    return true;
+  }
   if (isNonInteractiveModeEnabled) return false;
 
   const inquirerModule = await import('inquirer');
@@ -1082,11 +1100,96 @@ async function shouldRunFixSuggestions(
   return shouldSuggest;
 }
 
+function buildFixPullRequestBody(applied: ReadonlyArray<AppliedFix>): string {
+  const lines: Array<string> = [
+    'Automated fixes generated and applied by `tech-audit --fix-pr`.',
+    '',
+    'Each change below was applied only when its original snippet matched exactly once in the file.',
+    '',
+  ];
+  for (const { filePath, suggestion } of applied) {
+    lines.push(`- **${filePath}** — ${suggestion.issue.message}`, `  - ${suggestion.explanation}`);
+  }
+  lines.push('', 'Please review each change before merging.');
+  return lines.join('\n');
+}
+
+async function applyGeneratedFixes(
+  fixResult: FixSuggestionsResult,
+  projectRoot: string,
+  shouldOpenPullRequest: boolean,
+): Promise<void> {
+  const { applyFixSuggestions, describeSkipReason } = await import('../core/FixApplier');
+
+  console.log(chalk.cyan('\nApplying high-confidence fixes to the working tree...'));
+
+  const application = await applyFixSuggestions(fixResult, {
+    readFile: createProjectFileReader(projectRoot),
+    writeFile: createProjectFileWriter(projectRoot),
+  });
+
+  console.log(
+    chalk.green(
+      `Applied ${application.applied.length.toString()} fix(es) across ${application.changedFiles.length.toString()} file(s).`,
+    ),
+  );
+  for (const applied of application.applied) {
+    console.log(chalk.dim(`  ✓ ${applied.filePath} — ${applied.suggestion.issue.message}`));
+  }
+  if (application.skipped.length > 0) {
+    console.log(
+      chalk.yellow(
+        `Skipped ${application.skipped.length.toString()} suggestion(s) that could not be applied safely:`,
+      ),
+    );
+    for (const skipped of application.skipped) {
+      console.log(
+        chalk.dim(
+          `  ~ ${skipped.filePath} — ${skipped.suggestion.issue.message} (${describeSkipReason(skipped.reason)})`,
+        ),
+      );
+    }
+  }
+
+  if (!shouldOpenPullRequest) {
+    return;
+  }
+
+  if (application.changedFiles.length === 0) {
+    console.log(chalk.yellow('No files changed; skipping pull request creation.'));
+    return;
+  }
+
+  const { openFixPullRequest } = await import('../utils/fixPullRequest');
+
+  try {
+    const pullRequest = openFixPullRequest({
+      cwd: projectRoot,
+      changedFiles: application.changedFiles,
+      title: `fix: apply ${application.applied.length.toString()} tech-audit auto-fix(es)`,
+      body: buildFixPullRequestBody(application.applied),
+    });
+
+    console.log(
+      chalk.green(`Created branch "${pullRequest.branch}" from "${pullRequest.baseBranch}".`),
+    );
+    if (pullRequest.pullRequestUrl) {
+      console.log(chalk.green(`Opened pull request: ${pullRequest.pullRequestUrl}`));
+    }
+    if (pullRequest.warning) {
+      console.log(chalk.yellow(pullRequest.warning));
+    }
+  } catch (error) {
+    console.error(chalk.red('Failed to open a fix pull request:'), error);
+  }
+}
+
 async function runFixSuggestions(
   result: AuditResult,
   aiService: AiService,
   projectRoot: string,
   outputPath: string,
+  options: CliOptions,
 ): Promise<void> {
   const fs = await import('node:fs/promises');
   const { generateFixSuggestions, formatFixSuggestionsAsMarkdown } =
@@ -1110,6 +1213,11 @@ async function runFixSuggestions(
       `Issues Processed: ${fixResult.totalIssuesProcessed.toString()} | Suggestions Generated: ${fixResult.totalSuggestionsGenerated.toString()}`,
     ),
   );
+
+  const shouldOpenPullRequest = options.fixPr === true;
+  if ((options.applyFixes === true || shouldOpenPullRequest) && fixResult.suggestions.length > 0) {
+    await applyGeneratedFixes(fixResult, projectRoot, shouldOpenPullRequest);
+  }
 }
 
 async function shouldRunStakeholderSummary(
@@ -3378,7 +3486,7 @@ export async function auditProject(
 
   if (outputPath && (await shouldRunFixSuggestions(aiService, options)) && aiService) {
     try {
-      await runFixSuggestions(result, aiService, project.path, outputPath);
+      await runFixSuggestions(result, aiService, project.path, outputPath, options);
     } catch (error) {
       console.error(chalk.red('Failed to generate fix suggestions:'), error);
     }
