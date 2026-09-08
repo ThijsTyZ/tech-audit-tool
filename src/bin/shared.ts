@@ -11,6 +11,7 @@ import { type AppliedFix } from '../core/FixApplier';
 import { type ProjectProfile } from '../core/ProjectProfileDetector';
 import { computeQualityDebt } from '../core/QualityDebt';
 import { type ScoreComparison } from '../core/ScoreHistory';
+import { estimateTechDebt, formatCost, type TechDebtOptions } from '../core/TechDebt';
 import {
   type BatchPostResult,
   type CommentPlacement,
@@ -122,6 +123,8 @@ export interface CliOptions {
   cachePath?: string;
   slackWebhook?: string;
   teamsWebhook?: string;
+  hourlyRate?: string;
+  debtCurrency?: string;
 }
 
 let isNonInteractiveModeEnabled = false;
@@ -1642,6 +1645,57 @@ function applyFailUnderThreshold(result: AuditResult, options: CliOptions): void
       ),
     );
   }
+}
+
+/**
+ * Merges tech-debt estimate inputs from CLI flags (highest precedence) and the
+ * `techDebt` config section, leaving anything unset for `estimateTechDebt` to
+ * fill with its defaults.
+ */
+function resolveTechDebtOptions(config: AuditConfig, options: CliOptions): TechDebtOptions {
+  const configTechDebt = config.techDebt;
+
+  const flagHourlyRate = options.hourlyRate === undefined ? undefined : Number(options.hourlyRate);
+  const hourlyRate =
+    flagHourlyRate !== undefined && Number.isFinite(flagHourlyRate) && flagHourlyRate > 0
+      ? flagHourlyRate
+      : configTechDebt?.hourlyRate;
+
+  const currency = options.debtCurrency ?? configTechDebt?.currency;
+
+  return {
+    ...(hourlyRate === undefined ? {} : { hourlyRate }),
+    ...(currency === undefined ? {} : { currency }),
+    ...(configTechDebt?.hoursBySeverity === undefined
+      ? {}
+      : { hoursBySeverity: configTechDebt.hoursBySeverity }),
+  };
+}
+
+function logTechDebtSummary(
+  techDebt: AuditResult['techDebt'],
+  scoreComparison: ScoreComparison | undefined,
+): void {
+  if (techDebt === undefined) return;
+
+  let trend = '';
+  if (scoreComparison?.techDebtHoursDelta !== undefined) {
+    const delta = scoreComparison.techDebtHoursDelta;
+    if (delta > 0) {
+      trend = chalk.red(` (▲ ${delta.toString()}h since last audit)`);
+    } else if (delta < 0) {
+      trend = chalk.green(` (▼ ${Math.abs(delta).toString()}h since last audit)`);
+    } else {
+      trend = chalk.dim(' (unchanged since last audit)');
+    }
+  }
+
+  console.log(
+    chalk.cyan(
+      `Estimated tech debt: ${techDebt.totalHours.toString()}h ≈ ${formatCost(techDebt.totalCost, techDebt.currency)} ` +
+        `at ${formatCost(techDebt.hourlyRate, techDebt.currency)}/h`,
+    ) + trend,
+  );
 }
 
 export interface BudgetOverrun {
@@ -3310,6 +3364,19 @@ export async function auditProject(
     result = { ...result, qualityDebt: computeQualityDebt(result.aspects, aspectCategoryMap) };
   }
 
+  // Tech-debt-in-time/money: whole-codebase remediation estimate. Only meaningful
+  // outside PR mode, where the results describe the full codebase rather than one diff.
+  if (!result.isPullRequestMode) {
+    result = {
+      ...result,
+      techDebt: estimateTechDebt(
+        result.aspects,
+        aspectCategoryMap,
+        resolveTechDebtOptions(config, options),
+      ),
+    };
+  }
+
   const budgetOverruns = findBudgetOverruns(result, config);
 
   applyFailUnderThreshold(result, options);
@@ -3344,6 +3411,8 @@ export async function auditProject(
       console.warn(chalk.yellow('Warning: Failed to record score history:'), error);
     }
   }
+
+  logTechDebtSummary(result.techDebt, scoreComparison);
 
   const isGitHubInlineMode =
     options.report === 'github-inline-all' || options.report === 'github-inline-select';

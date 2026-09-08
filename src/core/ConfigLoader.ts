@@ -13,6 +13,8 @@ import {
   type PrSizeConfig,
   type PrSizeFileTypeWeights,
   type SbomConfig,
+  type Severity,
+  type TechDebtConfig,
 } from '../types';
 import { resolveLayeredConfig } from './policyResolver';
 
@@ -897,6 +899,78 @@ function validateBundleBudgetConfig(
   return Object.keys(sanitized).length === 0 ? undefined : sanitized;
 }
 
+const severityKeys: ReadonlyArray<Severity> = ['critical', 'high', 'medium', 'low', 'info'];
+
+function validateTechDebtHoursBySeverity(
+  value: unknown,
+  configPath: string,
+): Partial<Readonly<Record<Severity, number>>> | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    console.warn(
+      `Warning: Invalid value for "techDebt.hoursBySeverity" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  const entries = value as Record<string, unknown>;
+  const sanitized: Partial<Record<Severity, number>> = {};
+  for (const severity of severityKeys) {
+    const hours = validateNonNegativeNumber(
+      entries[severity],
+      `techDebt.hoursBySeverity.${severity}`,
+      configPath,
+    );
+    if (hours !== undefined) {
+      sanitized[severity] = hours;
+    }
+  }
+
+  return Object.keys(sanitized).length === 0 ? undefined : sanitized;
+}
+
+function validateTechDebtConfig(
+  config: AuditConfig,
+  configPath: string,
+): TechDebtConfig | undefined {
+  if (config.techDebt === undefined) {
+    return undefined;
+  }
+
+  const rawTechDebt: unknown = config.techDebt;
+  if (typeof rawTechDebt !== 'object' || rawTechDebt === null || Array.isArray(rawTechDebt)) {
+    console.warn(
+      `Warning: Invalid value for "techDebt" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  const hourlyRate = validatePositiveNumber(
+    config.techDebt.hourlyRate,
+    'techDebt.hourlyRate',
+    configPath,
+  );
+  const currency = validateOptionalString(
+    config.techDebt.currency,
+    'techDebt.currency',
+    configPath,
+  );
+  const hoursBySeverity = validateTechDebtHoursBySeverity(
+    config.techDebt.hoursBySeverity,
+    configPath,
+  );
+
+  const sanitized: TechDebtConfig = {
+    ...(hourlyRate === undefined ? {} : { hourlyRate }),
+    ...(currency === undefined ? {} : { currency }),
+    ...(hoursBySeverity === undefined ? {} : { hoursBySeverity }),
+  };
+
+  return Object.keys(sanitized).length === 0 ? undefined : sanitized;
+}
+
 function validateAndSanitizeConfig(config: AuditConfig, configPath: string): AuditConfig {
   const sanitizedWeights = validateCategoryWeights(config, configPath);
   const sanitizedAspectWeights = validateAspectWeights(config, configPath);
@@ -927,6 +1001,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedCache = validateCacheConfig(config, configPath);
   const sanitizedSbom = validateSbomConfig(config, configPath);
   const sanitizedBundleBudget = validateBundleBudgetConfig(config, configPath);
+  const sanitizedTechDebt = validateTechDebtConfig(config, configPath);
 
   const hasWeightsChanged =
     sanitizedWeights !== config.weights || sanitizedAspectWeights !== config.aspectWeights;
@@ -946,7 +1021,8 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     sanitizedDiffAware !== config.diffAware ||
     sanitizedCache !== config.cache ||
     sanitizedSbom !== config.sbom ||
-    sanitizedBundleBudget !== config.bundleBudget;
+    sanitizedBundleBudget !== config.bundleBudget ||
+    sanitizedTechDebt !== config.techDebt;
 
   if (!hasWeightsChanged && !hasScalarsChanged && !hasTimeoutsChanged && !hasNewFieldsChanged) {
     return config;
@@ -973,6 +1049,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedCache === undefined ? {} : { cache: sanitizedCache }),
     ...(sanitizedSbom === undefined ? {} : { sbom: sanitizedSbom }),
     ...(sanitizedBundleBudget === undefined ? {} : { bundleBudget: sanitizedBundleBudget }),
+    ...(sanitizedTechDebt === undefined ? {} : { techDebt: sanitizedTechDebt }),
   };
 }
 

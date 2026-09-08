@@ -59,6 +59,27 @@ describe('ScoreHistory', () => {
       expect(entry.aspects[1]?.aspectId).toBe('quality');
       expect(entry.aspects[1]?.score).toBe(70);
     });
+
+    it('omits techDebtHours when the result has no tech-debt estimate', () => {
+      expect(createHistoryEntry(makeResult())).not.toHaveProperty('techDebtHours');
+    });
+
+    it('records techDebtHours from the result', () => {
+      const entry = createHistoryEntry(
+        makeResult({
+          techDebt: {
+            totalHours: 12,
+            totalCost: 1020,
+            currency: 'EUR',
+            hourlyRate: 85,
+            issueCount: 6,
+            hoursBySeverity: {},
+            hoursByCategory: {},
+          },
+        }),
+      );
+      expect(entry.techDebtHours).toBe(12);
+    });
   });
 
   describe('appendEntry', () => {
@@ -155,6 +176,47 @@ describe('ScoreHistory', () => {
       const qualityDelta = comparison?.aspectDeltas.find((delta) => delta.aspectId === 'quality');
       expect(qualityDelta?.delta).toBe(5);
       expect(qualityDelta?.status).toBe('improved');
+    });
+
+    it('computes the tech-debt hours delta when both runs have an estimate', () => {
+      const techDebt = (totalHours: number): NonNullable<AuditResult['techDebt']> => ({
+        totalHours,
+        totalCost: totalHours * 85,
+        currency: 'EUR',
+        hourlyRate: 85,
+        issueCount: 1,
+        hoursBySeverity: {},
+        hoursByCategory: {},
+      });
+
+      const history: ScoreHistoryFile = {
+        entries: [createHistoryEntry(makeResult({ techDebt: techDebt(20) }))],
+      };
+      const comparison = compareWithPrevious(makeResult({ techDebt: techDebt(14) }), history);
+
+      expect(comparison?.previousTechDebtHours).toBe(20);
+      expect(comparison?.techDebtHoursDelta).toBe(-6);
+    });
+
+    it('leaves the tech-debt trend unset when the previous run had no estimate', () => {
+      const history: ScoreHistoryFile = { entries: [createHistoryEntry(makeResult())] };
+      const comparison = compareWithPrevious(
+        makeResult({
+          techDebt: {
+            totalHours: 10,
+            totalCost: 850,
+            currency: 'EUR',
+            hourlyRate: 85,
+            issueCount: 1,
+            hoursBySeverity: {},
+            hoursByCategory: {},
+          },
+        }),
+        history,
+      );
+
+      expect(comparison?.techDebtHoursDelta).toBeUndefined();
+      expect(comparison?.previousTechDebtHours).toBeUndefined();
     });
 
     it('marks new aspects correctly', () => {
