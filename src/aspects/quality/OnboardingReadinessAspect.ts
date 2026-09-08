@@ -350,6 +350,10 @@ async function analyzeBusFactor(
 ): Promise<BusFactorAnalysis | undefined> {
   if (knownSourceFiles.size === 0) return undefined;
 
+  // `git log --name-only` always prints paths relative to the repository root
+  // (the monorepo root in a workspace), regardless of the process working
+  // directory, so they are re-rooted to the project before being matched
+  // against `knownSourceFiles`. Same approach as the risk-hotspot aspect.
   const gitRoot = context.monorepoRoot ?? context.projectRoot;
   const subProjectPrefix = toRelativePosixPath(context.projectRoot, gitRoot);
   const sinceArgument = `--since=${busFactorLookbackDays.toString()} days ago`;
@@ -456,7 +460,7 @@ function buildBusFactorIssues(busFactor: BusFactorAnalysis | undefined): Readonl
     issues.push({
       severity: 'medium',
       confidence: 'medium',
-      message: `Bus factor of 1: a single contributor authored the majority of commits in ${windowLabel} (${busFactor.authorCount.toString()} contributors total)`,
+      message: `Bus factor of 1: a single contributor authored at least half of the commits in ${windowLabel} (${busFactor.authorCount.toString()} contributors total)`,
       recommendation:
         'Spread ownership through pairing, review rotation, and documentation so no single person is a single point of failure.',
     });
@@ -464,7 +468,7 @@ function buildBusFactorIssues(busFactor: BusFactorAnalysis | undefined): Readonl
     issues.push({
       severity: 'low',
       confidence: 'medium',
-      message: `Bus factor of 2: just two contributors authored the majority of commits in ${windowLabel}`,
+      message: `Bus factor of 2: just two contributors authored at least half of the commits in ${windowLabel}`,
       recommendation:
         'Widen the contributor base so critical knowledge is not held by only two people.',
     });
@@ -573,7 +577,7 @@ function knowledgeDistributionFactor(busFactor: BusFactorAnalysis | undefined): 
     return {
       name,
       rating: 'poor',
-      note: `Bus factor 1 — one of ${busFactor.authorCount.toString()} contributors authored most commits ${windowLabel}.`,
+      note: `Bus factor 1 — one of ${busFactor.authorCount.toString()} contributors authored at least half the commits ${windowLabel}.`,
     };
   }
   if (busFactor.busFactor === 2 || busFactor.concentratedAreas.length > 0) {
@@ -857,9 +861,11 @@ export class OnboardingReadinessAspect implements AuditAspect {
       );
       const parsed = parseAiResponse<OnboardingAiJudgement>(response);
 
-      const gaps = Array.isArray(parsed.gaps)
-        ? parsed.gaps.filter((gap): gap is string => typeof gap === 'string')
-        : [];
+      // A non-array `gaps` field means the response could not be validated —
+      // treat it as no assessment rather than a clean bill of health.
+      if (!Array.isArray(parsed.gaps)) return { status: 'unavailable', issue: undefined };
+
+      const gaps = parsed.gaps.filter((gap): gap is string => typeof gap === 'string');
       if (gaps.length === 0) return { status: 'sufficient', issue: undefined };
 
       const score =
