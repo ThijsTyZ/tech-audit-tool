@@ -8,6 +8,8 @@ interface ContextOptions {
   readonly files: ReadonlyArray<string>;
   readonly fileContentMap: Record<string, string>;
   readonly aiService?: AiService;
+  readonly projectRoot?: string;
+  readonly monorepoRoot?: string;
   readonly execCommandWithArgs?: (
     command: string,
     commandArguments: ReadonlyArray<string>,
@@ -16,7 +18,8 @@ interface ContextOptions {
 
 function mockContext(options: ContextOptions): AuditContext {
   return {
-    projectRoot: '/test',
+    projectRoot: options.projectRoot ?? '/test',
+    monorepoRoot: options.monorepoRoot,
     files: options.files,
     isPullRequestMode: false,
     aiService: options.aiService,
@@ -240,6 +243,9 @@ describe('OnboardingReadinessAspect', () => {
 
     const result = await aspect.run(context);
     expect(result.issues.some((issue) => issue.message.startsWith('AI:'))).toBe(false);
+    // An unvalidatable response must not be reported as "AI review found no setup gaps".
+    expect(result.details).not.toContain('AI review found no setup gaps');
+    expect(result.details).toContain('deeper AI setup review not available');
   });
 
   it('should default to medium severity when the AI returns a non-numeric score', async () => {
@@ -516,6 +522,32 @@ describe('OnboardingReadinessAspect', () => {
       const result = await aspect.run(context);
       expect(result.details).toContain('Git history unavailable');
       expect(result.issues.some((issue) => issue.message.includes('Bus factor'))).toBe(false);
+    });
+
+    it('should re-root repo-relative git paths against the project in a monorepo', async () => {
+      const commits: ReadonlyArray<readonly [string, ...Array<string>]> = [
+        ['Alice', 'packages/app/src/core/a.ts'],
+        ['Alice', 'packages/app/src/core/b.ts'],
+        ['Alice', 'packages/app/src/api/x.ts'],
+        ['Alice', 'packages/app/src/api/y.ts'],
+        ['Bob', 'packages/app/src/core/a.ts'],
+        // A commit touching only another workspace package must be ignored.
+        ['Carol', 'packages/other/src/z.ts'],
+      ];
+      const context = mockContext({
+        projectRoot: '/repo/packages/app',
+        monorepoRoot: '/repo',
+        files: ['src/core/a.ts', 'src/core/b.ts', 'src/api/x.ts', 'src/api/y.ts', 'README.md'],
+        fileContentMap: { 'README.md': '# Project' },
+        execCommandWithArgs: gitExec(gitLog(commits), commits.length),
+      });
+
+      const result = await aspect.run(context);
+      // `git log` emits `packages/app/src/core/a.ts`; the aspect must strip the
+      // workspace prefix and still match `src/core/a.ts`, so the bus factor is
+      // measured rather than reported as "not assessed".
+      expect(result.details).not.toContain('Git history unavailable');
+      expect(result.issues.some((issue) => issue.message.includes('Bus factor of 1'))).toBe(true);
     });
   });
 
