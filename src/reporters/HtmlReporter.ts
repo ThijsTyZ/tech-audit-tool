@@ -1,5 +1,6 @@
 import path from 'node:path';
 
+import { formatCost } from '../core/TechDebt';
 import {
   type AspectId,
   type AuditCategory,
@@ -469,6 +470,8 @@ export const htmlReporter = {
 
     ${this.renderQualityBudget(result, config)}
 
+    ${this.renderTechDebt(result)}
+
     <h2>Summary</h2>
     <div class="summary-grid">
       ${result.aspects.map((aspect) => this.renderAspectSummary(aspect, aspectCategories?.get(aspect.aspectId))).join('')}
@@ -868,6 +871,54 @@ export const htmlReporter = {
         <h2 style="margin-top: 0;">💰 Quality Budget</h2>
         <div class="meta">Overall debt: ${overallText}</div>
         ${tableHtml}
+      </div>
+    `;
+  },
+
+  renderTechDebt(result: AuditResult): string {
+    const techDebt = result.techDebt;
+    if (techDebt === undefined) {
+      return '';
+    }
+
+    const severityRows: ReadonlyArray<'critical' | 'high' | 'medium' | 'low' | 'info'> = [
+      'critical',
+      'high',
+      'medium',
+      'low',
+      'info',
+    ];
+    const rowsHtml = severityRows
+      .filter((severity) => (techDebt.hoursBySeverity[severity] ?? 0) > 0)
+      .map(
+        (severity) =>
+          `<tr><td>${this.escapeHtml(severity)}</td><td>${(techDebt.hoursBySeverity[severity] ?? 0).toString()}</td></tr>`,
+      )
+      .join('');
+    const tableHtml =
+      rowsHtml.length > 0
+        ? `<table><thead><tr><th>Severity</th><th>Hours</th></tr></thead><tbody>${rowsHtml}</tbody></table>`
+        : '';
+
+    const categories = Object.keys(techDebt.hoursByCategory).toSorted((a, b) => a.localeCompare(b));
+    const categoryText =
+      categories.length > 0
+        ? `<div class="meta">By category: ${categories
+            .map(
+              (category) =>
+                `${this.escapeHtml(category)} ${(techDebt.hoursByCategory[category as AuditCategory] ?? 0).toString()}h`,
+            )
+            .join(' · ')}</div>`
+        : '';
+
+    return `
+      <div class="score-card" style="flex-direction: column; align-items: stretch;">
+        <h2 style="margin-top: 0;">🧮 Tech Debt</h2>
+        <div class="meta">Estimated remediation effort: <strong>${techDebt.totalHours.toString()} hours</strong>
+          ≈ ${this.escapeHtml(formatCost(techDebt.totalCost, techDebt.currency))}
+          (at ${this.escapeHtml(formatCost(techDebt.hourlyRate, techDebt.currency))}/hour, ${techDebt.issueCount.toString()} issues)</div>
+        ${tableHtml}
+        ${categoryText}
       </div>
     `;
   },
