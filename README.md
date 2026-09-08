@@ -518,6 +518,30 @@ npm run audit -- . --explain-score
 
 Without the flag, interactive runs ask whether to generate the summary after the report is written.
 
+### Fix Suggestions & Auto-applied Fixes
+
+The `--suggest-fixes` flag lets AI generate concrete before/after code for the issues found and
+writes them to a `*-fixes.md` file next to the report.
+
+Two further flags move from suggestion to remediation:
+
+```bash
+# Apply the high-confidence fixes straight to the working tree
+npm run audit -- . --apply-fixes
+
+# Apply the fixes and open a GitHub pull request with them
+npm run audit -- . --fix-pr
+```
+
+`--apply-fixes` implies `--suggest-fixes`, and `--fix-pr` implies `--apply-fixes`. Only _safe_
+changes are applied automatically: a suggestion is applied only when its original snippet appears
+**exactly once** in the target file. Ambiguous matches, no-ops, missing snippets and whole-file
+rewrites are reported as skipped and left for a human to apply from the `*-fixes.md` report.
+
+`--fix-pr` creates a `tech-audit/fixes-<timestamp>` branch off the current branch, commits only the
+files it changed, pushes it, and runs `gh pr create` (requires the `gh` CLI to be installed and
+authenticated). If the push or PR creation fails, the local commit is kept and a warning is printed.
+
 ### Tech Debt in Time / Money
 
 Outside PR mode, every audit also estimates the **remediation effort** implied by the open
