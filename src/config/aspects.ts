@@ -404,7 +404,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     id: 'onboarding-readiness' as AspectId,
     name: 'Onboarding Readiness',
     description:
-      'Checks JSDoc/TSDoc coverage of public functions and methods, presence of Architecture Decision Records, and (with AI) whether a newcomer could set up and run the project from the docs',
+      'Scores newcomer onboarding readiness across five factors: JSDoc/TSDoc coverage of the public API, Architecture Decision Records, setup/run instructions (AI-judged when available), test runnability, and knowledge distribution (git-derived bus factor and single-owner areas)',
     value: 'onboarding-readiness',
     category: 'quality',
     create: () => new OnboardingReadinessAspect(),
