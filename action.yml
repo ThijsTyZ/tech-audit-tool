@@ -36,6 +36,9 @@ inputs:
   badge-output:
     description: 'Path to write a shields.io endpoint JSON badge reflecting the score. Leave unset to skip.'
     required: false
+  scorecard-output:
+    description: 'Path to write a shareable SVG scorecard (score, grade, improvement streak, achievements). Leave unset to skip.'
+    required: false
   slack-webhook:
     description: 'Slack incoming webhook URL to post an audit summary to. Leave unset to skip.'
     required: false
@@ -88,6 +91,7 @@ runs:
         INPUT_REPORT: ${{ inputs.report }}
         INPUT_SET_COMMIT_STATUS: ${{ inputs.set-commit-status }}
         INPUT_BADGE_OUTPUT: ${{ inputs.badge-output }}
+        INPUT_SCORECARD_OUTPUT: ${{ inputs.scorecard-output }}
         INPUT_EXTRA_ARGS: ${{ inputs.extra-args }}
         TECH_AUDIT_TOOL_DIR: ${{ github.workspace }}/.tech-audit-tool
       run: |
@@ -106,6 +110,9 @@ runs:
         fi
         if [ "$INPUT_SET_COMMIT_STATUS" = "true" ]; then
           ARGS+=(--set-commit-status)
+        fi
+        if [ -n "$INPUT_SCORECARD_OUTPUT" ]; then
+          ARGS+=(--scorecard-output "$INPUT_SCORECARD_OUTPUT")
         fi
         if [ -n "$INPUT_EXTRA_ARGS" ]; then
           # shellcheck disable=SC2206

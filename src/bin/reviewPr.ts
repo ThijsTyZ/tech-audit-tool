@@ -248,6 +248,10 @@ program
     'Write a shields.io endpoint JSON badge reflecting the score to this path',
   )
   .option(
+    '--scorecard-output <path>',
+    'Write a shareable SVG scorecard (score, grade, improvement streak, achievements) to this path',
+  )
+  .option(
     '--slack-webhook <url>',
     'Slack incoming webhook URL to post a review summary to (or set SLACK_WEBHOOK_URL)',
   )
