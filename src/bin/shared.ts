@@ -118,6 +118,7 @@ export interface CliOptions {
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --include-outside-diff flag
   includeOutsideDiff?: boolean;
   badgeOutput?: string;
+  scorecardOutput?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-cache flag
   cache?: boolean;
   cachePath?: string;
@@ -2261,17 +2262,17 @@ async function setPullRequestCommitStatus(
   }
 }
 
-function getBadgeOutputPath(
-  badgeOutput: string,
+function getProjectSuffixedOutputPath(
+  outputPath: string,
   project: ProjectInfo,
   totalProjects: number,
 ): string {
   if (totalProjects <= 1) {
-    return badgeOutput;
+    return outputPath;
   }
-  const extension = path.extname(badgeOutput);
-  const base = path.basename(badgeOutput, extension);
-  const directory = path.dirname(badgeOutput);
+  const extension = path.extname(outputPath);
+  const base = path.basename(outputPath, extension);
+  const directory = path.dirname(outputPath);
   const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
   return path.join(directory, `${base}-${safeProjectName}${extension}`);
 }
@@ -2293,7 +2294,7 @@ async function writeBadgeFile(
   const fs = await import('node:fs/promises');
   const { badgeReporter } = await import('../reporters/BadgeReporter');
 
-  const badgeOutputPath = getBadgeOutputPath(options.badgeOutput, project, totalProjects);
+  const badgeOutputPath = getProjectSuffixedOutputPath(options.badgeOutput, project, totalProjects);
 
   try {
     const badgeJson = badgeReporter.generateBadge(result);
@@ -2301,6 +2302,70 @@ async function writeBadgeFile(
     console.log(chalk.green(`Badge JSON written to: ${badgeOutputPath}`));
   } catch (error) {
     console.error(chalk.red(`Failed to write badge JSON to ${badgeOutputPath}:`), error);
+  }
+}
+
+/**
+ * Writes a shareable SVG scorecard (overall score, letter grade, improvement
+ * streak, and unlocked achievements) when `--scorecard-output` is set, and logs
+ * the awarded streak and achievements to the console. The streak is derived from
+ * the score history recorded by earlier (non-PR) audits in the same reports
+ * directory; in PR mode it reflects that main-branch history when present.
+ */
+async function writeScorecardFile(
+  result: AuditResult,
+  project: ProjectInfo,
+  totalProjects: number,
+  options: CliOptions,
+): Promise<void> {
+  if (options.scorecardOutput === undefined) return;
+
+  const fs = await import('node:fs/promises');
+  const { loadHistory } = await import('../core/ScoreHistory');
+  const { summarizeAchievements } = await import('../core/Achievements');
+  const { scorecardReporter } = await import('../reporters/ScorecardReporter');
+
+  const history = await loadHistory(getReportsDirectory(project));
+  const entries = history.entries;
+  // `writeScorecardFile` runs before this audit is appended to the history, but
+  // guard against ordering changes: drop a trailing entry that is this same run.
+  const previousEntries =
+    entries.length > 0 && entries.at(-1)?.timestamp === result.timestamp
+      ? entries.slice(0, -1)
+      : entries;
+  const summary = summarizeAchievements(result, previousEntries);
+
+  const scorecardPath = getProjectSuffixedOutputPath(
+    options.scorecardOutput,
+    project,
+    totalProjects,
+  );
+
+  try {
+    await fs.writeFile(scorecardPath, scorecardReporter.generateScorecard(result, summary));
+    console.log(chalk.green(`Scorecard SVG written to: ${scorecardPath}`));
+  } catch (error) {
+    console.error(chalk.red(`Failed to write scorecard SVG to ${scorecardPath}:`), error);
+    return;
+  }
+
+  if (summary.improvementStreak > 0) {
+    console.log(
+      chalk.cyan(
+        `🔥 Improvement streak: ${summary.improvementStreak.toString()} consecutive ${
+          summary.improvementStreak === 1 ? 'audit' : 'audits'
+        }`,
+      ),
+    );
+  }
+  if (summary.achievements.length > 0) {
+    console.log(
+      chalk.cyan(
+        `Achievements: ${summary.achievements
+          .map((achievement) => `${achievement.icon} ${achievement.label}`)
+          .join(', ')}`,
+      ),
+    );
   }
 }
 
@@ -3383,6 +3448,7 @@ export async function auditProject(
   applyBudgetGate(budgetOverruns);
   await setPullRequestCommitStatus(result, project, allProjects.length, options, budgetOverruns);
   await writeBadgeFile(result, project, allProjects.length, options);
+  await writeScorecardFile(result, project, allProjects.length, options);
   await sendWebhookNotifications(result, options);
 
   // Score history: record and compare with previous run (skip in PR mode)
