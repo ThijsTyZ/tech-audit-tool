@@ -53,7 +53,7 @@ The tool currently ships 83 audit aspects, organized by category. The canonical 
 - **Render Performance** (`render-performance`) — Detects React re-render risks from inline objects, functions, and arrays
 - **Resilience & Error Recovery** (`resilience`) — Checks error boundaries, monitoring, and loading/error states
 - **Documentation** (`documentation`) — Documentation quality analysis (AI-enhanced when available)
-- **Onboarding Readiness** (`onboarding-readiness`) — Checks JSDoc/TSDoc coverage of public functions and methods, presence of Architecture Decision Records, and (with AI) whether a newcomer could set up and run the project from the docs
+- **Onboarding Readiness** (`onboarding-readiness`) — Scores how easily a new contributor can get productive across five factors: JSDoc/TSDoc coverage of the public API, Architecture Decision Records, setup/run instructions (AI-judged when available), test runnability, and knowledge distribution (git-derived bus factor and single-owner areas)
 - **Naming Conventions (AI)** (`naming-analysis`) — AI-powered analysis of naming patterns and consistency
 
 ### ESLint
