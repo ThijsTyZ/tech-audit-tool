@@ -1,9 +1,33 @@
+import { fileFilters } from './fileFilters';
+
 const diffFileHeaderPrefix = 'diff --git ';
 
 export interface FileDiff {
   readonly filePath: string;
   readonly diffText: string;
 }
+
+/**
+ * Extensions that carry reviewable source code. Used to keep a raw `git diff`
+ * (which also contains docs, tooling config, agent scaffolding, lockfiles and
+ * generated output) down to the files an AI code/architecture review can
+ * actually reason about — a long-lived feature branch's diff is otherwise
+ * dominated by non-code and blows past AI chunk/time budgets.
+ */
+const sourceCodeDiffExtensions: ReadonlyArray<string> = [
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.html',
+  '.scss',
+  '.css',
+  '.less',
+  '.vue',
+  '.svelte',
+];
 
 /**
  * Splits a unified diff (as returned by `context.getDiff()`) into one entry
@@ -50,6 +74,25 @@ export function splitDiffByFile(diffText: string): ReadonlyArray<FileDiff> {
 }
 
 /**
+ * Reduces a unified diff to only the source-code files worth sending to an AI
+ * aspect, dropping docs, `.claude/` and other agent scaffolding, generated
+ * output, tests, mocks and vendored code. Returns the concatenated per-file
+ * diffs (empty string when nothing relevant changed).
+ */
+export function filterDiffToSourceFiles(diffText: string): string {
+  return splitDiffByFile(diffText)
+    .filter((file) => {
+      const lowerCasePath = file.filePath.toLowerCase();
+      return (
+        sourceCodeDiffExtensions.some((extension) => lowerCasePath.endsWith(extension)) &&
+        fileFilters.isSourceFile(file.filePath)
+      );
+    })
+    .map((file) => file.diffText)
+    .join('\n');
+}
+
+/**
  * Truncates a single file's diff text to fit within `maxLength`, appending a
  * note so the AI (and anyone reading the prompt) knows content was cut.
  */
@@ -69,8 +112,17 @@ function truncateFileDiff(fileDiff: FileDiff, maxLength: number): string {
  * file's diff alone exceeds the budget.
  *
  * Returns a single chunk (possibly empty) when the whole diff already fits.
+ *
+ * `maxChunks`, when given, caps how many chunks are produced: the chunks
+ * processed one AI request at a time run sequentially, so an unbounded count
+ * (a very large branch) would time the aspect out. Once the cap is reached the
+ * remaining files are dropped and a trailing note records how many.
  */
-export function chunkDiffText(diffText: string, maxChunkLength: number): ReadonlyArray<string> {
+export function chunkDiffText(
+  diffText: string,
+  maxChunkLength: number,
+  maxChunks?: number,
+): ReadonlyArray<string> {
   const files = splitDiffByFile(diffText);
   if (files.length === 0) {
     return diffText.length > 0
@@ -80,6 +132,7 @@ export function chunkDiffText(diffText: string, maxChunkLength: number): Readonl
 
   const chunks: Array<string> = [];
   let currentChunk = '';
+  let droppedFileCount = 0;
 
   for (const file of files) {
     const fileText = truncateFileDiff(file, maxChunkLength);
@@ -90,12 +143,23 @@ export function chunkDiffText(diffText: string, maxChunkLength: number): Readonl
       continue;
     }
 
+    if (maxChunks !== undefined && chunks.length + 1 >= maxChunks) {
+      droppedFileCount = files.length - files.indexOf(file);
+      break;
+    }
+
     chunks.push(currentChunk);
     currentChunk = fileText;
   }
 
   if (currentChunk !== '') {
     chunks.push(currentChunk);
+  }
+
+  if (droppedFileCount > 0) {
+    const lastIndex = chunks.length - 1;
+    chunks[lastIndex] =
+      `${chunks[lastIndex] ?? ''}\n... (${droppedFileCount.toString()} more changed files omitted to keep the review within budget)`;
   }
 
   return chunks;

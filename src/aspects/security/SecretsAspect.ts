@@ -333,10 +333,16 @@ export class SecretsAspect implements AuditAspect {
       }
     }
 
-    const historyIssues = await checkGitHistoryForSecrets(context);
-    for (const issue of historyIssues) {
-      score -= 15;
-      issues.push(issue);
+    // The history scan walks up to `maxHistoryCommitsToScan` commits on the
+    // whole branch, so in PR mode it reports pre-existing findings that are
+    // outside the PR's diff — noise that would swamp the score. The per-file
+    // diff scan above already covers whatever secrets the PR itself introduces.
+    if (!context.isPullRequestMode) {
+      const historyIssues = await checkGitHistoryForSecrets(context);
+      for (const issue of historyIssues) {
+        score -= 15;
+        issues.push(issue);
+      }
     }
 
     score = Math.max(0, score);
@@ -349,7 +355,9 @@ export class SecretsAspect implements AuditAspect {
         issues.length > 0
           ? `Found ${issues.length.toString()} potential security issues.`
           : 'No obvious secrets found.',
-      details: `Scanned ${sourceFiles.length.toString()} files and up to ${maxHistoryCommitsToScan.toString()} recent commits for secrets, and checked .env configuration.`,
+      details: context.isPullRequestMode
+        ? `Scanned ${sourceFiles.length.toString()} changed files for secrets and checked .env configuration. Git-history scan skipped in PR mode.`
+        : `Scanned ${sourceFiles.length.toString()} files and up to ${maxHistoryCommitsToScan.toString()} recent commits for secrets, and checked .env configuration.`,
       issues,
     };
   }
