@@ -7,6 +7,14 @@ import { type AiService } from '../services/AiService';
 import { type AuditConfig, type AuditContext, type ProjectGraph } from '../types';
 import { buildProjectGraph } from '../utils/projectGraph';
 
+/**
+ * Buffer cap for child-process stdout. Node's default is ~1MB, which a large
+ * `git diff` (long-lived branch, generated files, lockfiles) overflows with
+ * `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`, silently failing the whole diff-driven
+ * aspect. 100MB comfortably covers even very large PR diffs.
+ */
+const childProcessMaxBuffer = 100 * 1024 * 1024;
+
 export class FileSystemAuditContext implements AuditContext {
   public pullRequestTitle?: string;
   public pullRequestDescription?: string;
@@ -130,7 +138,11 @@ export class FileSystemAuditContext implements AuditContext {
     const timeout = this.config.aspectTimeoutMs;
 
     try {
-      const { stdout } = await execAsync(command, { cwd: this.projectRoot, timeout });
+      const { stdout } = await execAsync(command, {
+        cwd: this.projectRoot,
+        timeout,
+        maxBuffer: childProcessMaxBuffer,
+      });
       return stdout;
     } catch (error: unknown) {
       // If the command fails (e.g. tsc finds errors), it throws.
@@ -150,6 +162,7 @@ export class FileSystemAuditContext implements AuditContext {
       const { stdout } = await execFileAsync(command, commandArguments, {
         cwd: this.projectRoot,
         timeout,
+        maxBuffer: childProcessMaxBuffer,
       });
       return stdout;
     } catch (error: unknown) {
@@ -165,7 +178,10 @@ export class FileSystemAuditContext implements AuditContext {
 
   private async execGitCommand(gitArguments: Array<string>): Promise<string> {
     const execFileAsync = promisify(execFile);
-    const { stdout } = await execFileAsync('git', gitArguments, { cwd: this.projectRoot });
+    const { stdout } = await execFileAsync('git', gitArguments, {
+      cwd: this.projectRoot,
+      maxBuffer: childProcessMaxBuffer,
+    });
     return stdout;
   }
 
