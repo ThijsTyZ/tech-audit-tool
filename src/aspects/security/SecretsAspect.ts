@@ -50,10 +50,9 @@ const secretPatterns: ReadonlyArray<SecretPattern> = [
 /**
  * How many recent commits to scan for history secrets, bounded for performance. Each commit's
  * patch is fetched with a separate `git show` call rather than one `git log -p` for the whole
- * range: `execCommandWithArgs` uses Node's default ~1MB `maxBuffer`, and a single multi-commit
- * patch for this range can exceed that and silently return a truncated buffer. Per-commit patches
- * are almost always well under the limit, and if one huge commit does overflow, only that commit's
- * tail is degraded rather than the whole scan.
+ * range: this keeps each child-process buffer small and bounds the work, so if one huge commit
+ * does overflow `execCommandWithArgs`'s `maxBuffer`, only that commit's tail is degraded rather
+ * than the whole scan.
  */
 const maxHistoryCommitsToScan = 200;
 const maxHistoryLineLength = 500;
