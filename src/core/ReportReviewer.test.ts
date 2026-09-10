@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { reviewReporter } from '../reporters/ReviewReporter';
 import { type AiService } from '../services/AiService';
 import { type AspectId, type AuditResult } from '../types';
 import { type AiBatchResponse, type AiSummaryResponse, reportReviewer } from './ReportReviewer';
@@ -368,5 +369,52 @@ describe('reportReviewer', () => {
     const firstIssueReview = result.aspectReviews[0]?.issueReviews[0];
     expect(firstIssueReview?.originalMessage).toBe('Function complexity exceeds threshold');
     expect(firstIssueReview?.aspectId).toBe('code-quality');
+  });
+
+  it('treats JSON null from the AI as an absent suggestion and stays renderable', async () => {
+    // The model emits `null` (not omission) for "no suggestion" fields; these
+    // must not reach the ReviewResult as null or the Markdown reporter throws
+    // on `.toString()`.
+    const batchResponse = {
+      aspectReviews: [
+        {
+          aspectName: 'Code Quality',
+          isScoreAppropriate: true,
+          suggestedScore: null,
+          scoreReasoning: null,
+          issueReviews: [
+            {
+              issueIndex: 0,
+              verdict: 'valid',
+              suggestedSeverity: null,
+              reasoning: null,
+              suggestion: null,
+            },
+          ],
+          overallVerdict: 'valid',
+        },
+        {
+          aspectName: 'Security',
+          isScoreAppropriate: true,
+          scoreReasoning: 'OK.',
+          issueReviews: [],
+          overallVerdict: 'valid',
+        },
+      ],
+    };
+    const summaryResponse = { overallSummary: null, suggestedOverallScore: null };
+
+    const aiService = createMockAiService([
+      JSON.stringify(batchResponse),
+      JSON.stringify(summaryResponse),
+    ]);
+
+    const result = await reportReviewer.review(sampleAuditResult, aiService);
+
+    expect(result.aspectReviews[0]?.suggestedScore).toBeUndefined();
+    expect(result.aspectReviews[0]?.issueReviews[0]?.suggestion).toBeUndefined();
+    expect(result.suggestedOverallScore).toBeUndefined();
+    expect(result.overallSummary).toBe('Review completed.');
+    expect(() => reviewReporter.generateMarkdown(result)).not.toThrow();
   });
 });
