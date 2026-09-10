@@ -218,4 +218,30 @@ describe('SecretsAspect', () => {
     const historyIssue = result.issues.find((issue) => issue.message.includes('git history'));
     expect(historyIssue).toBeUndefined();
   });
+
+  it('skips the git-history scan in PR mode so pre-existing findings do not swamp the score', async () => {
+    const patch = [
+      'diff --git a/src/config.ts b/src/config.ts',
+      'index e69de29..1234567 100644',
+      '--- a/src/config.ts',
+      '+++ b/src/config.ts',
+      '@@ -0,0 +1,1 @@',
+      '+const key = "AKIAIOSFODNN7EXAMPLE";',
+    ].join('\n');
+
+    const context = {
+      ...mockContext(['src/config.ts'], { 'src/config.ts': 'const x = 1;' }, [
+        { hash: 'abcdef1234567890abcdef1234567890abcdef12', patch },
+      ]),
+      isPullRequestMode: true,
+      getChangedFiles: async () => [],
+      getDiff: async () => '',
+    } as unknown as AuditContext;
+
+    const result = await aspect.run(context);
+
+    expect(result.issues.some((issue) => issue.message.includes('git history'))).toBe(false);
+    expect(result.score).toBe(100);
+    expect(result.details).toContain('Git-history scan skipped in PR mode');
+  });
 });

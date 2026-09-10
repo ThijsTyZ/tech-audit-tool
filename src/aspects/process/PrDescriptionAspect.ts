@@ -8,7 +8,7 @@ import {
 } from '../../types';
 import { parseAiResponse } from '../../utils/aiResponseParser';
 import { runChunkedAiAnalysis } from '../../utils/chunkedAiAnalysis';
-import { chunkDiffText } from '../../utils/diffContext';
+import { chunkDiffText, filterDiffToSourceFiles } from '../../utils/diffContext';
 
 interface PrDescriptionIssue {
   readonly severity?: string;
@@ -24,6 +24,8 @@ interface PrDescriptionResult {
 }
 
 const maxChunkLength = 8000;
+/** Sequential AI calls — cap the count so a very large branch cannot time the aspect out. */
+const maxDiffChunks = 10;
 const systemPrompt =
   'You are a critical code reviewer. Output only valid JSON, no trailing commas. Keep explanations brief.';
 
@@ -108,7 +110,10 @@ export class PrDescriptionAspect implements AuditAspect {
       // ignore — diff may be unavailable
     }
 
-    const diffChunks = chunkDiffText(diff, maxChunkLength);
+    // The full changed-files list (above) carries the PR's breadth; the diff
+    // only needs the source-code changes so a large branch's docs/tooling
+    // churn does not explode the chunk count and time out the AI call.
+    const diffChunks = chunkDiffText(filterDiffToSourceFiles(diff), maxChunkLength, maxDiffChunks);
     return { changedFiles, diffChunks: diffChunks.length > 0 ? diffChunks : [''] };
   }
 

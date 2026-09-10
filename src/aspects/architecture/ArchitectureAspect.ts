@@ -11,7 +11,7 @@ import {
 } from '../../types';
 import { parseAiResponse } from '../../utils/aiResponseParser';
 import { runChunkedAiAnalysis } from '../../utils/chunkedAiAnalysis';
-import { chunkDiffText } from '../../utils/diffContext';
+import { chunkDiffText, filterDiffToSourceFiles } from '../../utils/diffContext';
 import { buildPullRequestPromptContext } from '../../utils/promptContext';
 
 interface ArchitectureRecommendation {
@@ -55,6 +55,8 @@ interface ArchitectureAnalysisResult {
 }
 
 const maxChunkLength = 8000;
+/** Sequential AI calls — cap the count so a very large branch cannot time the aspect out. */
+const maxDiffChunks = 10;
 const systemPrompt =
   'You are an automated code analysis tool. You must output ONLY RAW JSON. Do not use Markdown formatting. Do not explain your output.';
 
@@ -229,7 +231,8 @@ export class ArchitectureAspect implements AuditAspect {
       // ignore — diff may be unavailable
     }
 
-    return diff.trim() === '' ? [] : chunkDiffText(diff, maxChunkLength);
+    const sourceDiff = filterDiffToSourceFiles(diff);
+    return sourceDiff.trim() === '' ? [] : chunkDiffText(sourceDiff, maxChunkLength, maxDiffChunks);
   }
 
   private constructPrompt(

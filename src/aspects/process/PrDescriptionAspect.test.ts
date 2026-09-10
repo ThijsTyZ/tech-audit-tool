@@ -18,7 +18,14 @@ describe('PrDescriptionAspect', () => {
       pullRequestTitle: 'Add user authentication',
       pullRequestDescription: 'Implements JWT-based login and session handling.',
       getChangedFiles: async () => ['src/auth.ts'],
-      getDiff: async () => '+ added auth code',
+      getDiff: async () =>
+        [
+          'diff --git a/src/auth.ts b/src/auth.ts',
+          '--- a/src/auth.ts',
+          '+++ b/src/auth.ts',
+          '@@ -0,0 +1,1 @@',
+          '+ added auth code',
+        ].join('\n'),
       readFile: async () => '',
       fileExists: async () => false,
       aiService: mockAiService,
