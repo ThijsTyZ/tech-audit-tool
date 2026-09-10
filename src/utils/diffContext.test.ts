@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { chunkDiffText, splitDiffByFile } from './diffContext';
+import { chunkDiffText, filterDiffToSourceFiles, splitDiffByFile } from './diffContext';
 
 function makeFileDiff(filePath: string, bodyLines: number): string {
   const lines = Array.from({ length: bodyLines }, (_, index) => `+line ${index.toString()}`);
@@ -102,5 +102,47 @@ describe('chunkDiffText', () => {
     expect(chunks[0]).not.toContain('src/large.ts');
     const restText = chunks.slice(1).join('\n');
     expect(restText).toContain('src/large.ts');
+  });
+
+  it('caps the chunk count and notes the omitted files when maxChunks is given', () => {
+    const small = makeFileDiff('src/small.ts', 1);
+    const diff = [
+      makeFileDiff('src/a.ts', 30),
+      makeFileDiff('src/b.ts', 30),
+      makeFileDiff('src/c.ts', 30),
+      makeFileDiff('src/d.ts', 30),
+    ].join('\n');
+
+    const chunks = chunkDiffText(diff, small.length + 10, 2);
+
+    expect(chunks).toHaveLength(2);
+    expect(chunks.at(-1)).toContain('more changed files omitted');
+  });
+});
+
+describe('filterDiffToSourceFiles', () => {
+  it('keeps source-code files and drops docs, agent scaffolding and tests', () => {
+    const diff = [
+      makeFileDiff('src/app/feature.component.ts', 3),
+      makeFileDiff('src/app/feature.component.spec.ts', 3),
+      makeFileDiff('.claude/skills/foo/SKILL.md', 3),
+      makeFileDiff('_bmad-output/notes.md', 3),
+      makeFileDiff('CLAUDE.md', 3),
+      makeFileDiff('src/app/feature.component.html', 3),
+    ].join('\n');
+
+    const filtered = filterDiffToSourceFiles(diff);
+
+    expect(filtered).toContain('src/app/feature.component.ts');
+    expect(filtered).toContain('src/app/feature.component.html');
+    expect(filtered).not.toContain('feature.component.spec.ts');
+    expect(filtered).not.toContain('SKILL.md');
+    expect(filtered).not.toContain('_bmad-output');
+    expect(filtered).not.toContain('CLAUDE.md');
+  });
+
+  it('returns an empty string when nothing source-like changed', () => {
+    const diff = [makeFileDiff('README.md', 3), makeFileDiff('docs/guide.md', 3)].join('\n');
+    expect(filterDiffToSourceFiles(diff)).toBe('');
   });
 });
