@@ -25,6 +25,9 @@ import { getLanguageFromFilePath } from '../utils/languageDetection';
 
 const execFileAsync = promisify(execFile);
 
+/** stdout cap for local `git diff` — Node's ~1MB default overflows on large PR diffs. */
+const gitDiffMaxBuffer = 100 * 1024 * 1024;
+
 interface InlineableIssue extends AuditIssue {
   readonly filePath: string;
   readonly line: number;
@@ -343,7 +346,10 @@ async function getDiffLines(
       try {
         // execFile (no shell) — targetRef/baseBranch/sourceRef come from the PR API
         // and must never be interpolated into a shell command string.
-        const { stdout } = await execFileAsync('git', commandArguments, { cwd: projectRoot });
+        const { stdout } = await execFileAsync('git', commandArguments, {
+          cwd: projectRoot,
+          maxBuffer: gitDiffMaxBuffer,
+        });
         if (stdout.trim().length > 0) {
           return parseDiffValidLinesFromGitDiff(stdout);
         }
