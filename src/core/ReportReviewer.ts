@@ -70,10 +70,20 @@ function toVerdict(value: string | undefined): ReviewVerdict {
   return validVerdicts.has(normalized) ? (normalized as ReviewVerdict) : 'valid';
 }
 
-function toSeverity(value: string | undefined): Severity | undefined {
-  if (value === undefined) return undefined;
+function toSeverity(value: string | null | undefined): Severity | undefined {
+  if (value === undefined || value === null) return undefined;
   const normalized = value.toLowerCase();
   return validSeverities.has(normalized) ? (normalized as Severity) : undefined;
+}
+
+/** The AI often emits JSON `null` for "no suggestion"; treat it as absent. */
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** The AI often emits JSON `null` or `""` for "no suggestion"; treat it as absent. */
+function optionalString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined;
 }
 
 function buildBatchPrompt(aspects: ReadonlyArray<AspectResult>): string {
@@ -171,6 +181,7 @@ function mapAiReviewToFinding(aiReview: AiAspectReview, aspect: AspectResult): A
     (issueReview) => {
       const originalIssue = aspect.issues[issueReview.issueIndex];
       const suggestedSeverity = toSeverity(issueReview.suggestedSeverity);
+      const suggestion = optionalString(issueReview.suggestion);
       return {
         aspectId: aspect.aspectId,
         issueIndex: issueReview.issueIndex,
@@ -182,19 +193,20 @@ function mapAiReviewToFinding(aiReview: AiAspectReview, aspect: AspectResult): A
         hasSufficientInfo: issueReview.hasSufficientInfo ?? true,
         verdict: toVerdict(issueReview.verdict),
         ...(suggestedSeverity === undefined ? {} : { suggestedSeverity }),
-        reasoning: issueReview.reasoning ?? '',
-        ...(issueReview.suggestion === undefined ? {} : { suggestion: issueReview.suggestion }),
+        reasoning: optionalString(issueReview.reasoning) ?? '',
+        ...(suggestion === undefined ? {} : { suggestion }),
       };
     },
   );
 
+  const suggestedScore = optionalNumber(aiReview.suggestedScore);
   return {
     aspectId: aspect.aspectId,
     aspectName: aspect.aspectName,
     originalScore: aspect.score,
     isScoreAppropriate: aiReview.isScoreAppropriate ?? true,
-    ...(aiReview.suggestedScore === undefined ? {} : { suggestedScore: aiReview.suggestedScore }),
-    scoreReasoning: aiReview.scoreReasoning ?? '',
+    ...(suggestedScore === undefined ? {} : { suggestedScore }),
+    scoreReasoning: optionalString(aiReview.scoreReasoning) ?? '',
     issueReviews,
     overallVerdict: toVerdict(aiReview.overallVerdict),
   };
@@ -244,8 +256,8 @@ async function generateSummary(
     const summaryResponse = await aiService.generate(summaryPrompt, systemPrompt);
     const summaryParsed = parseAiResponse<AiSummaryResponse>(summaryResponse);
     return {
-      overallSummary: summaryParsed.overallSummary ?? 'Review completed.',
-      suggestedOverallScore: summaryParsed.suggestedOverallScore,
+      overallSummary: optionalString(summaryParsed.overallSummary) ?? 'Review completed.',
+      suggestedOverallScore: optionalNumber(summaryParsed.suggestedOverallScore),
     };
   } catch (error) {
     console.error('Report review summary failed:', error);
