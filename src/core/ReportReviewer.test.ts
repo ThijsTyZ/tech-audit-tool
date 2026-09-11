@@ -412,7 +412,10 @@ describe('reportReviewer', () => {
     const result = await reportReviewer.review(sampleAuditResult, aiService);
 
     expect(result.aspectReviews[0]?.suggestedScore).toBeUndefined();
+    expect(result.aspectReviews[0]?.scoreReasoning).toBe('');
     expect(result.aspectReviews[0]?.issueReviews[0]?.suggestion).toBeUndefined();
+    expect(result.aspectReviews[0]?.issueReviews[0]?.suggestedSeverity).toBeUndefined();
+    expect(result.aspectReviews[0]?.issueReviews[0]?.reasoning).toBe('');
     expect(result.suggestedOverallScore).toBeUndefined();
     expect(result.overallSummary).toBe('Review completed.');
     expect(() => reviewReporter.generateMarkdown(result)).not.toThrow();
