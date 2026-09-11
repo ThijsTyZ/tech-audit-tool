@@ -209,6 +209,10 @@ program
     'Write a shields.io endpoint JSON badge reflecting the score to this path',
   )
   .option(
+    '--scorecard-output <path>',
+    'Write a shareable SVG scorecard (score, grade, improvement streak, achievements) to this path',
+  )
+  .option(
     '--no-cache',
     'Disable aspect result caching (always re-run every aspect, even if unchanged)',
   )

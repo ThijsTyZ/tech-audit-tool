@@ -326,9 +326,10 @@ npm run review-pr -- --pr-base main --pr-number 123 --bitbucket-token $BITBUCKET
 # Suppress baselined issues and hide low-confidence findings
 npm run review-pr -- --pr-base main --baseline .techauditrc.baseline.json --min-confidence high
 
-# Post a real commit status check (GitHub, Azure DevOps, GitLab, or Bitbucket) and write a score badge
+# Post a real commit status check (GitHub, Azure DevOps, GitLab, or Bitbucket), write a score badge,
+# and render a shareable SVG scorecard (score, grade, streak, achievements)
 npm run review-pr -- --pr-url https://github.com/owner/repo/pull/123 --github-token $GITHUB_TOKEN \
-  --set-commit-status --badge-output tech-audit-badge.json
+  --set-commit-status --badge-output tech-audit-badge.json --scorecard-output tech-audit-scorecard.svg
 
 npm run review-pr -- --pr-url "https://dev.azure.com/org/project/_git/repo/pullrequest/123" \
   --azure-token $AZURE_DEVOPS_TOKEN --set-commit-status --badge-output tech-audit-badge.json
@@ -427,6 +428,7 @@ Inputs (all optional except none — everything has a sensible default):
 | `report`            | Report format (`markdown`, `html`, `json`, `sarif`, `pdf`, `github-inline-all`, `github-inline-select`) | `markdown`                 |
 | `set-commit-status` | Post a real commit status check for the audit result                                                    | `true`                     |
 | `badge-output`      | Path to write a shields.io endpoint JSON badge                                                          | unset (skipped)            |
+| `scorecard-output`  | Path to write a shareable SVG scorecard (score, grade, streak, achievements)                            | unset (skipped)            |
 | `slack-webhook`     | Slack incoming webhook URL to post an audit summary to                                                  | unset (skipped)            |
 | `teams-webhook`     | Microsoft Teams incoming webhook URL to post an audit summary to                                        | unset (skipped)            |
 | `extra-args`        | Additional raw CLI arguments                                                                            | unset                      |
@@ -437,6 +439,12 @@ Inputs (all optional except none — everything has a sensible default):
 
 ```markdown
 ![Tech Audit Score](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/<owner>/<repo>/<branch>/tech-audit-badge.json)
+```
+
+**Shareable scorecard:** `--scorecard-output tech-audit-scorecard.svg` writes a self-contained SVG card showing the overall score and letter grade, the score-improvement streak, the delta versus the previous audit, and up to four unlocked achievements (e.g. _Personal Best_, _Hot Streak_, _All Clear_). Streaks and achievements are derived from the score history recorded by earlier (non-PR) audits in the same reports directory. Embed the published SVG in a PR description or team channel, or attach it to a release:
+
+```markdown
+![Tech Audit Scorecard](https://raw.githubusercontent.com/<owner>/<repo>/<branch>/tech-audit-scorecard.svg)
 ```
 
 ### Notifications & PDF Report
