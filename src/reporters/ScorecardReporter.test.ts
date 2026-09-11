@@ -79,6 +79,30 @@ describe('scorecardReporter.generateScorecard', () => {
     expect(svg).toContain('No active improvement streak');
   });
 
+  it('wraps achievement chips onto a new row instead of overflowing the card width', () => {
+    const svg = scorecardReporter.generateScorecard(
+      makeResult(),
+      makeSummary({
+        achievements: [
+          { id: 'flawless', label: 'Flawless', description: '', icon: '💎' },
+          { id: 'personal-best', label: 'Personal Best', description: '', icon: '🏆' },
+          { id: 'unstoppable', label: 'Unstoppable', description: '', icon: '🚀' },
+          { id: 'comeback', label: 'Comeback', description: '', icon: '💪' },
+        ],
+      }),
+    );
+
+    const chipMatches = [
+      ...svg.matchAll(/<g transform="translate\((\d+), (\d+)\)"><rect width="(\d+)"/g),
+    ];
+    expect(chipMatches).toHaveLength(4);
+    for (const [, x, , width] of chipMatches) {
+      expect(Number(x) + Number(width)).toBeLessThanOrEqual(520 - 32 - 32);
+    }
+    const svgOpenTag = svg.slice(0, svg.indexOf('>') + 1);
+    expect(svgOpenTag).toContain('height="360"');
+  });
+
   it('falls back to a prompt when no achievements are unlocked', () => {
     const svg = scorecardReporter.generateScorecard(
       makeResult(),
