@@ -495,10 +495,10 @@ Shift the gatekeeper left one more step: the extension in [`extension/`](extensi
 
 ```bash
 npm run build              # build the engine first — the extension consumes dist/
-npm run extension:compile  # installs nothing; compiles extension/src -> extension/out
+npm run extension:compile  # installs the extension's deps, compiles extension/src -> extension/out
 ```
 
-Then press `F5` in VS Code with `extension/` open to launch an Extension Development Host, or package it with `npx vsce package` from that folder.
+Then press `F5` in VS Code with `extension/` open to launch an Extension Development Host. To build a distributable VSIX, run `npm --prefix extension run package` — it packs the engine into a tarball and installs it into the extension, because the `file:..` dependency used during development cannot be resolved from an installed VSIX.
 
 | Setting                     | Default | Description                                  |
 | --------------------------- | ------- | -------------------------------------------- |

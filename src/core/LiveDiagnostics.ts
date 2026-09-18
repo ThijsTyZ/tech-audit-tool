@@ -55,6 +55,19 @@ export interface LiveDiagnosticsResult {
   /** Aspects that actually ran, in execution order. */
   readonly aspectIds: ReadonlyArray<AspectId>;
   readonly overallScore: number;
+  /**
+   * Aspects that threw or timed out. These never reach `diagnostics` — the
+   * runner reports them without a file path — so callers must surface them
+   * separately; an empty `diagnostics` list alone does not mean "clean".
+   */
+  readonly executionFailures: ReadonlyArray<LiveExecutionFailure>;
+}
+
+/** An aspect that failed to run, as opposed to a finding about the code. */
+export interface LiveExecutionFailure {
+  readonly aspectId: AspectId;
+  readonly aspectName: string;
+  readonly message: string;
 }
 
 /** Normalizes an absolute or relative path to a project-relative POSIX path. */
@@ -109,6 +122,27 @@ function buildDiagnostic(
 }
 
 /**
+ * Collects the aspects that failed to run. `AuditRunner` reports a timeout or a
+ * thrown error as a critical issue without a file path, which the diagnostic
+ * filter would otherwise drop — leaving the editor showing nothing at all for a
+ * run that never really happened.
+ */
+export function toExecutionFailures(result: AuditResult): ReadonlyArray<LiveExecutionFailure> {
+  const failures: Array<LiveExecutionFailure> = [];
+  for (const aspect of result.aspects) {
+    for (const issue of aspect.issues) {
+      if (issue.isExecutionFailure !== true) continue;
+      failures.push({
+        aspectId: aspect.aspectId,
+        aspectName: aspect.aspectName,
+        message: issue.message,
+      });
+    }
+  }
+  return failures;
+}
+
+/**
  * Flattens an audit result into diagnostics for the analysed files only.
  * Project-level aspects still see the whole project, so findings that point at
  * other files (or at no file at all) are dropped — the editor can only show
@@ -149,7 +183,7 @@ export async function runLiveDiagnostics(
 ): Promise<LiveDiagnosticsResult> {
   const { projectRoot, filePaths } = options;
   if (filePaths.length === 0) {
-    return { diagnostics: [], aspectIds: [], overallScore: 100 };
+    return { diagnostics: [], aspectIds: [], overallScore: 100, executionFailures: [] };
   }
 
   const config = await loadConfig(projectRoot);
@@ -164,7 +198,7 @@ export async function runLiveDiagnostics(
   );
 
   if (selectedAspects.length === 0) {
-    return { diagnostics: [], aspectIds: [], overallScore: 100 };
+    return { diagnostics: [], aspectIds: [], overallScore: 100, executionFailures: [] };
   }
 
   const relativeFilePaths = filePaths.map((filePath) =>
@@ -197,5 +231,6 @@ export async function runLiveDiagnostics(
     diagnostics: toLiveDiagnostics(result, projectRoot, filePaths, options.minimumSeverity),
     aspectIds: selectedAspects.map((aspect) => aspect.id),
     overallScore: result.overallScore,
+    executionFailures: toExecutionFailures(result),
   };
 }

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   runLiveDiagnostics,
   selectLiveAspects,
+  toExecutionFailures,
   toLiveDiagnostics,
   toProjectRelativePath,
 } from './LiveDiagnostics';
@@ -187,6 +188,33 @@ describe('toLiveDiagnostics', () => {
   });
 });
 
+describe('toExecutionFailures', () => {
+  it('collects aspects that failed to run', () => {
+    const result = buildResult([
+      {
+        severity: 'critical',
+        message: "Aspect 'TODO Comments' timed out after 15s",
+        isExecutionFailure: true,
+      },
+      { severity: 'high', message: 'An ordinary finding', filePath: 'src/app.ts' },
+    ]);
+
+    expect(toExecutionFailures(result)).toEqual([
+      {
+        aspectId: 'todo-comments',
+        aspectName: 'TODO Comments',
+        message: "Aspect 'TODO Comments' timed out after 15s",
+      },
+    ]);
+  });
+
+  it('returns nothing when every aspect ran', () => {
+    const result = buildResult([{ severity: 'low', message: 'A finding', filePath: 'src/app.ts' }]);
+
+    expect(toExecutionFailures(result)).toEqual([]);
+  });
+});
+
 describe('runLiveDiagnostics', () => {
   let projectRoot: string;
 
@@ -236,7 +264,12 @@ describe('runLiveDiagnostics', () => {
   it('returns an empty result when no files are given', async () => {
     const result = await runLiveDiagnostics({ projectRoot, filePaths: [] });
 
-    expect(result).toEqual({ diagnostics: [], aspectIds: [], overallScore: 100 });
+    expect(result).toEqual({
+      diagnostics: [],
+      aspectIds: [],
+      overallScore: 100,
+      executionFailures: [],
+    });
   });
 
   it('returns an empty result when the selection matches no aspect', async () => {
@@ -250,5 +283,6 @@ describe('runLiveDiagnostics', () => {
 
     expect(result.diagnostics).toEqual([]);
     expect(result.aspectIds).toEqual([]);
+    expect(result.executionFailures).toEqual([]);
   });
 });

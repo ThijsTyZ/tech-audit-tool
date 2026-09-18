@@ -83,7 +83,8 @@
   "scripts": {
     "compile": "tsc -p .",
     "watch": "tsc -w -p .",
-    "vscode:prepublish": "npm run compile"
+    "vscode:prepublish": "npm run compile",
+    "package": "npm --prefix .. run build && npm pack .. && npm install ./tech-audit-tool-*.tgz --no-save && npx @vscode/vsce package"
   },
   "dependencies": {
     "tech-audit-tool": "file:.."
