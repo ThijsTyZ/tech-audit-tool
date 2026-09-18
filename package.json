@@ -2,6 +2,7 @@
   "name": "tech-audit-tool",
   "version": "1.0.0",
   "main": "dist/index.js",
+  "types": "dist/index.d.ts",
   "bin": {
     "tech-audit": "./dist/bin/cli.js",
     "review-report": "./dist/bin/reviewReport.js",
@@ -23,6 +24,7 @@
     "dev:review-report": "ts-node src/bin/reviewReport.ts",
     "precommit": "node dist/bin/precommit.js",
     "dev:precommit": "ts-node src/bin/precommit.ts",
+    "extension:compile": "npm --prefix extension install && npm --prefix extension run compile",
     "test": "vitest run --coverage",
     "prepare": "husky"
   },
