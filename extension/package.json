@@ -1,0 +1,96 @@
+{
+  "name": "tech-audit-vscode",
+  "displayName": "Tech Audit",
+  "description": "Live tech-audit diagnostics while you edit",
+  "version": "0.1.0",
+  "private": true,
+  "publisher": "tech-audit-tool",
+  "license": "ISC",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Linters"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "techAudit.analyzeActiveFile",
+        "title": "Tech Audit: Analyze Active File",
+        "category": "Tech Audit"
+      },
+      {
+        "command": "techAudit.analyzeOpenFiles",
+        "title": "Tech Audit: Analyze All Open Files",
+        "category": "Tech Audit"
+      },
+      {
+        "command": "techAudit.clearDiagnostics",
+        "title": "Tech Audit: Clear Diagnostics",
+        "category": "Tech Audit"
+      }
+    ],
+    "configuration": {
+      "title": "Tech Audit",
+      "properties": {
+        "techAudit.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable tech-audit diagnostics in the editor."
+        },
+        "techAudit.runOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Re-run the fast aspects for a file every time it is saved."
+        },
+        "techAudit.runOnOpen": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also run the fast aspects when a file is opened."
+        },
+        "techAudit.minimumSeverity": {
+          "type": "string",
+          "enum": [
+            "info",
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ],
+          "default": "low",
+          "description": "Hide findings below this severity."
+        },
+        "techAudit.aspects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Aspect ids to run instead of the default fast subset. Leave empty for the fast subset."
+        },
+        "techAudit.aspectTimeoutMs": {
+          "type": "number",
+          "default": 15000,
+          "description": "Per-aspect timeout for editor runs, in milliseconds."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -w -p .",
+    "vscode:prepublish": "npm run compile"
+  },
+  "dependencies": {
+    "tech-audit-tool": "file:.."
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.9.3"
+  }
+}

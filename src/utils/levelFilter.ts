@@ -9,6 +9,14 @@ export const allSeverityLevels: ReadonlyArray<Severity> = [
 ];
 
 /**
+ * Whether `severity` is at least as severe as `threshold`. `allSeverityLevels`
+ * runs most severe first, so a lower index means a more severe level.
+ */
+export function isSeverityAtLeast(severity: Severity, threshold: Severity): boolean {
+  return allSeverityLevels.indexOf(severity) <= allSeverityLevels.indexOf(threshold);
+}
+
+/**
  * Filters an AuditResult to only include issues whose severity matches the provided levels.
  * If the levels array is empty or contains all severity levels, the original result is returned unchanged.
  * Scores are not recalculated — they reflect overall code quality, not the visible issue count.
