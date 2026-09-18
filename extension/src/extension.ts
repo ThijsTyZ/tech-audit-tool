@@ -62,6 +62,8 @@ class LiveDiagnosticsController {
   private readonly output: vscode.OutputChannel;
   private readonly statusBarItem: vscode.StatusBarItem;
   private readonly runningDocuments = new Set<string>();
+  /** Documents saved while their own run was in flight, owed one follow-up run. */
+  private readonly pendingDocuments = new Map<string, vscode.TextDocument>();
 
   public constructor() {
     this.collection = vscode.languages.createDiagnosticCollection(diagnosticSource);
@@ -79,16 +81,25 @@ class LiveDiagnosticsController {
   }
 
   public async analyzeDocument(document: vscode.TextDocument): Promise<void> {
-    if (!isEnabled()) return;
+    // Diagnostics published earlier would otherwise keep showing after the
+    // master switch is turned off, as if they were still being maintained.
+    if (!isEnabled()) {
+      this.collection.delete(document.uri);
+      return;
+    }
     if (document.uri.scheme !== 'file') return;
 
     const workspaceFolder = vscode.workspace.getWorkspaceFolder(document.uri);
     if (workspaceFolder === undefined) return;
 
     const documentKey = document.uri.toString();
-    // A save while a run is in flight would otherwise start a second run over
-    // the same file and race it to the diagnostic collection.
-    if (this.runningDocuments.has(documentKey)) return;
+    // Two concurrent runs over the same file would race each other to the
+    // diagnostic collection, so a save during a run is queued instead: the
+    // in-flight run publishes results for content that is already stale.
+    if (this.runningDocuments.has(documentKey)) {
+      this.pendingDocuments.set(documentKey, document);
+      return;
+    }
     this.runningDocuments.add(documentKey);
 
     const projectRoot = workspaceFolder.uri.fsPath;
@@ -112,17 +123,37 @@ class LiveDiagnosticsController {
       this.output.appendLine(
         `${relativePath}: ${result.diagnostics.length.toString()} finding(s) from ${result.aspectIds.length.toString()} aspect(s)`,
       );
+      // An aspect that timed out or threw produces no diagnostic, so without
+      // this the file would look clean because the analysis failed.
+      for (const failure of result.executionFailures) {
+        this.output.appendLine(
+          `${relativePath}: ${failure.aspectName} did not run — ${failure.message}`,
+        );
+      }
     } catch (error) {
+      // Leaving the previous diagnostics in place would present findings from
+      // an older version of the file as if they were current.
+      this.collection.delete(document.uri);
       const reason = error instanceof Error ? error.message : String(error);
       this.output.appendLine(`${relativePath}: analysis failed — ${reason}`);
     } finally {
       this.runningDocuments.delete(documentKey);
-      this.statusBarItem.hide();
+      // The status bar is shared by every in-flight run, so it may only be
+      // hidden once the last of them is done.
+      if (this.runningDocuments.size === 0) {
+        this.statusBarItem.hide();
+      }
+      const pendingDocument = this.pendingDocuments.get(documentKey);
+      if (pendingDocument !== undefined) {
+        this.pendingDocuments.delete(documentKey);
+        this.scheduleAnalysis(pendingDocument);
+      }
     }
   }
 
   public dropDiagnosticsFor(document: vscode.TextDocument): void {
     this.collection.delete(document.uri);
+    this.pendingDocuments.delete(document.uri.toString());
   }
 
   /**
@@ -152,6 +183,12 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.workspace.onDidCloseTextDocument((document) => {
       controller.dropDiagnosticsFor(document);
+    }),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (!event.affectsConfiguration(`${configurationSection}.enable`)) return;
+      // Already-open files keep their squiggles otherwise, since nothing
+      // re-analyzes them once the extension has been switched off.
+      if (!isEnabled()) controller.clear();
     }),
     vscode.commands.registerCommand('techAudit.analyzeActiveFile', async () => {
       const editor = vscode.window.activeTextEditor;

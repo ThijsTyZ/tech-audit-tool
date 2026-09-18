@@ -13,11 +13,13 @@ export { loadConfig } from './core/ConfigLoader';
 export {
   runLiveDiagnostics,
   selectLiveAspects,
+  toExecutionFailures,
   toLiveDiagnostics,
   toProjectRelativePath,
   type LiveDiagnostic,
   type LiveDiagnosticsOptions,
   type LiveDiagnosticsResult,
+  type LiveExecutionFailure,
 } from './core/LiveDiagnostics';
 export { detectProjectProfile, type ProjectProfile } from './core/ProjectProfileDetector';
 export {

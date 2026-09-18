@@ -17,7 +17,22 @@ npm --prefix extension run compile
 From the repository root, `npm run extension:compile` does the last two steps in one go.
 
 Open the `extension/` folder in VS Code and press `F5` to launch an Extension Development
-Host with the extension loaded, or package it with `npx vsce package`.
+Host with the extension loaded.
+
+## Packaging
+
+`tech-audit-tool` is declared as a `file:..` dependency, which npm installs as a symlink into
+this repository. That is fine for development, but a VSIX installed on another machine cannot
+resolve it, so packaging must replace the link with a real tarball first:
+
+```bash
+npm --prefix extension run package
+```
+
+That builds the engine, `npm pack`s it, installs the resulting tarball into
+`extension/node_modules` (so the built `dist/` is bundled into the VSIX), and runs
+`vsce package`. Running `npx @vscode/vsce package` on its own would produce a VSIX that
+fails to load the engine.
 
 ## What it does
 
