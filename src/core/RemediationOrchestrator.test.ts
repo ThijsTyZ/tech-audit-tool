@@ -89,11 +89,14 @@ describe('resolveRemediationGuardrails', () => {
     expect(guardrails.maxFiles).toBe(defaultRemediationGuardrails.maxFiles);
   });
 
-  it('adds configured exclude paths to the built-in deny list', () => {
+  it('keeps configured exclude paths separate from the built-in deny list', () => {
     const guardrails = resolveRemediationGuardrails({ excludePaths: ['src/generated/**'] });
 
-    expect(guardrails.excludePaths).toContain('src/generated/**');
-    expect(guardrails.excludePaths).toContain('**/package-lock.json');
+    expect(guardrails.excludePaths).toEqual(['src/generated/**']);
+  });
+
+  it('leaves verifyCommands unset when neither config nor flags provide one', () => {
+    expect(resolveRemediationGuardrails().verifyCommands).toBeUndefined();
   });
 });
 
@@ -107,6 +110,14 @@ describe('resolveVerificationCommands', () => {
     });
 
     expect(commands).toEqual(['npm run lint', 'npm run type-check', 'npm run test']);
+  });
+
+  it('treats an explicitly empty list as "verify nothing"', () => {
+    const commands = resolveVerificationCommands(createGuardrails({ verifyCommands: [] }), {
+      test: 'vitest run',
+    });
+
+    expect(commands).toEqual([]);
   });
 
   it('returns nothing when verification is disabled', () => {
@@ -161,6 +172,50 @@ describe('selectRemediableSuggestions', () => {
 
     expect(selection.selected).toEqual([]);
     expect(selection.rejected.every((rejected) => rejected.reason === 'excluded-path')).toBe(true);
+  });
+
+  it('ignores a configured negation that would unignore a built-in protected path', () => {
+    const selection = selectRemediableSuggestions(
+      [createSuggestion({ filePath: 'package-lock.json' })],
+      createGuardrails({ excludePaths: ['!package-lock.json'] }),
+      projectRoot,
+    );
+
+    expect(selection.selected).toEqual([]);
+    expect(selection.rejected[0]?.reason).toBe('excluded-path');
+  });
+
+  it('rejects a path that escapes the project through internal .. segments', () => {
+    const selection = selectRemediableSuggestions(
+      [createSuggestion({ filePath: 'src/../../outside.ts' })],
+      createGuardrails(),
+      projectRoot,
+    );
+
+    expect(selection.selected).toEqual([]);
+    expect(selection.rejected[0]?.reason).toBe('excluded-path');
+  });
+
+  it('matches deny patterns against the normalized path', () => {
+    const selection = selectRemediableSuggestions(
+      [createSuggestion({ filePath: 'src/../package-lock.json' })],
+      createGuardrails(),
+      projectRoot,
+    );
+
+    expect(selection.selected).toEqual([]);
+    expect(selection.rejected[0]?.reason).toBe('excluded-path');
+  });
+
+  it('applies configured deny patterns on top of the built-in list', () => {
+    const selection = selectRemediableSuggestions(
+      [createSuggestion({ filePath: 'src/generated/api.ts' })],
+      createGuardrails({ excludePaths: ['src/generated/**'] }),
+      projectRoot,
+    );
+
+    expect(selection.selected).toEqual([]);
+    expect(selection.rejected[0]?.reason).toBe('excluded-path');
   });
 
   it('rejects a fix that rewrites more lines than the per-fix budget allows', () => {

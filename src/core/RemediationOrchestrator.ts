@@ -1,5 +1,6 @@
 import ignore from 'ignore';
 import { execSync } from 'node:child_process';
+import path from 'node:path';
 
 import {
   type AppliedFix,
@@ -16,7 +17,6 @@ import {
   type Severity,
 } from '../types';
 import { resolveConfidence } from '../utils/confidenceFilter';
-import { toRelativePosixPath } from '../utils/fileFilters';
 import {
   type CommandRunner,
   type OpenFixPullRequestResult,
@@ -44,8 +44,18 @@ export interface RemediationGuardrails {
   readonly maxFixes: number;
   readonly maxFiles: number;
   readonly maxChangedLinesPerFix: number;
+  /**
+   * Gitignore-style deny patterns from the config. Evaluated separately from
+   * {@link defaultRemediationExcludePaths}, so a negation here can never
+   * unignore a built-in protected path.
+   */
   readonly excludePaths: ReadonlyArray<string>;
-  readonly verifyCommands: ReadonlyArray<string>;
+  /**
+   * Commands that must pass. `undefined` means "not configured" (the project's
+   * own quality scripts are detected instead); an empty array explicitly
+   * disables verification.
+   */
+  readonly verifyCommands?: ReadonlyArray<string>;
   readonly isVerificationEnabled: boolean;
 }
 
@@ -152,8 +162,7 @@ export const defaultRemediationGuardrails: RemediationGuardrails = {
   maxFixes: 20,
   maxFiles: 10,
   maxChangedLinesPerFix: 40,
-  excludePaths: defaultRemediationExcludePaths,
-  verifyCommands: [],
+  excludePaths: [],
   isVerificationEnabled: true,
 };
 
@@ -178,14 +187,15 @@ function confidenceRank(confidence: Confidence): number {
 
 /**
  * Merges the built-in guardrails with the `remediation` config section and any
- * CLI overrides. `excludePaths` is additive — a project can extend the built-in
- * deny list but not shrink it.
+ * CLI overrides. Configured `excludePaths` are kept separate from the built-in
+ * deny list and matched on their own, so a project can only ever add to the
+ * protected set — a negated pattern cannot unignore a built-in path.
  */
 export function resolveRemediationGuardrails(
   config?: RemediationConfig,
   overrides?: RemediationGuardrailOverrides,
 ): RemediationGuardrails {
-  const configuredExcludes = config?.excludePaths ?? [];
+  const verifyCommands = overrides?.verifyCommands ?? config?.verifyCommands;
 
   return {
     minSeverity:
@@ -200,11 +210,8 @@ export function resolveRemediationGuardrails(
       overrides?.maxChangedLinesPerFix ??
       config?.maxChangedLinesPerFix ??
       defaultRemediationGuardrails.maxChangedLinesPerFix,
-    excludePaths: [...defaultRemediationExcludePaths, ...configuredExcludes],
-    verifyCommands:
-      overrides?.verifyCommands ??
-      config?.verifyCommands ??
-      defaultRemediationGuardrails.verifyCommands,
+    excludePaths: config?.excludePaths ?? [],
+    ...(verifyCommands === undefined ? {} : { verifyCommands }),
     isVerificationEnabled:
       overrides?.isVerificationEnabled ??
       config?.isVerificationEnabled ??
@@ -213,9 +220,10 @@ export function resolveRemediationGuardrails(
 }
 
 /**
- * Picks the verification commands for a run: an explicit list wins, otherwise
- * the quality scripts the project actually defines are used, in the order that
- * fails fastest (lint → type-check → tests).
+ * Picks the verification commands for a run: an explicitly configured list wins
+ * (including an empty one, which disables verification), otherwise the quality
+ * scripts the project actually defines are used, in the order that fails fastest
+ * (lint → type-check → tests).
  */
 export function resolveVerificationCommands(
   guardrails: RemediationGuardrails,
@@ -224,7 +232,7 @@ export function resolveVerificationCommands(
   if (!guardrails.isVerificationEnabled) {
     return [];
   }
-  if (guardrails.verifyCommands.length > 0) {
+  if (guardrails.verifyCommands !== undefined) {
     return guardrails.verifyCommands;
   }
 
@@ -236,6 +244,26 @@ export function resolveVerificationCommands(
     }
   }
   return commands;
+}
+
+/**
+ * Normalizes a suggestion's file path and confirms it stays inside the project.
+ *
+ * The path is resolved first, so `..` segments anywhere in it (`src/../../x.ts`)
+ * are collapsed before the containment check — comparing the raw string would
+ * let such a path through and the applier would then write outside the project
+ * root. Returns the project-relative POSIX path, or `undefined` when the path
+ * escapes the project.
+ */
+function resolveInsideProject(filePath: string, projectRoot: string): string | undefined {
+  const absolutePath = path.resolve(projectRoot, filePath);
+  const relativePath = path.relative(projectRoot, absolutePath);
+
+  if (relativePath.length === 0 || relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
+    return undefined;
+  }
+
+  return relativePath.replaceAll('\\', '/');
 }
 
 function countCodeLines(code: string): number {
@@ -259,7 +287,8 @@ export function selectRemediableSuggestions(
   guardrails: RemediationGuardrails,
   projectRoot: string,
 ): SuggestionSelection {
-  const pathMatcher = ignore().add([...guardrails.excludePaths]);
+  const builtInMatcher = ignore().add([...defaultRemediationExcludePaths]);
+  const configuredMatcher = ignore().add([...guardrails.excludePaths]);
   const minSeverityRank = severityRank(guardrails.minSeverity);
   const minConfidenceRank = confidenceRank(guardrails.minConfidence);
 
@@ -282,13 +311,14 @@ export function selectRemediableSuggestions(
       continue;
     }
 
-    const relativePath = toRelativePosixPath(suggestion.filePath, projectRoot);
-    // A path outside the project root escapes the remediation scope entirely.
-    if (relativePath.length === 0 || relativePath.startsWith('../')) {
+    const relativePath = resolveInsideProject(suggestion.filePath, projectRoot);
+    if (relativePath === undefined) {
       rejected.push({ suggestion, reason: 'excluded-path' });
       continue;
     }
-    if (pathMatcher.ignores(relativePath)) {
+    // Both matchers must pass: a configured pattern can add to the built-in deny
+    // list, but a negation in it can never unignore a built-in protected path.
+    if (builtInMatcher.ignores(relativePath) || configuredMatcher.ignores(relativePath)) {
       rejected.push({ suggestion, reason: 'excluded-path' });
       continue;
     }
@@ -523,6 +553,10 @@ async function revertFiles(
  * whether the result is allowed to become a pull request. A failing verification
  * restores every touched file from the snapshot taken before applying, so a bad
  * suggestion never leaves the working tree dirty.
+ *
+ * `guardrails.verifyCommands` is expected to be already resolved (see
+ * {@link resolveVerificationCommands}); `undefined` and an empty list both mean
+ * nothing is verified here.
  */
 export async function runRemediation(options: RunRemediationOptions): Promise<RemediationResult> {
   const { fixResult, projectRoot, guardrails, io, shouldOpenPullRequest, auditContext } = options;
@@ -573,10 +607,11 @@ export async function runRemediation(options: RunRemediationOptions): Promise<Re
     };
   }
 
+  const verifyCommands = guardrails.verifyCommands ?? [];
   let verification: RemediationVerification | undefined;
-  if (guardrails.isVerificationEnabled && guardrails.verifyCommands.length > 0) {
+  if (guardrails.isVerificationEnabled && verifyCommands.length > 0) {
     verification = runVerification(
-      guardrails.verifyCommands,
+      verifyCommands,
       projectRoot,
       options.verificationRunner ?? createDefaultVerificationRunner(),
     );

@@ -1293,13 +1293,11 @@ async function runAgenticRemediation(
     config.remediation,
     resolveRemediationOverrides(options),
   );
-  const guardrails: RemediationGuardrails = {
-    ...baseGuardrails,
-    verifyCommands: resolveVerificationCommands(
-      baseGuardrails,
-      await readPackageScripts(projectRoot),
-    ),
-  };
+  const verifyCommands = resolveVerificationCommands(
+    baseGuardrails,
+    await readPackageScripts(projectRoot),
+  );
+  const guardrails: RemediationGuardrails = { ...baseGuardrails, verifyCommands };
 
   const shouldOpenPullRequest = options.fixPr === true;
   console.log(
@@ -1309,8 +1307,8 @@ async function runAgenticRemediation(
         `across ${guardrails.maxFiles.toString()} file(s))...`,
     ),
   );
-  if (guardrails.verifyCommands.length > 0) {
-    console.log(chalk.dim(`Verification: ${guardrails.verifyCommands.join(' && ')}`));
+  if (verifyCommands.length > 0) {
+    console.log(chalk.dim(`Verification: ${verifyCommands.join(' && ')}`));
   } else {
     console.log(chalk.yellow('Verification is disabled; fixes are applied unverified.'));
   }
