@@ -150,8 +150,8 @@ tech-audit .
 
 ### AI Providers
 
-AI-powered aspects (and PR/report review) work with Anthropic Claude, OpenAI GPT, or a local
-[Ollama](https://ollama.com) server — AI is entirely optional and every aspect degrades
+AI-powered aspects (and PR/report review) work with Anthropic Claude, OpenAI GPT, xAI Grok, or a
+local [Ollama](https://ollama.com) server — AI is entirely optional and every aspect degrades
 gracefully when no provider is available.
 
 ```bash
@@ -160,6 +160,9 @@ npm run audit -- . --anthropic-key $ANTHROPIC_API_KEY
 
 # OpenAI
 npm run audit -- . --openai-key $OPENAI_API_KEY --provider openai
+
+# xAI Grok
+npm run audit -- . --grok-key $XAI_API_KEY --provider grok
 
 # Local Ollama (no API key needed) — start it first with `ollama serve`
 npm run audit -- . --provider ollama
@@ -425,6 +428,8 @@ Inputs (all optional except none — everything has a sensible default):
 | `github-token`      | Token for API calls, commit status, and PR comments                                                     | `${{ github.token }}`      |
 | `anthropic-api-key` | Enables AI-powered aspects (Anthropic)                                                                  | unset (AI aspects skipped) |
 | `openai-api-key`    | Enables AI-powered aspects (OpenAI), used instead of Anthropic when set                                 | unset                      |
+| `xai-api-key`       | Enables AI-powered aspects (xAI Grok)                                                                   | unset                      |
+| `provider`          | Force AI provider (`anthropic`, `openai`, `grok`, or `ollama`)                                          | unset (auto-detect keys)   |
 | `report`            | Report format (`markdown`, `html`, `json`, `sarif`, `pdf`, `github-inline-all`, `github-inline-select`) | `markdown`                 |
 | `set-commit-status` | Post a real commit status check for the audit result                                                    | `true`                     |
 | `badge-output`      | Path to write a shields.io endpoint JSON badge                                                          | unset (skipped)            |
@@ -618,7 +623,9 @@ Or configure it in `.techauditrc.json`:
 | --------------------- | ----------------------------------------------------------------------- |
 | `ANTHROPIC_API_KEY`   | API key for Anthropic Claude AI provider                                |
 | `OPENAI_API_KEY`      | API key for OpenAI GPT provider                                         |
-| `AI_PROVIDER`         | Force AI provider (`anthropic`, `openai`, or `ollama`)                  |
+| `XAI_API_KEY`         | API key for xAI Grok provider                                           |
+| `XAI_MODEL`           | Grok model to use (e.g. `grok-4.7`, `grok-4.6`)                         |
+| `AI_PROVIDER`         | Force AI provider (`anthropic`, `openai`, `grok`, or `ollama`)          |
 | `OLLAMA_HOST`         | Ollama server URL (default `http://localhost:11434`)                    |
 | `OLLAMA_MODEL`        | Ollama model to use (e.g. `llama3`, `codellama`, `mistral`)             |
 | `GITHUB_TOKEN`        | GitHub personal access token for posting PR comments                    |

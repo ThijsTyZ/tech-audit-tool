@@ -20,6 +20,7 @@ import {
 import { defaultEffort } from '../services/aiEffort';
 import { aiEffortLevels, type AiEffort, type AiService } from '../services/AiService';
 import { AnthropicService } from '../services/AnthropicService';
+import { GrokService } from '../services/GrokService';
 import { isOllamaAvailable, OllamaService } from '../services/OllamaService';
 import { OpenAiService } from '../services/OpenAiService';
 import {
@@ -56,6 +57,7 @@ export interface PackageJson {
 export interface CliOptions {
   anthropicKey?: string;
   openaiKey?: string;
+  grokKey?: string;
   provider?: string;
   output?: string;
   report?: string;
@@ -190,6 +192,7 @@ export function getReportsDirectory(project: ProjectInfo): string {
 export function getAiService(options: CliOptions): AiService | undefined {
   const anthropicKey = options.anthropicKey || process.env['ANTHROPIC_API_KEY'];
   const openaiKey = options.openaiKey || process.env['OPENAI_API_KEY'];
+  const grokKey = options.grokKey || process.env['XAI_API_KEY'];
   const provider = options.provider || process.env['AI_PROVIDER'] || 'anthropic';
 
   // Ollama needs no API key, so an explicit request for it always wins — unlike
@@ -203,21 +206,27 @@ export function getAiService(options: CliOptions): AiService | undefined {
   if (provider === 'anthropic' && anthropicKey) {
     return new AnthropicService(anthropicKey);
   }
+  if (provider === 'grok' && grokKey) {
+    return new GrokService(grokKey);
+  }
   if (anthropicKey) {
     return new AnthropicService(anthropicKey);
   }
   if (openaiKey) {
     return new OpenAiService(openaiKey);
   }
+  if (grokKey) {
+    return new GrokService(grokKey);
+  }
 
   console.warn(
     chalk.yellow(
-      'Warning: No AI API Key provided (Anthropic or OpenAI), and no --provider ollama requested. AI-powered aspects will be skipped.',
+      'Warning: No AI API Key provided (Anthropic, OpenAI, or xAI), and no --provider ollama requested. AI-powered aspects will be skipped.',
     ),
   );
   console.warn(
     chalk.yellow(
-      'Set ANTHROPIC_API_KEY / OPENAI_API_KEY, or pass --provider ollama for a local model.',
+      'Set ANTHROPIC_API_KEY / OPENAI_API_KEY / XAI_API_KEY, or pass --provider ollama for a local model.',
     ),
   );
   return undefined;
@@ -3664,7 +3673,8 @@ async function selectAiEffort(aiService: AiService): Promise<void> {
 export async function selectAiProvider(options: CliOptions): Promise<AiService | undefined> {
   const anthropicKey = options.anthropicKey ?? process.env['ANTHROPIC_API_KEY'];
   const openaiKey = options.openaiKey ?? process.env['OPENAI_API_KEY'];
-  const hasCloudKey = Boolean(anthropicKey || openaiKey);
+  const grokKey = options.grokKey ?? process.env['XAI_API_KEY'];
+  const hasCloudKey = Boolean(anthropicKey || openaiKey || grokKey);
 
   let selectedProvider = options.provider ?? process.env['AI_PROVIDER'];
 
@@ -3677,12 +3687,12 @@ export async function selectAiProvider(options: CliOptions): Promise<AiService |
     } else {
       console.warn(
         chalk.yellow(
-          'Warning: No AI API Key provided (Anthropic or OpenAI), and no local Ollama server detected. AI-powered aspects will be skipped.',
+          'Warning: No AI API Key provided (Anthropic, OpenAI, or xAI), and no local Ollama server detected. AI-powered aspects will be skipped.',
         ),
       );
       console.warn(
         chalk.yellow(
-          'Set ANTHROPIC_API_KEY / OPENAI_API_KEY, start Ollama (`ollama serve`), or pass --provider ollama.',
+          'Set ANTHROPIC_API_KEY / OPENAI_API_KEY / XAI_API_KEY, start Ollama (`ollama serve`), or pass --provider ollama.',
         ),
       );
       return undefined;
@@ -3690,12 +3700,32 @@ export async function selectAiProvider(options: CliOptions): Promise<AiService |
   }
 
   if (!selectedProvider && isNonInteractiveModeEnabled) {
-    selectedProvider = anthropicKey ? 'anthropic' : 'openai';
+    if (anthropicKey) {
+      selectedProvider = 'anthropic';
+    } else if (openaiKey) {
+      selectedProvider = 'openai';
+    } else if (grokKey) {
+      selectedProvider = 'grok';
+    }
   }
 
   if (!selectedProvider) {
-    if (anthropicKey && openaiKey) {
+    const cloudKeyCount = [anthropicKey, openaiKey, grokKey].filter(Boolean).length;
+    if (cloudKeyCount >= 2) {
       const ollamaAvailable = await isOllamaAvailable();
+      const providerChoices: Array<{ name: string; value: string }> = [];
+      if (anthropicKey) {
+        providerChoices.push({ name: 'Anthropic (Claude)', value: 'anthropic' });
+      }
+      if (openaiKey) {
+        providerChoices.push({ name: 'OpenAI (GPT)', value: 'openai' });
+      }
+      if (grokKey) {
+        providerChoices.push({ name: 'xAI (Grok)', value: 'grok' });
+      }
+      if (ollamaAvailable) {
+        providerChoices.push({ name: 'Ollama (local)', value: 'ollama' });
+      }
       const inquirerModule = await import('inquirer');
       const inquirer = inquirerModule.default;
       const { provider } = (await inquirer.prompt([
@@ -3703,12 +3733,8 @@ export async function selectAiProvider(options: CliOptions): Promise<AiService |
           type: 'list',
           name: 'provider',
           message: 'Select AI Provider:',
-          choices: [
-            { name: 'Anthropic (Claude)', value: 'anthropic' },
-            { name: 'OpenAI (GPT)', value: 'openai' },
-            ...(ollamaAvailable ? [{ name: 'Ollama (local)', value: 'ollama' }] : []),
-          ],
-          default: 'anthropic',
+          choices: providerChoices,
+          default: providerChoices[0]?.value ?? 'anthropic',
         },
       ])) as { provider: string };
       selectedProvider = provider;
@@ -3716,6 +3742,8 @@ export async function selectAiProvider(options: CliOptions): Promise<AiService |
       selectedProvider = 'anthropic';
     } else if (openaiKey) {
       selectedProvider = 'openai';
+    } else if (grokKey) {
+      selectedProvider = 'grok';
     }
   }
 
@@ -3726,6 +3754,8 @@ export async function selectAiProvider(options: CliOptions): Promise<AiService |
     aiService = new OpenAiService(openaiKey);
   } else if (selectedProvider === 'anthropic' && anthropicKey) {
     aiService = new AnthropicService(anthropicKey);
+  } else if (selectedProvider === 'grok' && grokKey) {
+    aiService = new GrokService(grokKey);
   }
 
   if (!aiService) {
