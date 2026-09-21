@@ -5,30 +5,16 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { filterAspectsByConfig } from './shared';
-import { getAvailableAspects, type AspectMetadata } from '../config/aspects';
+import { getAvailableAspects } from '../config/aspects';
+import { isFastModeEligible } from '../config/fastAspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { AuditRunner } from '../core/AuditRunner';
 import { loadConfig } from '../core/ConfigLoader';
 import { detectProjectProfile } from '../core/ProjectProfileDetector';
 import { type AuditIssue, type Severity } from '../types';
-import { allSeverityLevels } from '../utils/levelFilter';
+import { allSeverityLevels, isSeverityAtLeast } from '../utils/levelFilter';
 
 const execFileAsync = promisify(execFile);
-
-/**
- * Aspects excluded from the fast subset even though they are PR-relevant and
- * need no Docker/local tooling: they call out to the network or need a build
- * artifact, which would make a pre-commit hook unpredictably slow.
- */
-const slowFastModeExclusions = new Set<string>(['transitive-vulnerability-depth', 'bundle-budget']);
-
-export function isFastModeEligible(aspect: AspectMetadata): boolean {
-  if (!aspect.isPullRequestRelevant) return false;
-  if (aspect.isDockerRequired === true) return false;
-  if (aspect.isLocalToolingRequired === true) return false;
-  if (slowFastModeExclusions.has(aspect.id)) return false;
-  return aspect.create().aiMode === undefined;
-}
 
 export async function getStagedFiles(projectRoot: string): Promise<ReadonlyArray<string>> {
   try {
@@ -45,10 +31,6 @@ export async function getStagedFiles(projectRoot: string): Promise<ReadonlyArray
     console.error(chalk.red('Failed to list staged files from git:'), error);
     return [];
   }
-}
-
-export function severityAtLeast(severity: Severity, threshold: Severity): boolean {
-  return allSeverityLevels.indexOf(severity) <= allSeverityLevels.indexOf(threshold);
 }
 
 export function getSeverityColor(severity: Severity): (text: string) => string {
@@ -143,7 +125,7 @@ export function applyFailureGates(
     if (threshold === undefined) {
       console.warn(chalk.yellow(`Warning: invalid --fail-on value: ${failOn}`));
     } else {
-      const hasMatchingIssue = issues.some((issue) => severityAtLeast(issue.severity, threshold));
+      const hasMatchingIssue = issues.some((issue) => isSeverityAtLeast(issue.severity, threshold));
       if (hasMatchingIssue) {
         process.exitCode = 1;
         console.error(chalk.red(`\n✗ Found issue(s) at or above severity '${threshold}'`));

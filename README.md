@@ -489,6 +489,42 @@ npx tech-audit-precommit --all-pr-aspects
 
 Without `--fail-on`/`--fail-under`, the hook is informational only — it prints findings but never blocks the commit.
 
+### VS Code Extension (live diagnostics)
+
+Shift the gatekeeper left one more step: the extension in [`extension/`](extension/) runs the same fast aspect subset in the editor and surfaces findings as native diagnostics (squiggles + Problems panel) while you work.
+
+```bash
+npm run build              # build the engine first — the extension consumes dist/
+npm run extension:compile  # installs the extension's deps, compiles extension/src -> extension/out
+```
+
+Then press `F5` in VS Code with `extension/` open to launch an Extension Development Host. To build a distributable VSIX, run `npm --prefix extension run package` — it packs the engine into a tarball and installs it into the extension, because the `file:..` dependency used during development cannot be resolved from an installed VSIX.
+
+| Setting                     | Default | Description                                  |
+| --------------------------- | ------- | -------------------------------------------- |
+| `techAudit.enable`          | `true`  | Master switch for editor diagnostics         |
+| `techAudit.runOnSave`       | `true`  | Re-analyze a file on every save              |
+| `techAudit.runOnOpen`       | `false` | Also analyze a file when it is opened        |
+| `techAudit.minimumSeverity` | `low`   | Hide findings below this severity            |
+| `techAudit.aspects`         | `[]`    | Aspect ids to run instead of the fast subset |
+| `techAudit.aspectTimeoutMs` | `15000` | Per-aspect timeout for editor runs           |
+
+Commands: **Tech Audit: Analyze Active File**, **Analyze All Open Files**, **Clear Diagnostics**. Severities map to `critical`/`high` → Error, `medium` → Warning, `low` → Information, `info` → Hint.
+
+The extension talks to the engine through the package's programmatic API rather than shelling out to the CLI:
+
+```ts
+import { runLiveDiagnostics } from 'tech-audit-tool';
+
+const { diagnostics } = await runLiveDiagnostics({
+  projectRoot: '/path/to/project',
+  filePaths: ['src/app.ts'],
+  minimumSeverity: 'low',
+});
+```
+
+`runLiveDiagnostics` runs the fast, non-AI aspects over the given files and returns only the findings that belong to those files, so project-level aspects never spill noise into an unrelated editor tab.
+
 ### AI Report Review
 
 After running an audit, you can let AI review the report for quality, accuracy, and consistency of findings:
