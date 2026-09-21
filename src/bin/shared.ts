@@ -7,9 +7,15 @@ import { parse as parseYaml } from 'yaml';
 import { type AspectMetadata } from '../config/aspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
-import { type AppliedFix } from '../core/FixApplier';
+import { type FixSkipReason } from '../core/FixApplier';
 import { type ProjectProfile } from '../core/ProjectProfileDetector';
 import { computeQualityDebt } from '../core/QualityDebt';
+import {
+  type RemediationGuardrailOverrides,
+  type RemediationGuardrails,
+  type RemediationRejectionReason,
+  type RemediationResult,
+} from '../core/RemediationOrchestrator';
 import { type ScoreComparison } from '../core/ScoreHistory';
 import { estimateTechDebt, formatCost, type TechDebtOptions } from '../core/TechDebt';
 import {
@@ -82,6 +88,13 @@ export interface CliOptions {
   applyFixes?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --fix-pr flag
   fixPr?: boolean;
+  fixMinSeverity?: string;
+  fixMinConfidence?: string;
+  fixMaxFixes?: string;
+  fixMaxFiles?: string;
+  fixMaxLines?: string;
+  /** `--fix-verify <commands>` as a string, or `false` from `--no-fix-verify`. */
+  fixVerify?: string | boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --explain-score flag
   explainScore?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-history flag
@@ -1101,87 +1114,258 @@ async function shouldRunFixSuggestions(
   return shouldSuggest;
 }
 
-function buildFixPullRequestBody(applied: ReadonlyArray<AppliedFix>): string {
-  const lines: Array<string> = [
-    'Automated fixes generated and applied by `tech-audit --fix-pr`.',
-    '',
-    'Each change below was applied only when its original snippet matched exactly once in the file.',
-    '',
-  ];
-  for (const { filePath, suggestion } of applied) {
-    lines.push(`- **${filePath}** — ${suggestion.issue.message}`, `  - ${suggestion.explanation}`);
+function parsePositiveIntegerOption(
+  value: string | undefined,
+  flagName: string,
+): number | undefined {
+  if (value === undefined) {
+    return undefined;
   }
-  lines.push('', 'Please review each change before merging.');
-  return lines.join('\n');
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    console.warn(
+      chalk.yellow(`Ignoring ${flagName}: expected a positive integer, got "${value}".`),
+    );
+    return undefined;
+  }
+  return parsed;
 }
 
-async function applyGeneratedFixes(
-  fixResult: FixSuggestionsResult,
-  projectRoot: string,
-  shouldOpenPullRequest: boolean,
-): Promise<void> {
-  const { applyFixSuggestions, describeSkipReason } = await import('../core/FixApplier');
-
-  console.log(chalk.cyan('\nApplying high-confidence fixes to the working tree...'));
-
-  const application = await applyFixSuggestions(fixResult, {
-    readFile: createProjectFileReader(projectRoot),
-    writeFile: createProjectFileWriter(projectRoot),
-  });
-
-  console.log(
-    chalk.green(
-      `Applied ${application.applied.length.toString()} fix(es) across ${application.changedFiles.length.toString()} file(s).`,
-    ),
-  );
-  for (const applied of application.applied) {
-    console.log(chalk.dim(`  ✓ ${applied.filePath} — ${applied.suggestion.issue.message}`));
+function parseSeverityOption(value: string | undefined, flagName: string): Severity | undefined {
+  if (value === undefined) {
+    return undefined;
   }
-  if (application.skipped.length > 0) {
-    console.log(
+  const normalized = value.trim().toLowerCase();
+  if (!allSeverityLevels.includes(normalized as Severity)) {
+    console.warn(
       chalk.yellow(
-        `Skipped ${application.skipped.length.toString()} suggestion(s) that could not be applied safely:`,
+        `Ignoring ${flagName}: expected one of ${allSeverityLevels.join(', ')}, got "${value}".`,
       ),
     );
-    for (const skipped of application.skipped) {
-      console.log(
-        chalk.dim(
-          `  ~ ${skipped.filePath} — ${skipped.suggestion.issue.message} (${describeSkipReason(skipped.reason)})`,
-        ),
-      );
-    }
+    return undefined;
   }
+  return normalized as Severity;
+}
 
-  if (!shouldOpenPullRequest) {
-    return;
+function parseConfidenceOption(
+  value: string | undefined,
+  flagName: string,
+): Confidence | undefined {
+  if (value === undefined) {
+    return undefined;
   }
-
-  if (application.changedFiles.length === 0) {
-    console.log(chalk.yellow('No files changed; skipping pull request creation.'));
-    return;
-  }
-
-  const { openFixPullRequest } = await import('../utils/fixPullRequest');
-
-  try {
-    const pullRequest = openFixPullRequest({
-      cwd: projectRoot,
-      changedFiles: application.changedFiles,
-      title: `fix: apply ${application.applied.length.toString()} tech-audit auto-fix(es)`,
-      body: buildFixPullRequestBody(application.applied),
-    });
-
-    console.log(
-      chalk.green(`Created branch "${pullRequest.branch}" from "${pullRequest.baseBranch}".`),
+  const normalized = value.trim().toLowerCase();
+  if (!(allConfidenceLevels as ReadonlyArray<string>).includes(normalized)) {
+    console.warn(
+      chalk.yellow(
+        `Ignoring ${flagName}: expected one of ${allConfidenceLevels.join(', ')}, got "${value}".`,
+      ),
     );
-    if (pullRequest.pullRequestUrl) {
-      console.log(chalk.green(`Opened pull request: ${pullRequest.pullRequestUrl}`));
+    return undefined;
+  }
+  return normalized as Confidence;
+}
+
+/** Translates the `--fix-*` flags into guardrail overrides for the remediator. */
+function resolveRemediationOverrides(options: CliOptions): RemediationGuardrailOverrides {
+  const minSeverity = parseSeverityOption(options.fixMinSeverity, '--fix-min-severity');
+  const minConfidence = parseConfidenceOption(options.fixMinConfidence, '--fix-min-confidence');
+  const maxFixes = parsePositiveIntegerOption(options.fixMaxFixes, '--fix-max-fixes');
+  const maxFiles = parsePositiveIntegerOption(options.fixMaxFiles, '--fix-max-files');
+  const maxChangedLinesPerFix = parsePositiveIntegerOption(options.fixMaxLines, '--fix-max-lines');
+
+  const verifyCommands =
+    typeof options.fixVerify === 'string'
+      ? options.fixVerify
+          .split(',')
+          .map((command) => command.trim())
+          .filter((command) => command.length > 0)
+      : undefined;
+
+  return {
+    ...(minSeverity === undefined ? {} : { minSeverity }),
+    ...(minConfidence === undefined ? {} : { minConfidence }),
+    ...(maxFixes === undefined ? {} : { maxFixes }),
+    ...(maxFiles === undefined ? {} : { maxFiles }),
+    ...(maxChangedLinesPerFix === undefined ? {} : { maxChangedLinesPerFix }),
+    ...(verifyCommands === undefined ? {} : { verifyCommands }),
+    ...(options.fixVerify === false ? { isVerificationEnabled: false } : {}),
+  };
+}
+
+async function readPackageScripts(projectRoot: string): Promise<Readonly<Record<string, string>>> {
+  const fs = await import('node:fs/promises');
+  try {
+    const content = await fs.readFile(path.join(projectRoot, 'package.json'));
+    const parsed = JSON.parse(content.toString()) as {
+      scripts?: Readonly<Record<string, string>>;
+    };
+    return parsed.scripts ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function logRemediationOutcome(
+  result: RemediationResult,
+  describeRejectionReason: (reason: RemediationRejectionReason) => string,
+  describeSkipReason: (reason: FixSkipReason) => string,
+): void {
+  console.log(
+    chalk.green(
+      `Applied ${result.applied.length.toString()} fix(es) across ${result.changedFiles.length.toString()} file(s).`,
+    ),
+  );
+  for (const applied of result.applied) {
+    console.log(chalk.dim(`  ✓ ${applied.filePath} — ${applied.suggestion.issue.message}`));
+  }
+
+  const notApplied = [
+    ...result.rejected.map(
+      (rejected) =>
+        `${rejected.suggestion.filePath} — ${rejected.suggestion.issue.message} (${describeRejectionReason(rejected.reason)})`,
+    ),
+    ...result.skipped.map(
+      (skipped) =>
+        `${skipped.filePath} — ${skipped.suggestion.issue.message} (${describeSkipReason(skipped.reason)})`,
+    ),
+  ];
+  if (notApplied.length > 0) {
+    console.log(
+      chalk.yellow(`Left ${notApplied.length.toString()} suggestion(s) for a human to handle:`),
+    );
+    for (const description of notApplied) {
+      console.log(chalk.dim(`  ~ ${description}`));
     }
-    if (pullRequest.warning) {
-      console.log(chalk.yellow(pullRequest.warning));
+  }
+
+  for (const command of result.verification?.commands ?? []) {
+    const label = command.isSuccess ? chalk.green('✓') : chalk.red('✗');
+    console.log(`  ${label} ${command.command}`);
+  }
+
+  if (result.didRevert) {
+    console.log(chalk.red('Rolled back every applied fix because verification failed.'));
+    const failedCommand = result.verification?.commands.find((command) => !command.isSuccess);
+    if (failedCommand) {
+      console.log(chalk.dim(failedCommand.output));
     }
-  } catch (error) {
-    console.error(chalk.red('Failed to open a fix pull request:'), error);
+  }
+
+  if (result.pullRequest?.branch !== undefined) {
+    console.log(
+      chalk.green(
+        `Created branch "${result.pullRequest.branch}" from "${result.pullRequest.baseBranch}".`,
+      ),
+    );
+  }
+  if (result.pullRequest?.pullRequestUrl !== undefined) {
+    console.log(chalk.green(`Opened fix pull request: ${result.pullRequest.pullRequestUrl}`));
+  }
+  if (result.warning !== undefined) {
+    console.log(chalk.yellow(result.warning));
+  }
+}
+
+/**
+ * Runs the agentic-remediation loop over the generated fix suggestions: gate by
+ * guardrails, apply, verify, and (for `--fix-pr`) open a pull request that links
+ * back to the audit it came from.
+ */
+async function runAgenticRemediation(
+  fixResult: FixSuggestionsResult,
+  auditResult: AuditResult,
+  projectRoot: string,
+  outputPath: string,
+  options: CliOptions,
+  config: AuditConfig,
+): Promise<void> {
+  const {
+    runRemediation,
+    resolveRemediationGuardrails,
+    resolveVerificationCommands,
+    describeRejectionReason,
+  } = await import('../core/RemediationOrchestrator');
+  const { describeSkipReason } = await import('../core/FixApplier');
+  const { linkFixPullRequestToSource } = await import('../utils/fixPullRequest');
+
+  const baseGuardrails = resolveRemediationGuardrails(
+    config.remediation,
+    resolveRemediationOverrides(options),
+  );
+  const guardrails: RemediationGuardrails = {
+    ...baseGuardrails,
+    verifyCommands: resolveVerificationCommands(
+      baseGuardrails,
+      await readPackageScripts(projectRoot),
+    ),
+  };
+
+  const shouldOpenPullRequest = options.fixPr === true;
+  console.log(
+    chalk.cyan(
+      `\nApplying fixes under remediation guardrails (min severity ${guardrails.minSeverity}, ` +
+        `min confidence ${guardrails.minConfidence}, max ${guardrails.maxFixes.toString()} fix(es) ` +
+        `across ${guardrails.maxFiles.toString()} file(s))...`,
+    ),
+  );
+  if (guardrails.verifyCommands.length > 0) {
+    console.log(chalk.dim(`Verification: ${guardrails.verifyCommands.join(' && ')}`));
+  } else {
+    console.log(chalk.yellow('Verification is disabled; fixes are applied unverified.'));
+  }
+
+  const sourcePullRequestNumber =
+    options.pullRequestNumber === undefined
+      ? undefined
+      : Number.parseInt(options.pullRequestNumber, 10);
+
+  const result = await runRemediation({
+    fixResult,
+    projectRoot,
+    guardrails,
+    io: {
+      readFile: createProjectFileReader(projectRoot),
+      writeFile: createProjectFileWriter(projectRoot),
+    },
+    shouldOpenPullRequest,
+    auditContext: {
+      projectName: auditResult.projectName,
+      timestamp: auditResult.timestamp,
+      overallScore: auditResult.overallScore,
+      reportPath: outputPath,
+      ...(sourcePullRequestNumber !== undefined && Number.isInteger(sourcePullRequestNumber)
+        ? { sourcePullRequestNumber }
+        : {}),
+    },
+  });
+
+  logRemediationOutcome(result, describeRejectionReason, describeSkipReason);
+
+  if (result.status === 'no-eligible-fixes') {
+    console.log(
+      chalk.yellow(
+        'No suggestion passed the remediation guardrails; see the fix report for the full list.',
+      ),
+    );
+  }
+
+  const fixPullRequestUrl = result.pullRequest?.pullRequestUrl;
+  if (
+    fixPullRequestUrl !== undefined &&
+    sourcePullRequestNumber !== undefined &&
+    Number.isInteger(sourcePullRequestNumber)
+  ) {
+    const warning = linkFixPullRequestToSource({
+      cwd: projectRoot,
+      sourcePullRequestNumber,
+      fixPullRequestUrl,
+    });
+    console.log(
+      warning === undefined
+        ? chalk.green(`Linked the fix pull request from #${sourcePullRequestNumber.toString()}.`)
+        : chalk.yellow(warning),
+    );
   }
 }
 
@@ -1191,6 +1375,7 @@ async function runFixSuggestions(
   projectRoot: string,
   outputPath: string,
   options: CliOptions,
+  config: AuditConfig,
 ): Promise<void> {
   const fs = await import('node:fs/promises');
   const { generateFixSuggestions, formatFixSuggestionsAsMarkdown } =
@@ -1215,9 +1400,8 @@ async function runFixSuggestions(
     ),
   );
 
-  const shouldOpenPullRequest = options.fixPr === true;
-  if ((options.applyFixes === true || shouldOpenPullRequest) && fixResult.suggestions.length > 0) {
-    await applyGeneratedFixes(fixResult, projectRoot, shouldOpenPullRequest);
+  if ((options.applyFixes === true || options.fixPr === true) && fixResult.suggestions.length > 0) {
+    await runAgenticRemediation(fixResult, result, projectRoot, outputPath, options, config);
   }
 }
 
@@ -3552,7 +3736,7 @@ export async function auditProject(
 
   if (outputPath && (await shouldRunFixSuggestions(aiService, options)) && aiService) {
     try {
-      await runFixSuggestions(result, aiService, project.path, outputPath, options);
+      await runFixSuggestions(result, aiService, project.path, outputPath, options, config);
     } catch (error) {
       console.error(chalk.red('Failed to generate fix suggestions:'), error);
     }

@@ -586,6 +586,62 @@ rewrites are reported as skipped and left for a human to apply from the `*-fixes
 files it changed, pushes it, and runs `gh pr create` (requires the `gh` CLI to be installed and
 authenticated). If the push or PR creation fails, the local commit is kept and a warning is printed.
 
+#### Remediation guardrails
+
+Both flags run through the **remediation orchestrator**, which gates the AI's suggestions before
+anything touches disk, verifies the result, and only then opens a pull request:
+
+1. **Scope & confidence gating** — a suggestion is eligible only when the issue is at least
+   `medium` severity and `medium` confidence, the file is not on the deny list (lockfiles, build
+   output, `.env*`, `.github/workflows/**`, `**/migrations/**`, snapshots, …), and the change stays
+   within the per-fix line budget. The most severe issues are picked first, until the fix and file
+   budgets are spent.
+2. **Safe application** — the surviving fixes go through the same exact-match applier as before.
+3. **Verification** — the project's `lint`, `type-check` and `test` npm scripts (whichever exist)
+   must pass. If any command fails, **every applied fix is rolled back** and no pull request is
+   opened.
+4. **Pull request with status linkage** — the PR body records the audit run and score, each applied
+   fix with its issue and explanation, the verification commands that passed, the guardrails in
+   force, and everything that was deliberately left for a human. In PR mode
+   (`--pr-number`), the body links back to the audited pull request and a comment pointing at the
+   fix PR is posted on it.
+
+Everything that was not applied stays in the `*-fixes.md` report, so a human can still act on it.
+
+Flags (each overrides the config file):
+
+```bash
+npm run audit -- . --fix-pr \
+  --fix-min-severity high \      # lowest severity a fix may address (default: medium)
+  --fix-min-confidence high \    # lowest confidence a fix may address (default: medium)
+  --fix-max-fixes 10 \           # max fixes in one run (default: 20)
+  --fix-max-files 5 \            # max files touched in one run (default: 10)
+  --fix-max-lines 30 \           # max lines a single fix may replace (default: 40)
+  --fix-verify "npm run lint,npm test"   # commands that must pass (default: detected scripts)
+
+# Apply without verifying (not recommended)
+npm run audit -- . --apply-fixes --no-fix-verify
+```
+
+Or configure the defaults in `.techauditrc.json`:
+
+```json
+{
+  "remediation": {
+    "minSeverity": "high",
+    "minConfidence": "high",
+    "maxFixes": 10,
+    "maxFiles": 5,
+    "maxChangedLinesPerFix": 30,
+    "excludePaths": ["src/generated/**"],
+    "verifyCommands": ["npm run lint", "npm test"],
+    "isVerificationEnabled": true
+  }
+}
+```
+
+`excludePaths` is additive: configured patterns extend the built-in deny list, they never shrink it.
+
 ### Tech Debt in Time / Money
 
 Outside PR mode, every audit also estimates the **remediation effort** implied by the open
