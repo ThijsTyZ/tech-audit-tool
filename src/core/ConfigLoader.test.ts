@@ -763,6 +763,65 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('remediation config', () => {
+    it('keeps a valid remediation section', async () => {
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(
+        Buffer.from(
+          JSON.stringify({
+            concurrency: 2,
+            remediation: {
+              minSeverity: 'high',
+              minConfidence: 'high',
+              maxFixes: 5,
+              maxFiles: 3,
+              maxChangedLinesPerFix: 25,
+              excludePaths: ['src/generated/**'],
+              verifyCommands: ['npm run lint', 'npm test'],
+              isVerificationEnabled: true,
+            },
+          }),
+        ),
+      );
+
+      const config = await loadConfig('/project');
+
+      expect(config.remediation).toEqual({
+        minSeverity: 'high',
+        minConfidence: 'high',
+        maxFixes: 5,
+        maxFiles: 3,
+        maxChangedLinesPerFix: 25,
+        excludePaths: ['src/generated/**'],
+        verifyCommands: ['npm run lint', 'npm test'],
+        isVerificationEnabled: true,
+      });
+    });
+
+    it('drops invalid remediation fields and warns', async () => {
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(
+        Buffer.from(
+          JSON.stringify({
+            remediation: {
+              minSeverity: 'urgent',
+              minConfidence: 'certain',
+              maxFixes: 0,
+              excludePaths: 'src/**',
+              verifyCommands: ['npm test'],
+            },
+          }),
+        ),
+      );
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(config.remediation).toEqual({ verifyCommands: ['npm test'] });
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('remediation.minSeverity'));
+    });
+  });
+
   it('warns on invalid JSON in config file', async () => {
     mockFs.access.mockResolvedValue(undefined);
     mockFs.readFile.mockResolvedValue(Buffer.from('{ invalid json }'));

@@ -154,6 +154,23 @@ program
     'Apply high-confidence AI fixes and open a GitHub pull request with them (implies --apply-fixes)',
   )
   .option(
+    '--fix-min-severity <level>',
+    'Lowest issue severity an auto-applied fix may address (info|low|medium|high|critical)',
+  )
+  .option(
+    '--fix-min-confidence <level>',
+    'Lowest issue confidence an auto-applied fix may address (low|medium|high)',
+  )
+  .option('--fix-max-fixes <count>', 'Maximum number of fixes applied in one remediation run')
+  .option('--fix-max-files <count>', 'Maximum number of files touched in one remediation run')
+  .option('--fix-max-lines <count>', 'Maximum number of code lines a single fix may replace')
+  .option(
+    '--fix-verify <commands>',
+    'Comma-separated commands that must pass before a fix pull request is opened ' +
+      "(defaults to the project's lint, type-check and test scripts)",
+  )
+  .option('--no-fix-verify', 'Skip verification before applying fixes or opening a fix PR')
+  .option(
     '--explain-score',
     'Generate an AI-written non-technical summary of the audit for stakeholders',
   )
