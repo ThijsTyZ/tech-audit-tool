@@ -25,6 +25,12 @@ inputs:
   openai-api-key:
     description: 'OpenAI API key, used instead of Anthropic when set.'
     required: false
+  xai-api-key:
+    description: 'xAI API key for Grok-powered aspects. Leave unset to run without Grok.'
+    required: false
+  provider:
+    description: 'Force AI provider (anthropic, openai, grok, or ollama). Leave unset to auto-detect from API keys.'
+    required: false
   report:
     description: 'Report format: markdown, html, prompt, json, sarif, github-inline-all, github-inline-select.'
     required: false
@@ -84,6 +90,8 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
         OPENAI_API_KEY: ${{ inputs.openai-api-key }}
+        XAI_API_KEY: ${{ inputs.xai-api-key }}
+        AI_PROVIDER: ${{ inputs.provider }}
         SLACK_WEBHOOK_URL: ${{ inputs.slack-webhook }}
         TEAMS_WEBHOOK_URL: ${{ inputs.teams-webhook }}
         INPUT_PR_URL: ${{ inputs.pr-url }}

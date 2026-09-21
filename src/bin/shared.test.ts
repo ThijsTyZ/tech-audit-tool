@@ -581,6 +581,7 @@ describe('AI provider selection (Ollama)', () => {
     vi.unstubAllGlobals();
     delete process.env['ANTHROPIC_API_KEY'];
     delete process.env['OPENAI_API_KEY'];
+    delete process.env['XAI_API_KEY'];
     delete process.env['AI_PROVIDER'];
     setNonInteractiveMode(false);
   });
@@ -596,6 +597,22 @@ describe('AI provider selection (Ollama)', () => {
       const { OllamaService } = await import('../services/OllamaService');
       const aiService = getAiService({ provider: 'ollama', anthropicKey: 'test-key' });
       expect(aiService).toBeInstanceOf(OllamaService);
+    });
+
+    it('returns a Grok service when --provider grok is explicit and a key is set', async () => {
+      const { GrokService } = await import('../services/GrokService');
+      const aiService = getAiService({ provider: 'grok', grokKey: 'test-xai-key' });
+      expect(aiService).toBeInstanceOf(GrokService);
+    });
+
+    it('prefers an explicit grok provider over a configured Anthropic key', async () => {
+      const { GrokService } = await import('../services/GrokService');
+      const aiService = getAiService({
+        provider: 'grok',
+        grokKey: 'test-xai-key',
+        anthropicKey: 'test-key',
+      });
+      expect(aiService).toBeInstanceOf(GrokService);
     });
   });
 
@@ -630,6 +647,16 @@ describe('AI provider selection (Ollama)', () => {
       const aiService = await selectAiProvider({});
 
       expect(aiService).toBeUndefined();
+    });
+
+    it('selects Grok in non-interactive mode when only XAI_API_KEY is set', async () => {
+      setNonInteractiveMode(true);
+      process.env['XAI_API_KEY'] = 'test-xai-key';
+      const { GrokService } = await import('../services/GrokService');
+
+      const aiService = await selectAiProvider({});
+
+      expect(aiService).toBeInstanceOf(GrokService);
     });
   });
 });
