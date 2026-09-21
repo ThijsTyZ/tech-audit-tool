@@ -3,3 +3,4 @@ audit-reports/
 dist/
 coverage/
 tsc-out/
+extension/out/

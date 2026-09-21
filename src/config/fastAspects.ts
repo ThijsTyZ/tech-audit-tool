@@ -1,0 +1,22 @@
+import { type AspectMetadata } from './aspects';
+
+/**
+ * Aspects excluded from the fast subset even though they are PR-relevant and
+ * need no Docker/local tooling: they call out to the network or need a build
+ * artifact, which would make a pre-commit hook or an on-save editor run
+ * unpredictably slow.
+ */
+const slowFastModeExclusions = new Set<string>(['transitive-vulnerability-depth', 'bundle-budget']);
+
+/**
+ * Whether an aspect is cheap and self-contained enough for the interactive
+ * paths — the pre-commit hook and the editor's live diagnostics — where the
+ * developer is waiting for the result.
+ */
+export function isFastModeEligible(aspect: AspectMetadata): boolean {
+  if (!aspect.isPullRequestRelevant) return false;
+  if (aspect.isDockerRequired === true) return false;
+  if (aspect.isLocalToolingRequired === true) return false;
+  if (slowFastModeExclusions.has(aspect.id)) return false;
+  return aspect.create().aiMode === undefined;
+}
