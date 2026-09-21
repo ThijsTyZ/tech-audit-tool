@@ -265,8 +265,10 @@ export interface RemediationConfig {
   /** Maximum number of code lines a single fix may replace. Defaults to 40. */
   readonly maxChangedLinesPerFix?: number;
   /**
-   * Gitignore-style patterns for files the remediator must never edit. Merged
-   * with the built-in list (lockfiles, build output, CI config, migrations, …).
+   * Gitignore-style patterns for files the remediator must never edit. Matched
+   * in addition to — and separately from — the built-in list (lockfiles, build
+   * output, CI config, migrations, …), so a negated pattern here can never
+   * unignore a built-in protected path.
    */
   readonly excludePaths?: ReadonlyArray<string>;
   /**

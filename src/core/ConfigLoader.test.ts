@@ -299,6 +299,26 @@ describe('loadConfig', () => {
       expect(config.profile).toBe('production');
     });
 
+    it('keeps config sections the profile merge does not enumerate', async () => {
+      const configData = {
+        profile: 'production',
+        remediation: { maxFixes: 3 },
+        gate: { minConfidence: 'high' },
+        cache: { enabled: false },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+
+      expect(config.profile).toBe('production');
+      expect(config.remediation).toEqual({ maxFixes: 3 });
+      expect(config.gate).toEqual({ minConfidence: 'high' });
+      expect(config.cache).toEqual({ enabled: false });
+      // The profile's own defaults still apply to the fields it does define.
+      expect(config.thresholds?.overall).toBe(65);
+    });
+
     it('preserves securityScoreCap when other fields are sanitized', async () => {
       const configData = {
         securityScoreCap: 72,

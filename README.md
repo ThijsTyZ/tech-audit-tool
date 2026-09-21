@@ -640,7 +640,10 @@ Or configure the defaults in `.techauditrc.json`:
 }
 ```
 
-`excludePaths` is additive: configured patterns extend the built-in deny list, they never shrink it.
+`excludePaths` only ever adds to the protection: configured patterns are matched separately from
+the built-in deny list, so a negated pattern (`!package-lock.json`) cannot unignore a built-in
+protected path. Setting `verifyCommands` to `[]` disables verification explicitly; omitting the
+key lets the tool detect the project's own scripts.
 
 ### Tech Debt in Time / Money
 
