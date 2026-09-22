@@ -198,7 +198,13 @@ program
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--grok-key <key>', 'xAI API Key for Grok')
-  .option('--provider <provider>', 'AI Provider (anthropic, openai, grok, or ollama)')
+  .option('--gemini-key <key>', 'Google API Key for Gemini')
+  .option('--openai-compatible-key <key>', 'API key for an OpenAI-compatible endpoint')
+  .option('--azure-openai-key <key>', 'Azure OpenAI API key')
+  .option(
+    '--provider <provider>',
+    'AI Provider (anthropic, openai, grok, gemini, azure-openai, openai-compatible, or ollama)',
+  )
   .option('--output <file>', 'Output review filename')
   .action(async (reportFile: string | undefined, options: CliOptions): Promise<void> => {
     console.log(chalk.cyan.bold('\n📋 Audit Report Review\n'));

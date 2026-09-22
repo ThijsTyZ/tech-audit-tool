@@ -19,6 +19,7 @@ import {
 } from './shared';
 import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
 import { detectProjectProfile, formatProfileSummary } from '../core/ProjectProfileDetector';
+import { hasAnyCloudAiCredentials } from '../services/aiProviderCredentials';
 import { type AiService } from '../services/AiService';
 import { type AspectId, type Severity } from '../types';
 import { allSeverityLevels } from '../utils/levelFilter';
@@ -132,7 +133,13 @@ program
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--grok-key <key>', 'xAI API Key for Grok')
-  .option('--provider <provider>', 'AI Provider (anthropic, openai, grok, or ollama)')
+  .option('--gemini-key <key>', 'Google API Key for Gemini')
+  .option('--openai-compatible-key <key>', 'API key for an OpenAI-compatible endpoint')
+  .option('--azure-openai-key <key>', 'Azure OpenAI API key')
+  .option(
+    '--provider <provider>',
+    'AI Provider (anthropic, openai, grok, gemini, azure-openai, openai-compatible, or ollama)',
+  )
   .option('--output <file>', 'Output report filename')
   .option('--report <type>', 'Report format (markdown, html, prompt, json, sarif, pdf)')
   .option('--pr-base <branch>', 'Base branch for Pull Request review (e.g., main)')
@@ -268,14 +275,7 @@ Examples:
     const rootDirectory = await resolveProjectDirectory(directory);
     console.log(chalk.blue(`Initializing audit at: ${rootDirectory}`));
 
-    const hasAiKeys = Boolean(
-      options.anthropicKey ??
-      process.env['ANTHROPIC_API_KEY'] ??
-      options.openaiKey ??
-      process.env['OPENAI_API_KEY'] ??
-      options.grokKey ??
-      process.env['XAI_API_KEY'],
-    );
+    const hasAiKeys = hasAnyCloudAiCredentials(options);
     if (!hasAiKeys && !options.provider && !process.env['AI_PROVIDER']) {
       // No cloud key and no explicit provider: probe for a local Ollama server before
       // computing available aspects, so AI-only aspects aren't silently excluded when
