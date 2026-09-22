@@ -18,10 +18,19 @@ import {
   type PostPlan,
 } from '../reporters/GithubPrReporter';
 import { defaultEffort } from '../services/aiEffort';
+import {
+  hasAnyCloudAiCredentials,
+  resolveAzureOpenAiCredentials,
+  resolveGeminiApiKeyFromOptions,
+  resolveOpenAiCompatibleCredentials,
+} from '../services/aiProviderCredentials';
 import { aiEffortLevels, type AiEffort, type AiService } from '../services/AiService';
 import { AnthropicService } from '../services/AnthropicService';
+import { AzureOpenAiService } from '../services/AzureOpenAiService';
+import { GeminiService } from '../services/GeminiService';
 import { GrokService } from '../services/GrokService';
 import { isOllamaAvailable, OllamaService } from '../services/OllamaService';
+import { OpenAiCompatibleService } from '../services/OpenAiCompatibleService';
 import { OpenAiService } from '../services/OpenAiService';
 import {
   type AspectId,
@@ -58,6 +67,9 @@ export interface CliOptions {
   anthropicKey?: string;
   openaiKey?: string;
   grokKey?: string;
+  geminiKey?: string;
+  openAiCompatibleKey?: string;
+  azureOpenAiKey?: string;
   provider?: string;
   output?: string;
   report?: string;
@@ -189,26 +201,58 @@ export function getReportsDirectory(project: ProjectInfo): string {
   return path.resolve(process.cwd(), 'audit-reports', safeParentName, safeProjectName);
 }
 
+function buildAiServiceForProvider(
+  selectedProvider: string,
+  options: CliOptions,
+): AiService | undefined {
+  const anthropicKey = options.anthropicKey ?? process.env['ANTHROPIC_API_KEY'];
+  const openaiKey = options.openaiKey ?? process.env['OPENAI_API_KEY'];
+  const grokKey = options.grokKey ?? process.env['XAI_API_KEY'];
+  const geminiKey = resolveGeminiApiKeyFromOptions(options);
+  const openAiCompatibleCredentials = resolveOpenAiCompatibleCredentials(options);
+  const azureOpenAiCredentials = resolveAzureOpenAiCredentials(options);
+
+  if (selectedProvider === 'ollama') {
+    return new OllamaService();
+  }
+  if (selectedProvider === 'openai' && openaiKey) {
+    return new OpenAiService(openaiKey);
+  }
+  if (selectedProvider === 'anthropic' && anthropicKey) {
+    return new AnthropicService(anthropicKey);
+  }
+  if (selectedProvider === 'grok' && grokKey) {
+    return new GrokService(grokKey);
+  }
+  if (selectedProvider === 'gemini' && geminiKey) {
+    return new GeminiService(geminiKey);
+  }
+  if (selectedProvider === 'azure-openai' && azureOpenAiCredentials) {
+    return new AzureOpenAiService(azureOpenAiCredentials.apiKey, azureOpenAiCredentials.endpoint);
+  }
+  if (selectedProvider === 'openai-compatible' && openAiCompatibleCredentials) {
+    return new OpenAiCompatibleService(
+      openAiCompatibleCredentials.apiKey,
+      openAiCompatibleCredentials.baseUrl,
+    );
+  }
+  return undefined;
+}
+
 export function getAiService(options: CliOptions): AiService | undefined {
   const anthropicKey = options.anthropicKey || process.env['ANTHROPIC_API_KEY'];
   const openaiKey = options.openaiKey || process.env['OPENAI_API_KEY'];
   const grokKey = options.grokKey || process.env['XAI_API_KEY'];
+  const geminiKey = resolveGeminiApiKeyFromOptions(options);
+  const openAiCompatibleCredentials = resolveOpenAiCompatibleCredentials(options);
+  const azureOpenAiCredentials = resolveAzureOpenAiCredentials(options);
   const provider = options.provider || process.env['AI_PROVIDER'] || 'anthropic';
 
-  // Ollama needs no API key, so an explicit request for it always wins — unlike
-  // Anthropic/OpenAI below, whose branches also gate on a key being present.
-  if (provider === 'ollama') {
-    return new OllamaService();
+  const explicitService = buildAiServiceForProvider(provider, options);
+  if (explicitService) {
+    return explicitService;
   }
-  if (provider === 'openai' && openaiKey) {
-    return new OpenAiService(openaiKey);
-  }
-  if (provider === 'anthropic' && anthropicKey) {
-    return new AnthropicService(anthropicKey);
-  }
-  if (provider === 'grok' && grokKey) {
-    return new GrokService(grokKey);
-  }
+
   if (anthropicKey) {
     return new AnthropicService(anthropicKey);
   }
@@ -218,15 +262,27 @@ export function getAiService(options: CliOptions): AiService | undefined {
   if (grokKey) {
     return new GrokService(grokKey);
   }
+  if (geminiKey) {
+    return new GeminiService(geminiKey);
+  }
+  if (azureOpenAiCredentials) {
+    return new AzureOpenAiService(azureOpenAiCredentials.apiKey, azureOpenAiCredentials.endpoint);
+  }
+  if (openAiCompatibleCredentials) {
+    return new OpenAiCompatibleService(
+      openAiCompatibleCredentials.apiKey,
+      openAiCompatibleCredentials.baseUrl,
+    );
+  }
 
   console.warn(
     chalk.yellow(
-      'Warning: No AI API Key provided (Anthropic, OpenAI, or xAI), and no --provider ollama requested. AI-powered aspects will be skipped.',
+      'Warning: No AI API Key provided, and no --provider ollama requested. AI-powered aspects will be skipped.',
     ),
   );
   console.warn(
     chalk.yellow(
-      'Set ANTHROPIC_API_KEY / OPENAI_API_KEY / XAI_API_KEY, or pass --provider ollama for a local model.',
+      'Set a cloud AI key (Anthropic, OpenAI, xAI, Gemini, Azure OpenAI, or OpenAI-compatible), or pass --provider ollama for a local model.',
     ),
   );
   return undefined;
@@ -3670,11 +3726,53 @@ async function selectAiEffort(aiService: AiService): Promise<void> {
   console.log(chalk.blue(`AI effort set to: ${selectedEffort}`));
 }
 
+function countConfiguredCloudProviders(options: CliOptions): number {
+  let count = 0;
+  if (options.anthropicKey ?? process.env['ANTHROPIC_API_KEY']) {
+    count += 1;
+  }
+  if (options.openaiKey ?? process.env['OPENAI_API_KEY']) {
+    count += 1;
+  }
+  if (options.grokKey ?? process.env['XAI_API_KEY']) {
+    count += 1;
+  }
+  if (resolveGeminiApiKeyFromOptions(options)) {
+    count += 1;
+  }
+  if (resolveAzureOpenAiCredentials(options)) {
+    count += 1;
+  }
+  if (resolveOpenAiCompatibleCredentials(options)) {
+    count += 1;
+  }
+  return count;
+}
+
+function inferDefaultCloudProvider(options: CliOptions): string | undefined {
+  if (options.anthropicKey ?? process.env['ANTHROPIC_API_KEY']) {
+    return 'anthropic';
+  }
+  if (options.openaiKey ?? process.env['OPENAI_API_KEY']) {
+    return 'openai';
+  }
+  if (options.grokKey ?? process.env['XAI_API_KEY']) {
+    return 'grok';
+  }
+  if (resolveGeminiApiKeyFromOptions(options)) {
+    return 'gemini';
+  }
+  if (resolveAzureOpenAiCredentials(options)) {
+    return 'azure-openai';
+  }
+  if (resolveOpenAiCompatibleCredentials(options)) {
+    return 'openai-compatible';
+  }
+  return undefined;
+}
+
 export async function selectAiProvider(options: CliOptions): Promise<AiService | undefined> {
-  const anthropicKey = options.anthropicKey ?? process.env['ANTHROPIC_API_KEY'];
-  const openaiKey = options.openaiKey ?? process.env['OPENAI_API_KEY'];
-  const grokKey = options.grokKey ?? process.env['XAI_API_KEY'];
-  const hasCloudKey = Boolean(anthropicKey || openaiKey || grokKey);
+  const hasCloudKey = hasAnyCloudAiCredentials(options);
 
   let selectedProvider = options.provider ?? process.env['AI_PROVIDER'];
 
@@ -3687,12 +3785,12 @@ export async function selectAiProvider(options: CliOptions): Promise<AiService |
     } else {
       console.warn(
         chalk.yellow(
-          'Warning: No AI API Key provided (Anthropic, OpenAI, or xAI), and no local Ollama server detected. AI-powered aspects will be skipped.',
+          'Warning: No AI API Key provided, and no local Ollama server detected. AI-powered aspects will be skipped.',
         ),
       );
       console.warn(
         chalk.yellow(
-          'Set ANTHROPIC_API_KEY / OPENAI_API_KEY / XAI_API_KEY, start Ollama (`ollama serve`), or pass --provider ollama.',
+          'Set a cloud AI key, start Ollama (`ollama serve`), or pass --provider ollama.',
         ),
       );
       return undefined;
@@ -3700,28 +3798,34 @@ export async function selectAiProvider(options: CliOptions): Promise<AiService |
   }
 
   if (!selectedProvider && isNonInteractiveModeEnabled) {
-    if (anthropicKey) {
-      selectedProvider = 'anthropic';
-    } else if (openaiKey) {
-      selectedProvider = 'openai';
-    } else if (grokKey) {
-      selectedProvider = 'grok';
-    }
+    selectedProvider = inferDefaultCloudProvider(options);
   }
 
   if (!selectedProvider) {
-    const cloudKeyCount = [anthropicKey, openaiKey, grokKey].filter(Boolean).length;
+    const cloudKeyCount = countConfiguredCloudProviders(options);
     if (cloudKeyCount >= 2) {
       const ollamaAvailable = await isOllamaAvailable();
       const providerChoices: Array<{ name: string; value: string }> = [];
-      if (anthropicKey) {
+      if (options.anthropicKey ?? process.env['ANTHROPIC_API_KEY']) {
         providerChoices.push({ name: 'Anthropic (Claude)', value: 'anthropic' });
       }
-      if (openaiKey) {
+      if (options.openaiKey ?? process.env['OPENAI_API_KEY']) {
         providerChoices.push({ name: 'OpenAI (GPT)', value: 'openai' });
       }
-      if (grokKey) {
+      if (options.grokKey ?? process.env['XAI_API_KEY']) {
         providerChoices.push({ name: 'xAI (Grok)', value: 'grok' });
+      }
+      if (resolveGeminiApiKeyFromOptions(options)) {
+        providerChoices.push({ name: 'Google (Gemini)', value: 'gemini' });
+      }
+      if (resolveAzureOpenAiCredentials(options)) {
+        providerChoices.push({ name: 'Azure OpenAI', value: 'azure-openai' });
+      }
+      if (resolveOpenAiCompatibleCredentials(options)) {
+        providerChoices.push({
+          name: 'OpenAI-compatible (custom endpoint)',
+          value: 'openai-compatible',
+        });
       }
       if (ollamaAvailable) {
         providerChoices.push({ name: 'Ollama (local)', value: 'ollama' });
@@ -3738,25 +3842,14 @@ export async function selectAiProvider(options: CliOptions): Promise<AiService |
         },
       ])) as { provider: string };
       selectedProvider = provider;
-    } else if (anthropicKey) {
-      selectedProvider = 'anthropic';
-    } else if (openaiKey) {
-      selectedProvider = 'openai';
-    } else if (grokKey) {
-      selectedProvider = 'grok';
+    } else {
+      selectedProvider = inferDefaultCloudProvider(options);
     }
   }
 
-  let aiService: AiService | undefined;
-  if (selectedProvider === 'ollama') {
-    aiService = new OllamaService();
-  } else if (selectedProvider === 'openai' && openaiKey) {
-    aiService = new OpenAiService(openaiKey);
-  } else if (selectedProvider === 'anthropic' && anthropicKey) {
-    aiService = new AnthropicService(anthropicKey);
-  } else if (selectedProvider === 'grok' && grokKey) {
-    aiService = new GrokService(grokKey);
-  }
+  const aiService = selectedProvider
+    ? buildAiServiceForProvider(selectedProvider, options)
+    : undefined;
 
   if (!aiService) {
     console.warn(chalk.yellow('Warning: Could not initialize AI service despite having keys.'));

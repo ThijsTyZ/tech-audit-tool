@@ -582,6 +582,12 @@ describe('AI provider selection (Ollama)', () => {
     delete process.env['ANTHROPIC_API_KEY'];
     delete process.env['OPENAI_API_KEY'];
     delete process.env['XAI_API_KEY'];
+    delete process.env['GEMINI_API_KEY'];
+    delete process.env['GOOGLE_API_KEY'];
+    delete process.env['OPENAI_COMPATIBLE_API_KEY'];
+    delete process.env['OPENAI_COMPATIBLE_BASE_URL'];
+    delete process.env['AZURE_OPENAI_API_KEY'];
+    delete process.env['AZURE_OPENAI_ENDPOINT'];
     delete process.env['AI_PROVIDER'];
     setNonInteractiveMode(false);
   });
@@ -613,6 +619,28 @@ describe('AI provider selection (Ollama)', () => {
         anthropicKey: 'test-key',
       });
       expect(aiService).toBeInstanceOf(GrokService);
+    });
+
+    it('returns an OpenAI-compatible service when provider and endpoint env are set', async () => {
+      process.env['OPENAI_COMPATIBLE_API_KEY'] = 'compatible-key';
+      process.env['OPENAI_COMPATIBLE_BASE_URL'] = 'https://api.groq.com/openai/v1';
+      const { OpenAiCompatibleService } = await import('../services/OpenAiCompatibleService');
+      const aiService = getAiService({ provider: 'openai-compatible' });
+      expect(aiService).toBeInstanceOf(OpenAiCompatibleService);
+    });
+
+    it('returns a Gemini service when provider gemini and key are set', async () => {
+      const { GeminiService } = await import('../services/GeminiService');
+      const aiService = getAiService({ provider: 'gemini', geminiKey: 'gemini-key' });
+      expect(aiService).toBeInstanceOf(GeminiService);
+    });
+
+    it('returns an Azure OpenAI service when provider and Azure env are set', async () => {
+      process.env['AZURE_OPENAI_API_KEY'] = 'azure-key';
+      process.env['AZURE_OPENAI_ENDPOINT'] = 'https://resource.openai.azure.com/openai/v1';
+      const { AzureOpenAiService } = await import('../services/AzureOpenAiService');
+      const aiService = getAiService({ provider: 'azure-openai' });
+      expect(aiService).toBeInstanceOf(AzureOpenAiService);
     });
   });
 
