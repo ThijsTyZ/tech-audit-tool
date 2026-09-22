@@ -131,7 +131,8 @@ program
   .argument('[directory]', 'Directory to audit')
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
-  .option('--provider <provider>', 'AI Provider (anthropic, openai, or ollama)')
+  .option('--grok-key <key>', 'xAI API Key for Grok')
+  .option('--provider <provider>', 'AI Provider (anthropic, openai, grok, or ollama)')
   .option('--output <file>', 'Output report filename')
   .option('--report <type>', 'Report format (markdown, html, prompt, json, sarif, pdf)')
   .option('--pr-base <branch>', 'Base branch for Pull Request review (e.g., main)')
@@ -271,7 +272,9 @@ Examples:
       options.anthropicKey ??
       process.env['ANTHROPIC_API_KEY'] ??
       options.openaiKey ??
-      process.env['OPENAI_API_KEY'],
+      process.env['OPENAI_API_KEY'] ??
+      options.grokKey ??
+      process.env['XAI_API_KEY'],
     );
     if (!hasAiKeys && !options.provider && !process.env['AI_PROVIDER']) {
       // No cloud key and no explicit provider: probe for a local Ollama server before

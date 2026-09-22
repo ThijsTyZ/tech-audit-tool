@@ -177,7 +177,8 @@ program
   )
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
-  .option('--provider <provider>', 'AI Provider (anthropic, openai, or ollama)')
+  .option('--grok-key <key>', 'xAI API Key for Grok')
+  .option('--provider <provider>', 'AI Provider (anthropic, openai, grok, or ollama)')
   .option('--output <file>', 'Output report filename')
   .option('--report <type>', 'Report format (markdown, html, prompt, pdf)')
   .option('--pr-base <branch>', 'Base branch for PR review (e.g., main)')
@@ -1020,7 +1021,9 @@ When a PR URL is passed as the first argument, the tool:
         options.anthropicKey ??
         process.env['ANTHROPIC_API_KEY'] ??
         options.openaiKey ??
-        process.env['OPENAI_API_KEY'],
+        process.env['OPENAI_API_KEY'] ??
+        options.grokKey ??
+        process.env['XAI_API_KEY'],
       );
       const availableAspects = getAvailableAspects(aiService || (hasAiKeys ? {} : undefined));
       let candidateAspects = availableAspects.filter((a) => a.isPullRequestRelevant);
