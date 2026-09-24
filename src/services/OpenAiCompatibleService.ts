@@ -1,14 +1,27 @@
 import OpenAI from 'openai';
 
 import { defaultEffort, getEffortSettings } from './aiEffort';
+import { firstNonBlank } from './aiProviderCredentials';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
 import { type AiEffort, type AiService } from './AiService';
 
-const defaultCompatibleModel = 'openai/gpt-4o';
+const openRouterDefaultModel = 'openai/gpt-4o';
+
+/**
+ * Model ids are provider-specific, so a default is only safe when the endpoint is known.
+ * For any other endpoint the model must come from OPENAI_COMPATIBLE_MODEL or interactive selection.
+ */
+function getDefaultModelForBaseUrl(baseUrl: string): string | undefined {
+  try {
+    return new URL(baseUrl).hostname === 'openrouter.ai' ? openRouterDefaultModel : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export class OpenAiCompatibleService implements AiService {
   private readonly client: OpenAI;
-  private model: string;
+  private model: string | undefined;
   private effort: AiEffort = defaultEffort;
 
   public constructor(apiKey: string, baseUrl: string) {
@@ -16,7 +29,8 @@ export class OpenAiCompatibleService implements AiService {
       apiKey,
       baseURL: baseUrl,
     });
-    this.model = process.env['OPENAI_COMPATIBLE_MODEL'] ?? defaultCompatibleModel;
+    this.model =
+      firstNonBlank(process.env['OPENAI_COMPATIBLE_MODEL']) ?? getDefaultModelForBaseUrl(baseUrl);
   }
 
   public setModel(model: string): void {
@@ -42,16 +56,22 @@ export class OpenAiCompatibleService implements AiService {
         error,
       );
     }
-    return [this.model];
+    return this.model === undefined ? [] : [this.model];
   }
 
   public async generate(prompt: string, systemPrompt?: string): Promise<string> {
+    const model = this.model;
+    if (model === undefined) {
+      throw new Error(
+        'No model configured for the OpenAI-compatible endpoint. Set OPENAI_COMPATIBLE_MODEL (or the openai-compatible-model action input).',
+      );
+    }
     const { maxTokens } = getEffortSettings(this.effort);
 
     for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
       try {
         const response = await this.client.chat.completions.create({
-          model: this.model,
+          model,
           // Compatible endpoints (Mistral, LM Studio, vLLM, ...) implement the classic
           // `max_tokens` field; the newer `max_completion_tokens` is OpenAI-specific.
           max_tokens: maxTokens,

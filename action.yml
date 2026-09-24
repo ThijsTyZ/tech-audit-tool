@@ -37,6 +37,9 @@ inputs:
   openai-compatible-base-url:
     description: 'Base URL for the OpenAI-compatible API (e.g. https://openrouter.ai/api/v1).'
     required: false
+  openai-compatible-model:
+    description: 'Model id for the OpenAI-compatible endpoint (maps to OPENAI_COMPATIBLE_MODEL). Required unless the endpoint is OpenRouter, which defaults to openai/gpt-4o.'
+    required: false
   azure-openai-api-key:
     description: 'Azure OpenAI API key. Requires azure-openai-endpoint (and optionally azure-openai-deployment).'
     required: false
@@ -112,6 +115,7 @@ runs:
         GEMINI_API_KEY: ${{ inputs.gemini-api-key }}
         OPENAI_COMPATIBLE_API_KEY: ${{ inputs.openai-compatible-api-key }}
         OPENAI_COMPATIBLE_BASE_URL: ${{ inputs.openai-compatible-base-url }}
+        OPENAI_COMPATIBLE_MODEL: ${{ inputs.openai-compatible-model }}
         AZURE_OPENAI_API_KEY: ${{ inputs.azure-openai-api-key }}
         AZURE_OPENAI_ENDPOINT: ${{ inputs.azure-openai-endpoint }}
         AZURE_OPENAI_DEPLOYMENT: ${{ inputs.azure-openai-deployment }}

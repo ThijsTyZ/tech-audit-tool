@@ -81,4 +81,36 @@ describe('OpenAiCompatibleService', () => {
     const models = await service.getAvailableModels();
     expect(models).toEqual(['openai/gpt-4o']);
   });
+
+  it('has no default model for endpoints other than OpenRouter', async () => {
+    service = new OpenAiCompatibleService('compatible-key', 'https://api.mistral.ai/v1');
+    mockList.mockRejectedValue(new Error('Network error'));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    expect(await service.getAvailableModels()).toEqual([]);
+    await expect(service.generate('Hello')).rejects.toThrow('OPENAI_COMPATIBLE_MODEL');
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('uses OPENAI_COMPATIBLE_MODEL for any endpoint', async () => {
+    process.env['OPENAI_COMPATIBLE_MODEL'] = 'mistral-large-latest';
+    service = new OpenAiCompatibleService('compatible-key', 'https://api.mistral.ai/v1');
+    mockCreate.mockResolvedValue({ choices: [{ message: { content: 'ok' } }] });
+
+    await service.generate('Hello');
+
+    expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ model: 'mistral-large-latest' }),
+    );
+  });
+
+  it('uses a model selected interactively when no default exists', async () => {
+    service = new OpenAiCompatibleService('compatible-key', 'http://localhost:1234/v1');
+    service.setModel('local-model');
+    mockCreate.mockResolvedValue({ choices: [{ message: { content: 'ok' } }] });
+
+    await service.generate('Hello');
+
+    expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'local-model' }));
+  });
 });

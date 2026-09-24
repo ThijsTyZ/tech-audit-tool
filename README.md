@@ -170,6 +170,7 @@ npm run audit -- . --gemini-key $GEMINI_API_KEY --provider gemini
 
 # OpenAI-compatible (OpenRouter, Mistral, Groq, LiteLLM, LM Studio, …)
 export OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1
+export OPENAI_COMPATIBLE_MODEL=openai/gpt-4o # required for non-OpenRouter endpoints
 npm run audit -- . --openai-compatible-key $OPENAI_COMPATIBLE_API_KEY --provider openai-compatible
 
 # Azure OpenAI — deployment name is the model id passed to the API
@@ -451,6 +452,7 @@ Inputs (all optional except none — everything has a sensible default):
 | `gemini-api-key`             | Enables AI-powered aspects (Google Gemini)                                                                 | unset                      |
 | `openai-compatible-api-key`  | API key for an OpenAI-compatible endpoint                                                                  | unset                      |
 | `openai-compatible-base-url` | Base URL for OpenAI-compatible API (required with compatible key)                                          | unset                      |
+| `openai-compatible-model`    | Model id for the compatible endpoint (required unless the endpoint is OpenRouter)                          | unset                      |
 | `azure-openai-api-key`       | Azure OpenAI API key                                                                                       | unset                      |
 | `azure-openai-endpoint`      | Azure OpenAI resource URL (e.g. `https://my-resource.openai.azure.com`)                                    | unset                      |
 | `azure-openai-deployment`    | Azure deployment name (defaults to `gpt-4o`; set `AZURE_OPENAI_DEPLOYMENT` in env)                         | unset                      |
@@ -713,7 +715,7 @@ Or configure it in `.techauditrc.json`:
 | `GEMINI_MODEL`               | Gemini model to use (e.g. `gemini-2.5-flash`)                                                              |
 | `OPENAI_COMPATIBLE_API_KEY`  | API key for OpenAI-compatible endpoints (OpenRouter, Mistral, Groq, …)                                     |
 | `OPENAI_COMPATIBLE_BASE_URL` | Base URL for the compatible endpoint (e.g. `https://openrouter.ai/api/v1`)                                 |
-| `OPENAI_COMPATIBLE_MODEL`    | Default model id for OpenAI-compatible providers                                                           |
+| `OPENAI_COMPATIBLE_MODEL`    | Model id for OpenAI-compatible providers (required unless the base URL is OpenRouter)                      |
 | `AZURE_OPENAI_API_KEY`       | Azure OpenAI API key                                                                                       |
 | `AZURE_OPENAI_ENDPOINT`      | Azure resource URL; `/openai/v1` is appended when omitted                                                  |
 | `AZURE_OPENAI_DEPLOYMENT`    | Azure deployment name used as the `model` parameter                                                        |
