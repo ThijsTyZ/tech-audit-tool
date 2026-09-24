@@ -58,6 +58,7 @@ describe('GeminiService', () => {
     const models = await service.getAvailableModels();
     expect(models).toContain('gemini-2.5-flash');
     expect(models).not.toContain('gemini-1.5-pro');
+    expect(models).not.toContain('gemini-2.0-flash');
   });
 
   it('returns an empty string when the response has no text', async () => {

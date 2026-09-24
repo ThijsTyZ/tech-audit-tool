@@ -66,6 +66,17 @@ describe('AzureOpenAiService', () => {
     expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-4o' }));
   });
 
+  it('offers only the configured deployment, without listing base models', async () => {
+    process.env['AZURE_OPENAI_DEPLOYMENT'] = 'my-gpt-4o-deployment';
+    service = new AzureOpenAiService('azure-key', 'https://my-resource.openai.azure.com/openai/v1');
+    mockList.mockResolvedValue({ data: [{ id: 'gpt-4o' }, { id: 'gpt-4.1' }] });
+
+    const models = await service.getAvailableModels();
+
+    expect(models).toEqual(['my-gpt-4o-deployment']);
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
   it('returns chat completion text', async () => {
     mockCreate.mockResolvedValue({
       choices: [{ message: { content: 'azure response' } }],
