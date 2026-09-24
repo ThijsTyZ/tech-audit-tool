@@ -48,6 +48,16 @@ describe('aiProviderCredentials', () => {
 
       expect(resolveOpenAiCompatibleCredentials({})).toBeUndefined();
     });
+
+    it('allows unauthenticated local endpoints with a placeholder key', () => {
+      process.env['OPENAI_COMPATIBLE_API_KEY'] = '';
+      process.env['OPENAI_COMPATIBLE_BASE_URL'] = 'http://localhost:1234/v1';
+
+      expect(resolveOpenAiCompatibleCredentials({})).toEqual({
+        apiKey: 'not-needed',
+        baseUrl: 'http://localhost:1234/v1',
+      });
+    });
   });
 
   describe('resolveAzureOpenAiCredentials', () => {

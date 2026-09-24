@@ -173,6 +173,10 @@ export OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1
 export OPENAI_COMPATIBLE_MODEL=openai/gpt-4o # required for non-OpenRouter endpoints
 npm run audit -- . --openai-compatible-key $OPENAI_COMPATIBLE_API_KEY --provider openai-compatible
 
+# Local server without auth (e.g. LM Studio): no key needed
+OPENAI_COMPATIBLE_BASE_URL=http://localhost:1234/v1 OPENAI_COMPATIBLE_MODEL=<model-id> \
+  npm run audit -- . --provider openai-compatible
+
 # Azure OpenAI — deployment name is the model id passed to the API
 export AZURE_OPENAI_ENDPOINT=https://my-resource.openai.azure.com
 export AZURE_OPENAI_DEPLOYMENT=gpt-4o
@@ -450,12 +454,12 @@ Inputs (all optional except none — everything has a sensible default):
 | `openai-api-key`             | Enables AI-powered aspects (OpenAI), used instead of Anthropic when set                                    | unset                      |
 | `xai-api-key`                | Enables AI-powered aspects (xAI Grok)                                                                      | unset                      |
 | `gemini-api-key`             | Enables AI-powered aspects (Google Gemini)                                                                 | unset                      |
-| `openai-compatible-api-key`  | API key for an OpenAI-compatible endpoint                                                                  | unset                      |
-| `openai-compatible-base-url` | Base URL for OpenAI-compatible API (required with compatible key)                                          | unset                      |
+| `openai-compatible-api-key`  | API key for an OpenAI-compatible endpoint (optional for unauthenticated local servers)                     | unset                      |
+| `openai-compatible-base-url` | Base URL for OpenAI-compatible API (enables the provider)                                                  | unset                      |
 | `openai-compatible-model`    | Model id for the compatible endpoint (required unless the endpoint is OpenRouter)                          | unset                      |
 | `azure-openai-api-key`       | Azure OpenAI API key                                                                                       | unset                      |
 | `azure-openai-endpoint`      | Azure OpenAI resource URL (e.g. `https://my-resource.openai.azure.com`)                                    | unset                      |
-| `azure-openai-deployment`    | Azure deployment name (defaults to `gpt-4o`; set `AZURE_OPENAI_DEPLOYMENT` in env)                         | unset                      |
+| `azure-openai-deployment`    | Azure deployment name (defaults to `gpt-4o`)                                                               | unset                      |
 | `provider`                   | Force AI provider (`anthropic`, `openai`, `grok`, `gemini`, `azure-openai`, `openai-compatible`, `ollama`) | unset (auto-detect keys)   |
 | `report`                     | Report format (`markdown`, `html`, `json`, `sarif`, `pdf`, `github-inline-all`, `github-inline-select`)    | `markdown`                 |
 | `set-commit-status`          | Post a real commit status check for the audit result                                                       | `true`                     |
