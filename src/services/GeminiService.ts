@@ -4,11 +4,7 @@ import { defaultEffort, getEffortSettings } from './aiEffort';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
 import { type AiEffort, type AiService } from './AiService';
 
-const staticGeminiModels: ReadonlyArray<string> = [
-  'gemini-2.5-pro',
-  'gemini-2.5-flash',
-  'gemini-2.0-flash',
-];
+const staticGeminiModels: ReadonlyArray<string> = ['gemini-2.5-pro', 'gemini-2.5-flash'];
 
 export class GeminiService implements AiService {
   private readonly client: GoogleGenAI;

@@ -28,20 +28,10 @@ export class AzureOpenAiService implements AiService {
     this.effort = effort;
   }
 
-  public async getAvailableModels(): Promise<ReadonlyArray<string>> {
-    try {
-      const response = await this.client.models.list();
-      const models = response.data.map((model) => model.id);
-      if (models.length > 0) {
-        return models;
-      }
-    } catch (error) {
-      console.warn(
-        'Failed to fetch deployments from Azure OpenAI, falling back to configured deployment name.',
-        error,
-      );
-    }
-    return [this.model];
+  public getAvailableModels(): Promise<ReadonlyArray<string>> {
+    // Azure's `/models` endpoint lists base model IDs, not the resource's deployment names, and
+    // chat requests must target a deployment. Only the configured deployment is a valid choice.
+    return Promise.resolve([this.model]);
   }
 
   public async generate(prompt: string, systemPrompt?: string): Promise<string> {
