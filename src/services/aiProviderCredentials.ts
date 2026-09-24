@@ -25,19 +25,23 @@ export function firstNonBlank(...values: ReadonlyArray<string | undefined>): str
   return values.find((value) => value !== undefined && value.trim() !== '');
 }
 
+/**
+ * Local servers such as LM Studio accept unauthenticated requests, but the OpenAI client refuses
+ * to start without a non-empty key, so a harmless placeholder is sent instead.
+ */
+const unauthenticatedApiKeyPlaceholder = 'not-needed';
+
 export function resolveOpenAiCompatibleCredentials(
   options: AiKeyOptions,
 ): OpenAiCompatibleCredentials | undefined {
-  const apiKey = firstNonBlank(
-    options.openAiCompatibleKey,
-    process.env['OPENAI_COMPATIBLE_API_KEY'],
-  );
   const baseUrl = firstNonBlank(process.env['OPENAI_COMPATIBLE_BASE_URL']);
-  if (apiKey === undefined || baseUrl === undefined) {
+  if (baseUrl === undefined) {
     return undefined;
   }
   return {
-    apiKey,
+    apiKey:
+      firstNonBlank(options.openAiCompatibleKey, process.env['OPENAI_COMPATIBLE_API_KEY']) ??
+      unauthenticatedApiKeyPlaceholder,
     baseUrl: baseUrl.replace(/\/$/, ''),
   };
 }

@@ -32,7 +32,7 @@ inputs:
     description: 'Google API key for Gemini-powered aspects. Leave unset to run without Gemini.'
     required: false
   openai-compatible-api-key:
-    description: 'API key for an OpenAI-compatible endpoint (OpenRouter, Mistral, Groq, etc.). Requires openai-compatible-base-url.'
+    description: 'API key for an OpenAI-compatible endpoint (OpenRouter, Mistral, Groq, etc.). Requires openai-compatible-base-url; optional for unauthenticated local servers.'
     required: false
   openai-compatible-base-url:
     description: 'Base URL for the OpenAI-compatible API (e.g. https://openrouter.ai/api/v1).'
@@ -47,7 +47,7 @@ inputs:
     description: 'Azure OpenAI resource URL (e.g. https://my-resource.openai.azure.com).'
     required: false
   azure-openai-deployment:
-    description: 'Azure OpenAI deployment name (maps to AZURE_OPENAI_DEPLOYMENT).'
+    description: 'Azure OpenAI deployment name. Defaults to gpt-4o. Use this input rather than setting AZURE_OPENAI_DEPLOYMENT, which the action overwrites.'
     required: false
   provider:
     description: 'Force AI provider (anthropic, openai, grok, gemini, azure-openai, openai-compatible, or ollama). Leave unset to auto-detect from API keys.'
