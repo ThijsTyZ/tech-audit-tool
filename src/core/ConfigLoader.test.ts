@@ -299,6 +299,26 @@ describe('loadConfig', () => {
       expect(config.profile).toBe('production');
     });
 
+    it('keeps config sections the profile merge does not enumerate', async () => {
+      const configData = {
+        profile: 'production',
+        remediation: { maxFixes: 3 },
+        gate: { minConfidence: 'high' },
+        cache: { enabled: false },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+
+      expect(config.profile).toBe('production');
+      expect(config.remediation).toEqual({ maxFixes: 3 });
+      expect(config.gate).toEqual({ minConfidence: 'high' });
+      expect(config.cache).toEqual({ enabled: false });
+      // The profile's own defaults still apply to the fields it does define.
+      expect(config.thresholds?.overall).toBe(65);
+    });
+
     it('preserves securityScoreCap when other fields are sanitized', async () => {
       const configData = {
         securityScoreCap: 72,
@@ -760,6 +780,65 @@ describe('loadConfig', () => {
       expect(config.weights).toEqual({ security: 3 });
       expect(config.concurrency).toBe(2);
       expect('extends' in config).toBe(false);
+    });
+  });
+
+  describe('remediation config', () => {
+    it('keeps a valid remediation section', async () => {
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(
+        Buffer.from(
+          JSON.stringify({
+            concurrency: 2,
+            remediation: {
+              minSeverity: 'high',
+              minConfidence: 'high',
+              maxFixes: 5,
+              maxFiles: 3,
+              maxChangedLinesPerFix: 25,
+              excludePaths: ['src/generated/**'],
+              verifyCommands: ['npm run lint', 'npm test'],
+              isVerificationEnabled: true,
+            },
+          }),
+        ),
+      );
+
+      const config = await loadConfig('/project');
+
+      expect(config.remediation).toEqual({
+        minSeverity: 'high',
+        minConfidence: 'high',
+        maxFixes: 5,
+        maxFiles: 3,
+        maxChangedLinesPerFix: 25,
+        excludePaths: ['src/generated/**'],
+        verifyCommands: ['npm run lint', 'npm test'],
+        isVerificationEnabled: true,
+      });
+    });
+
+    it('drops invalid remediation fields and warns', async () => {
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(
+        Buffer.from(
+          JSON.stringify({
+            remediation: {
+              minSeverity: 'urgent',
+              minConfidence: 'certain',
+              maxFixes: 0,
+              excludePaths: 'src/**',
+              verifyCommands: ['npm test'],
+            },
+          }),
+        ),
+      );
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(config.remediation).toEqual({ verifyCommands: ['npm test'] });
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('remediation.minSeverity'));
     });
   });
 

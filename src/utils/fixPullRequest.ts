@@ -111,3 +111,34 @@ export function openFixPullRequest(options: OpenFixPullRequestOptions): OpenFixP
     };
   }
 }
+
+export interface LinkFixPullRequestOptions {
+  readonly cwd: string;
+  /** Pull request whose audit produced the fixes. */
+  readonly sourcePullRequestNumber: number;
+  readonly fixPullRequestUrl: string;
+  readonly runner?: CommandRunner;
+}
+
+/**
+ * Comments on the audited pull request with a link to the fix pull request, so
+ * the remediation is visible from where the issues were reported.
+ *
+ * Returns a warning when the comment could not be posted; a missing link is
+ * never a reason to fail a run whose fixes already landed on a branch.
+ */
+export function linkFixPullRequestToSource(options: LinkFixPullRequestOptions): string | undefined {
+  const { cwd, sourcePullRequestNumber, fixPullRequestUrl } = options;
+  const runner = options.runner ?? defaultRunner;
+  const body = `🤖 tech-audit opened an automated fix pull request for issues found on this PR: ${fixPullRequestUrl}`;
+
+  try {
+    runner.run('gh', ['pr', 'comment', sourcePullRequestNumber.toString(), '--body', body], cwd);
+    return undefined;
+  } catch (error) {
+    return (
+      `Could not link the fix pull request from #${sourcePullRequestNumber.toString()}: ` +
+      `${String(error)}. Link it manually: ${fixPullRequestUrl}`
+    );
+  }
+}

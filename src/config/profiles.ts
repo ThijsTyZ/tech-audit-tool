@@ -140,7 +140,15 @@ export function mergeConfigWithProfile(
   };
   const thresholds = mergedThresholds();
 
+  // Every config section this function does not merge explicitly (gate, cache,
+  // remediation, techDebt, …) is carried over untouched: rebuilding the object
+  // from the enumerated fields alone would silently drop them for every project
+  // that sets a profile. `extends` is dropped because it was already resolved.
+  const preservedUserConfig: Record<string, unknown> = { ...userConfig };
+  delete preservedUserConfig['extends'];
+
   return {
+    ...preservedUserConfig,
     profile,
     ...(aspects === undefined ? {} : { aspects }),
     ...(ignore === undefined ? {} : { ignore }),
