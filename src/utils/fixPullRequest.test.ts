@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { type CommandRunner, openFixPullRequest } from './fixPullRequest';
+import {
+  type CommandRunner,
+  linkFixPullRequestToSource,
+  openFixPullRequest,
+} from './fixPullRequest';
 
 interface RecordedCall {
   readonly command: string;
@@ -114,5 +118,39 @@ describe('openFixPullRequest', () => {
     expect(result.didPush).toBe(true);
     expect(result.pullRequestUrl).toBeUndefined();
     expect(result.warning).toMatch(/gh pr create/i);
+  });
+});
+
+describe('linkFixPullRequestToSource', () => {
+  it('comments the fix pull request URL on the audited pull request', () => {
+    const { runner, calls } = createRunner(() => '');
+
+    const warning = linkFixPullRequestToSource({
+      cwd: '/repo',
+      sourcePullRequestNumber: 7,
+      fixPullRequestUrl: 'https://github.com/acme/app/pull/42',
+      runner,
+    });
+
+    expect(warning).toBeUndefined();
+    expect(calls[0]?.command).toBe('gh');
+    expect(calls[0]?.commandArguments.slice(0, 3)).toEqual(['pr', 'comment', '7']);
+    expect(calls[0]?.commandArguments.at(-1)).toContain('https://github.com/acme/app/pull/42');
+  });
+
+  it('returns a warning instead of throwing when the comment fails', () => {
+    const { runner } = createRunner(() => {
+      throw new Error('gh not authenticated');
+    });
+
+    const warning = linkFixPullRequestToSource({
+      cwd: '/repo',
+      sourcePullRequestNumber: 7,
+      fixPullRequestUrl: 'https://github.com/acme/app/pull/42',
+      runner,
+    });
+
+    expect(warning).toContain('Could not link the fix pull request from #7');
+    expect(warning).toContain('https://github.com/acme/app/pull/42');
   });
 });

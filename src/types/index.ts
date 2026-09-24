@@ -245,6 +245,40 @@ export interface AuditConfig {
   readonly sbom?: SbomConfig;
   readonly bundleBudget?: BundleBudgetConfig;
   readonly techDebt?: TechDebtConfig;
+  readonly remediation?: RemediationConfig;
+}
+
+/**
+ * Guardrails for agentic remediation (`--apply-fixes` / `--fix-pr`): which AI
+ * fix suggestions may touch the working tree, how much they may change, and
+ * which commands must pass before a fix pull request is opened.
+ */
+export interface RemediationConfig {
+  /** Lowest issue severity an auto-applied fix may address. Defaults to `medium`. */
+  readonly minSeverity?: Severity;
+  /** Lowest issue confidence an auto-applied fix may address. Defaults to `medium`. */
+  readonly minConfidence?: Confidence;
+  /** Maximum number of fixes applied in one run. Defaults to 20. */
+  readonly maxFixes?: number;
+  /** Maximum number of files touched in one run. Defaults to 10. */
+  readonly maxFiles?: number;
+  /** Maximum number of code lines a single fix may replace. Defaults to 40. */
+  readonly maxChangedLinesPerFix?: number;
+  /**
+   * Gitignore-style patterns for files the remediator must never edit. Matched
+   * in addition to — and separately from — the built-in list (lockfiles, build
+   * output, CI config, migrations, …), so a negated pattern here can never
+   * unignore a built-in protected path.
+   */
+  readonly excludePaths?: ReadonlyArray<string>;
+  /**
+   * Shell commands that must all succeed after the fixes are applied. When
+   * omitted, the available `lint`, `type-check` and `test` npm scripts are used.
+   * An empty array disables verification.
+   */
+  readonly verifyCommands?: ReadonlyArray<string>;
+  /** Set to false to open a fix pull request without running verification. */
+  readonly isVerificationEnabled?: boolean;
 }
 
 /** Tunes the tech-debt-in-time/money estimate (`AuditResult.techDebt`). */

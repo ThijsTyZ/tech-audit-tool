@@ -12,6 +12,7 @@ import {
   type DiffAwareMode,
   type PrSizeConfig,
   type PrSizeFileTypeWeights,
+  type RemediationConfig,
   type SbomConfig,
   type Severity,
   type TechDebtConfig,
@@ -971,6 +972,117 @@ function validateTechDebtConfig(
   return Object.keys(sanitized).length === 0 ? undefined : sanitized;
 }
 
+const validSeverityLevels = new Set<Severity>(['info', 'low', 'medium', 'high', 'critical']);
+
+function validateOptionalStringArray(
+  value: unknown,
+  fieldName: string,
+  configPath: string,
+): ReadonlyArray<string> | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+    console.warn(
+      `Warning: Invalid value for "${fieldName}" in ${configPath}. ` +
+        `Expected an array of strings. Ignoring.`,
+    );
+    return undefined;
+  }
+  return value;
+}
+
+function validateRemediationConfig(
+  config: AuditConfig,
+  configPath: string,
+): RemediationConfig | undefined {
+  if (config.remediation === undefined) {
+    return undefined;
+  }
+
+  const rawRemediation: unknown = config.remediation;
+  if (
+    typeof rawRemediation !== 'object' ||
+    rawRemediation === null ||
+    Array.isArray(rawRemediation)
+  ) {
+    console.warn(
+      `Warning: Invalid value for "remediation" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  const remediation = config.remediation;
+
+  let minSeverity: Severity | undefined;
+  if (remediation.minSeverity !== undefined) {
+    if (validSeverityLevels.has(remediation.minSeverity)) {
+      minSeverity = remediation.minSeverity;
+    } else {
+      console.warn(
+        `Warning: Invalid value for "remediation.minSeverity" in ${configPath}. ` +
+          `Expected one of info, low, medium, high, critical. Ignoring.`,
+      );
+    }
+  }
+
+  let minConfidence: Confidence | undefined;
+  if (remediation.minConfidence !== undefined) {
+    if (validConfidenceLevels.has(remediation.minConfidence)) {
+      minConfidence = remediation.minConfidence;
+    } else {
+      console.warn(
+        `Warning: Invalid value for "remediation.minConfidence" in ${configPath}. ` +
+          `Expected one of low, medium, high. Ignoring.`,
+      );
+    }
+  }
+
+  const maxFixes = validatePositiveInteger(
+    remediation.maxFixes,
+    'remediation.maxFixes',
+    configPath,
+  );
+  const maxFiles = validatePositiveInteger(
+    remediation.maxFiles,
+    'remediation.maxFiles',
+    configPath,
+  );
+  const maxChangedLinesPerFix = validatePositiveInteger(
+    remediation.maxChangedLinesPerFix,
+    'remediation.maxChangedLinesPerFix',
+    configPath,
+  );
+  const excludePaths = validateOptionalStringArray(
+    remediation.excludePaths,
+    'remediation.excludePaths',
+    configPath,
+  );
+  const verifyCommands = validateOptionalStringArray(
+    remediation.verifyCommands,
+    'remediation.verifyCommands',
+    configPath,
+  );
+  const isVerificationEnabled = validateOptionalBoolean(
+    remediation.isVerificationEnabled,
+    'remediation.isVerificationEnabled',
+    configPath,
+  );
+
+  const sanitized: RemediationConfig = {
+    ...(minSeverity === undefined ? {} : { minSeverity }),
+    ...(minConfidence === undefined ? {} : { minConfidence }),
+    ...(maxFixes === undefined ? {} : { maxFixes }),
+    ...(maxFiles === undefined ? {} : { maxFiles }),
+    ...(maxChangedLinesPerFix === undefined ? {} : { maxChangedLinesPerFix }),
+    ...(excludePaths === undefined ? {} : { excludePaths }),
+    ...(verifyCommands === undefined ? {} : { verifyCommands }),
+    ...(isVerificationEnabled === undefined ? {} : { isVerificationEnabled }),
+  };
+
+  return Object.keys(sanitized).length === 0 ? undefined : sanitized;
+}
+
 function validateAndSanitizeConfig(config: AuditConfig, configPath: string): AuditConfig {
   const sanitizedWeights = validateCategoryWeights(config, configPath);
   const sanitizedAspectWeights = validateAspectWeights(config, configPath);
@@ -1002,6 +1114,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedSbom = validateSbomConfig(config, configPath);
   const sanitizedBundleBudget = validateBundleBudgetConfig(config, configPath);
   const sanitizedTechDebt = validateTechDebtConfig(config, configPath);
+  const sanitizedRemediation = validateRemediationConfig(config, configPath);
 
   const hasWeightsChanged =
     sanitizedWeights !== config.weights || sanitizedAspectWeights !== config.aspectWeights;
@@ -1022,7 +1135,8 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     sanitizedCache !== config.cache ||
     sanitizedSbom !== config.sbom ||
     sanitizedBundleBudget !== config.bundleBudget ||
-    sanitizedTechDebt !== config.techDebt;
+    sanitizedTechDebt !== config.techDebt ||
+    sanitizedRemediation !== config.remediation;
 
   if (!hasWeightsChanged && !hasScalarsChanged && !hasTimeoutsChanged && !hasNewFieldsChanged) {
     return config;
@@ -1050,6 +1164,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedSbom === undefined ? {} : { sbom: sanitizedSbom }),
     ...(sanitizedBundleBudget === undefined ? {} : { bundleBudget: sanitizedBundleBudget }),
     ...(sanitizedTechDebt === undefined ? {} : { techDebt: sanitizedTechDebt }),
+    ...(sanitizedRemediation === undefined ? {} : { remediation: sanitizedRemediation }),
   };
 }
 
