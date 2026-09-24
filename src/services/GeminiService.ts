@@ -1,4 +1,4 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GoogleGenAI } from '@google/genai';
 
 import { defaultEffort, getEffortSettings } from './aiEffort';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
@@ -8,16 +8,15 @@ const staticGeminiModels: ReadonlyArray<string> = [
   'gemini-2.5-pro',
   'gemini-2.5-flash',
   'gemini-2.0-flash',
-  'gemini-1.5-pro',
 ];
 
 export class GeminiService implements AiService {
-  private readonly client: GoogleGenerativeAI;
+  private readonly client: GoogleGenAI;
   private model: string;
   private effort: AiEffort = defaultEffort;
 
   public constructor(apiKey: string) {
-    this.client = new GoogleGenerativeAI(apiKey);
+    this.client = new GoogleGenAI({ apiKey });
     this.model = process.env['GEMINI_MODEL'] ?? 'gemini-2.5-flash';
   }
 
@@ -38,19 +37,18 @@ export class GeminiService implements AiService {
 
   public async generate(prompt: string, systemPrompt?: string): Promise<string> {
     const { maxTokens } = getEffortSettings(this.effort);
-    const generativeModel = this.client.getGenerativeModel({
-      model: this.model,
-      systemInstruction: systemPrompt ?? 'You are a helpful assistant.',
-      generationConfig: {
-        maxOutputTokens: maxTokens,
-      },
-    });
 
     for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
       try {
-        const result = await generativeModel.generateContent(prompt);
-        const text = result.response.text();
-        return text;
+        const response = await this.client.models.generateContent({
+          model: this.model,
+          contents: prompt,
+          config: {
+            systemInstruction: systemPrompt ?? 'You are a helpful assistant.',
+            maxOutputTokens: maxTokens,
+          },
+        });
+        return response.text ?? '';
       } catch (error: unknown) {
         const caughtError = error as { message?: string; status?: number; headers?: Headers };
 

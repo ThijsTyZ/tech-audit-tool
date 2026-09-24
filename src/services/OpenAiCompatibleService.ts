@@ -52,7 +52,9 @@ export class OpenAiCompatibleService implements AiService {
       try {
         const response = await this.client.chat.completions.create({
           model: this.model,
-          max_completion_tokens: maxTokens,
+          // Compatible endpoints (Mistral, LM Studio, vLLM, ...) implement the classic
+          // `max_tokens` field; the newer `max_completion_tokens` is OpenAI-specific.
+          max_tokens: maxTokens,
           messages: [
             { role: 'system', content: systemPrompt ?? 'You are a helpful assistant.' },
             { role: 'user', content: prompt },

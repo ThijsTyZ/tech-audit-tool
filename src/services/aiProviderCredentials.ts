@@ -17,12 +17,23 @@ export interface AzureOpenAiCredentials {
   readonly endpoint: string;
 }
 
+/**
+ * Returns the first value that is set and not blank. GitHub Actions passes unset inputs as empty
+ * strings, so `??` alone would let an empty value mask a configured fallback.
+ */
+export function firstNonBlank(...values: ReadonlyArray<string | undefined>): string | undefined {
+  return values.find((value) => value !== undefined && value.trim() !== '');
+}
+
 export function resolveOpenAiCompatibleCredentials(
   options: AiKeyOptions,
 ): OpenAiCompatibleCredentials | undefined {
-  const apiKey = options.openAiCompatibleKey ?? process.env['OPENAI_COMPATIBLE_API_KEY'];
-  const baseUrl = process.env['OPENAI_COMPATIBLE_BASE_URL'];
-  if (apiKey === undefined || apiKey === '' || baseUrl === undefined || baseUrl.trim() === '') {
+  const apiKey = firstNonBlank(
+    options.openAiCompatibleKey,
+    process.env['OPENAI_COMPATIBLE_API_KEY'],
+  );
+  const baseUrl = firstNonBlank(process.env['OPENAI_COMPATIBLE_BASE_URL']);
+  if (apiKey === undefined || baseUrl === undefined) {
     return undefined;
   }
   return {
@@ -34,14 +45,9 @@ export function resolveOpenAiCompatibleCredentials(
 export function resolveAzureOpenAiCredentials(
   options: AiKeyOptions,
 ): AzureOpenAiCredentials | undefined {
-  const apiKey = options.azureOpenAiKey ?? process.env['AZURE_OPENAI_API_KEY'];
-  const rawEndpoint = process.env['AZURE_OPENAI_ENDPOINT'];
-  if (
-    apiKey === undefined ||
-    apiKey === '' ||
-    rawEndpoint === undefined ||
-    rawEndpoint.trim() === ''
-  ) {
+  const apiKey = firstNonBlank(options.azureOpenAiKey, process.env['AZURE_OPENAI_API_KEY']);
+  const rawEndpoint = firstNonBlank(process.env['AZURE_OPENAI_ENDPOINT']);
+  if (apiKey === undefined || rawEndpoint === undefined) {
     return undefined;
   }
   const trimmed = rawEndpoint.replace(/\/$/, '');
@@ -50,24 +56,25 @@ export function resolveAzureOpenAiCredentials(
 }
 
 export function resolveGeminiApiKeyFromOptions(options: AiKeyOptions): string | undefined {
-  const apiKey =
-    options.geminiKey ?? process.env['GEMINI_API_KEY'] ?? process.env['GOOGLE_API_KEY'];
-  if (apiKey === undefined || apiKey === '') {
-    return undefined;
-  }
-  return apiKey;
+  return firstNonBlank(
+    options.geminiKey,
+    process.env['GEMINI_API_KEY'],
+    process.env['GOOGLE_API_KEY'],
+  );
 }
 
 export function hasAnyCloudAiCredentials(options: AiKeyOptions): boolean {
-  return Boolean(
-    options.anthropicKey ??
-    process.env['ANTHROPIC_API_KEY'] ??
-    options.openaiKey ??
-    process.env['OPENAI_API_KEY'] ??
-    options.grokKey ??
-    process.env['XAI_API_KEY'] ??
-    resolveGeminiApiKeyFromOptions(options) ??
-    resolveAzureOpenAiCredentials(options) ??
-    resolveOpenAiCompatibleCredentials(options),
+  return (
+    firstNonBlank(
+      options.anthropicKey,
+      process.env['ANTHROPIC_API_KEY'],
+      options.openaiKey,
+      process.env['OPENAI_API_KEY'],
+      options.grokKey,
+      process.env['XAI_API_KEY'],
+      resolveGeminiApiKeyFromOptions(options),
+    ) !== undefined ||
+    resolveAzureOpenAiCredentials(options) !== undefined ||
+    resolveOpenAiCompatibleCredentials(options) !== undefined
   );
 }

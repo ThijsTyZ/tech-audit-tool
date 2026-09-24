@@ -2,17 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GeminiService } from './GeminiService';
 
-const { mockGenerateContent, mockGetGenerativeModel } = vi.hoisted(() => ({
+const { mockGenerateContent } = vi.hoisted(() => ({
   mockGenerateContent: vi.fn(),
-  mockGetGenerativeModel: vi.fn(),
 }));
 
-vi.mock('@google/generative-ai', () => ({
-  GoogleGenerativeAI: vi.fn(function makeGoogleClient(): {
-    getGenerativeModel: ReturnType<typeof vi.fn>;
+vi.mock('@google/genai', () => ({
+  GoogleGenAI: vi.fn(function makeGoogleClient(): {
+    models: { generateContent: ReturnType<typeof vi.fn> };
   } {
     return {
-      getGenerativeModel: mockGetGenerativeModel,
+      models: { generateContent: mockGenerateContent },
     };
   }),
 }));
@@ -23,9 +22,6 @@ describe('GeminiService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     delete process.env['GEMINI_MODEL'];
-    mockGetGenerativeModel.mockReturnValue({
-      generateContent: mockGenerateContent,
-    });
     service = new GeminiService('gemini-test-key');
   });
 
@@ -35,34 +31,39 @@ describe('GeminiService', () => {
   });
 
   it('returns text from generateContent', async () => {
-    mockGenerateContent.mockResolvedValue({
-      response: {
-        text: () => 'gemini response',
-      },
-    });
+    mockGenerateContent.mockResolvedValue({ text: 'gemini response' });
 
     const result = await service.generate('Hello');
     expect(result).toBe('gemini response');
   });
 
   it('passes system instruction and max output tokens from effort', async () => {
-    mockGenerateContent.mockResolvedValue({
-      response: { text: () => 'ok' },
-    });
+    mockGenerateContent.mockResolvedValue({ text: 'ok' });
 
     service.setEffort('high');
     await service.generate('user prompt', 'Be precise.');
 
-    const callArgument = mockGetGenerativeModel.mock.calls[0]?.[0] as {
-      systemInstruction: string;
-      generationConfig: { maxOutputTokens: number };
+    const callArgument = mockGenerateContent.mock.calls[0]?.[0] as {
+      model: string;
+      contents: string;
+      config: { systemInstruction: string; maxOutputTokens: number };
     };
-    expect(callArgument.systemInstruction).toBe('Be precise.');
-    expect(callArgument.generationConfig.maxOutputTokens).toBe(16_384);
+    expect(callArgument.model).toBe('gemini-2.5-flash');
+    expect(callArgument.contents).toBe('user prompt');
+    expect(callArgument.config.systemInstruction).toBe('Be precise.');
+    expect(callArgument.config.maxOutputTokens).toBe(16_384);
   });
 
   it('returns a static model list', async () => {
     const models = await service.getAvailableModels();
     expect(models).toContain('gemini-2.5-flash');
+    expect(models).not.toContain('gemini-1.5-pro');
+  });
+
+  it('returns an empty string when the response has no text', async () => {
+    mockGenerateContent.mockResolvedValue({ text: undefined });
+
+    const result = await service.generate('Hello');
+    expect(result).toBe('');
   });
 });

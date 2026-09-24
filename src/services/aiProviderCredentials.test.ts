@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  firstNonBlank,
+  hasAnyCloudAiCredentials,
   resolveAzureOpenAiCredentials,
   resolveOpenAiCompatibleCredentials,
   resolveGeminiApiKeyFromOptions,
@@ -14,6 +16,19 @@ describe('aiProviderCredentials', () => {
     delete process.env['AZURE_OPENAI_ENDPOINT'];
     delete process.env['GEMINI_API_KEY'];
     delete process.env['GOOGLE_API_KEY'];
+    delete process.env['ANTHROPIC_API_KEY'];
+    delete process.env['OPENAI_API_KEY'];
+    delete process.env['XAI_API_KEY'];
+  });
+
+  describe('firstNonBlank', () => {
+    it('skips undefined, empty and whitespace-only values', () => {
+      expect(firstNonBlank(undefined, '', '  ', 'value', 'other')).toBe('value');
+    });
+
+    it('returns undefined when no value is set', () => {
+      expect(firstNonBlank(undefined, '')).toBeUndefined();
+    });
   });
 
   describe('resolveOpenAiCompatibleCredentials', () => {
@@ -59,6 +74,32 @@ describe('aiProviderCredentials', () => {
       process.env['GOOGLE_API_KEY'] = 'google-key';
 
       expect(resolveGeminiApiKeyFromOptions({})).toBe('gemini-key');
+    });
+
+    it('falls back to GOOGLE_API_KEY when GEMINI_API_KEY is empty', () => {
+      process.env['GEMINI_API_KEY'] = '';
+      process.env['GOOGLE_API_KEY'] = 'google-key';
+
+      expect(resolveGeminiApiKeyFromOptions({})).toBe('google-key');
+    });
+  });
+
+  describe('hasAnyCloudAiCredentials', () => {
+    it('detects a later provider key when earlier env vars are empty strings', () => {
+      process.env['ANTHROPIC_API_KEY'] = '';
+      process.env['OPENAI_API_KEY'] = '';
+      process.env['XAI_API_KEY'] = '';
+      process.env['GEMINI_API_KEY'] = '';
+      process.env['GOOGLE_API_KEY'] = 'google-key';
+
+      expect(hasAnyCloudAiCredentials({})).toBe(true);
+    });
+
+    it('returns false when every provider env var is empty', () => {
+      process.env['ANTHROPIC_API_KEY'] = '';
+      process.env['OPENAI_API_KEY'] = '';
+
+      expect(hasAnyCloudAiCredentials({})).toBe(false);
     });
   });
 });
