@@ -63,6 +63,17 @@ describe('OpenAiCompatibleService', () => {
     expect(call).not.toHaveProperty('reasoning_effort');
   });
 
+  it('sends max_tokens instead of the OpenAI-specific max_completion_tokens', async () => {
+    mockCreate.mockResolvedValue({ choices: [{ message: { content: 'ok' } }] });
+
+    service.setEffort('high');
+    await service.generate('Hello');
+
+    const call = mockCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(call['max_tokens']).toBe(16_384);
+    expect(call).not.toHaveProperty('max_completion_tokens');
+  });
+
   it('falls back to the configured model when model listing fails', async () => {
     mockList.mockRejectedValue(new Error('Network error'));
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);

@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 
 import { defaultEffort, getEffortSettings } from './aiEffort';
+import { firstNonBlank } from './aiProviderCredentials';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
 import { type AiEffort, type AiService } from './AiService';
 
@@ -16,7 +17,7 @@ export class AzureOpenAiService implements AiService {
       apiKey,
       baseURL: endpoint,
     });
-    this.model = process.env['AZURE_OPENAI_DEPLOYMENT'] ?? defaultAzureDeployment;
+    this.model = firstNonBlank(process.env['AZURE_OPENAI_DEPLOYMENT']) ?? defaultAzureDeployment;
   }
 
   public setModel(model: string): void {

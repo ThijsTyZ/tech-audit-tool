@@ -56,6 +56,16 @@ describe('AzureOpenAiService', () => {
     );
   });
 
+  it('falls back to the default deployment when the deployment env var is blank', async () => {
+    process.env['AZURE_OPENAI_DEPLOYMENT'] = '';
+    service = new AzureOpenAiService('azure-key', 'https://my-resource.openai.azure.com/openai/v1');
+    mockCreate.mockResolvedValue({ choices: [{ message: { content: 'ok' } }] });
+
+    await service.generate('test');
+
+    expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-4o' }));
+  });
+
   it('returns chat completion text', async () => {
     mockCreate.mockResolvedValue({
       choices: [{ message: { content: 'azure response' } }],
