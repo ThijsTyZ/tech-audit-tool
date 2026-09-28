@@ -475,4 +475,48 @@ describe('reportGenerator', () => {
       expect(full).toContain('## Summary');
     });
   });
+
+  describe('peer benchmark section', () => {
+    it('is omitted when no benchmark is attached', () => {
+      expect(reportGenerator.generateMarkdown(makeResult())).not.toContain('Peer Benchmark');
+    });
+
+    it('renders the overall percentile and aspect percentiles, lowest first', () => {
+      const markdown = reportGenerator.generateMarkdown(
+        makeResult({
+          benchmark: {
+            cohort: 'react/medium',
+            cohortSize: 12,
+            isFallbackCohort: false,
+            overallPercentile: 64,
+            aspectPercentiles: { prettier: 80, secrets: 25 },
+          },
+        }),
+      );
+
+      expect(markdown).toContain('## 📊 Peer Benchmark');
+      expect(markdown).toContain('64th percentile — cohort: react/medium (12 projects)');
+      expect(markdown.indexOf('| Secrets & Security | 25 |')).toBeLessThan(
+        markdown.indexOf('| Prettier Configuration | 80 |'),
+      );
+    });
+
+    it('explains when the comparison fell back to all projects', () => {
+      const markdown = reportGenerator.generateMarkdown(
+        makeResult({
+          benchmark: {
+            cohort: 'all',
+            cohortSize: 7,
+            isFallbackCohort: true,
+            overallPercentile: 50,
+            aspectPercentiles: {},
+          },
+        }),
+      );
+
+      expect(markdown).toContain('all projects (7; your framework/size cohort is still too small)');
+      expect(markdown).not.toContain('| Aspect | Percentile |');
+      expect(markdown).not.toContain('Lowest first');
+    });
+  });
 });

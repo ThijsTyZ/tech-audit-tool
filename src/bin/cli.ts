@@ -238,6 +238,14 @@ program
     'Write a shareable SVG scorecard (score, grade, improvement streak, achievements) to this path',
   )
   .option(
+    '--benchmark',
+    'Opt in to anonymous peer benchmarking: submit scores only (no code) and report percentiles',
+  )
+  .option(
+    '--benchmark-url <url>',
+    'Benchmark server URL (overrides BENCHMARK_URL); see README "Peer Benchmarking"',
+  )
+  .option(
     '--no-cache',
     'Disable aspect result caching (always re-run every aspect, even if unchanged)',
   )
