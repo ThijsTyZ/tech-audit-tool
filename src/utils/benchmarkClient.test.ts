@@ -84,7 +84,6 @@ describe('benchmarkClient', () => {
       expect(Object.keys(body).toSorted((a, b) => a.localeCompare(b))).toEqual([
         'aspectScores',
         'cohort',
-        'overallScore',
         'projectId',
         'schemaVersion',
       ]);
@@ -102,12 +101,37 @@ describe('benchmarkClient', () => {
         projectName: 'p',
         timestamp: '2026-09-28T12:00:00',
         overallScore: 70,
-        aspects: [],
+        aspects: [
+          {
+            aspectId: 'security' as AspectId,
+            aspectName: 'Security',
+            score: 70,
+            summary: '',
+            details: '',
+            issues: [],
+          },
+        ],
       };
 
       await expect(
         runPeerBenchmark(result, temporaryDirectory, { serverUrl: 'https://b', salt: '' }),
       ).rejects.toThrow('malformed');
+    });
+
+    it('refuses to submit when no aspect ran successfully', async () => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+      const result: AuditResult = {
+        projectName: 'p',
+        timestamp: '2026-09-28T12:00:00',
+        overallScore: 0,
+        aspects: [],
+      };
+
+      await expect(
+        runPeerBenchmark(result, temporaryDirectory, { serverUrl: 'https://b', salt: '' }),
+      ).rejects.toThrow('No successfully executed aspects');
+      expect(fetchMock).not.toHaveBeenCalled();
     });
   });
 });

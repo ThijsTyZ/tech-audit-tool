@@ -2594,8 +2594,11 @@ async function applyPeerBenchmark(
     }
     console.log(
       chalk.cyan(
-        `📊 Peer benchmark: ${benchmark.overallPercentile.toString()}th percentile overall ` +
-          `(cohort ${benchmark.cohort}, ${benchmark.cohortSize.toString()} projects)`,
+        `📊 Peer benchmark: ${
+          benchmark.overallPercentile === undefined
+            ? 'per-aspect percentiles only'
+            : `${benchmark.overallPercentile.toString()}th percentile overall`
+        } (cohort ${benchmark.cohort}, ${benchmark.cohortSize.toString()} projects)`,
       ),
     );
     return { ...result, benchmark };

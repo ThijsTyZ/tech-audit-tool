@@ -6,8 +6,13 @@ import { type ProjectProfile } from './ProjectProfileDetector';
 /**
  * Shared contract between the audit CLI (which submits) and the self-hostable
  * benchmark server (which aggregates). Privacy by construction: a submission
- * carries only numeric scores, a coarse cohort, and a salted one-way project
+ * carries only per-aspect scores, a coarse cohort, and a salted one-way project
  * hash — never code, file paths, issue text, or repository names.
+ *
+ * The audit's own overall score is deliberately not submitted: it depends on the
+ * selected aspects and configured weights, so it isn't comparable across projects.
+ * The server derives a comparable overall score instead (see
+ * `computeBenchmarkComparison`).
  */
 
 export const benchmarkSchemaVersion = 1;
@@ -42,7 +47,7 @@ export interface BenchmarkSubmission {
   /** Salted SHA-256 of the project identity; lets the server keep one entry per project. */
   readonly projectId: string;
   readonly cohort: BenchmarkCohort;
-  readonly overallScore: number;
+  /** Scores of the aspects that ran successfully; at least one. */
   readonly aspectScores: Readonly<Record<string, number>>;
 }
 
@@ -122,7 +127,6 @@ export function buildBenchmarkSubmission(
     schemaVersion: benchmarkSchemaVersion,
     projectId,
     cohort,
-    overallScore: Math.round(result.overallScore),
     aspectScores,
   };
 }
@@ -165,15 +169,14 @@ export function parseBenchmarkSubmission(value: unknown): BenchmarkSubmissionPar
   ) {
     return { isValid: false, error: 'cohort must have a known framework and sizeBucket' };
   }
-  const overallScore = value['overallScore'];
-  if (!isScore(overallScore)) {
-    return { isValid: false, error: 'overallScore must be an integer between 0 and 100' };
-  }
   const rawAspectScores = value['aspectScores'];
   if (!isRecord(rawAspectScores)) {
     return { isValid: false, error: 'aspectScores must be an object' };
   }
   const aspectEntries = Object.entries(rawAspectScores);
+  if (aspectEntries.length === 0) {
+    return { isValid: false, error: 'aspectScores must contain at least one aspect' };
+  }
   if (aspectEntries.length > maximumAspectCount) {
     return {
       isValid: false,
@@ -197,7 +200,6 @@ export function parseBenchmarkSubmission(value: unknown): BenchmarkSubmissionPar
       schemaVersion: benchmarkSchemaVersion,
       projectId,
       cohort: { framework: cohort['framework'], sizeBucket: cohort['sizeBucket'] },
-      overallScore,
       aspectScores,
     },
   };
@@ -214,11 +216,30 @@ export function calculatePercentile(peerScores: ReadonlyArray<number>, score: nu
   return Math.round(((belowCount + equalCount / 2) / peerScores.length) * 100);
 }
 
+/** Unweighted mean over `aspectIds`, or `undefined` when a score is missing. */
+function getMeanScore(
+  aspectScores: Readonly<Record<string, number>>,
+  aspectIds: ReadonlyArray<string>,
+): number | undefined {
+  let total = 0;
+  for (const aspectId of aspectIds) {
+    const score = aspectScores[aspectId];
+    if (score === undefined) return undefined;
+    total += score;
+  }
+  return total / aspectIds.length;
+}
+
 /**
  * Ranks a submission against stored peers (one entry per project, which may
  * include the submission itself). Uses the exact cohort when it meets the
  * k-anonymity floor, otherwise falls back to all projects; returns `undefined`
- * when even that is too small. Aspects with too few peer scores are omitted.
+ * when even that is too small, or when nothing could be ranked.
+ *
+ * - Aspect percentiles use every peer that ran that aspect (omitted below the floor).
+ * - The overall percentile compares the unweighted mean of the submitter's
+ *   aspects against the same mean for peers that ran all of those aspects, so
+ *   aspect selection and configured weights can't distort the comparison.
  */
 export function computeBenchmarkComparison(
   submission: BenchmarkSubmission,
@@ -243,14 +264,26 @@ export function computeBenchmarkComparison(
     }
   }
 
+  const aspectIds = Object.keys(submission.aspectScores);
+  const ownMean = getMeanScore(submission.aspectScores, aspectIds);
+  const peerMeans = comparisonPeers.flatMap((peer) => {
+    const peerMean = getMeanScore(peer.aspectScores, aspectIds);
+    return peerMean === undefined ? [] : [peerMean];
+  });
+  const overallPercentile =
+    ownMean !== undefined && peerMeans.length >= minimumCohortSize
+      ? calculatePercentile(peerMeans, ownMean)
+      : undefined;
+
+  if (overallPercentile === undefined && Object.keys(aspectPercentiles).length === 0) {
+    return undefined;
+  }
+
   return {
     cohort: isFallbackCohort ? 'all' : cohortKey,
     cohortSize: comparisonPeers.length,
     isFallbackCohort,
-    overallPercentile: calculatePercentile(
-      comparisonPeers.map((peer) => peer.overallScore),
-      submission.overallScore,
-    ),
+    ...(overallPercentile === undefined ? {} : { overallPercentile }),
     aspectPercentiles,
   };
 }
@@ -259,22 +292,37 @@ function isPercentile(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
 }
 
-/** Validates a server response before it is trusted into the report. */
+const validCohortLabels: ReadonlySet<string> = new Set([
+  'all',
+  ...benchmarkFrameworks.flatMap((framework) =>
+    benchmarkSizeBuckets.map((sizeBucket) => formatCohort({ framework, sizeBucket })),
+  ),
+]);
+
+/**
+ * Validates a server response before it is trusted into the report. Only known
+ * cohort labels and aspect ids are accepted, so a hostile server can't inject
+ * Markdown/HTML through them.
+ */
 export function parseBenchmarkComparison(value: unknown): BenchmarkComparison | undefined {
   if (!isRecord(value)) return undefined;
   const { cohort, cohortSize, isFallbackCohort, overallPercentile, aspectPercentiles } = value;
   if (
     typeof cohort !== 'string' ||
+    !validCohortLabels.has(cohort) ||
     typeof cohortSize !== 'number' ||
+    !Number.isInteger(cohortSize) ||
+    cohortSize < minimumCohortSize ||
     typeof isFallbackCohort !== 'boolean' ||
-    !isPercentile(overallPercentile) ||
+    isFallbackCohort !== (cohort === 'all') ||
+    (overallPercentile !== undefined && !isPercentile(overallPercentile)) ||
     !isRecord(aspectPercentiles)
   ) {
     return undefined;
   }
   const validAspectPercentiles: Record<string, number> = {};
   for (const [aspectId, percentile] of Object.entries(aspectPercentiles)) {
-    if (isPercentile(percentile)) {
+    if (aspectIdPattern.test(aspectId) && isPercentile(percentile)) {
       validAspectPercentiles[aspectId] = percentile;
     }
   }
@@ -282,7 +330,7 @@ export function parseBenchmarkComparison(value: unknown): BenchmarkComparison | 
     cohort,
     cohortSize,
     isFallbackCohort,
-    overallPercentile,
+    ...(overallPercentile === undefined ? {} : { overallPercentile }),
     aspectPercentiles: validAspectPercentiles,
   };
 }

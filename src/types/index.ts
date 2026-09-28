@@ -100,7 +100,11 @@ export interface BenchmarkComparison {
   readonly cohortSize: number;
   /** True when the exact cohort was too small and the server fell back to all projects. */
   readonly isFallbackCohort: boolean;
-  readonly overallPercentile: number;
+  /**
+   * Percentile of the unweighted mean of this project's benchmarked aspects,
+   * against peers that ran all of them; absent when too few such peers exist.
+   */
+  readonly overallPercentile?: number;
   /** Percentile per aspect id, only for aspects with enough peer data. */
   readonly aspectPercentiles: Readonly<Record<string, number>>;
 }

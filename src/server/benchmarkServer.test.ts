@@ -6,23 +6,26 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createBenchmarkServer } from './benchmarkServer';
-import { BenchmarkStore } from './BenchmarkStore';
+import { BenchmarkStore, type BenchmarkStoreOptions } from './BenchmarkStore';
 import { type BenchmarkSubmission, createAnonymousProjectId } from '../core/Benchmark';
 import { requestBenchmark } from '../utils/benchmarkClient';
 
-function makeSubmission(seed: string, overallScore: number): BenchmarkSubmission {
+function makeSubmission(seed: string, securityScore: number): BenchmarkSubmission {
   return {
     schemaVersion: 1,
     projectId: createAnonymousProjectId(seed, 'salt'),
     cohort: { framework: 'react', sizeBucket: 'medium' },
-    overallScore,
-    aspectScores: { security: overallScore },
+    aspectScores: { security: securityScore },
   };
+}
+
+function makeStore(overrides?: Partial<BenchmarkStoreOptions>): BenchmarkStore {
+  return new BenchmarkStore({ retentionDays: 365, maxProjects: 1000, ...overrides });
 }
 
 async function startServer(store: BenchmarkStore, submitToken?: string): Promise<Server> {
   const server = createBenchmarkServer(
-    submitToken === undefined ? { store } : { store, submitToken },
+    submitToken === undefined ? { store, areOpenSubmissionsAllowed: true } : { store, submitToken },
   );
   await new Promise<void>((resolve) => {
     server.listen(0, '127.0.0.1', resolve);
@@ -69,7 +72,7 @@ describe('benchmark server', () => {
   });
 
   it('withholds percentiles until the cohort reaches the k-anonymity floor', async () => {
-    server = await startServer(new BenchmarkStore(undefined, 365));
+    server = await startServer(makeStore());
     const serverUrl = getBaseUrl(server);
 
     for (const [index, score] of [10, 30, 50, 70].entries()) {
@@ -94,7 +97,7 @@ describe('benchmark server', () => {
   });
 
   it('keeps one entry per project so re-submissions cannot inflate the cohort', async () => {
-    const store = new BenchmarkStore(undefined, 365);
+    const store = makeStore();
     server = await startServer(store);
 
     for (let run = 0; run < 6; run++) {
@@ -108,30 +111,44 @@ describe('benchmark server', () => {
   });
 
   it('rejects invalid submissions with 400', async () => {
-    server = await startServer(new BenchmarkStore(undefined, 365));
+    server = await startServer(makeStore());
 
     const invalid = await postRaw(
       server,
-      JSON.stringify({ ...makeSubmission('a', 50), overallScore: 500 }),
+      JSON.stringify({ ...makeSubmission('a', 50), aspectScores: { security: 500 } }),
     );
     const malformed = await postRaw(server, '{not json');
 
     const invalidBody = (await invalid.json()) as { readonly error: string };
     expect(invalid.status).toBe(400);
-    expect(invalidBody.error).toContain('overallScore');
+    expect(invalidBody.error).toContain('aspectScores');
     expect(malformed.status).toBe(400);
   });
 
   it('rejects oversized bodies with 413', async () => {
-    server = await startServer(new BenchmarkStore(undefined, 365));
+    server = await startServer(makeStore());
 
     const response = await postRaw(server, JSON.stringify({ padding: 'x'.repeat(32 * 1024) }));
 
     expect(response.status).toBe(413);
   });
 
+  it('rejects new projects once the store is full, but still accepts updates', async () => {
+    server = await startServer(makeStore({ maxProjects: 2 }));
+    const serverUrl = getBaseUrl(server);
+    await requestBenchmark({ serverUrl, submission: makeSubmission('a', 50) });
+    await requestBenchmark({ serverUrl, submission: makeSubmission('b', 50) });
+
+    await expect(
+      requestBenchmark({ serverUrl, submission: makeSubmission('c', 50) }),
+    ).rejects.toThrow('503');
+    await expect(
+      requestBenchmark({ serverUrl, submission: makeSubmission('a', 60) }),
+    ).resolves.toBeUndefined();
+  });
+
   it('requires the bearer token when one is configured', async () => {
-    server = await startServer(new BenchmarkStore(undefined, 365), 'org-token');
+    server = await startServer(makeStore(), 'org-token');
     const serverUrl = getBaseUrl(server);
     const submission = makeSubmission('a', 50);
 
@@ -145,7 +162,7 @@ describe('benchmark server', () => {
   });
 
   it('serves health and rejects unknown routes and methods', async () => {
-    server = await startServer(new BenchmarkStore(undefined, 365));
+    server = await startServer(makeStore());
     const baseUrl = getBaseUrl(server);
 
     const health = await fetch(`${baseUrl}/health`);
@@ -159,7 +176,7 @@ describe('benchmark server', () => {
   describe('BenchmarkStore persistence', () => {
     it('persists submissions and reloads them, skipping invalid entries', async () => {
       const dataFile = path.join(temporaryDirectory, 'data', 'benchmark.json');
-      const store = new BenchmarkStore(dataFile, 365);
+      const store = makeStore({ filePath: dataFile });
       await store.add(makeSubmission('a', 40));
       await store.add(makeSubmission('b', 60));
 
@@ -171,25 +188,25 @@ describe('benchmark server', () => {
       );
       await fs.writeFile(dataFile, JSON.stringify(saved));
 
-      const reloaded = new BenchmarkStore(dataFile, 365);
+      const reloaded = makeStore({ filePath: dataFile });
       await reloaded.load();
 
-      expect(reloaded.getSubmissions().map((submission) => submission.overallScore)).toEqual([
-        40, 60,
-      ]);
+      expect(
+        reloaded.getSubmissions().map((submission) => submission.aspectScores['security']),
+      ).toEqual([40, 60]);
     });
 
     it('drops submissions older than the retention window', async () => {
-      const store = new BenchmarkStore(undefined, 30);
+      const store = makeStore({ retentionDays: 30 });
       await store.add(makeSubmission('old', 40), new Date('2026-01-01T00:00:00Z'));
 
       const peers = await store.add(makeSubmission('new', 60), new Date('2026-03-01T00:00:00Z'));
 
-      expect(peers.map((submission) => submission.overallScore)).toEqual([60]);
+      expect(peers.map((submission) => submission.aspectScores['security'])).toEqual([60]);
     });
 
     it('starts empty when the data file does not exist yet', async () => {
-      const store = new BenchmarkStore(path.join(temporaryDirectory, 'missing.json'), 365);
+      const store = makeStore({ filePath: path.join(temporaryDirectory, 'missing.json') });
       await store.load();
       expect(store.size).toBe(0);
     });

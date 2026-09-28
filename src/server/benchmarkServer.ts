@@ -4,11 +4,17 @@ import http from 'node:http';
 import { type BenchmarkStore } from './BenchmarkStore';
 import { computeBenchmarkComparison, parseBenchmarkSubmission } from '../core/Benchmark';
 
-export interface BenchmarkServerOptions {
+/**
+ * Submissions require a bearer token unless open submissions are explicitly
+ * enabled: an unauthenticated public endpoint lets anyone poison the percentiles.
+ */
+export type BenchmarkServerAuthentication =
+  | { readonly submitToken: string; readonly areOpenSubmissionsAllowed?: false }
+  | { readonly submitToken?: undefined; readonly areOpenSubmissionsAllowed: true };
+
+export type BenchmarkServerOptions = BenchmarkServerAuthentication & {
   readonly store: BenchmarkStore;
-  /** When set, submissions must send `Authorization: Bearer <token>`. */
-  readonly submitToken?: string;
-}
+};
 
 /** Submissions are a few hundred bytes; anything much larger is not a real client. */
 const maximumBodyBytes = 16 * 1024;
@@ -77,6 +83,9 @@ async function handleSubmission(
   const parsed = parseBenchmarkSubmission(await readJsonBody(request));
   if (!parsed.isValid) {
     throw new HttpError(400, parsed.error);
+  }
+  if (!options.store.canAccept(parsed.submission.projectId)) {
+    throw new HttpError(503, 'Benchmark store is full; not accepting new projects');
   }
   const peers = await options.store.add(parsed.submission);
   // `null` (not an omitted key) tells the client the cohort is still below the k-anonymity floor.

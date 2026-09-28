@@ -14,30 +14,36 @@ interface StoreFile {
 
 const millisecondsPerDay = 24 * 60 * 60 * 1000;
 
+export interface BenchmarkStoreOptions {
+  /** JSON file to persist to; omit for an in-memory store. */
+  readonly filePath?: string;
+  readonly retentionDays: number;
+  /** Hard cap on distinct projects, bounding memory and disk regardless of traffic. */
+  readonly maxProjects: number;
+}
+
 /**
  * Keeps the latest submission per anonymous project id, so re-running an audit
  * updates a project's position instead of letting one project skew the cohort.
- * Entries older than `retentionDays` are dropped. Persists to a JSON file with
- * atomic writes (temp file + rename); writes are serialized.
+ * Entries older than `retentionDays` are dropped on load, on every submission,
+ * and whenever `pruneExpired` is called (the server runs it periodically).
+ * Persists to a JSON file with atomic writes (temp file + rename); writes are serialized.
  */
 export class BenchmarkStore {
   private readonly entries = new Map<string, StoredSubmission>();
   private pendingWrite: Promise<void> = Promise.resolve();
 
-  public constructor(
-    private readonly filePath: string | undefined,
-    private readonly retentionDays: number,
-  ) {}
+  public constructor(private readonly options: BenchmarkStoreOptions) {}
 
   public get size(): number {
     return this.entries.size;
   }
 
-  public async load(): Promise<void> {
-    if (this.filePath === undefined) return;
+  public async load(now: Date = new Date()): Promise<void> {
+    if (this.options.filePath === undefined) return;
     let raw: string;
     try {
-      raw = await fs.readFile(this.filePath, 'utf8');
+      raw = await fs.readFile(this.options.filePath, 'utf8');
     } catch (error: unknown) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw error;
@@ -49,6 +55,12 @@ export class BenchmarkStore {
         this.entries.set(stored.submission.projectId, stored);
       }
     }
+    await this.pruneExpired(now);
+  }
+
+  /** False when the store is full and this project is not already in it. */
+  public canAccept(projectId: string): boolean {
+    return this.entries.has(projectId) || this.entries.size < this.options.maxProjects;
   }
 
   /** Records a submission and returns every current peer (including this one). */
@@ -57,13 +69,22 @@ export class BenchmarkStore {
     now: Date = new Date(),
   ): Promise<ReadonlyArray<BenchmarkSubmission>> {
     this.entries.set(submission.projectId, { receivedAt: now.toISOString(), submission });
-    this.pruneExpired(now);
+    this.removeExpired(now);
     await this.persist();
     return this.getSubmissions();
   }
 
   public getSubmissions(): ReadonlyArray<BenchmarkSubmission> {
     return [...this.entries.values()].map((entry) => entry.submission);
+  }
+
+  /** Drops entries past the retention window and persists if anything was removed. */
+  public async pruneExpired(now: Date = new Date()): Promise<number> {
+    const removedCount = this.removeExpired(now);
+    if (removedCount > 0) {
+      await this.persist();
+    }
+    return removedCount;
   }
 
   private parseStoredEntry(entry: unknown): StoredSubmission | undefined {
@@ -74,17 +95,20 @@ export class BenchmarkStore {
     return parsed.isValid ? { receivedAt, submission: parsed.submission } : undefined;
   }
 
-  private pruneExpired(now: Date): void {
-    const cutoff = now.getTime() - this.retentionDays * millisecondsPerDay;
+  private removeExpired(now: Date): number {
+    const cutoff = now.getTime() - this.options.retentionDays * millisecondsPerDay;
+    let removedCount = 0;
     for (const [projectId, entry] of this.entries) {
       if (Date.parse(entry.receivedAt) < cutoff) {
         this.entries.delete(projectId);
+        removedCount++;
       }
     }
+    return removedCount;
   }
 
   private persist(): Promise<void> {
-    const filePath = this.filePath;
+    const filePath = this.options.filePath;
     if (filePath === undefined) return Promise.resolve();
     const content = JSON.stringify({ entries: [...this.entries.values()] } satisfies StoreFile);
     const write = async (): Promise<void> => {
