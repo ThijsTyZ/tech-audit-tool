@@ -88,6 +88,27 @@ export interface TechDebtEstimate {
   readonly hoursByCategory: Partial<Readonly<Record<AuditCategory, number>>>;
 }
 
+/**
+ * Where this project's scores rank within an anonymous peer cohort, as returned
+ * by a benchmark server. Percentiles are 0-100: the share of cohort projects
+ * scoring below this one (ties count half).
+ */
+export interface BenchmarkComparison {
+  /** Cohort the percentiles were computed against, e.g. `react/medium` or `all`. */
+  readonly cohort: string;
+  /** Number of distinct projects in that cohort. */
+  readonly cohortSize: number;
+  /** True when the exact cohort was too small and the server fell back to all projects. */
+  readonly isFallbackCohort: boolean;
+  /**
+   * Percentile of the unweighted mean of this project's benchmarked aspects,
+   * against peers that ran all of them; absent when too few such peers exist.
+   */
+  readonly overallPercentile?: number;
+  /** Percentile per aspect id, only for aspects with enough peer data. */
+  readonly aspectPercentiles: Readonly<Record<string, number>>;
+}
+
 export interface AuditResult {
   readonly projectName: string;
   readonly timestamp: string;
@@ -98,6 +119,7 @@ export interface AuditResult {
   readonly filesScanned?: ReadonlyArray<string>;
   readonly qualityDebt?: QualityDebt;
   readonly techDebt?: TechDebtEstimate;
+  readonly benchmark?: BenchmarkComparison;
 }
 
 /** A single resolved import edge from one project file to another. */

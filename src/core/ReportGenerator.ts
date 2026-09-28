@@ -62,6 +62,11 @@ export const reportGenerator = {
       this.addTechDebtSection(lines, result.techDebt, scoreComparison);
     }
 
+    // Anonymous peer benchmark
+    if (result.benchmark !== undefined) {
+      this.addPeerBenchmarkSection(lines, result);
+    }
+
     // Threshold warnings
     if (config?.thresholds !== undefined) {
       this.addThresholdWarnings(lines, result, config.thresholds, aspectCategories);
@@ -302,6 +307,39 @@ export const reportGenerator = {
         );
       }
       lines.push('');
+    }
+  },
+
+  addPeerBenchmarkSection(lines: Array<string>, result: AuditResult): void {
+    const benchmark = result.benchmark;
+    if (benchmark === undefined) return;
+
+    const cohortLabel = benchmark.isFallbackCohort
+      ? `all projects (${benchmark.cohortSize.toString()}; your framework/size cohort is still too small)`
+      : `${benchmark.cohort} (${benchmark.cohortSize.toString()} projects)`;
+    const overallLine =
+      benchmark.overallPercentile === undefined
+        ? '**Overall:** not enough peers ran the same aspects yet'
+        : `**Overall:** ${benchmark.overallPercentile.toString()}th percentile ` +
+          '(unweighted mean of your benchmarked aspects, vs. peers that ran the same aspects)';
+    lines.push('## 📊 Peer Benchmark', '', `**Cohort:** ${cohortLabel}`, overallLine, '');
+
+    const rankedAspects = result.aspects.flatMap((aspect) => {
+      const percentile = benchmark.aspectPercentiles[aspect.aspectId];
+      return percentile === undefined ? [] : [{ name: aspect.aspectName, percentile }];
+    });
+    if (rankedAspects.length > 0) {
+      lines.push('| Aspect | Percentile |', '|---|---|');
+      for (const { name, percentile } of rankedAspects.toSorted(
+        (a, b) => a.percentile - b.percentile,
+      )) {
+        lines.push(`| ${name} | ${percentile.toString()} |`);
+      }
+      lines.push(
+        '',
+        '_Percentile = share of peer projects scoring lower (ties count half). Lowest first: these are where peers do better._',
+        '',
+      );
     }
   },
 
