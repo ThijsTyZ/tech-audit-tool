@@ -94,6 +94,14 @@ async function handleSubmission(
   });
 }
 
+function parsePathname(requestUrl: string | undefined): string {
+  try {
+    return new URL(requestUrl ?? '/', 'http://localhost').pathname;
+  } catch {
+    throw new HttpError(400, 'Malformed request target');
+  }
+}
+
 /**
  * Minimal, dependency-free aggregation server for anonymous peer benchmarks.
  * - `POST /v1/submissions` stores a submission and returns its percentiles.
@@ -102,9 +110,10 @@ async function handleSubmission(
  */
 export function createBenchmarkServer(options: BenchmarkServerOptions): http.Server {
   return http.createServer((request, response) => {
-    const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
-
     const route = async (): Promise<void> => {
+      // Parsed inside `route` so a malformed request target (e.g. `GET http://[`) becomes a 400
+      // instead of a synchronous throw that would crash the process.
+      const pathname = parsePathname(request.url);
       if (pathname === '/health') {
         if (request.method !== 'GET') throw new HttpError(405, 'Method not allowed');
         sendJson(response, 200, { status: 'ok', projects: options.store.size });

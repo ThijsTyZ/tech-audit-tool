@@ -1,7 +1,8 @@
 # Self-hostable peer benchmark server (see README "Peer Benchmarking").
 # Build from the repository root:
 #   docker build -f docker/Dockerfile.benchmarkServer -t tech-audit-benchmark .
-#   docker run -p 8787:8787 -v benchmark-data:/data tech-audit-benchmark
+#   docker run -p 8787:8787 -v benchmark-data:/data -e BENCHMARK_SUBMIT_TOKEN=<token> tech-audit-benchmark
+# The server refuses to start without BENCHMARK_SUBMIT_TOKEN (or BENCHMARK_ALLOW_OPEN_SUBMISSIONS=true).
 FROM node:20-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.json tsconfig.build.json ./
