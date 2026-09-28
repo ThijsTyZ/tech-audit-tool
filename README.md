@@ -150,8 +150,9 @@ tech-audit .
 
 ### AI Providers
 
-AI-powered aspects (and PR/report review) work with Anthropic Claude, OpenAI GPT, xAI Grok, or a
-local [Ollama](https://ollama.com) server — AI is entirely optional and every aspect degrades
+AI-powered aspects (and PR/report review) work with Anthropic Claude, OpenAI GPT, xAI Grok,
+Google Gemini, Azure OpenAI, any OpenAI-compatible API (OpenRouter, Mistral, Groq, LM Studio, …),
+or a local [Ollama](https://ollama.com) server — AI is entirely optional and every aspect degrades
 gracefully when no provider is available.
 
 ```bash
@@ -164,6 +165,23 @@ npm run audit -- . --openai-key $OPENAI_API_KEY --provider openai
 # xAI Grok
 npm run audit -- . --grok-key $XAI_API_KEY --provider grok
 
+# Google Gemini
+npm run audit -- . --gemini-key $GEMINI_API_KEY --provider gemini
+
+# OpenAI-compatible (OpenRouter, Mistral, Groq, LiteLLM, LM Studio, …)
+export OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1
+export OPENAI_COMPATIBLE_MODEL=openai/gpt-4o # required for non-OpenRouter endpoints
+npm run audit -- . --openai-compatible-key $OPENAI_COMPATIBLE_API_KEY --provider openai-compatible
+
+# Local server without auth (e.g. LM Studio): no key needed
+OPENAI_COMPATIBLE_BASE_URL=http://localhost:1234/v1 OPENAI_COMPATIBLE_MODEL=<model-id> \
+  npm run audit -- . --provider openai-compatible
+
+# Azure OpenAI — deployment name is the model id passed to the API
+export AZURE_OPENAI_ENDPOINT=https://my-resource.openai.azure.com
+export AZURE_OPENAI_DEPLOYMENT=gpt-4o
+npm run audit -- . --azure-openai-key $AZURE_OPENAI_API_KEY --provider azure-openai
+
 # Local Ollama (no API key needed) — start it first with `ollama serve`
 npm run audit -- . --provider ollama
 ```
@@ -172,6 +190,12 @@ With no `--provider` flag and no cloud API key configured, the tool automaticall
 local Ollama server on `http://localhost:11434` and uses it if one responds. Set `OLLAMA_HOST` to
 point at a non-default address, and `OLLAMA_MODEL` to pick a model (e.g. `codellama`, `mistral`) —
 otherwise you'll be prompted to pick from the models you have installed locally.
+
+#### Azure OpenAI notes
+
+- Set `AZURE_OPENAI_ENDPOINT` to your resource root (`https://{resource}.openai.azure.com`) or the full `…/openai/v1` URL.
+- Set `AZURE_OPENAI_DEPLOYMENT` to the **deployment name** in Azure AI Foundry — that name is sent as the `model` field to the API.
+- Use `--provider azure-openai` when you also have other cloud keys configured, so CI does not auto-select Anthropic/OpenAI first.
 
 ### Non-interactive / CI Mode
 
@@ -421,22 +445,29 @@ jobs:
 
 Inputs (all optional except none — everything has a sensible default):
 
-| Input               | Description                                                                                             | Default                    |
-| ------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------- |
-| `pr-url`            | Full PR URL to review                                                                                   | auto-detected              |
-| `fail-under`        | Fail the job (and the commit status) below this score                                                   | unset (never fails)        |
-| `github-token`      | Token for API calls, commit status, and PR comments                                                     | `${{ github.token }}`      |
-| `anthropic-api-key` | Enables AI-powered aspects (Anthropic)                                                                  | unset (AI aspects skipped) |
-| `openai-api-key`    | Enables AI-powered aspects (OpenAI), used instead of Anthropic when set                                 | unset                      |
-| `xai-api-key`       | Enables AI-powered aspects (xAI Grok)                                                                   | unset                      |
-| `provider`          | Force AI provider (`anthropic`, `openai`, `grok`, or `ollama`)                                          | unset (auto-detect keys)   |
-| `report`            | Report format (`markdown`, `html`, `json`, `sarif`, `pdf`, `github-inline-all`, `github-inline-select`) | `markdown`                 |
-| `set-commit-status` | Post a real commit status check for the audit result                                                    | `true`                     |
-| `badge-output`      | Path to write a shields.io endpoint JSON badge                                                          | unset (skipped)            |
-| `scorecard-output`  | Path to write a shareable SVG scorecard (score, grade, streak, achievements)                            | unset (skipped)            |
-| `slack-webhook`     | Slack incoming webhook URL to post an audit summary to                                                  | unset (skipped)            |
-| `teams-webhook`     | Microsoft Teams incoming webhook URL to post an audit summary to                                        | unset (skipped)            |
-| `extra-args`        | Additional raw CLI arguments                                                                            | unset                      |
+| Input                        | Description                                                                                                | Default                    |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `pr-url`                     | Full PR URL to review                                                                                      | auto-detected              |
+| `fail-under`                 | Fail the job (and the commit status) below this score                                                      | unset (never fails)        |
+| `github-token`               | Token for API calls, commit status, and PR comments                                                        | `${{ github.token }}`      |
+| `anthropic-api-key`          | Enables AI-powered aspects (Anthropic)                                                                     | unset (AI aspects skipped) |
+| `openai-api-key`             | Enables AI-powered aspects (OpenAI), used instead of Anthropic when set                                    | unset                      |
+| `xai-api-key`                | Enables AI-powered aspects (xAI Grok)                                                                      | unset                      |
+| `gemini-api-key`             | Enables AI-powered aspects (Google Gemini)                                                                 | unset                      |
+| `openai-compatible-api-key`  | API key for an OpenAI-compatible endpoint (optional for unauthenticated local servers)                     | unset                      |
+| `openai-compatible-base-url` | Base URL for OpenAI-compatible API (enables the provider)                                                  | unset                      |
+| `openai-compatible-model`    | Model id for the compatible endpoint (required unless the endpoint is OpenRouter)                          | unset                      |
+| `azure-openai-api-key`       | Azure OpenAI API key                                                                                       | unset                      |
+| `azure-openai-endpoint`      | Azure OpenAI resource URL (e.g. `https://my-resource.openai.azure.com`)                                    | unset                      |
+| `azure-openai-deployment`    | Azure deployment name (defaults to `gpt-4o`)                                                               | unset                      |
+| `provider`                   | Force AI provider (`anthropic`, `openai`, `grok`, `gemini`, `azure-openai`, `openai-compatible`, `ollama`) | unset (auto-detect keys)   |
+| `report`                     | Report format (`markdown`, `html`, `json`, `sarif`, `pdf`, `github-inline-all`, `github-inline-select`)    | `markdown`                 |
+| `set-commit-status`          | Post a real commit status check for the audit result                                                       | `true`                     |
+| `badge-output`               | Path to write a shields.io endpoint JSON badge                                                             | unset (skipped)            |
+| `scorecard-output`           | Path to write a shareable SVG scorecard (score, grade, streak, achievements)                               | unset (skipped)            |
+| `slack-webhook`              | Slack incoming webhook URL to post an audit summary to                                                     | unset (skipped)            |
+| `teams-webhook`              | Microsoft Teams incoming webhook URL to post an audit summary to                                           | unset (skipped)            |
+| `extra-args`                 | Additional raw CLI arguments                                                                               | unset                      |
 
 **Setting up a required status check:** the action posts a commit status under the `tech-audit` context (via `--set-commit-status`). In the repo's branch protection settings (Settings → Branches → your branch ruleset), add `tech-audit` to "Require status checks to pass before merging" so PRs below the `fail-under` threshold cannot be merged.
 
@@ -678,24 +709,32 @@ Or configure it in `.techauditrc.json`:
 
 ## Environment Variables
 
-| Variable              | Description                                                             |
-| --------------------- | ----------------------------------------------------------------------- |
-| `ANTHROPIC_API_KEY`   | API key for Anthropic Claude AI provider                                |
-| `OPENAI_API_KEY`      | API key for OpenAI GPT provider                                         |
-| `XAI_API_KEY`         | API key for xAI Grok provider                                           |
-| `XAI_MODEL`           | Grok model to use (e.g. `grok-4.7`, `grok-4.6`)                         |
-| `AI_PROVIDER`         | Force AI provider (`anthropic`, `openai`, `grok`, or `ollama`)          |
-| `OLLAMA_HOST`         | Ollama server URL (default `http://localhost:11434`)                    |
-| `OLLAMA_MODEL`        | Ollama model to use (e.g. `llama3`, `codellama`, `mistral`)             |
-| `GITHUB_TOKEN`        | GitHub personal access token for posting PR comments                    |
-| `AZURE_DEVOPS_TOKEN`  | Azure DevOps PAT for posting PR comments                                |
-| `GITLAB_TOKEN`        | GitLab personal/project access token for posting MR comments            |
-| `BITBUCKET_TOKEN`     | Bitbucket repository/workspace access token for posting PR comments     |
-| `BITBUCKET_EMAIL`     | Atlassian account email, used with `BITBUCKET_API_TOKEN` for Basic auth |
-| `BITBUCKET_API_TOKEN` | Atlassian account API token, used with `BITBUCKET_EMAIL` for Basic auth |
-| `PR_NUMBER`           | Pull request number (for CI/CD automation)                              |
-| `SLACK_WEBHOOK_URL`   | Slack incoming webhook URL for audit summary notifications              |
-| `TEAMS_WEBHOOK_URL`   | Microsoft Teams incoming webhook URL for audit summary notifications    |
+| Variable                     | Description                                                                                                |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `ANTHROPIC_API_KEY`          | API key for Anthropic Claude AI provider                                                                   |
+| `OPENAI_API_KEY`             | API key for OpenAI GPT provider                                                                            |
+| `XAI_API_KEY`                | API key for xAI Grok provider                                                                              |
+| `XAI_MODEL`                  | Grok model to use (e.g. `grok-4.7`, `grok-4.6`)                                                            |
+| `GEMINI_API_KEY`             | API key for Google Gemini (alias: `GOOGLE_API_KEY`)                                                        |
+| `GEMINI_MODEL`               | Gemini model to use (e.g. `gemini-2.5-flash`)                                                              |
+| `OPENAI_COMPATIBLE_API_KEY`  | API key for OpenAI-compatible endpoints (OpenRouter, Mistral, Groq, …)                                     |
+| `OPENAI_COMPATIBLE_BASE_URL` | Base URL for the compatible endpoint (e.g. `https://openrouter.ai/api/v1`)                                 |
+| `OPENAI_COMPATIBLE_MODEL`    | Model id for OpenAI-compatible providers (required unless the base URL is OpenRouter)                      |
+| `AZURE_OPENAI_API_KEY`       | Azure OpenAI API key                                                                                       |
+| `AZURE_OPENAI_ENDPOINT`      | Azure resource URL; `/openai/v1` is appended when omitted                                                  |
+| `AZURE_OPENAI_DEPLOYMENT`    | Azure deployment name used as the `model` parameter                                                        |
+| `AI_PROVIDER`                | Force AI provider (`anthropic`, `openai`, `grok`, `gemini`, `azure-openai`, `openai-compatible`, `ollama`) |
+| `OLLAMA_HOST`                | Ollama server URL (default `http://localhost:11434`)                                                       |
+| `OLLAMA_MODEL`               | Ollama model to use (e.g. `llama3`, `codellama`, `mistral`)                                                |
+| `GITHUB_TOKEN`               | GitHub personal access token for posting PR comments                                                       |
+| `AZURE_DEVOPS_TOKEN`         | Azure DevOps PAT for posting PR comments                                                                   |
+| `GITLAB_TOKEN`               | GitLab personal/project access token for posting MR comments                                               |
+| `BITBUCKET_TOKEN`            | Bitbucket repository/workspace access token for posting PR comments                                        |
+| `BITBUCKET_EMAIL`            | Atlassian account email, used with `BITBUCKET_API_TOKEN` for Basic auth                                    |
+| `BITBUCKET_API_TOKEN`        | Atlassian account API token, used with `BITBUCKET_EMAIL` for Basic auth                                    |
+| `PR_NUMBER`                  | Pull request number (for CI/CD automation)                                                                 |
+| `SLACK_WEBHOOK_URL`          | Slack incoming webhook URL for audit summary notifications                                                 |
+| `TEAMS_WEBHOOK_URL`          | Microsoft Teams incoming webhook URL for audit summary notifications                                       |
 
 ## Configuration
 

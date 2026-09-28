@@ -19,6 +19,7 @@ import {
 } from './shared';
 import { getAvailableAspects } from '../config/aspects';
 import { detectProjectProfile, formatProfileSummary } from '../core/ProjectProfileDetector';
+import { hasAnyCloudAiCredentials } from '../services/aiProviderCredentials';
 import { type DiffAwareMode, type Severity } from '../types';
 import {
   buildAzureAuthHeader,
@@ -178,7 +179,13 @@ program
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--grok-key <key>', 'xAI API Key for Grok')
-  .option('--provider <provider>', 'AI Provider (anthropic, openai, grok, or ollama)')
+  .option('--gemini-key <key>', 'Google API Key for Gemini')
+  .option('--openai-compatible-key <key>', 'API key for an OpenAI-compatible endpoint')
+  .option('--azure-openai-key <key>', 'Azure OpenAI API key')
+  .option(
+    '--provider <provider>',
+    'AI Provider (anthropic, openai, grok, gemini, azure-openai, openai-compatible, or ollama)',
+  )
   .option('--output <file>', 'Output report filename')
   .option('--report <type>', 'Report format (markdown, html, prompt, pdf)')
   .option('--pr-base <branch>', 'Base branch for PR review (e.g., main)')
@@ -1017,14 +1024,7 @@ When a PR URL is passed as the first argument, the tool:
       const aiService = await selectAiProvider(options);
 
       // --- Aspect Selection ---
-      const hasAiKeys = Boolean(
-        options.anthropicKey ??
-        process.env['ANTHROPIC_API_KEY'] ??
-        options.openaiKey ??
-        process.env['OPENAI_API_KEY'] ??
-        options.grokKey ??
-        process.env['XAI_API_KEY'],
-      );
+      const hasAiKeys = hasAnyCloudAiCredentials(options);
       const availableAspects = getAvailableAspects(aiService || (hasAiKeys ? {} : undefined));
       let candidateAspects = availableAspects.filter((a) => a.isPullRequestRelevant);
 

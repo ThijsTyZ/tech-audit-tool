@@ -28,8 +28,29 @@ inputs:
   xai-api-key:
     description: 'xAI API key for Grok-powered aspects. Leave unset to run without Grok.'
     required: false
+  gemini-api-key:
+    description: 'Google API key for Gemini-powered aspects. Leave unset to run without Gemini.'
+    required: false
+  openai-compatible-api-key:
+    description: 'API key for an OpenAI-compatible endpoint (OpenRouter, Mistral, Groq, etc.). Requires openai-compatible-base-url; optional for unauthenticated local servers.'
+    required: false
+  openai-compatible-base-url:
+    description: 'Base URL for the OpenAI-compatible API (e.g. https://openrouter.ai/api/v1).'
+    required: false
+  openai-compatible-model:
+    description: 'Model id for the OpenAI-compatible endpoint (maps to OPENAI_COMPATIBLE_MODEL). Required unless the endpoint is OpenRouter, which defaults to openai/gpt-4o.'
+    required: false
+  azure-openai-api-key:
+    description: 'Azure OpenAI API key. Requires azure-openai-endpoint (and optionally azure-openai-deployment).'
+    required: false
+  azure-openai-endpoint:
+    description: 'Azure OpenAI resource URL (e.g. https://my-resource.openai.azure.com).'
+    required: false
+  azure-openai-deployment:
+    description: 'Azure OpenAI deployment name. Defaults to gpt-4o. Use this input rather than setting AZURE_OPENAI_DEPLOYMENT, which the action overwrites.'
+    required: false
   provider:
-    description: 'Force AI provider (anthropic, openai, grok, or ollama). Leave unset to auto-detect from API keys.'
+    description: 'Force AI provider (anthropic, openai, grok, gemini, azure-openai, openai-compatible, or ollama). Leave unset to auto-detect from API keys.'
     required: false
   report:
     description: 'Report format: markdown, html, prompt, json, sarif, github-inline-all, github-inline-select.'
@@ -91,6 +112,13 @@ runs:
         ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
         OPENAI_API_KEY: ${{ inputs.openai-api-key }}
         XAI_API_KEY: ${{ inputs.xai-api-key }}
+        GEMINI_API_KEY: ${{ inputs.gemini-api-key }}
+        OPENAI_COMPATIBLE_API_KEY: ${{ inputs.openai-compatible-api-key }}
+        OPENAI_COMPATIBLE_BASE_URL: ${{ inputs.openai-compatible-base-url }}
+        OPENAI_COMPATIBLE_MODEL: ${{ inputs.openai-compatible-model }}
+        AZURE_OPENAI_API_KEY: ${{ inputs.azure-openai-api-key }}
+        AZURE_OPENAI_ENDPOINT: ${{ inputs.azure-openai-endpoint }}
+        AZURE_OPENAI_DEPLOYMENT: ${{ inputs.azure-openai-deployment }}
         AI_PROVIDER: ${{ inputs.provider }}
         SLACK_WEBHOOK_URL: ${{ inputs.slack-webhook }}
         TEAMS_WEBHOOK_URL: ${{ inputs.teams-webhook }}
