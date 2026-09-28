@@ -483,6 +483,55 @@ Inputs (all optional except none — everything has a sensible default):
 ![Tech Audit Scorecard](https://raw.githubusercontent.com/<owner>/<repo>/<branch>/tech-audit-scorecard.svg)
 ```
 
+### Peer Benchmarking
+
+Turn a raw score into context: _"your security score is in the 40th percentile of similar projects."_ Benchmarking is **opt-in** and runs only on full (non-PR) audits:
+
+```bash
+BENCHMARK_URL=https://benchmark.example.com BENCHMARK_SALT=<org-secret> \
+  npm run audit -- . --non-interactive --all-aspects --benchmark
+```
+
+The report then gets a **📊 Peer Benchmark** section with the overall percentile and a per-aspect table (lowest percentile first: where peers do better). The percentiles are also included in `--report json`. A benchmark failure only logs a warning; it never fails the audit.
+
+**What is sent — and what is not.** Each submission contains only:
+
+| Field          | Example                                            |
+| -------------- | -------------------------------------------------- |
+| `projectId`    | salted SHA-256 hash (64 hex chars)                 |
+| `cohort`       | `{ "framework": "react", "sizeBucket": "medium" }` |
+| `aspectScores` | `{ "security": 81, "eslint": 64, … }`              |
+
+No code, file paths, issue text, project or repository names are ever sent. The project id is a hash of the normalized `origin` remote (plus the sub-project path in monorepos) mixed with `BENCHMARK_SALT`; set the salt to an org-wide secret so the server operator can't confirm a guessed repository. Aspects that failed to run are left out so tooling failures don't skew peers.
+
+**Overall percentile.** The audit's own overall score is not sent: it depends on which aspects you selected and on your configured weights, so it isn't comparable across projects. Instead the server takes the unweighted mean of the aspects you ran and compares it with the same mean for peers that ran all of those aspects. If fewer than 5 such peers exist, the report shows only per-aspect percentiles.
+
+**Cohorts & k-anonymity.** Projects are grouped by framework (`next`, `nuxt`, `react`, `vue`, `angular`, `node`, `other`) and size (`small` < 100 files, `medium` < 1000, `large`). Percentiles are only reported once a cohort has at least 5 distinct projects; below that the server falls back to all projects, and below 5 in total it reports nothing yet. The same applies per aspect. Each project keeps one entry (its latest run), so re-running an audit can't skew the cohort.
+
+**Self-hosting the server.** The aggregation server has no dependencies beyond Node and ships with this package:
+
+```bash
+# From a checkout
+npm run build && BENCHMARK_SUBMIT_TOKEN=<token> BENCHMARK_DATA_FILE=./benchmark.json npm run benchmark-server
+
+# Or with Docker
+docker build -f docker/Dockerfile.benchmarkServer -t tech-audit-benchmark .
+docker run -p 8787:8787 -v benchmark-data:/data -e BENCHMARK_SUBMIT_TOKEN=<token> tech-audit-benchmark
+```
+
+| Server variable                    | Description                                                                              | Default        |
+| ---------------------------------- | ---------------------------------------------------------------------------------------- | -------------- |
+| `PORT`                             | Listen port                                                                              | `8787`         |
+| `BENCHMARK_DATA_FILE`              | JSON file the submissions are persisted to                                               | in-memory only |
+| `BENCHMARK_SUBMIT_TOKEN`           | Required `Authorization: Bearer <token>` (clients set `BENCHMARK_TOKEN`)                 | —              |
+| `BENCHMARK_ALLOW_OPEN_SUBMISSIONS` | `true` to run without a token. Anyone who can reach the server can then add or skew data | `false`        |
+| `BENCHMARK_MAX_PROJECTS`           | Hard cap on stored projects; new projects get `503` once reached (updates still work)    | `100000`       |
+| `BENCHMARK_RETENTION_DAYS`         | Drop projects that haven't submitted in this many days (enforced on start and hourly)    | `365`          |
+
+The server refuses to start without a token unless open submissions are explicitly enabled.
+
+Endpoints: `POST /v1/submissions` (stores a submission and returns its percentiles) and `GET /health`. Run it behind a TLS-terminating reverse proxy, and add per-client rate limiting there if the endpoint is reachable beyond your organization.
+
 ### Notifications & PDF Report
 
 Post an audit summary (overall score + top issues) to a Slack or Microsoft Teams channel via an incoming webhook, and/or generate a management-friendly PDF report alongside the usual Markdown/HTML/JSON output:
@@ -735,6 +784,9 @@ Or configure it in `.techauditrc.json`:
 | `PR_NUMBER`                  | Pull request number (for CI/CD automation)                                                                 |
 | `SLACK_WEBHOOK_URL`          | Slack incoming webhook URL for audit summary notifications                                                 |
 | `TEAMS_WEBHOOK_URL`          | Microsoft Teams incoming webhook URL for audit summary notifications                                       |
+| `BENCHMARK_URL`              | Peer benchmark server URL, used with `--benchmark`                                                         |
+| `BENCHMARK_TOKEN`            | Bearer token for a benchmark server that requires one                                                      |
+| `BENCHMARK_SALT`             | Org-wide secret mixed into the anonymous project id (keep it from the server operator)                     |
 
 ## Configuration
 

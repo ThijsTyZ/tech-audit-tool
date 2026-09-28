@@ -6,7 +6,8 @@
   "bin": {
     "tech-audit": "./dist/bin/cli.js",
     "review-report": "./dist/bin/reviewReport.js",
-    "tech-audit-precommit": "./dist/bin/precommit.js"
+    "tech-audit-precommit": "./dist/bin/precommit.js",
+    "tech-audit-benchmark-server": "./dist/bin/benchmarkServer.js"
   },
   "files": [
     "dist",
@@ -28,6 +29,8 @@
     "dev:review-report": "ts-node src/bin/reviewReport.ts",
     "precommit": "node dist/bin/precommit.js",
     "dev:precommit": "ts-node src/bin/precommit.ts",
+    "benchmark-server": "node dist/bin/benchmarkServer.js",
+    "dev:benchmark-server": "ts-node src/bin/benchmarkServer.ts",
     "extension:compile": "npm --prefix extension install && npm --prefix extension run compile",
     "test": "vitest run --coverage",
     "prepare": "husky"
