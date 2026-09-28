@@ -25,6 +25,7 @@ import {
 } from '../reporters/GithubPrReporter';
 import { defaultEffort } from '../services/aiEffort';
 import {
+  firstNonBlank,
   hasAnyCloudAiCredentials,
   resolveAzureOpenAiCredentials,
   resolveGeminiApiKeyFromOptions,
@@ -146,6 +147,9 @@ export interface CliOptions {
   includeOutsideDiff?: boolean;
   badgeOutput?: string;
   scorecardOutput?: string;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --benchmark flag
+  benchmark?: boolean;
+  benchmarkUrl?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-cache flag
   cache?: boolean;
   cachePath?: string;
@@ -2553,6 +2557,55 @@ async function writeBadgeFile(
 }
 
 /**
+ * Opt-in (`--benchmark`): submits anonymous scores to the configured benchmark
+ * server and attaches the returned peer percentiles to the result. Skipped in
+ * PR mode, where scores describe a diff rather than the whole codebase. Never
+ * fails the audit — a benchmark error only produces a warning.
+ */
+async function applyPeerBenchmark(
+  result: AuditResult,
+  project: ProjectInfo,
+  options: CliOptions,
+): Promise<AuditResult> {
+  if (options.benchmark !== true) return result;
+  if (result.isPullRequestMode) {
+    console.log(chalk.gray('Peer benchmark skipped: PR mode scores only cover the diff.'));
+    return result;
+  }
+  const serverUrl = firstNonBlank(options.benchmarkUrl, process.env['BENCHMARK_URL']);
+  if (serverUrl === undefined) {
+    console.warn(chalk.yellow('Peer benchmark skipped: set --benchmark-url or BENCHMARK_URL.'));
+    return result;
+  }
+
+  const { runPeerBenchmark } = await import('../utils/benchmarkClient');
+  const token = firstNonBlank(process.env['BENCHMARK_TOKEN']);
+  try {
+    const benchmark = await runPeerBenchmark(result, project.path, {
+      serverUrl,
+      salt: process.env['BENCHMARK_SALT'] ?? '',
+      ...(token === undefined ? {} : { token }),
+    });
+    if (benchmark === undefined) {
+      console.log(
+        chalk.gray('Peer benchmark: not enough peer projects yet to report percentiles.'),
+      );
+      return result;
+    }
+    console.log(
+      chalk.cyan(
+        `📊 Peer benchmark: ${benchmark.overallPercentile.toString()}th percentile overall ` +
+          `(cohort ${benchmark.cohort}, ${benchmark.cohortSize.toString()} projects)`,
+      ),
+    );
+    return { ...result, benchmark };
+  } catch (error) {
+    console.warn(chalk.yellow('Warning: Peer benchmark failed:'), error);
+    return result;
+  }
+}
+
+/**
  * Writes a shareable SVG scorecard (overall score, letter grade, improvement
  * streak, and unlocked achievements) when `--scorecard-output` is set, and logs
  * the awarded streak and achievements to the console. The streak is derived from
@@ -3696,6 +3749,7 @@ export async function auditProject(
   await setPullRequestCommitStatus(result, project, allProjects.length, options, budgetOverruns);
   await writeBadgeFile(result, project, allProjects.length, options);
   await writeScorecardFile(result, project, allProjects.length, options);
+  result = await applyPeerBenchmark(result, project, options);
   await sendWebhookNotifications(result, options);
 
   // Score history: record and compare with previous run (skip in PR mode)

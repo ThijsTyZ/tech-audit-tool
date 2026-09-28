@@ -483,6 +483,50 @@ Inputs (all optional except none — everything has a sensible default):
 ![Tech Audit Scorecard](https://raw.githubusercontent.com/<owner>/<repo>/<branch>/tech-audit-scorecard.svg)
 ```
 
+### Peer Benchmarking
+
+Turn a raw score into context: _"your security score is in the 40th percentile of similar projects."_ Benchmarking is **opt-in** and runs only on full (non-PR) audits:
+
+```bash
+BENCHMARK_URL=https://benchmark.example.com BENCHMARK_SALT=<org-secret> \
+  npm run audit -- . --non-interactive --all-aspects --benchmark
+```
+
+The report then gets a **📊 Peer Benchmark** section with the overall percentile and a per-aspect table (lowest percentile first: where peers do better). The percentiles are also included in `--report json`. A benchmark failure only logs a warning; it never fails the audit.
+
+**What is sent — and what is not.** Each submission contains only:
+
+| Field          | Example                                            |
+| -------------- | -------------------------------------------------- |
+| `projectId`    | salted SHA-256 hash (64 hex chars)                 |
+| `cohort`       | `{ "framework": "react", "sizeBucket": "medium" }` |
+| `overallScore` | `72`                                               |
+| `aspectScores` | `{ "security": 81, "eslint": 64, … }`              |
+
+No code, file paths, issue text, project or repository names are ever sent. The project id is a hash of the normalized `origin` remote (plus the sub-project path in monorepos) mixed with `BENCHMARK_SALT`; set the salt to an org-wide secret so the server operator can't confirm a guessed repository. Aspects that failed to run are left out so tooling failures don't skew peers.
+
+**Cohorts & k-anonymity.** Projects are grouped by framework (`next`, `nuxt`, `react`, `vue`, `angular`, `node`, `other`) and size (`small` < 100 files, `medium` < 1000, `large`). Percentiles are only reported once a cohort has at least 5 distinct projects; below that the server falls back to all projects, and below 5 in total it reports nothing yet. The same applies per aspect. Each project keeps one entry (its latest run), so re-running an audit can't skew the cohort.
+
+**Self-hosting the server.** The aggregation server has no dependencies beyond Node and ships with this package:
+
+```bash
+# From a checkout
+npm run build && BENCHMARK_DATA_FILE=./benchmark.json npm run benchmark-server
+
+# Or with Docker
+docker build -f docker/Dockerfile.benchmarkServer -t tech-audit-benchmark .
+docker run -p 8787:8787 -v benchmark-data:/data -e BENCHMARK_SUBMIT_TOKEN=<token> tech-audit-benchmark
+```
+
+| Server variable            | Description                                                          | Default        |
+| -------------------------- | -------------------------------------------------------------------- | -------------- |
+| `PORT`                     | Listen port                                                          | `8787`         |
+| `BENCHMARK_DATA_FILE`      | JSON file the submissions are persisted to                           | in-memory only |
+| `BENCHMARK_SUBMIT_TOKEN`   | Require `Authorization: Bearer <token>` (clients: `BENCHMARK_TOKEN`) | open           |
+| `BENCHMARK_RETENTION_DAYS` | Drop projects that haven't submitted in this many days               | `365`          |
+
+Endpoints: `POST /v1/submissions` (stores a submission and returns its percentiles) and `GET /health`. Run it behind a TLS-terminating reverse proxy.
+
 ### Notifications & PDF Report
 
 Post an audit summary (overall score + top issues) to a Slack or Microsoft Teams channel via an incoming webhook, and/or generate a management-friendly PDF report alongside the usual Markdown/HTML/JSON output:
@@ -735,6 +779,9 @@ Or configure it in `.techauditrc.json`:
 | `PR_NUMBER`                  | Pull request number (for CI/CD automation)                                                                 |
 | `SLACK_WEBHOOK_URL`          | Slack incoming webhook URL for audit summary notifications                                                 |
 | `TEAMS_WEBHOOK_URL`          | Microsoft Teams incoming webhook URL for audit summary notifications                                       |
+| `BENCHMARK_URL`              | Peer benchmark server URL, used with `--benchmark`                                                         |
+| `BENCHMARK_TOKEN`            | Bearer token for a benchmark server that requires one                                                      |
+| `BENCHMARK_SALT`             | Org-wide secret mixed into the anonymous project id (keep it from the server operator)                     |
 
 ## Configuration
 
