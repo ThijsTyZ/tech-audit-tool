@@ -40,15 +40,14 @@ function makeProjectId(seed: string): string {
 
 function makeSubmission(
   seed: string,
-  overallScore: number,
+  securityScore: number,
   overrides?: Partial<BenchmarkSubmission>,
 ): BenchmarkSubmission {
   return {
     schemaVersion: 1,
     projectId: makeProjectId(seed),
     cohort: { framework: 'react', sizeBucket: 'medium' },
-    overallScore,
-    aspectScores: { security: overallScore },
+    aspectScores: { security: securityScore },
     ...overrides,
   };
 }
@@ -126,7 +125,7 @@ describe('Benchmark', () => {
   });
 
   describe('buildBenchmarkSubmission', () => {
-    it('contains only rounded scores, the cohort, and the hashed id', () => {
+    it('contains only rounded aspect scores, the cohort, and the hashed id', () => {
       const projectId = makeProjectId('repo');
       const submission = buildBenchmarkSubmission(
         makeResult(),
@@ -138,7 +137,6 @@ describe('Benchmark', () => {
         schemaVersion: 1,
         projectId,
         cohort: { framework: 'react', sizeBucket: 'small' },
-        overallScore: 72,
         aspectScores: { security: 81 },
       });
       const serialized = JSON.stringify(submission);
@@ -175,8 +173,9 @@ describe('Benchmark', () => {
         'an unknown framework',
         { ...makeSubmission('a', 70), cohort: { framework: 'svelte', sizeBucket: 'medium' } },
       ],
-      ['an out-of-range score', { ...makeSubmission('a', 70), overallScore: 101 }],
-      ['a fractional score', { ...makeSubmission('a', 70), overallScore: 70.5 }],
+      ['an out-of-range score', { ...makeSubmission('a', 70), aspectScores: { security: 101 } }],
+      ['a fractional score', { ...makeSubmission('a', 70), aspectScores: { security: 70.5 } }],
+      ['no aspect scores', { ...makeSubmission('a', 70), aspectScores: {} }],
       [
         'an invalid aspect id',
         { ...makeSubmission('a', 70), aspectScores: { '../etc/passwd': 50 } },
@@ -248,7 +247,7 @@ describe('Benchmark', () => {
       expect(comparison?.overallPercentile).toBe(92);
     });
 
-    it('omits aspects that too few peers report', () => {
+    it('omits aspects that too few peers report, and the overall when peers lack them', () => {
       const me = makeSubmission('peer-50', 50, {
         aspectScores: { security: 50, 'rare-aspect': 1 },
       });
@@ -256,6 +255,27 @@ describe('Benchmark', () => {
       const comparison = computeBenchmarkComparison(me, cohortPeers);
 
       expect(comparison?.aspectPercentiles).toEqual({ security: 50 });
+      expect(comparison).not.toHaveProperty('overallPercentile');
+    });
+
+    it('ranks overall by the unweighted mean over the same aspects, ignoring extra peer aspects', () => {
+      // Each peer also ran a low-scoring extra aspect; it must not affect the overall comparison.
+      const peers = [20, 40, 60, 80, 100].map((score) =>
+        makeSubmission(`peer-${score.toString()}`, score, {
+          aspectScores: { security: score, eslint: score, 'extra-aspect': 0 },
+        }),
+      );
+      // Mean of security (90) and eslint (50) = 70: above 20/40/60, below 80/100.
+      const me = makeSubmission('me', 90, { aspectScores: { security: 90, eslint: 50 } });
+
+      const comparison = computeBenchmarkComparison(me, peers);
+
+      expect(comparison?.overallPercentile).toBe(60);
+    });
+
+    it('returns undefined when nothing can be ranked', () => {
+      const me = makeSubmission('me', 50, { aspectScores: { 'rare-aspect': 50 } });
+      expect(computeBenchmarkComparison(me, cohortPeers)).toBeUndefined();
     });
   });
 
@@ -278,9 +298,48 @@ describe('Benchmark', () => {
       });
     });
 
-    it('rejects malformed responses', () => {
-      expect(parseBenchmarkComparison(undefined)).toBeUndefined();
-      expect(parseBenchmarkComparison({ cohort: 'all', overallPercentile: 50 })).toBeUndefined();
+    it('accepts a response without an overall percentile', () => {
+      expect(
+        parseBenchmarkComparison({
+          cohort: 'all',
+          cohortSize: 5,
+          isFallbackCohort: true,
+          aspectPercentiles: {},
+        }),
+      ).toEqual({ cohort: 'all', cohortSize: 5, isFallbackCohort: true, aspectPercentiles: {} });
+    });
+
+    const wellFormed = {
+      cohort: 'react/medium',
+      cohortSize: 9,
+      isFallbackCohort: false,
+      overallPercentile: 40,
+      aspectPercentiles: {},
+    };
+
+    it.each([
+      ['a non-object', undefined],
+      ['missing fields', { cohort: 'all', overallPercentile: 50 }],
+      [
+        'an injected cohort label',
+        { ...wellFormed, cohort: 'react/medium](https://evil.example)' },
+      ],
+      ['an unknown cohort label', { ...wellFormed, cohort: 'svelte/small' }],
+      ['a cohort size below the anonymity floor', { ...wellFormed, cohortSize: 2 }],
+      ['a fractional cohort size', { ...wellFormed, cohortSize: 9.5 }],
+      ['a NaN cohort size', { ...wellFormed, cohortSize: Number.NaN }],
+      ['a fallback flag that contradicts the cohort', { ...wellFormed, isFallbackCohort: true }],
+      ['an out-of-range overall percentile', { ...wellFormed, overallPercentile: 150 }],
+    ])('rejects %s', (_label, value) => {
+      expect(parseBenchmarkComparison(value)).toBeUndefined();
+    });
+
+    it('drops aspect percentiles whose keys are not aspect ids', () => {
+      const parsed = parseBenchmarkComparison({
+        ...wellFormed,
+        aspectPercentiles: { security: 30, '<img src=x onerror=alert(1)>': 10 },
+      });
+      expect(parsed?.aspectPercentiles).toEqual({ security: 30 });
     });
   });
 });

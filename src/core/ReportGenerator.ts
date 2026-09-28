@@ -317,12 +317,12 @@ export const reportGenerator = {
     const cohortLabel = benchmark.isFallbackCohort
       ? `all projects (${benchmark.cohortSize.toString()}; your framework/size cohort is still too small)`
       : `${benchmark.cohort} (${benchmark.cohortSize.toString()} projects)`;
-    lines.push(
-      '## 📊 Peer Benchmark',
-      '',
-      `**Overall:** ${benchmark.overallPercentile.toString()}th percentile — cohort: ${cohortLabel}`,
-      '',
-    );
+    const overallLine =
+      benchmark.overallPercentile === undefined
+        ? '**Overall:** not enough peers ran the same aspects yet'
+        : `**Overall:** ${benchmark.overallPercentile.toString()}th percentile ` +
+          '(unweighted mean of your benchmarked aspects, vs. peers that ran the same aspects)';
+    lines.push('## 📊 Peer Benchmark', '', `**Cohort:** ${cohortLabel}`, overallLine, '');
 
     const rankedAspects = result.aspects.flatMap((aspect) => {
       const percentile = benchmark.aspectPercentiles[aspect.aspectId];

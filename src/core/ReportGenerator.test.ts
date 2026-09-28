@@ -495,7 +495,8 @@ describe('reportGenerator', () => {
       );
 
       expect(markdown).toContain('## 📊 Peer Benchmark');
-      expect(markdown).toContain('64th percentile — cohort: react/medium (12 projects)');
+      expect(markdown).toContain('**Cohort:** react/medium (12 projects)');
+      expect(markdown).toContain('**Overall:** 64th percentile');
       expect(markdown.indexOf('| Secrets & Security | 25 |')).toBeLessThan(
         markdown.indexOf('| Prettier Configuration | 80 |'),
       );
@@ -508,7 +509,6 @@ describe('reportGenerator', () => {
             cohort: 'all',
             cohortSize: 7,
             isFallbackCohort: true,
-            overallPercentile: 50,
             aspectPercentiles: {},
           },
         }),
@@ -517,6 +517,7 @@ describe('reportGenerator', () => {
       expect(markdown).toContain('all projects (7; your framework/size cohort is still too small)');
       expect(markdown).not.toContain('| Aspect | Percentile |');
       expect(markdown).not.toContain('Lowest first');
+      expect(markdown).toContain('**Overall:** not enough peers ran the same aspects yet');
     });
   });
 });

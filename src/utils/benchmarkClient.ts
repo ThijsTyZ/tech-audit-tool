@@ -110,6 +110,9 @@ export async function runPeerBenchmark(
     options.salt,
   );
   const submission = buildBenchmarkSubmission(result, cohort, projectId);
+  if (Object.keys(submission.aspectScores).length === 0) {
+    throw new Error('No successfully executed aspects to benchmark');
+  }
   return requestBenchmark({
     serverUrl: options.serverUrl,
     submission,
