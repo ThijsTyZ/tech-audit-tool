@@ -55,7 +55,10 @@ export class BenchmarkStore {
         this.entries.set(stored.submission.projectId, stored);
       }
     }
-    await this.pruneExpired(now);
+    const removedCount = this.removeExpired(now) + this.removeOverCapacity();
+    if (removedCount > 0) {
+      await this.persist();
+    }
   }
 
   /** False when the store is full and this project is not already in it. */
@@ -93,6 +96,22 @@ export class BenchmarkStore {
     if (typeof receivedAt !== 'string' || Number.isNaN(Date.parse(receivedAt))) return undefined;
     const parsed = parseBenchmarkSubmission(submission);
     return parsed.isValid ? { receivedAt, submission: parsed.submission } : undefined;
+  }
+
+  /**
+   * Enforces `maxProjects` for data loaded from disk (e.g. after lowering the cap):
+   * keeps the most recently submitted projects and drops the oldest.
+   */
+  private removeOverCapacity(): number {
+    const excessCount = this.entries.size - this.options.maxProjects;
+    if (excessCount <= 0) return 0;
+    const oldestFirst = [...this.entries.entries()].toSorted(
+      ([, a], [, b]) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt),
+    );
+    for (const [projectId] of oldestFirst.slice(0, excessCount)) {
+      this.entries.delete(projectId);
+    }
+    return excessCount;
   }
 
   private removeExpired(now: Date): number {
