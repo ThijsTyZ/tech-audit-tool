@@ -79,10 +79,20 @@ const stopWords: ReadonlySet<string> = new Set([
   'file',
 ]);
 
+/** Wording that asks for calls whose failures are handled, e.g. "which calls handle errors?". */
+const positiveHandlingPattern = /\b(handl(e|es|ed|ing)|catch(es|ing)?)\b/;
+/** Wording that asks for calls whose failures are not handled; wins over the positive pattern. */
+const negativeHandlingPattern =
+  /\b(unhandled|without|missing|lacks?|lacking|no|not|never|ignor\w*|swallow\w*|\w+n't)\b/;
+
 /** Question keywords mapped to the structural facts they are about. */
 const factSignals: ReadonlyArray<{
   readonly keywords: RegExp;
-  readonly score: (module: ModuleFacts, cycleFiles: ReadonlySet<string>) => number;
+  readonly score: (
+    module: ModuleFacts,
+    cycleFiles: ReadonlySet<string>,
+    normalizedQuestion: string,
+  ) => number;
 }> = [
   {
     keywords: /\b(api|apis|fetch\w*|request\w*|http|network|endpoint\w*|call\w*|axios)\b/,
@@ -90,7 +100,11 @@ const factSignals: ReadonlyArray<{
   },
   {
     keywords: /\b(error\w*|handl\w*|unhandled|catch\w*|fail\w*|reject\w*)\b/,
-    score: (module) => (module.apiCalls.some((call) => !call.isErrorHandled) ? 5 : 0),
+    score: (module, _cycleFiles, question): number => {
+      const isAskingForHandled =
+        positiveHandlingPattern.test(question) && !negativeHandlingPattern.test(question);
+      return module.apiCalls.some((call) => call.isErrorHandled === isAskingForHandled) ? 5 : 0;
+    },
   },
   {
     keywords: /\b(component\w*|render\w*|ui|jsx|view\w*)\b/,
@@ -157,7 +171,7 @@ export function rankModulesForQuestion(
       const text = searchableText(module);
       const termScore = tokens.reduce((total, token) => total + (text.includes(token) ? 2 : 0), 0);
       const factScore = activeSignals.reduce(
-        (total, signal) => total + signal.score(module, cycleFiles),
+        (total, signal) => total + signal.score(module, cycleFiles, normalizedQuestion),
         0,
       );
       return { module, score: termScore + factScore };
@@ -194,6 +208,21 @@ export function formatModuleFacts(module: ModuleFacts): string {
   ].join(' | ');
 }
 
+/** Leading lines that fit in `characterBudget`, counting one newline per line. */
+function takeWithinBudget(
+  lines: ReadonlyArray<string>,
+  characterBudget: number,
+): ReadonlyArray<string> {
+  const taken: Array<string> = [];
+  let usedCharacters = 0;
+  for (const line of lines) {
+    if (usedCharacters + line.length > characterBudget) break;
+    taken.push(line);
+    usedCharacters += line.length + 1;
+  }
+  return taken;
+}
+
 function formatIndex(
   index: CodebaseIndex,
   rankedModules: ReadonlyArray<ModuleFacts>,
@@ -205,26 +234,31 @@ function formatIndex(
     ...index.modules.filter((module) => !rankedPaths.has(module.filePath)),
   ];
 
-  const lines: Array<string> = [];
-  let usedCharacters = 0;
-  for (const module of orderedModules) {
-    const line = formatModuleFacts(module);
-    if (usedCharacters + line.length > characterBudget) break;
-    lines.push(line);
-    usedCharacters += line.length + 1;
+  const moduleLines = takeWithinBudget(
+    orderedModules.map((module) => formatModuleFacts(module)),
+    characterBudget,
+  );
+  const usedCharacters = moduleLines.reduce((total, line) => total + line.length + 1, 0);
+  const cycleLines = takeWithinBudget(
+    index.circularDependencies.map((cycle) => cycle.join(' → ')),
+    characterBudget - usedCharacters,
+  );
+
+  const lines = [...moduleLines];
+  const omittedModuleCount = orderedModules.length - moduleLines.length;
+  if (omittedModuleCount > 0) {
+    lines.push(`… ${omittedModuleCount.toString()} less relevant module(s) omitted for brevity`);
   }
 
-  const omittedCount = orderedModules.length - lines.length;
-  if (omittedCount > 0) {
-    lines.push(`… ${omittedCount.toString()} less relevant module(s) omitted for brevity`);
+  lines.push('', 'Circular dependencies:');
+  if (index.circularDependencies.length === 0) lines.push('none');
+  lines.push(...cycleLines);
+  const omittedCycleCount = index.circularDependencies.length - cycleLines.length;
+  if (omittedCycleCount > 0) {
+    lines.push(`… ${omittedCycleCount.toString()} more cycle(s) omitted for brevity`);
   }
 
-  const cycles =
-    index.circularDependencies.length === 0
-      ? 'none'
-      : index.circularDependencies.map((cycle) => cycle.join(' → ')).join('\n');
-
-  return `${lines.join('\n')}\n\nCircular dependencies:\n${cycles}`;
+  return lines.join('\n');
 }
 
 function formatSource(filePath: string, content: string, characterBudget: number): string {
@@ -264,7 +298,12 @@ function toReferences(
 
   const references: Array<QueryReference> = [];
   let droppedCount = 0;
-  for (const entry of value as ReadonlyArray<RawQueryReference>) {
+  for (const element of value as ReadonlyArray<unknown>) {
+    if (typeof element !== 'object' || element === null) {
+      droppedCount += 1;
+      continue;
+    }
+    const entry = element as RawQueryReference;
     const filePath =
       typeof entry.filePath === 'string' ? entry.filePath.replace(/^\.\//, '') : undefined;
     if (filePath === undefined || !knownFiles.has(filePath)) {

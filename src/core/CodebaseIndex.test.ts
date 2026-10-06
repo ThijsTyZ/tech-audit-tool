@@ -160,6 +160,72 @@ export function startPolling() {
     ]);
   });
 
+  it('only credits a surrounding try/catch when the call is awaited', async () => {
+    const index = await buildCodebaseIndex(
+      createContext({
+        'src/sync.ts': `
+export async function fireAndForget() {
+  try {
+    fetch('/api/ping');
+  } catch {
+    // never sees the rejection
+  }
+}
+
+export async function loadAll() {
+  try {
+    return await Promise.all([fetch('/api/a'), axios.get('/api/b').then((response) => response)]);
+  } catch {
+    return [];
+  }
+}
+`,
+      }),
+    );
+
+    expect(getModule(index, 'src/sync.ts').apiCalls).toMatchObject([
+      { callee: 'fetch', enclosingFunction: 'fireAndForget', isErrorHandled: false },
+      { callee: 'fetch', enclosingFunction: 'loadAll', isErrorHandled: true },
+      { callee: 'axios.get', enclosingFunction: 'loadAll', isErrorHandled: true },
+    ]);
+  });
+
+  it('does not treat reading onError from a hook result as handling', async () => {
+    const index = await buildCodebaseIndex(
+      createContext({
+        'src/Save.tsx': `
+import { useMutation } from '@tanstack/react-query';
+
+export function Save() {
+  const { mutate, onError } = useMutation({ mutationFn: save });
+  return <button onClick={() => mutate()}>{String(onError)}</button>;
+}
+`,
+      }),
+    );
+
+    expect(getModule(index, 'src/Save.tsx').apiCalls).toMatchObject([
+      { callee: 'useMutation', isErrorHandled: false },
+    ]);
+  });
+
+  it('does not list tsconfig path aliases resolved to project files as packages', async () => {
+    const index = await buildCodebaseIndex(
+      createContext({
+        'tsconfig.json': JSON.stringify({
+          compilerOptions: { baseUrl: '.', paths: { '@/*': ['src/*'] } },
+        }),
+        'src/utils/format.ts': 'export const format = 1;',
+        'src/app.ts':
+          "import { format } from '@/utils/format';\nimport React from 'react';\nexport const app = format;",
+      }),
+    );
+
+    const app = getModule(index, 'src/app.ts');
+    expect(app.internalImports).toEqual(['src/utils/format.ts']);
+    expect(app.packageImports).toEqual(['react']);
+  });
+
   it('answers structural questions: dependents, unused exports, hooks, and cycles', async () => {
     const index = await buildCodebaseIndex(
       createContext({

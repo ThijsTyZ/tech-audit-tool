@@ -87,6 +87,11 @@ describe('rankModulesForQuestion', () => {
     expect(ranked.map((entry) => entry.module.filePath)).not.toContain('src/billing/invoice.ts');
   });
 
+  it('puts components with handled API calls first when asking which calls handle errors', () => {
+    const ranked = rankModulesForQuestion('Which components handle API errors?', index);
+    expect(ranked[0]?.module.filePath).toBe('src/components/SafeList.tsx');
+  });
+
   it('matches literal names and paths from the question', () => {
     const ranked = rankModulesForQuestion('Where is createInvoice defined?', index);
     expect(ranked[0]?.module.filePath).toBe('src/billing/invoice.ts');
@@ -145,6 +150,43 @@ describe('answerCodebaseQuestion', () => {
       { filePath: 'src/components/UserList.tsx', line: 7, reason: 'unhandled fetch' },
     ]);
     expect(result.droppedReferenceCount).toBe(1);
+  });
+
+  it('drops malformed reference entries instead of throwing', async () => {
+    const { aiService } = createMockAiService(
+      JSON.stringify({
+        answer: 'x',
+        references: [null, 'src/components/UserList.tsx', { filePath: 'src/utils/format.ts' }],
+      }),
+    );
+
+    const result = await answerCodebaseQuestion('Anything?', index, aiService, readFile);
+
+    expect(result.references).toEqual([{ filePath: 'src/utils/format.ts', reason: '' }]);
+    expect(result.droppedReferenceCount).toBe(2);
+  });
+
+  it('keeps circular dependencies within the index budget', async () => {
+    const { aiService, prompts } = createMockAiService('{"answer": "x"}');
+    const cycleHeavyIndex: CodebaseIndex = {
+      modules: [createModule('src/a.ts')],
+      circularDependencies: Array.from({ length: 50 }, (_unused, cycleIndex) => [
+        `src/cycle${cycleIndex.toString()}/a.ts`,
+        `src/cycle${cycleIndex.toString()}/b.ts`,
+      ]),
+    };
+
+    await answerCodebaseQuestion('Anything circular?', cycleHeavyIndex, aiService, readFile, {
+      indexCharacterBudget: 500,
+    });
+
+    const [prompt = ''] = prompts;
+    const indexSection = prompt.slice(
+      prompt.indexOf('STRUCTURAL INDEX'),
+      prompt.indexOf('SOURCE OF THE MOST RELEVANT FILES'),
+    );
+    expect(indexSection.length).toBeLessThan(800);
+    expect(indexSection).toMatch(/… \d+ more cycle\(s\) omitted for brevity/);
   });
 
   it('falls back to the raw text with low confidence when the AI does not return JSON', async () => {

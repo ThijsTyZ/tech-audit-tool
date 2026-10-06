@@ -75,7 +75,10 @@ const dataFetchingHookNames: ReadonlySet<string> = new Set([
   'useFetch',
 ]);
 
-const errorStatePropertyNames: ReadonlySet<string> = new Set(['error', 'isError', 'onError']);
+/** Result properties whose reading means the hook's failure state is handled. */
+const errorStatePropertyNames: ReadonlySet<string> = new Set(['error', 'isError']);
+
+const promiseCombinatorNames: ReadonlySet<string> = new Set(['all', 'allSettled', 'any', 'race']);
 
 function isPascalCase(name: string): boolean {
   return /^[A-Z][A-Za-z0-9]*$/.test(name);
@@ -105,6 +108,44 @@ function getApiCallee(call: CallExpression): string | undefined {
     }
   }
   return undefined;
+}
+
+/** Whether `node` is a promise combined by `Promise.all(...)` and friends, e.g. `[fetch(a)]`. */
+function isPromiseCombinatorArgument(node: Node): boolean {
+  const call = node.getParent();
+  if (!Node.isCallExpression(call) || !call.getArguments().includes(node)) return false;
+  const expression = call.getExpression();
+  return (
+    Node.isPropertyAccessExpression(expression) &&
+    expression.getExpression().getText() === 'Promise' &&
+    promiseCombinatorNames.has(expression.getName())
+  );
+}
+
+/**
+ * Whether the promise returned by `call` is awaited, directly or through a promise chain
+ * (`await fetch(url).then(...)`) or a combinator (`await Promise.all([fetch(url)])`).
+ * Only then can a surrounding `try/catch` observe its rejection.
+ */
+function isAwaited(call: CallExpression): boolean {
+  let current: Node = call;
+  for (;;) {
+    const parent = current.getParent();
+    if (parent === undefined) return false;
+    if (Node.isAwaitExpression(parent)) return true;
+
+    if (Node.isParenthesizedExpression(parent) || Node.isArrayLiteralExpression(parent)) {
+      current = parent;
+    } else if (Node.isPropertyAccessExpression(parent) && parent.getExpression() === current) {
+      const chainedCall = parent.getParent();
+      if (!Node.isCallExpression(chainedCall)) return false;
+      current = chainedCall;
+    } else if (isPromiseCombinatorArgument(current)) {
+      current = parent;
+    } else {
+      return false;
+    }
+  }
 }
 
 function isInsideTryWithCatch(node: Node): boolean {
@@ -209,7 +250,7 @@ function collectApiCalls(sourceFile: SourceFile): ReadonlyArray<ApiCallFact> {
     const isHook = dataFetchingHookNames.has(callee);
     const isErrorHandled = isHook
       ? isHookErrorHandled(call)
-      : isInsideTryWithCatch(call) || hasChainedRejectionHandler(call);
+      : (isAwaited(call) && isInsideTryWithCatch(call)) || hasChainedRejectionHandler(call);
     const enclosingFunction = getEnclosingFunctionName(call);
 
     apiCalls.push({
@@ -261,11 +302,15 @@ function getFunctionLikeDeclarations(
   return declarations;
 }
 
-function collectPackageImports(sourceFile: SourceFile): ReadonlyArray<string> {
+/** Non-relative specifiers, minus those the graph resolved to project files (path aliases). */
+function collectPackageImports(
+  sourceFile: SourceFile,
+  resolvedSpecifiers: ReadonlySet<string>,
+): ReadonlyArray<string> {
   const packages = new Set<string>();
   for (const importDeclaration of sourceFile.getImportDeclarations()) {
     const specifier = importDeclaration.getModuleSpecifierValue();
-    if (!specifier.startsWith('.')) packages.add(specifier);
+    if (!specifier.startsWith('.') && !resolvedSpecifiers.has(specifier)) packages.add(specifier);
   }
   return [...packages];
 }
@@ -329,7 +374,10 @@ export async function buildCodebaseIndex(context: AuditContext): Promise<Codebas
         lineCount: content.split('\n').length,
         exports: exportNames,
         internalImports: [...new Set(graphModule.imports.map((entry) => entry.resolvedPath))],
-        packageImports: collectPackageImports(sourceFile),
+        packageImports: collectPackageImports(
+          sourceFile,
+          new Set(graphModule.imports.map((entry) => entry.specifier)),
+        ),
         importedBy: importedByMap.get(filePath) ?? [],
         unusedExports: usedNames.has('*') ? [] : exportNames.filter((name) => !usedNames.has(name)),
         components: functions
