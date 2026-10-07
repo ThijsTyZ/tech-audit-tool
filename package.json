@@ -7,7 +7,8 @@
     "tech-audit": "./dist/bin/cli.js",
     "review-report": "./dist/bin/reviewReport.js",
     "tech-audit-precommit": "./dist/bin/precommit.js",
-    "tech-audit-benchmark-server": "./dist/bin/benchmarkServer.js"
+    "tech-audit-benchmark-server": "./dist/bin/benchmarkServer.js",
+    "tech-audit-query": "./dist/bin/query.js"
   },
   "files": [
     "dist",
@@ -31,6 +32,8 @@
     "dev:precommit": "ts-node src/bin/precommit.ts",
     "benchmark-server": "node dist/bin/benchmarkServer.js",
     "dev:benchmark-server": "ts-node src/bin/benchmarkServer.ts",
+    "query": "node dist/bin/query.js",
+    "dev:query": "ts-node src/bin/query.ts",
     "extension:compile": "npm --prefix extension install && npm --prefix extension run compile",
     "test": "vitest run --coverage",
     "prepare": "husky"
