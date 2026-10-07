@@ -634,6 +634,41 @@ npm run review-report -- report.md --provider anthropic --output my-review.md
 
 The review analyzes each aspect's score, validates issue severity, checks for false positives, and produces a `*-review.md` report with suggested improvements.
 
+### Codebase Query (natural language)
+
+Ask structural questions about a codebase in plain English. The tool first builds a deterministic
+index from the shared project graph and the AST — per module: exports, internal imports and
+dependents, package imports, unused exports, React components, custom hooks, and every API call
+(`fetch`, `axios`, `ky`, `got`, `useQuery`, `useSWR`, …) with whether its failure is handled
+within its enclosing function (`try/catch`, `.catch()`, a rejection handler, or reading a hook's
+`error`/`isError`) — plus
+circular dependencies. The AI answers from that index and the source of the most relevant files, and
+cites files and lines; references to files that don't exist in the index are dropped.
+
+```bash
+# One-off question (any AI provider; see "AI Providers")
+npx tech-audit-query "Which components call APIs without error handling?"
+
+# Query another project and get machine-readable output
+npx tech-audit-query --project ../my-app --json "What depends on src/lib/http.ts?"
+
+# Interactive session: the index is built once, then ask as many questions as you like
+npx tech-audit-query
+
+# From a checkout
+npm run dev:query -- "Which exports are unused?" --output answers.md
+```
+
+| Flag              | Description                                                         |
+| ----------------- | ------------------------------------------------------------------- |
+| `--project <dir>` | Project to query (defaults to the current directory)                |
+| `--json`          | Print the answer as JSON (question, answer, references, confidence) |
+| `--output <file>` | Also append each answer to a file                                   |
+| `--provider`, key | Same AI provider options as the other commands                      |
+
+`.techauditrc.json` `ignore` patterns and `.gitignore` are respected; test files are excluded
+from the index.
+
 ### Stakeholder Summary
 
 The `--explain-score` flag (available on both `audit` and `review-pr`) lets AI write a concise,
