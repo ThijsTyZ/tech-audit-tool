@@ -18,16 +18,27 @@ open PR.**
 
 The order is grouped into steps:
 
-| Step | Theme                                 | Milestone                            |
-| ---- | ------------------------------------- | ------------------------------------ |
-| 1    | Gatekeeper core: credible & adoptable | Phase 1 — Gatekeeper core            |
-| 2    | Trust & analysis quality              | Phase 2 — Analysis quality           |
-| 3    | Gatekeeper aspects                    | Phase 3 — New measurement dimensions |
-| 4    | Remaining new aspects                 | Phase 3 — New measurement dimensions |
-| 5    | Platform & vision (XL bets last)      | Phase 4 — Platform & vision          |
+| Step | Theme                                 | Milestone                              |
+| ---- | ------------------------------------- | -------------------------------------- |
+| 1    | Gatekeeper core: credible & adoptable | Phase 1 — Gatekeeper core              |
+| 2    | Trust & analysis quality              | Phase 2 — Analysis quality             |
+| 3    | Gatekeeper aspects                    | Phase 3 — New measurement dimensions   |
+| 4    | Remaining new aspects                 | Phase 3 — New measurement dimensions   |
+| 5    | Platform & vision (XL bets last)      | Phase 4 — Platform & vision            |
+| 6    | Foundation & maintainability          | Phase 5 — Foundation, reach & platform |
+| 7    | Distribution & adoption               | Phase 5 — Foundation, reach & platform |
+| 8    | Extensibility                         | Phase 5 — Foundation, reach & platform |
+| 9    | AI quality, cost & performance        | Phase 5 — Foundation, reach & platform |
+| 10   | New aspects                           | Phase 5 — Foundation, reach & platform |
+| 11   | Reach: more languages & platforms     | Phase 5 — Foundation, reach & platform |
+| 12   | Insight & reporting                   | Phase 5 — Foundation, reach & platform |
 
 Milestones follow the phases, but where they differ the execution order in #136 is
-leading.
+leading. Steps 1–5 are done; Phase 5 (Steps 6–12) is the current roadmap.
+
+Items marked **🙋** in #136 (label `needs-decision`) need an owner decision or a
+secret/account (license choice, npm token, GHCR, Marketplace publisher) before they can
+be implemented. They are never picked up automatically.
 
 ## Picking up the next issue
 
