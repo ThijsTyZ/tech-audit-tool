@@ -40,7 +40,9 @@ Pre-push (all files): format:check + type-check + eslint
 - `cli.ts` — main audit command (Commander.js), supports `--review` flag for AI report review
 - `reviewPr.ts` — interactive PR review with branch autocomplete, supports `--review` flag
 - `reviewReport.ts` — standalone AI review of existing audit reports
-- `shared.ts` — shared logic (AI service init, aspect selection, monorepo handling)
+- `shared.ts` — thin re-export barrel over `src/cli/` (kept so existing imports keep working)
+
+**CLI modules** (`src/cli/`): the shared CLI logic, one concern per module — `options` (CLI options, non-interactive mode, output paths), `aiSetup`, `aspectSelection`, `monorepo`, `auditProject` (per-project orchestration), `reporting`, `outputs` (badge, scorecard, benchmark, webhooks), `gating`, `remediation`, `commitStatus`, `falsePositiveMarks`, `pullRequestPreview`, and one posting module per platform (`githubPullRequest`, `gitlabMergeRequest`, `bitbucketPullRequest`, `azureDevOpsPullRequest`). New CLI logic goes into the matching module, not into `src/bin/shared.ts`.
 
 **Core engine** (`src/core/`):
 
