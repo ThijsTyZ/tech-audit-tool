@@ -16,7 +16,7 @@ import { type AuditIssue, type AuditResult, type FixSuggestion, type Severity } 
 import { type BitbucketResolvedToken } from '../utils/bitbucketApi';
 import { allSeverityLevels } from '../utils/levelFilter';
 
-export async function selectAndPostBitbucketIssues(
+async function selectAndPostBitbucketIssues(
   result: AuditResult,
   token: BitbucketResolvedToken,
   pullRequestNumber: string,

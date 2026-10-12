@@ -15,7 +15,7 @@ import { type AiService } from '../services/AiService';
 import { type AuditIssue, type AuditResult, type FixSuggestion, type Severity } from '../types';
 import { allSeverityLevels } from '../utils/levelFilter';
 
-export async function selectAndPostAzureIssues(
+async function selectAndPostAzureIssues(
   result: AuditResult,
   token: string,
   pullRequestNumber: string,

@@ -83,10 +83,7 @@ export async function generateReport(
   };
 }
 
-export async function promptOverwrite(
-  outputFilename: string,
-  outputPath: string,
-): Promise<boolean> {
+async function promptOverwrite(outputFilename: string, outputPath: string): Promise<boolean> {
   const fs = await import('node:fs/promises');
   try {
     await fs.access(outputPath);
@@ -110,7 +107,7 @@ export async function promptOverwrite(
   }
 }
 
-export async function openInBrowser(target: string, description = 'report'): Promise<void> {
+async function openInBrowser(target: string, description = 'report'): Promise<void> {
   const { execFile } = await import('node:child_process');
   let openCommand = 'xdg-open';
   if (process.platform === 'darwin') {

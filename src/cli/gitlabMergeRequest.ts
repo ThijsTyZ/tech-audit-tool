@@ -16,7 +16,7 @@ import { type AuditIssue, type AuditResult, type FixSuggestion, type Severity } 
 import { type GitlabResolvedToken } from '../utils/gitlabApi';
 import { allSeverityLevels } from '../utils/levelFilter';
 
-export async function selectAndPostGitlabIssues(
+async function selectAndPostGitlabIssues(
   result: AuditResult,
   token: GitlabResolvedToken,
   mergeRequestNumber: string,

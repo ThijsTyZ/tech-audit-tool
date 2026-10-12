@@ -6,7 +6,7 @@ import { formatCost, type TechDebtOptions } from '../core/TechDebt';
 import { type AuditCategory, type AuditConfig, type AuditResult, type Confidence } from '../types';
 import { allConfidenceLevels } from '../utils/confidenceFilter';
 
-export function isConfidence(value: string): value is Confidence {
+function isConfidence(value: string): value is Confidence {
   return (allConfidenceLevels as ReadonlyArray<string>).includes(value);
 }
 
