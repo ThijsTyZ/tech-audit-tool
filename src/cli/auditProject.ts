@@ -1,0 +1,488 @@
+import chalk from 'chalk';
+import fastGlob from 'fast-glob';
+import ignore from 'ignore';
+import path from 'node:path';
+
+import { filterAspectsByConfig } from '../cli/aspectSelection';
+import { postToAzureDevOps } from '../cli/azureDevOpsPullRequest';
+import { postToBitbucket } from '../cli/bitbucketPullRequest';
+import { setPullRequestCommitStatus } from '../cli/commitStatus';
+import { ingestFalsePositiveMarksFromPr } from '../cli/falsePositiveMarks';
+import {
+  applyBudgetGate,
+  applyFailUnderThreshold,
+  findBudgetOverruns,
+  logTechDebtSummary,
+  resolveMinConfidence,
+  resolveTechDebtOptions,
+} from '../cli/gating';
+import { postToGitHub } from '../cli/githubPullRequest';
+import { postToGitlab } from '../cli/gitlabMergeRequest';
+import {
+  getOutputFilename,
+  getReportsDirectory,
+  type CliOptions,
+  type ProjectInfo,
+} from '../cli/options';
+import {
+  applyPeerBenchmark,
+  sendWebhookNotifications,
+  writeBadgeFile,
+  writeScorecardFile,
+} from '../cli/outputs';
+import { runFixSuggestions, shouldRunFixSuggestions } from '../cli/remediation';
+import {
+  generateReport,
+  runAiReview,
+  runStakeholderSummary,
+  shouldRunAiReview,
+  shouldRunStakeholderSummary,
+  writeReportToFile,
+} from '../cli/reporting';
+import { type AspectMetadata } from '../config/aspects';
+import { FileSystemAuditContext } from '../core/AuditContext';
+import { loadConfig } from '../core/ConfigLoader';
+import { computeQualityDebt } from '../core/QualityDebt';
+import { type ScoreComparison } from '../core/ScoreHistory';
+import { estimateTechDebt } from '../core/TechDebt';
+import { type AiService } from '../services/AiService';
+import { type AspectId, type AuditCategory, type AuditConfig } from '../types';
+import { filterResultsByLevel } from '../utils/levelFilter';
+import { resolveCacheFilePath, ResultCache } from '../utils/resultCache';
+
+export async function collectProjectFiles(
+  project: ProjectInfo,
+  allProjects: ReadonlyArray<ProjectInfo>,
+  configIgnorePatterns: ReadonlyArray<string>,
+): Promise<ReadonlyArray<string>> {
+  const subProjectIgnorePatterns = project.isRoot
+    ? allProjects.filter((p) => !p.isRoot).map((p) => `${path.relative(project.path, p.path)}/**`)
+    : [];
+
+  const allFiles = await fastGlob(['**/*'], {
+    cwd: project.path,
+    ignore: [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/build/**',
+      '**/.git/**',
+      '**/coverage/**',
+      '**/.idea/**',
+      '**/.vscode/**',
+      ...subProjectIgnorePatterns,
+      ...configIgnorePatterns,
+    ],
+    dot: true,
+  });
+
+  // Apply .gitignore rules to exclude gitignored files
+  const gitignorePath = path.join(project.path, '.gitignore');
+  try {
+    const fs = await import('node:fs/promises');
+    const gitignoreContent = await fs.readFile(gitignorePath, 'utf8');
+    const ig = ignore().add(gitignoreContent);
+    return allFiles.filter((file) => !ig.ignores(file));
+  } catch {
+    return allFiles;
+  }
+}
+
+export function resolveDiffAwareConfig(
+  rawConfig: AuditConfig,
+  options: CliOptions,
+  isPrMode: boolean,
+): AuditConfig['diffAware'] {
+  const rawDiffAware =
+    options.diffAware ??
+    (options.onlyChangedLines === true || options.strictDiff === true ? 'suppress' : undefined);
+
+  if (rawDiffAware !== undefined) {
+    return { ...rawConfig.diffAware, mode: rawDiffAware };
+  }
+  if (isPrMode && rawConfig.diffAware?.mode === undefined) {
+    return { ...rawConfig.diffAware, mode: 'suppress' };
+  }
+  return rawConfig.diffAware;
+}
+
+export function applyDiffAwareToConfig(
+  rawConfig: AuditConfig,
+  options: CliOptions,
+  isPrMode: boolean,
+): AuditConfig {
+  const diffAware = resolveDiffAwareConfig(rawConfig, options, isPrMode);
+  if (diffAware !== undefined) {
+    return { ...rawConfig, diffAware };
+  }
+  return rawConfig;
+}
+
+export async function buildAuditContext(
+  project: ProjectInfo,
+  allProjects: ReadonlyArray<ProjectInfo>,
+  files: Array<string>,
+  aiService: AiService | undefined,
+  rootDirectory: string,
+  options: CliOptions,
+): Promise<{ context: FileSystemAuditContext }> {
+  const workspacePaths = allProjects
+    .filter((p) => p.path !== project.path)
+    .map((p) => path.relative(project.path, p.path));
+
+  const context = new FileSystemAuditContext(
+    project.path,
+    files,
+    workspacePaths,
+    aiService,
+    rootDirectory,
+    {},
+    options.pullRequestBase,
+    options.pullRequestHead,
+  );
+
+  const rawConfig = await loadConfig(project.path);
+  const loadedConfig = applyDiffAwareToConfig(rawConfig, options, context.isPullRequestMode);
+
+  context.config = loadedConfig;
+  if (options.pullRequestTitle !== undefined) {
+    context.pullRequestTitle = options.pullRequestTitle;
+  }
+  if (options.pullRequestDescription !== undefined) {
+    context.pullRequestDescription = options.pullRequestDescription;
+  }
+  return { context };
+}
+
+export async function assertDockerIsRunning(
+  filteredAspectIds: ReadonlyArray<AspectId>,
+  availableAspects: ReadonlyArray<AspectMetadata>,
+): Promise<void> {
+  const dockerAspectNames = filteredAspectIds
+    .map((id) => availableAspects.find((a) => a.id === id))
+    .filter((aspect): aspect is AspectMetadata => aspect?.isDockerRequired === true)
+    .map((aspect) => aspect.name);
+
+  if (dockerAspectNames.length > 0) {
+    const { isDockerAvailable, isDockerRunning } = await import('../utils/docker');
+    const aspectList = dockerAspectNames.join(', ');
+
+    if (!isDockerAvailable()) {
+      throw new Error(
+        `Docker is required but not installed. The following selected aspects need Docker: ${aspectList}. ` +
+          'Please install Docker from https://www.docker.com/get-started, or deselect these aspects.',
+      );
+    }
+
+    if (!isDockerRunning()) {
+      throw new Error(
+        `Docker is required but not running. The following selected aspects need Docker: ${aspectList}. ` +
+          'Please start Docker and try again, or deselect these aspects.',
+      );
+    }
+  }
+}
+
+export async function auditProject(
+  project: ProjectInfo,
+  allProjects: ReadonlyArray<ProjectInfo>,
+  selectedAspectIds: ReadonlyArray<AspectId>,
+  availableAspects: ReadonlyArray<AspectMetadata>,
+  aiService: AiService | undefined,
+  rootDirectory: string,
+  options: CliOptions,
+): Promise<void> {
+  const { reportGenerator } = await import('../core/ReportGenerator');
+  const { htmlReporter } = await import('../reporters/HtmlReporter');
+  const { jsonReporter } = await import('../reporters/JsonReporter');
+  const { promptReporter } = await import('../reporters/PromptReporter');
+  const { sarifReporter } = await import('../reporters/SarifReporter');
+  const { pdfReporter } = await import('../reporters/PdfReporter');
+  const { AuditRunner } = await import('../core/AuditRunner');
+  const { addProjectToHistory } = await import('../utils/projectHistory');
+
+  console.log(
+    chalk.magenta.bold(
+      `\n\n>>> Auditing Project: ${project.name} (${project.isRoot ? 'Root' : 'Sub-project'})`,
+    ),
+  );
+
+  const rawConfig = await loadConfig(project.path);
+  const config = applyDiffAwareToConfig(rawConfig, options, Boolean(options.pullRequestBase));
+
+  const configIgnorePatterns = config.ignore ?? [];
+  const files = await collectProjectFiles(project, allProjects, configIgnorePatterns);
+  const { context } = await buildAuditContext(
+    project,
+    allProjects,
+    [...files],
+    aiService,
+    rootDirectory,
+    options,
+  );
+
+  // `--update-bundle-baseline` reaches the bundle-budget aspect through the config it reads.
+  context.config =
+    options.updateBundleBaseline === true
+      ? { ...config, bundleBudget: { ...config.bundleBudget, shouldUpdateBaseline: true } }
+      : config;
+
+  const filteredAspectIds = filterAspectsByConfig(selectedAspectIds, config);
+
+  await assertDockerIsRunning(filteredAspectIds, availableAspects);
+
+  const runner = new AuditRunner();
+  for (const id of filteredAspectIds) {
+    const aspect = availableAspects.find((a) => a.id === id);
+    if (aspect) {
+      runner.registerAspect(aspect.create(), aspect.category);
+    }
+  }
+
+  const isCacheEnabled = options.cache !== false && config.cache?.enabled !== false;
+  const resultCache = isCacheEnabled
+    ? await ResultCache.load(
+        resolveCacheFilePath(project.path, options.cachePath ?? config.cache?.path),
+      )
+    : undefined;
+
+  const initialResult = await runner.run(
+    context,
+    resultCache === undefined ? undefined : { cache: resultCache },
+  );
+  await resultCache?.save();
+  const baseResult = { ...initialResult, projectName: project.name };
+
+  const baselinePath = options.baseline ?? config.baseline?.path;
+
+  if (options.updateBaseline === true) {
+    const { writeBaseline } = await import('../core/Baseline');
+    const isMultiProjectRun = allProjects.length > 1;
+    if (isMultiProjectRun && baselinePath !== undefined && path.isAbsolute(baselinePath)) {
+      console.warn(
+        chalk.yellow(
+          `Warning: An absolute baseline path is shared across all ${allProjects.length.toString()} projects, so each project's baseline overwrites the previous one. Use a relative path (resolved per project) to keep separate baselines.`,
+        ),
+      );
+    }
+    const { filePath, count } = await writeBaseline(project.path, baseResult, baselinePath);
+    console.log(
+      chalk.green(
+        `Baseline written to ${filePath} (${count.toString()} issue${count === 1 ? '' : 's'} recorded).`,
+      ),
+    );
+    return;
+  }
+
+  let result = baseResult;
+
+  const { loadBaselineFingerprints, applyBaselineSuppression } = await import('../core/Baseline');
+  const baselinedFingerprints = await loadBaselineFingerprints(project.path, baselinePath);
+  if (baselinedFingerprints !== undefined && baselinedFingerprints.size > 0) {
+    const suppression = applyBaselineSuppression(result, baselinedFingerprints);
+    result = suppression.result;
+    if (suppression.suppressedCount > 0) {
+      console.log(
+        chalk.gray(`Suppressed by baseline: ${suppression.suppressedCount.toString()} issue(s)`),
+      );
+    }
+  }
+
+  const falsePositivesPath = options.falsePositives ?? config.falsePositives?.path;
+  if (result.isPullRequestMode && options.pullRequestNumber !== undefined) {
+    await ingestFalsePositiveMarksFromPr(project, options, falsePositivesPath);
+  }
+  const { loadFalsePositives, applyFalsePositiveSuppression } =
+    await import('../core/FalsePositives');
+  const falsePositiveEntries = await loadFalsePositives(project.path, falsePositivesPath);
+  if (falsePositiveEntries !== undefined && falsePositiveEntries.length > 0) {
+    const suppression = applyFalsePositiveSuppression(result, falsePositiveEntries);
+    result = suppression.result;
+    if (suppression.suppressedCount > 0) {
+      console.log(
+        chalk.gray(
+          `Suppressed by false-positive marks: ${suppression.suppressedCount.toString()} issue(s)`,
+        ),
+      );
+    }
+  }
+
+  const minConfidence = resolveMinConfidence(options, config);
+  if (minConfidence !== undefined) {
+    const { filterResultsByConfidence } = await import('../utils/confidenceFilter');
+    const filtered = filterResultsByConfidence(result, minConfidence);
+    result = filtered.result;
+    if (filtered.suppressedCount > 0) {
+      console.log(
+        chalk.gray(
+          `Suppressed by confidence gate (< ${minConfidence}): ${filtered.suppressedCount.toString()} issue(s)`,
+        ),
+      );
+    }
+  }
+
+  if (options.levelFilter && options.levelFilter.length > 0) {
+    result = filterResultsByLevel(result, options.levelFilter);
+  }
+
+  // Enrich issues with surrounding code context for HTML reports and GitHub PR comments
+  const isGitHubPostingMode =
+    options.report === 'github-inline-all' || options.report === 'github-inline-select';
+  if (options.report === 'html' || isGitHubPostingMode) {
+    const { enrichResultWithCodeContext } = await import('../utils/codeContextEnricher');
+    result = await enrichResultWithCodeContext(result, (filePath) => context.readFile(filePath));
+  }
+
+  console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
+  console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
+
+  const aspectCategoryMap = new Map<AspectId, AuditCategory>();
+  for (const aspect of availableAspects) {
+    aspectCategoryMap.set(aspect.id, aspect.category);
+  }
+
+  // Baseline suppression, the confidence gate, and level filtering all ran
+  // after AuditRunner computed qualityDebt, so it must be recomputed here to
+  // reflect only the issues the user still sees — otherwise the budget gate
+  // could fail on debt from an issue simultaneously reported as suppressed.
+  if (result.qualityDebt !== undefined) {
+    result = { ...result, qualityDebt: computeQualityDebt(result.aspects, aspectCategoryMap) };
+  }
+
+  // Tech-debt-in-time/money: whole-codebase remediation estimate. Only meaningful
+  // outside PR mode, where the results describe the full codebase rather than one diff.
+  if (!result.isPullRequestMode) {
+    result = {
+      ...result,
+      techDebt: estimateTechDebt(
+        result.aspects,
+        aspectCategoryMap,
+        resolveTechDebtOptions(config, options),
+      ),
+    };
+  }
+
+  const budgetOverruns = findBudgetOverruns(result, config);
+
+  applyFailUnderThreshold(result, options);
+  applyBudgetGate(budgetOverruns);
+  await setPullRequestCommitStatus(result, project, allProjects.length, options, budgetOverruns);
+  await writeBadgeFile(result, project, allProjects.length, options);
+  await writeScorecardFile(result, project, allProjects.length, options);
+  result = await applyPeerBenchmark(result, project, options);
+  await sendWebhookNotifications(result, options);
+
+  // Score history: record and compare with previous run (skip in PR mode)
+  let scoreComparison: ScoreComparison | undefined;
+  if (options.history !== false && !result.isPullRequestMode) {
+    try {
+      const { recordAndCompare } = await import('../core/ScoreHistory');
+      const historyDirectory = getReportsDirectory(project);
+      scoreComparison = await recordAndCompare(historyDirectory, result);
+      if (scoreComparison !== undefined) {
+        const sign = (scoreComparison.overallDelta ?? 0) > 0 ? '+' : '';
+        console.log(
+          chalk.cyan(
+            `Score trend: ${sign}${(scoreComparison.overallDelta ?? 0).toString()} points since last audit`,
+          ),
+        );
+        if (scoreComparison.isRegression) {
+          console.log(
+            chalk.red(
+              `⚠️ Regression warning: Overall score dropped by ${Math.abs(scoreComparison.overallDelta ?? 0).toString()} points`,
+            ),
+          );
+        }
+      }
+    } catch (error) {
+      console.warn(chalk.yellow('Warning: Failed to record score history:'), error);
+    }
+  }
+
+  logTechDebtSummary(result.techDebt, scoreComparison);
+
+  const isGitHubInlineMode =
+    options.report === 'github-inline-all' || options.report === 'github-inline-select';
+
+  if (isGitHubInlineMode) {
+    await postToGitHub(result, project, options, aiService);
+    return;
+  }
+
+  const isAzureInlineMode =
+    options.report === 'azure-inline-all' || options.report === 'azure-inline-select';
+
+  if (isAzureInlineMode) {
+    await postToAzureDevOps(result, project, options, aiService);
+    return;
+  }
+
+  const isGitlabInlineMode =
+    options.report === 'gitlab-inline-all' || options.report === 'gitlab-inline-select';
+
+  if (isGitlabInlineMode) {
+    await postToGitlab(result, project, options, aiService);
+    return;
+  }
+
+  const isBitbucketInlineMode =
+    options.report === 'bitbucket-inline-all' || options.report === 'bitbucket-inline-select';
+
+  if (isBitbucketInlineMode) {
+    await postToBitbucket(result, project, options, aiService);
+    return;
+  }
+
+  const { content: reportContent, extension } = await generateReport(
+    result,
+    options.report,
+    {
+      htmlReporter,
+      jsonReporter,
+      promptReporter,
+      reportGenerator,
+      sarifReporter,
+      pdfReporter,
+    },
+    config,
+    aspectCategoryMap,
+    scoreComparison,
+    project.path,
+    options.issuesOnly ?? false,
+  );
+
+  const outputFilename = getOutputFilename(options.output, project, allProjects.length, extension);
+  const reportsDirectory = getReportsDirectory(project);
+
+  const outputPath = await writeReportToFile(
+    reportsDirectory,
+    outputFilename,
+    reportContent,
+    project,
+    addProjectToHistory,
+    options,
+  );
+
+  if (outputPath && (await shouldRunAiReview(true, aiService, options)) && aiService) {
+    try {
+      await runAiReview(result, aiService, outputPath);
+    } catch (error) {
+      console.error(chalk.red('Failed to run AI report review:'), error);
+    }
+  }
+
+  if (outputPath && (await shouldRunFixSuggestions(aiService, options)) && aiService) {
+    try {
+      await runFixSuggestions(result, aiService, project.path, outputPath, options, config);
+    } catch (error) {
+      console.error(chalk.red('Failed to generate fix suggestions:'), error);
+    }
+  }
+
+  if (outputPath && (await shouldRunStakeholderSummary(aiService, options)) && aiService) {
+    try {
+      await runStakeholderSummary(result, aiService, outputPath);
+    } catch (error) {
+      console.error(chalk.red('Failed to generate stakeholder summary:'), error);
+    }
+  }
+}
