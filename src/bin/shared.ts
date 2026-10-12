@@ -5,10 +5,10 @@ import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 
 import {
-  type CliOptions,
   getOutputFilename,
   getReportsDirectory,
   isNonInteractiveMode,
+  type CliOptions,
   type PackageJson,
   type ProjectInfo,
 } from '../cli/options';
@@ -31,22 +31,8 @@ import {
   type CommentPlacement,
   type PostPlan,
 } from '../reporters/GithubPrReporter';
-import { defaultEffort } from '../services/aiEffort';
-import {
-  firstNonBlank,
-  hasAnyCloudAiCredentials,
-  resolveAzureOpenAiCredentials,
-  resolveGeminiApiKeyFromOptions,
-  resolveOpenAiCompatibleCredentials,
-} from '../services/aiProviderCredentials';
-import { aiEffortLevels, type AiEffort, type AiService } from '../services/AiService';
-import { AnthropicService } from '../services/AnthropicService';
-import { AzureOpenAiService } from '../services/AzureOpenAiService';
-import { GeminiService } from '../services/GeminiService';
-import { GrokService } from '../services/GrokService';
-import { isOllamaAvailable, OllamaService } from '../services/OllamaService';
-import { OpenAiCompatibleService } from '../services/OpenAiCompatibleService';
-import { OpenAiService } from '../services/OpenAiService';
+import { firstNonBlank } from '../services/aiProviderCredentials';
+import { type AiService } from '../services/AiService';
 import {
   type AspectId,
   type AuditCategory,
@@ -64,93 +50,6 @@ import { type GitlabResolvedToken } from '../utils/gitlabApi';
 import { computeIssueFingerprint } from '../utils/issueFingerprint';
 import { allSeverityLevels, filterResultsByLevel } from '../utils/levelFilter';
 import { resolveCacheFilePath, ResultCache } from '../utils/resultCache';
-
-function buildAiServiceForProvider(
-  selectedProvider: string,
-  options: CliOptions,
-): AiService | undefined {
-  const anthropicKey = options.anthropicKey ?? process.env['ANTHROPIC_API_KEY'];
-  const openaiKey = options.openaiKey ?? process.env['OPENAI_API_KEY'];
-  const grokKey = options.grokKey ?? process.env['XAI_API_KEY'];
-  const geminiKey = resolveGeminiApiKeyFromOptions(options);
-  const openAiCompatibleCredentials = resolveOpenAiCompatibleCredentials(options);
-  const azureOpenAiCredentials = resolveAzureOpenAiCredentials(options);
-
-  if (selectedProvider === 'ollama') {
-    return new OllamaService();
-  }
-  if (selectedProvider === 'openai' && openaiKey) {
-    return new OpenAiService(openaiKey);
-  }
-  if (selectedProvider === 'anthropic' && anthropicKey) {
-    return new AnthropicService(anthropicKey);
-  }
-  if (selectedProvider === 'grok' && grokKey) {
-    return new GrokService(grokKey);
-  }
-  if (selectedProvider === 'gemini' && geminiKey) {
-    return new GeminiService(geminiKey);
-  }
-  if (selectedProvider === 'azure-openai' && azureOpenAiCredentials) {
-    return new AzureOpenAiService(azureOpenAiCredentials.apiKey, azureOpenAiCredentials.endpoint);
-  }
-  if (selectedProvider === 'openai-compatible' && openAiCompatibleCredentials) {
-    return new OpenAiCompatibleService(
-      openAiCompatibleCredentials.apiKey,
-      openAiCompatibleCredentials.baseUrl,
-    );
-  }
-  return undefined;
-}
-
-export function getAiService(options: CliOptions): AiService | undefined {
-  const anthropicKey = options.anthropicKey || process.env['ANTHROPIC_API_KEY'];
-  const openaiKey = options.openaiKey || process.env['OPENAI_API_KEY'];
-  const grokKey = options.grokKey || process.env['XAI_API_KEY'];
-  const geminiKey = resolveGeminiApiKeyFromOptions(options);
-  const openAiCompatibleCredentials = resolveOpenAiCompatibleCredentials(options);
-  const azureOpenAiCredentials = resolveAzureOpenAiCredentials(options);
-  const provider = options.provider || process.env['AI_PROVIDER'] || 'anthropic';
-
-  const explicitService = buildAiServiceForProvider(provider, options);
-  if (explicitService) {
-    return explicitService;
-  }
-
-  if (anthropicKey) {
-    return new AnthropicService(anthropicKey);
-  }
-  if (openaiKey) {
-    return new OpenAiService(openaiKey);
-  }
-  if (grokKey) {
-    return new GrokService(grokKey);
-  }
-  if (geminiKey) {
-    return new GeminiService(geminiKey);
-  }
-  if (azureOpenAiCredentials) {
-    return new AzureOpenAiService(azureOpenAiCredentials.apiKey, azureOpenAiCredentials.endpoint);
-  }
-  if (openAiCompatibleCredentials) {
-    return new OpenAiCompatibleService(
-      openAiCompatibleCredentials.apiKey,
-      openAiCompatibleCredentials.baseUrl,
-    );
-  }
-
-  console.warn(
-    chalk.yellow(
-      'Warning: No AI API Key provided, and no --provider ollama requested. AI-powered aspects will be skipped.',
-    ),
-  );
-  console.warn(
-    chalk.yellow(
-      'Set a cloud AI key (Anthropic, OpenAI, xAI, Gemini, Azure OpenAI, or OpenAI-compatible), or pass --provider ollama for a local model.',
-    ),
-  );
-  return undefined;
-}
 
 const categoryOrder: ReadonlyArray<AuditCategory> = [
   'typescript',
@@ -3763,197 +3662,13 @@ export async function selectProjectDirectory(): Promise<string> {
   return selectedPath;
 }
 
-async function selectAiModel(aiService: AiService): Promise<void> {
-  if (isNonInteractiveMode()) return;
-  try {
-    const availableModels = await aiService.getAvailableModels();
-    if (availableModels.length === 0) return;
-
-    const inquirerModule = await import('inquirer');
-    const inquirer = inquirerModule.default;
-    const { selectedModel } = (await inquirer.prompt([
-      {
-        type: 'list',
-        name: 'selectedModel',
-        message: 'Select AI Model:',
-        choices: availableModels,
-        default: availableModels[0],
-      },
-    ])) as { selectedModel: string };
-
-    aiService.setModel(selectedModel);
-    console.log(chalk.blue(`AI Model set to: ${selectedModel}`));
-  } catch (error) {
-    console.warn(
-      chalk.yellow(
-        // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-        `Warning: Failed to fetch available AI models. Using default. (${error})`,
-      ),
-    );
-  }
-}
-
-async function selectAiEffort(aiService: AiService): Promise<void> {
-  if (isNonInteractiveMode()) return;
-
-  const inquirerModule = await import('inquirer');
-  const inquirer = inquirerModule.default;
-  const { selectedEffort } = (await inquirer.prompt([
-    {
-      type: 'list',
-      name: 'selectedEffort',
-      message: 'Select AI effort (reasoning depth and response length):',
-      choices: aiEffortLevels,
-      default: defaultEffort,
-    },
-  ])) as { selectedEffort: AiEffort };
-
-  aiService.setEffort(selectedEffort);
-  console.log(chalk.blue(`AI effort set to: ${selectedEffort}`));
-}
-
-function countConfiguredCloudProviders(options: CliOptions): number {
-  let count = 0;
-  if (options.anthropicKey ?? process.env['ANTHROPIC_API_KEY']) {
-    count += 1;
-  }
-  if (options.openaiKey ?? process.env['OPENAI_API_KEY']) {
-    count += 1;
-  }
-  if (options.grokKey ?? process.env['XAI_API_KEY']) {
-    count += 1;
-  }
-  if (resolveGeminiApiKeyFromOptions(options)) {
-    count += 1;
-  }
-  if (resolveAzureOpenAiCredentials(options)) {
-    count += 1;
-  }
-  if (resolveOpenAiCompatibleCredentials(options)) {
-    count += 1;
-  }
-  return count;
-}
-
-function inferDefaultCloudProvider(options: CliOptions): string | undefined {
-  if (options.anthropicKey ?? process.env['ANTHROPIC_API_KEY']) {
-    return 'anthropic';
-  }
-  if (options.openaiKey ?? process.env['OPENAI_API_KEY']) {
-    return 'openai';
-  }
-  if (options.grokKey ?? process.env['XAI_API_KEY']) {
-    return 'grok';
-  }
-  if (resolveGeminiApiKeyFromOptions(options)) {
-    return 'gemini';
-  }
-  if (resolveAzureOpenAiCredentials(options)) {
-    return 'azure-openai';
-  }
-  if (resolveOpenAiCompatibleCredentials(options)) {
-    return 'openai-compatible';
-  }
-  return undefined;
-}
-
-export async function selectAiProvider(options: CliOptions): Promise<AiService | undefined> {
-  const hasCloudKey = hasAnyCloudAiCredentials(options);
-
-  let selectedProvider = options.provider ?? process.env['AI_PROVIDER'];
-
-  if (!selectedProvider && !hasCloudKey) {
-    // No explicit provider and no cloud key: fall back to a local Ollama server if one
-    // is reachable, before giving up on AI entirely.
-    if (await isOllamaAvailable()) {
-      selectedProvider = 'ollama';
-      console.log(chalk.blue('No cloud AI API key found — detected a local Ollama server.'));
-    } else {
-      console.warn(
-        chalk.yellow(
-          'Warning: No AI API Key provided, and no local Ollama server detected. AI-powered aspects will be skipped.',
-        ),
-      );
-      console.warn(
-        chalk.yellow(
-          'Set a cloud AI key, start Ollama (`ollama serve`), or pass --provider ollama.',
-        ),
-      );
-      return undefined;
-    }
-  }
-
-  if (!selectedProvider && isNonInteractiveMode()) {
-    selectedProvider = inferDefaultCloudProvider(options);
-  }
-
-  if (!selectedProvider) {
-    const cloudKeyCount = countConfiguredCloudProviders(options);
-    if (cloudKeyCount >= 2) {
-      const ollamaAvailable = await isOllamaAvailable();
-      const providerChoices: Array<{ name: string; value: string }> = [];
-      if (options.anthropicKey ?? process.env['ANTHROPIC_API_KEY']) {
-        providerChoices.push({ name: 'Anthropic (Claude)', value: 'anthropic' });
-      }
-      if (options.openaiKey ?? process.env['OPENAI_API_KEY']) {
-        providerChoices.push({ name: 'OpenAI (GPT)', value: 'openai' });
-      }
-      if (options.grokKey ?? process.env['XAI_API_KEY']) {
-        providerChoices.push({ name: 'xAI (Grok)', value: 'grok' });
-      }
-      if (resolveGeminiApiKeyFromOptions(options)) {
-        providerChoices.push({ name: 'Google (Gemini)', value: 'gemini' });
-      }
-      if (resolveAzureOpenAiCredentials(options)) {
-        providerChoices.push({ name: 'Azure OpenAI', value: 'azure-openai' });
-      }
-      if (resolveOpenAiCompatibleCredentials(options)) {
-        providerChoices.push({
-          name: 'OpenAI-compatible (custom endpoint)',
-          value: 'openai-compatible',
-        });
-      }
-      if (ollamaAvailable) {
-        providerChoices.push({ name: 'Ollama (local)', value: 'ollama' });
-      }
-      const inquirerModule = await import('inquirer');
-      const inquirer = inquirerModule.default;
-      const { provider } = (await inquirer.prompt([
-        {
-          type: 'list',
-          name: 'provider',
-          message: 'Select AI Provider:',
-          choices: providerChoices,
-          default: providerChoices[0]?.value ?? 'anthropic',
-        },
-      ])) as { provider: string };
-      selectedProvider = provider;
-    } else {
-      selectedProvider = inferDefaultCloudProvider(options);
-    }
-  }
-
-  const aiService = selectedProvider
-    ? buildAiServiceForProvider(selectedProvider, options)
-    : undefined;
-
-  if (!aiService) {
-    console.warn(chalk.yellow('Warning: Could not initialize AI service despite having keys.'));
-    return undefined;
-  }
-
-  console.log(chalk.blue(`Using AI Provider: ${selectedProvider}`));
-  await selectAiModel(aiService);
-  await selectAiEffort(aiService);
-  return aiService;
-}
-
 export {
-  type CliOptions,
   getOutputFilename,
   getReportsDirectory,
   isNonInteractiveMode,
+  setNonInteractiveMode,
+  type CliOptions,
   type PackageJson,
   type ProjectInfo,
-  setNonInteractiveMode,
 } from '../cli/options';
+export { getAiService, selectAiProvider } from '../cli/aiSetup';
