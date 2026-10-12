@@ -4,6 +4,14 @@ import ignore from 'ignore';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 
+import {
+  type CliOptions,
+  getOutputFilename,
+  getReportsDirectory,
+  isNonInteractiveMode,
+  type PackageJson,
+  type ProjectInfo,
+} from '../cli/options';
 import { type AspectMetadata } from '../config/aspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
@@ -46,7 +54,6 @@ import {
   type AuditIssue,
   type AuditResult,
   type Confidence,
-  type DiffAwareMode,
   type FixSuggestion,
   type FixSuggestionsResult,
   type Severity,
@@ -57,166 +64,6 @@ import { type GitlabResolvedToken } from '../utils/gitlabApi';
 import { computeIssueFingerprint } from '../utils/issueFingerprint';
 import { allSeverityLevels, filterResultsByLevel } from '../utils/levelFilter';
 import { resolveCacheFilePath, ResultCache } from '../utils/resultCache';
-
-export interface ProjectInfo {
-  readonly name: string;
-  readonly path: string;
-  readonly isRoot: boolean;
-  readonly parentName?: string;
-}
-
-export interface PackageJson {
-  readonly name?: string;
-  readonly workspaces?: ReadonlyArray<string> | { readonly packages?: ReadonlyArray<string> };
-}
-
-export interface CliOptions {
-  anthropicKey?: string;
-  openaiKey?: string;
-  grokKey?: string;
-  geminiKey?: string;
-  openAiCompatibleKey?: string;
-  azureOpenAiKey?: string;
-  provider?: string;
-  output?: string;
-  report?: string;
-  pullRequestBase?: string;
-  pullRequestHead?: string;
-  githubToken?: string;
-  azureToken?: string;
-  gitlabToken?: string;
-  bitbucketToken?: string;
-  pullRequestNumber?: string;
-  pullRequestUrl?: string;
-  pullRequestTitle?: string;
-  pullRequestDescription?: string;
-  repo?: string;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --install-deps flag
-  installDeps?: boolean;
-  level?: string;
-  levelFilter?: ReadonlyArray<Severity>;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --review flag
-  review?: boolean;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --suggest-fixes flag
-  suggestFixes?: boolean;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --apply-fixes flag
-  applyFixes?: boolean;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --fix-pr flag
-  fixPr?: boolean;
-  fixMinSeverity?: string;
-  fixMinConfidence?: string;
-  fixMaxFixes?: string;
-  fixMaxFiles?: string;
-  fixMaxLines?: string;
-  /** `--fix-verify <commands>` as a string, or `false` from `--no-fix-verify`. */
-  fixVerify?: string | boolean;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --explain-score flag
-  explainScore?: boolean;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-history flag
-  history?: boolean;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --dry-run flag
-  dryRun?: boolean;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --non-interactive flag
-  nonInteractive?: boolean;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --ci flag
-  ci?: boolean;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --all-aspects flag
-  allAspects?: boolean;
-
-  failUnder?: string;
-  projects?: string;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --update-baseline flag
-  updateBaseline?: boolean;
-  baseline?: string;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --update-bundle-baseline flag
-  updateBundleBaseline?: boolean;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --false-positives flag
-  falsePositives?: string;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --min-confidence flag
-  minConfidence?: string;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --issues-only flag
-  issuesOnly?: boolean;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --set-commit-status flag
-  setCommitStatus?: boolean;
-  diffAware?: DiffAwareMode;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --only-changed-lines flag
-  onlyChangedLines?: boolean;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --strict-diff flag
-  strictDiff?: boolean;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --include-outside-diff flag
-  includeOutsideDiff?: boolean;
-  badgeOutput?: string;
-  scorecardOutput?: string;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --benchmark flag
-  benchmark?: boolean;
-  benchmarkUrl?: string;
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-cache flag
-  cache?: boolean;
-  cachePath?: string;
-  slackWebhook?: string;
-  teamsWebhook?: string;
-  hourlyRate?: string;
-  debtCurrency?: string;
-}
-
-let isNonInteractiveModeEnabled = false;
-
-/** Enables CI mode: all interactive prompts are skipped and defaults are used. */
-export function setNonInteractiveMode(isEnabled: boolean): void {
-  isNonInteractiveModeEnabled = isEnabled;
-}
-
-export function isNonInteractiveMode(): boolean {
-  return isNonInteractiveModeEnabled;
-}
-
-export function getOutputFilename(
-  providedOutput: string | undefined,
-  project: ProjectInfo,
-  totalProjects: number,
-  extension: string,
-): string {
-  if (providedOutput && totalProjects > 1) {
-    const originalExtension = path.extname(providedOutput);
-    const base = path.basename(providedOutput, originalExtension);
-    const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
-    return `${base}-${safeProjectName}.${extension}`;
-  }
-  if (providedOutput) {
-    return providedOutput;
-  }
-
-  const now = new Date();
-  const timestamp = `${now.getFullYear()}-${(now.getMonth() + 1)
-    .toString()
-    .padStart(2, '0')}-${now.getDate().toString().padStart(2, '0')}-${now
-    .getHours()
-    .toString()
-    .padStart(2, '0')}${now.getMinutes().toString().padStart(2, '0')}${now
-    .getSeconds()
-    .toString()
-    .padStart(2, '0')}`;
-
-  const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
-  if (project.isRoot) {
-    return `${safeProjectName}-audit-${timestamp}.${extension}`;
-  }
-  const safeParentName = (project.parentName || 'root')
-    .replaceAll(/[^a-z0-9]/gi, '-')
-    .toLowerCase();
-  return `${safeParentName}-${safeProjectName}-audit-${timestamp}.${extension}`;
-}
-
-export function getReportsDirectory(project: ProjectInfo): string {
-  const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
-  if (project.isRoot) {
-    return path.resolve(process.cwd(), 'audit-reports', safeProjectName);
-  }
-  const safeParentName = (project.parentName || 'root')
-    .replaceAll(/[^a-z0-9]/gi, '-')
-    .toLowerCase();
-  return path.resolve(process.cwd(), 'audit-reports', safeParentName, safeProjectName);
-}
 
 function buildAiServiceForProvider(
   selectedProvider: string,
@@ -350,7 +197,7 @@ export async function selectAspectIds(
     );
   }
 
-  if (isAllAspectsFlagSet || isNonInteractiveModeEnabled) {
+  if (isAllAspectsFlagSet || isNonInteractiveMode()) {
     return availableAspects.map((aspect) => aspect.id);
   }
 
@@ -429,7 +276,7 @@ export async function selectLevelFilter(): Promise<ReadonlyArray<Severity>> {
     );
   }
 
-  if (isNonInteractiveModeEnabled) {
+  if (isNonInteractiveMode()) {
     return allSeverityLevels;
   }
 
@@ -459,7 +306,7 @@ export async function selectIssuesOnly(format: string | undefined): Promise<bool
   if (format !== 'markdown' && format !== 'html') {
     return false;
   }
-  if (isNonInteractiveModeEnabled) {
+  if (isNonInteractiveMode()) {
     return false;
   }
 
@@ -781,7 +628,7 @@ export async function selectProjectsToAudit(
     );
   }
 
-  if (isNonInteractiveModeEnabled) {
+  if (isNonInteractiveMode()) {
     return allProjects;
   }
 
@@ -1004,7 +851,7 @@ async function promptOverwrite(outputFilename: string, outputPath: string): Prom
   const fs = await import('node:fs/promises');
   try {
     await fs.access(outputPath);
-    if (isNonInteractiveModeEnabled) return true;
+    if (isNonInteractiveMode()) return true;
     const inquirerModule = await import('inquirer');
     const inquirer = inquirerModule.default;
     const { overwrite } = (await inquirer.prompt([
@@ -1125,7 +972,7 @@ async function shouldRunAiReview(
 ): Promise<boolean> {
   if (!write || !aiService) return false;
   if (options.review === true) return true;
-  if (isNonInteractiveModeEnabled) return false;
+  if (isNonInteractiveMode()) return false;
 
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
@@ -1168,7 +1015,7 @@ async function shouldRunFixSuggestions(
   if (options.suggestFixes === true || options.applyFixes === true || options.fixPr === true) {
     return true;
   }
-  if (isNonInteractiveModeEnabled) return false;
+  if (isNonInteractiveMode()) return false;
 
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
@@ -1478,7 +1325,7 @@ async function shouldRunStakeholderSummary(
 ): Promise<boolean> {
   if (!aiService) return false;
   if (options.explainScore === true) return true;
-  if (isNonInteractiveModeEnabled) return false;
+  if (isNonInteractiveMode()) return false;
 
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
@@ -1714,7 +1561,7 @@ async function selectAndPostIssues(
   }
   const fingerprints = computeFingerprintsByIssue(result);
 
-  if (isNonInteractiveModeEnabled) {
+  if (isNonInteractiveMode()) {
     // CI mode: post everything that is new, no prompts
     let ciFixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
     if (options.suggestFixes === true && aiService) {
@@ -2841,7 +2688,7 @@ async function selectAndPostAzureIssues(
   }
   const fingerprints = computeFingerprintsByIssue(result);
 
-  if (isNonInteractiveModeEnabled) {
+  if (isNonInteractiveMode()) {
     let ciFixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
     if (options.suggestFixes === true && aiService) {
       const issuesWithFile = allIssues.filter((issue) => issue.filePath !== undefined);
@@ -3076,7 +2923,7 @@ async function selectAndPostGitlabIssues(
   }
   const fingerprints = computeFingerprintsByIssue(result);
 
-  if (isNonInteractiveModeEnabled) {
+  if (isNonInteractiveMode()) {
     let ciFixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
     if (options.suggestFixes === true && aiService) {
       const issuesWithFile = allIssues.filter((issue) => issue.filePath !== undefined);
@@ -3307,7 +3154,7 @@ async function selectAndPostBitbucketIssues(
   }
   const fingerprints = computeFingerprintsByIssue(result);
 
-  if (isNonInteractiveModeEnabled) {
+  if (isNonInteractiveMode()) {
     let ciFixes: ReadonlyMap<AuditIssue, FixSuggestion> | undefined;
     if (options.suggestFixes === true && aiService) {
       const issuesWithFile = allIssues.filter((issue) => issue.filePath !== undefined);
@@ -3917,7 +3764,7 @@ export async function selectProjectDirectory(): Promise<string> {
 }
 
 async function selectAiModel(aiService: AiService): Promise<void> {
-  if (isNonInteractiveModeEnabled) return;
+  if (isNonInteractiveMode()) return;
   try {
     const availableModels = await aiService.getAvailableModels();
     if (availableModels.length === 0) return;
@@ -3947,7 +3794,7 @@ async function selectAiModel(aiService: AiService): Promise<void> {
 }
 
 async function selectAiEffort(aiService: AiService): Promise<void> {
-  if (isNonInteractiveModeEnabled) return;
+  if (isNonInteractiveMode()) return;
 
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
@@ -4036,7 +3883,7 @@ export async function selectAiProvider(options: CliOptions): Promise<AiService |
     }
   }
 
-  if (!selectedProvider && isNonInteractiveModeEnabled) {
+  if (!selectedProvider && isNonInteractiveMode()) {
     selectedProvider = inferDefaultCloudProvider(options);
   }
 
@@ -4100,3 +3947,13 @@ export async function selectAiProvider(options: CliOptions): Promise<AiService |
   await selectAiEffort(aiService);
   return aiService;
 }
+
+export {
+  type CliOptions,
+  getOutputFilename,
+  getReportsDirectory,
+  isNonInteractiveMode,
+  type PackageJson,
+  type ProjectInfo,
+  setNonInteractiveMode,
+} from '../cli/options';
