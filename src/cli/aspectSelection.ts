@@ -6,7 +6,7 @@ import { type ProjectProfile } from '../core/ProjectProfileDetector';
 import { type AspectId, type AuditCategory, type AuditConfig, type Severity } from '../types';
 import { allSeverityLevels } from '../utils/levelFilter';
 
-export const categoryOrder: ReadonlyArray<AuditCategory> = [
+const categoryOrder: ReadonlyArray<AuditCategory> = [
   'typescript',
   'eslint',
   'quality',
@@ -18,7 +18,7 @@ export const categoryOrder: ReadonlyArray<AuditCategory> = [
   'vibecheck',
 ];
 
-export const categoryLabels: Readonly<Record<AuditCategory, string>> = {
+const categoryLabels: Readonly<Record<AuditCategory, string>> = {
   typescript: 'TypeScript',
   eslint: 'ESLint',
   quality: 'Quality',

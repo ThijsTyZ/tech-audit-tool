@@ -4,7 +4,7 @@ import { type BudgetOverrun } from '../cli/gating';
 import { type CliOptions, type ProjectInfo } from '../cli/options';
 import { type AuditResult } from '../types';
 
-export async function resolveLocalHeadCommitSha(projectPath: string): Promise<string | undefined> {
+async function resolveLocalHeadCommitSha(projectPath: string): Promise<string | undefined> {
   const { execFile } = await import('node:child_process');
   const { promisify } = await import('node:util');
   const execFileAsync = promisify(execFile);
@@ -25,7 +25,7 @@ export async function resolveLocalHeadCommitSha(projectPath: string): Promise<st
  * post the status to the wrong commit. Falls back to the local HEAD for
  * non-PR runs (e.g. the main audit CLI) where no PR context exists.
  */
-export async function resolveHeadCommitSha(
+async function resolveHeadCommitSha(
   projectPath: string,
   owner: string,
   repo: string,

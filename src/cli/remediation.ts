@@ -22,9 +22,7 @@ import {
 import { allConfidenceLevels } from '../utils/confidenceFilter';
 import { allSeverityLevels } from '../utils/levelFilter';
 
-export function createProjectFileReader(
-  projectRoot: string,
-): (filePath: string) => Promise<string> {
+function createProjectFileReader(projectRoot: string): (filePath: string) => Promise<string> {
   return async (filePath: string): Promise<string> => {
     const fs = await import('node:fs/promises');
     const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(projectRoot, filePath);
@@ -32,7 +30,7 @@ export function createProjectFileReader(
   };
 }
 
-export function createProjectFileWriter(
+function createProjectFileWriter(
   projectRoot: string,
 ): (filePath: string, content: string) => Promise<void> {
   return async (filePath: string, content: string): Promise<void> => {
@@ -67,7 +65,7 @@ export async function shouldRunFixSuggestions(
   return shouldSuggest;
 }
 
-export function parsePositiveIntegerOption(
+function parsePositiveIntegerOption(
   value: string | undefined,
   flagName: string,
 ): number | undefined {
@@ -84,10 +82,7 @@ export function parsePositiveIntegerOption(
   return parsed;
 }
 
-export function parseSeverityOption(
-  value: string | undefined,
-  flagName: string,
-): Severity | undefined {
+function parseSeverityOption(value: string | undefined, flagName: string): Severity | undefined {
   if (value === undefined) {
     return undefined;
   }
@@ -103,7 +98,7 @@ export function parseSeverityOption(
   return normalized as Severity;
 }
 
-export function parseConfidenceOption(
+function parseConfidenceOption(
   value: string | undefined,
   flagName: string,
 ): Confidence | undefined {
@@ -123,7 +118,7 @@ export function parseConfidenceOption(
 }
 
 /** Translates the `--fix-*` flags into guardrail overrides for the remediator. */
-export function resolveRemediationOverrides(options: CliOptions): RemediationGuardrailOverrides {
+function resolveRemediationOverrides(options: CliOptions): RemediationGuardrailOverrides {
   const minSeverity = parseSeverityOption(options.fixMinSeverity, '--fix-min-severity');
   const minConfidence = parseConfidenceOption(options.fixMinConfidence, '--fix-min-confidence');
   const maxFixes = parsePositiveIntegerOption(options.fixMaxFixes, '--fix-max-fixes');
@@ -149,9 +144,7 @@ export function resolveRemediationOverrides(options: CliOptions): RemediationGua
   };
 }
 
-export async function readPackageScripts(
-  projectRoot: string,
-): Promise<Readonly<Record<string, string>>> {
+async function readPackageScripts(projectRoot: string): Promise<Readonly<Record<string, string>>> {
   const fs = await import('node:fs/promises');
   try {
     const content = await fs.readFile(path.join(projectRoot, 'package.json'));
@@ -164,7 +157,7 @@ export async function readPackageScripts(
   }
 }
 
-export function logRemediationOutcome(
+function logRemediationOutcome(
   result: RemediationResult,
   describeRejectionReason: (reason: RemediationRejectionReason) => string,
   describeSkipReason: (reason: FixSkipReason) => string,
@@ -230,7 +223,7 @@ export function logRemediationOutcome(
  * guardrails, apply, verify, and (for `--fix-pr`) open a pull request that links
  * back to the audit it came from.
  */
-export async function runAgenticRemediation(
+async function runAgenticRemediation(
   fixResult: FixSuggestionsResult,
   auditResult: AuditResult,
   projectRoot: string,

@@ -17,7 +17,7 @@ import { isOllamaAvailable, OllamaService } from '../services/OllamaService';
 import { OpenAiCompatibleService } from '../services/OpenAiCompatibleService';
 import { OpenAiService } from '../services/OpenAiService';
 
-export function buildAiServiceForProvider(
+function buildAiServiceForProvider(
   selectedProvider: string,
   options: CliOptions,
 ): AiService | undefined {
@@ -104,7 +104,7 @@ export function getAiService(options: CliOptions): AiService | undefined {
   return undefined;
 }
 
-export async function selectAiModel(aiService: AiService): Promise<void> {
+async function selectAiModel(aiService: AiService): Promise<void> {
   if (isNonInteractiveMode()) return;
   try {
     const availableModels = await aiService.getAvailableModels();
@@ -134,7 +134,7 @@ export async function selectAiModel(aiService: AiService): Promise<void> {
   }
 }
 
-export async function selectAiEffort(aiService: AiService): Promise<void> {
+async function selectAiEffort(aiService: AiService): Promise<void> {
   if (isNonInteractiveMode()) return;
 
   const inquirerModule = await import('inquirer');
@@ -153,7 +153,7 @@ export async function selectAiEffort(aiService: AiService): Promise<void> {
   console.log(chalk.blue(`AI effort set to: ${selectedEffort}`));
 }
 
-export function countConfiguredCloudProviders(options: CliOptions): number {
+function countConfiguredCloudProviders(options: CliOptions): number {
   let count = 0;
   if (options.anthropicKey ?? process.env['ANTHROPIC_API_KEY']) {
     count += 1;
@@ -176,7 +176,7 @@ export function countConfiguredCloudProviders(options: CliOptions): number {
   return count;
 }
 
-export function inferDefaultCloudProvider(options: CliOptions): string | undefined {
+function inferDefaultCloudProvider(options: CliOptions): string | undefined {
   if (options.anthropicKey ?? process.env['ANTHROPIC_API_KEY']) {
     return 'anthropic';
   }

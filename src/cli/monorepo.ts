@@ -5,23 +5,23 @@ import { parse as parseYaml } from 'yaml';
 
 import { isNonInteractiveMode, type PackageJson, type ProjectInfo } from '../cli/options';
 
-export interface NxProjectJson {
+interface NxProjectJson {
   readonly name?: string;
 }
 
-export interface NxWorkspaceJson {
+interface NxWorkspaceJson {
   readonly projects?: Readonly<Record<string, string | NxProjectJson>>;
 }
 
-export interface PnpmWorkspaceYaml {
+interface PnpmWorkspaceYaml {
   readonly packages?: ReadonlyArray<string>;
 }
 
-export interface LernaJson {
+interface LernaJson {
   readonly packages?: ReadonlyArray<string>;
 }
 
-export async function readJsonFile<T>(filePath: string): Promise<T | undefined> {
+async function readJsonFile<T>(filePath: string): Promise<T | undefined> {
   const fs = await import('node:fs/promises');
   try {
     const content = await fs.readFile(filePath);
@@ -31,7 +31,7 @@ export async function readJsonFile<T>(filePath: string): Promise<T | undefined> 
   }
 }
 
-export async function readYamlFile<T>(filePath: string): Promise<T | undefined> {
+async function readYamlFile<T>(filePath: string): Promise<T | undefined> {
   const fs = await import('node:fs/promises');
   try {
     const content = await fs.readFile(filePath, 'utf8');
@@ -41,7 +41,7 @@ export async function readYamlFile<T>(filePath: string): Promise<T | undefined> 
   }
 }
 
-export async function fileExists(filePath: string): Promise<boolean> {
+async function fileExists(filePath: string): Promise<boolean> {
   const fs = await import('node:fs/promises');
   try {
     await fs.access(filePath);
@@ -125,7 +125,7 @@ export async function detectLernaPackages(
   return lernaJson.packages;
 }
 
-export async function resolveWorkspacePatterns(
+async function resolveWorkspacePatterns(
   rootDirectory: string,
   patterns: ReadonlyArray<string>,
   rootProjectName: string,
@@ -161,7 +161,7 @@ export async function resolveWorkspacePatterns(
   return projects;
 }
 
-export async function resolveNxProjects(
+async function resolveNxProjects(
   rootDirectory: string,
   projectPaths: ReadonlyArray<string>,
   rootProjectName: string,
@@ -264,7 +264,7 @@ export async function discoverProjects(rootDirectory: string): Promise<ReadonlyA
   return projectsToAudit;
 }
 
-export function filterProjectsByNames(
+function filterProjectsByNames(
   allProjects: ReadonlyArray<ProjectInfo>,
   namesCsv: string,
 ): ReadonlyArray<ProjectInfo> {

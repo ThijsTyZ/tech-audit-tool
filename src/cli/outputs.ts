@@ -5,7 +5,7 @@ import { getReportsDirectory, type CliOptions, type ProjectInfo } from '../cli/o
 import { firstNonBlank } from '../services/aiProviderCredentials';
 import { type AuditResult } from '../types';
 
-export function getProjectSuffixedOutputPath(
+function getProjectSuffixedOutputPath(
   outputPath: string,
   project: ProjectInfo,
   totalProjects: number,
