@@ -16,7 +16,7 @@ npm run lint:fix       # Auto-fix ESLint issues
 npm run format         # Prettier auto-format
 npm run format:check   # Prettier check only
 npm run type-check     # TypeScript type-check without emit
-npm run test           # Vitest with coverage (vitest run --coverage)
+npm run test           # Vitest with coverage (vitest run --coverage); fails below the coverage floor in vitest.config.ts
 npm run audit          # Run compiled audit CLI
 npm run review-pr      # Run compiled PR review CLI
 npm run dev:review-pr  # PR review via ts-node
