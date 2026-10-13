@@ -56,7 +56,7 @@ Pre-push (all files): format:check + type-check + eslint
 
 **Aspects** (`src/aspects/`): 30+ audit checks organized by category (architecture, eslint, process, quality, security, typescript). Each implements `AuditAspect` interface with `async run(context: AuditContext): Promise<AspectResult>`. Aspects return a 0-100 score, summary, details, and issues array.
 
-**Aspect registry** (`src/config/aspects.ts`): Maps aspect IDs to metadata including `isPrRelevant` flag for PR mode filtering.
+**Aspect registry** (`src/config/aspects.ts`): Maps aspect IDs to metadata including `isPrRelevant` flag for PR mode filtering. `src/config/aspectRegistry.consistency.test.ts` fails when a registered aspect is missing from the README list, lacks a co-located test, or the README intro count ("ships N audit aspects") is out of date.
 
 **Services** (`src/services/`): `AiService` interface with `AnthropicService` and `OpenAiService` implementations. AI is optional — aspects degrade gracefully when unavailable.
 
