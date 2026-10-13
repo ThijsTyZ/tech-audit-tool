@@ -1291,15 +1291,17 @@ npm run lint:fix       # Auto-fix ESLint issues
 ### Running Tests
 
 ```bash
-# Run all tests
+# Run all tests (with coverage)
 npm test
 
 # Run tests in watch mode
 npx vitest
-
-# Run tests with coverage
-npx vitest run --coverage
 ```
+
+`npm test` enforces a coverage floor (`coverage.thresholds` in `vitest.config.ts`), so it and CI
+fail when statement, branch, function or line coverage drops below it. Every aspect in
+`src/aspects/**` has a co-located `*.test.ts` with a "bad" fixture (proves detection) and a
+"clean" fixture (guards against false positives).
 
 ### Output Formats
 
