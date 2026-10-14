@@ -42,3 +42,84 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # Dogfooding: audit this repository with the CLI built from this commit.
+  self-audit:
+    name: self-audit
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # publish the score badge to the `badges` branch (push to main only)
+      security-events: write # optional SARIF upload to Code Scanning
+    env:
+      # Gate: the job fails when the overall score drops below this value.
+      # Override with the SELF_AUDIT_FAIL_UNDER repository variable.
+      SELF_AUDIT_FAIL_UNDER: ${{ vars.SELF_AUDIT_FAIL_UNDER || '70' }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # git-history aspects (risk hotspots, commit messages, secrets) need full history
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Run tech-audit on itself (AI disabled)
+        # No AI keys are passed and no Ollama server runs on the runner, so AI aspects are skipped.
+        run: |
+          mkdir -p self-audit
+          # --output is a file name inside audit-reports/<project>/; it is copied into self-audit/ below.
+          node dist/bin/cli.js --non-interactive \
+            --report sarif --output self-audit.sarif \
+            --badge-output self-audit/badge.json \
+            --badge-svg-output self-audit/badge.svg \
+            --fail-under "$SELF_AUDIT_FAIL_UNDER" \
+            --no-history --no-cache
+
+      - name: Collect SARIF report
+        if: always()
+        run: cp audit-reports/tech-audit-tool/self-audit.sarif self-audit/ || echo 'No SARIF report was written.'
+
+      - name: Upload self-audit results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: self-audit
+          path: self-audit/
+          if-no-files-found: warn
+
+      - name: Upload SARIF to Code Scanning
+        # Code Scanning is not enabled for this (private) repository; set the
+        # CODE_SCANNING_ENABLED repository variable to 'true' once it is.
+        if: always() && vars.CODE_SCANNING_ENABLED == 'true' && hashFiles('self-audit/self-audit.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: self-audit/self-audit.sarif
+          category: tech-audit-self
+
+      - name: Publish badge to the badges branch
+        # Runs even when the score gate fails, so the badge always shows the latest main score.
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('self-audit/badge.svg') != ''
+        run: |
+          set -euo pipefail
+          publish_dir="$(mktemp -d)"
+          cp self-audit/badge.svg self-audit/badge.json "$publish_dir/"
+          cd "$publish_dir"
+          git init -q -b badges
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add badge.svg badge.json
+          git commit -q -m "chore: update self-audit badge for ${GITHUB_SHA::7}"
+          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" badges
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

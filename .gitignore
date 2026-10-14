@@ -41,3 +41,6 @@ lint-results.json
 
 # Generated CycloneDX SBOM
 .techaudit-sbom.json
+
+# Self-audit CI output
+self-audit/
