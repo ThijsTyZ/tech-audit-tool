@@ -38,10 +38,21 @@
     "test": "vitest run --coverage",
     "prepare": "husky"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "audit",
+    "code-quality",
+    "static-analysis",
+    "code-review",
+    "pull-request",
+    "eslint",
+    "typescript",
+    "security",
+    "ai",
+    "cli"
+  ],
+  "author": "Thijs",
   "license": "ISC",
-  "description": "",
+  "description": "CLI that audits frontend and Node.js projects for code quality, security, architecture and process, with AI-assisted analysis, PR review mode and multiple report formats",
   "devDependencies": {
     "@types/inquirer": "^9.0.9",
     "@types/inquirer-autocomplete-prompt": "^3.0.3",
@@ -94,5 +105,16 @@
       "prettier --check",
       "eslint"
     ]
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ThijsTyZ/tech-audit-tool.git"
+  },
+  "homepage": "https://github.com/ThijsTyZ/tech-audit-tool#readme",
+  "bugs": {
+    "url": "https://github.com/ThijsTyZ/tech-audit-tool/issues"
   }
 }
