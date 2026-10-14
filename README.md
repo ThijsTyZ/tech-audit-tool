@@ -1,5 +1,7 @@
 # Tech Audit Tool
 
+[![Self-audit score](https://github.com/ThijsTyZ/tech-audit-tool/raw/badges/badge.svg)](#self-audit-dogfooding)
+
 An AI-powered command-line tool to perform technical audits on frontend web projects. This tool analyzes your project's codebase, configuration, and dependencies to provide a comprehensive health report and actionable recommendations.
 
 ## Audit Aspects
@@ -476,6 +478,8 @@ Inputs (all optional except none — everything has a sensible default):
 ```markdown
 ![Tech Audit Score](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/<owner>/<repo>/<branch>/tech-audit-badge.json)
 ```
+
+For a private repository, where shields.io cannot fetch the JSON, pass `--badge-svg-output tech-audit-badge.svg` (CLI) instead. It writes a self-contained SVG badge with the same label, score and colors, which you can commit to a branch and embed via `https://github.com/<owner>/<repo>/raw/<branch>/tech-audit-badge.svg`. GitHub serves it to anyone who can read the repository.
 
 **Shareable scorecard:** `--scorecard-output tech-audit-scorecard.svg` writes a self-contained SVG card showing the overall score and letter grade, the score-improvement streak, the delta versus the previous audit, and up to four unlocked achievements (e.g. _Personal Best_, _Hot Streak_, _All Clear_). Streaks and achievements are derived from the score history recorded by earlier (non-PR) audits in the same reports directory. Embed the published SVG in a PR description or team channel, or attach it to a release:
 
@@ -1217,6 +1221,15 @@ straight from the menu.
 ### Roadmap
 
 The canonical, ordered todo list lives in [meta-issue #136](https://github.com/ThijsTyZ/tech-audit-tool/issues/136) — see [ROADMAP.md](ROADMAP.md) for how the ordering works and how to pick up the next issue (`/next-issue` skill).
+
+### Self-audit (dogfooding)
+
+The `self-audit` job in `.github/workflows/ci.yml` runs after the build matrix and audits this repository with the CLI built from the same commit. It runs `node dist/bin/cli.js --non-interactive` with all aspects and no AI keys, so AI aspects are skipped.
+
+- **Gate:** the job fails when the overall score drops below `--fail-under`. The default threshold is set in the workflow; override it with the `SELF_AUDIT_FAIL_UNDER` repository variable.
+- **Artifacts:** the SARIF report and both badges are uploaded as the `self-audit` workflow artifact.
+- **Badge:** on pushes to `main`, the job force-pushes `badge.svg` and `badge.json` to the `badges` branch. The badge at the top of this README is served from there.
+- **Code Scanning:** the SARIF upload to Code Scanning runs only when the `CODE_SCANNING_ENABLED` repository variable is `true`. Code Scanning is not enabled for this private repository yet.
 
 ### Prerequisites
 
