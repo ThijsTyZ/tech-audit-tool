@@ -90,6 +90,7 @@ export interface CliOptions {
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --include-outside-diff flag
   includeOutsideDiff?: boolean;
   badgeOutput?: string;
+  badgeSvgOutput?: string;
   scorecardOutput?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --benchmark flag
   benchmark?: boolean;
