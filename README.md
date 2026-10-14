@@ -1220,7 +1220,7 @@ The canonical, ordered todo list lives in [meta-issue #136](https://github.com/T
 
 ### Prerequisites
 
-- Node.js (v14 or higher)
+- Node.js 20.19 or higher (CI tests Node 20, 22 and 24)
 - npm
 
 ### Setup
