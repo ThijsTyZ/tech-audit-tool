@@ -1228,8 +1228,9 @@ The `self-audit` job in `.github/workflows/ci.yml` runs after the build matrix a
 
 - **Gate:** the job fails when the overall score drops below `--fail-under`. The default threshold is set in the workflow; override it with the `SELF_AUDIT_FAIL_UNDER` repository variable.
 - **Artifacts:** the SARIF report and both badges are uploaded as the `self-audit` workflow artifact.
-- **Badge:** on pushes to `main`, the job force-pushes `badge.svg` and `badge.json` to the `badges` branch. The badge at the top of this README is served from there.
-- **Code Scanning:** the SARIF upload to Code Scanning runs only when the `CODE_SCANNING_ENABLED` repository variable is `true`. Code Scanning is not enabled for this private repository yet.
+- **Badge:** on pushes to `main`, a separate `self-audit (publish badge)` job force-pushes `badge.svg` and `badge.json` to the `badges` branch, but only when the commit is still the head of `main`. The badge at the top of this README is served from there.
+- **Code Scanning:** a separate `self-audit (Code Scanning upload)` job uploads the SARIF, but only when the `CODE_SCANNING_ENABLED` repository variable is `true`, and never for pull requests from forks. Code Scanning is not enabled for this private repository yet.
+- **Permissions:** the audit job, which runs the pull request's code, only gets a read-only token and does not keep Git credentials. Write access (`contents: write`, `security-events: write`) is limited to the two small jobs above, which only process the artifact.
 
 ### Prerequisites
 
