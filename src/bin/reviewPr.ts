@@ -256,6 +256,10 @@ program
     'Write a shields.io endpoint JSON badge reflecting the score to this path',
   )
   .option(
+    '--badge-svg-output <path>',
+    'Write a self-contained SVG badge reflecting the score to this path (no shields.io needed)',
+  )
+  .option(
     '--scorecard-output <path>',
     'Write a shareable SVG scorecard (score, grade, improvement streak, achievements) to this path',
   )
