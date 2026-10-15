@@ -21,10 +21,11 @@ function getProjectSuffixedOutputPath(
 }
 
 /**
- * Writes a shields.io badge JSON reflecting the score. In a multi-project
- * (monorepo) run, the path is suffixed with the project name (matching
- * `getOutputFilename`'s convention) so each project gets its own badge instead
- * of the last project audited silently overwriting the others.
+ * Writes the score badge: shields.io endpoint JSON (`--badge-output`) and/or a
+ * self-contained SVG (`--badge-svg-output`). In a multi-project (monorepo) run,
+ * each path is suffixed with the project name (matching `getOutputFilename`'s
+ * convention) so each project gets its own badge instead of the last project
+ * audited silently overwriting the others.
  */
 export async function writeBadgeFile(
   result: AuditResult,
@@ -32,19 +33,33 @@ export async function writeBadgeFile(
   totalProjects: number,
   options: CliOptions,
 ): Promise<void> {
-  if (options.badgeOutput === undefined) return;
+  if (options.badgeOutput === undefined && options.badgeSvgOutput === undefined) return;
 
   const fs = await import('node:fs/promises');
   const { badgeReporter } = await import('../reporters/BadgeReporter');
 
-  const badgeOutputPath = getProjectSuffixedOutputPath(options.badgeOutput, project, totalProjects);
+  const badges = [
+    {
+      outputPath: options.badgeOutput,
+      kind: 'JSON',
+      render: (): string => badgeReporter.generateBadge(result),
+    },
+    {
+      outputPath: options.badgeSvgOutput,
+      kind: 'SVG',
+      render: (): string => badgeReporter.generateSvgBadge(result),
+    },
+  ];
 
-  try {
-    const badgeJson = badgeReporter.generateBadge(result);
-    await fs.writeFile(badgeOutputPath, badgeJson);
-    console.log(chalk.green(`Badge JSON written to: ${badgeOutputPath}`));
-  } catch (error) {
-    console.error(chalk.red(`Failed to write badge JSON to ${badgeOutputPath}:`), error);
+  for (const { outputPath, kind, render } of badges) {
+    if (outputPath === undefined) continue;
+    const badgeOutputPath = getProjectSuffixedOutputPath(outputPath, project, totalProjects);
+    try {
+      await fs.writeFile(badgeOutputPath, render());
+      console.log(chalk.green(`Badge ${kind} written to: ${badgeOutputPath}`));
+    } catch (error) {
+      console.error(chalk.red(`Failed to write badge ${kind} to ${badgeOutputPath}:`), error);
+    }
   }
 }
 
