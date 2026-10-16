@@ -1125,11 +1125,18 @@ Licenses come from the lockfile when it records them (npm) and otherwise from th
 package's own `package.json`, matched on both name and version. Components left without a
 license are reported as a `low` issue, since they block SBOM-based compliance checks.
 
-Scope is only emitted for lockfile formats that record it (npm, and pnpm before v9). Yarn
-lockfiles and pnpm v9 carry no dev/production split, so the `scope` field is omitted rather
-than guessed. In a monorepo, a workspace without its own lockfile falls back to the
-monorepo-root one; the resulting SBOM then covers every workspace, which the aspect reports
-as an `info` issue. A lockfile that cannot be parsed is a `high` issue — no SBOM is written.
+Scope is taken from the lockfile when it records one (npm, and pnpm before v9). Yarn
+lockfiles and pnpm v9 carry no dev/production split, so for those the aspect walks the
+resolved dependency graph: a component reachable from a production dependency of any importer
+is `required`, one reachable only from dev dependencies is `optional`. A component that is
+not reachable from any declared root keeps no `scope` rather than a guessed one.
+
+In a monorepo, a workspace without its own lockfile falls back to the monorepo-root one. The
+SBOM is then scoped to that workspace's own dependency closure (following links to other
+workspaces it depends on), with scope derived from the workspace's dependencies. When the
+workspace's dependencies cannot be resolved in that lockfile (it is out of sync with
+`package.json`), the SBOM covers every workspace instead, which the aspect reports as an
+`info` issue. A lockfile that cannot be parsed is a `high` issue — no SBOM is written.
 
 By default the SBOM is written to `.techaudit-sbom.json` in the project root:
 
