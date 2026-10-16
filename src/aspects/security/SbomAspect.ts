@@ -62,6 +62,7 @@ interface CycloneDxDocument {
 interface ProjectPackageJson extends ImporterManifest {
   readonly name?: string;
   readonly version?: string;
+  readonly workspaces?: unknown;
 }
 
 /**
@@ -100,8 +101,10 @@ function toPackageUrl(name: string, version: string): string {
  * back to the monorepo-root lockfile only that workspace's importer is walked; otherwise every
  * importer the lockfile records is, since the SBOM then covers all of them.
  *
- * Returns `undefined` when the graph cannot be built or none of the declared roots resolve
- * (a lockfile out of sync with package.json), so callers keep the unscoped inventory.
+ * Returns `undefined` — so callers keep the unscoped inventory and the lockfile's own scope —
+ * when the graph cannot be built, when a declared root does not resolve (a lockfile out of
+ * sync with package.json, or a yarn Classic workspace link, which yarn.lock does not record),
+ * or when the SBOM covers workspaces whose dependencies the lockfile does not enumerate (yarn).
  */
 function resolveDependencyScoping(
   lockfile: LockfileInfo,
@@ -112,14 +115,16 @@ function resolveDependencyScoping(
     return undefined;
   }
 
-  const ownImporterPath = lockfile.isInMonorepoRoot ? lockfile.projectRelativePath : '';
-  const ownRoots = graph.resolveImporterRoots(ownImporterPath, packageJson);
   if (
-    ownRoots.declaredCount > 0 &&
-    ownRoots.production.length + ownRoots.development.length === 0
+    !lockfile.isInMonorepoRoot &&
+    !graph.areImportersComplete &&
+    packageJson.workspaces !== undefined
   ) {
     return undefined;
   }
+
+  const ownImporterPath = lockfile.isInMonorepoRoot ? lockfile.projectRelativePath : '';
+  const ownRoots = graph.resolveImporterRoots(ownImporterPath, packageJson);
 
   const importerRoots = lockfile.isInMonorepoRoot
     ? [ownRoots]
@@ -128,6 +133,12 @@ function resolveDependencyScoping(
           ? ownRoots
           : graph.resolveImporterRoots(importerPath, undefined),
       );
+  const isFullyResolved = importerRoots.every(
+    (roots) => roots.production.length + roots.development.length === roots.declaredCount,
+  );
+  if (!isFullyResolved) {
+    return undefined;
+  }
 
   const productionLocators = collectReachableLocators(
     graph,

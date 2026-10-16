@@ -1129,14 +1129,16 @@ Scope is taken from the lockfile when it records one (npm, and pnpm before v9). 
 lockfiles and pnpm v9 carry no dev/production split, so for those the aspect walks the
 resolved dependency graph: a component reachable from a production dependency of any importer
 is `required`, one reachable only from dev dependencies is `optional`. A component that is
-not reachable from any declared root keeps no `scope` rather than a guessed one.
+not reachable from any declared root keeps no `scope` rather than a guessed one, and so does
+every component of a yarn monorepo root, since yarn.lock does not record the other
+workspaces' dependencies.
 
 In a monorepo, a workspace without its own lockfile falls back to the monorepo-root one. The
 SBOM is then scoped to that workspace's own dependency closure (following links to other
-workspaces it depends on), with scope derived from the workspace's dependencies. When the
-workspace's dependencies cannot be resolved in that lockfile (it is out of sync with
-`package.json`), the SBOM covers every workspace instead, which the aspect reports as an
-`info` issue. A lockfile that cannot be parsed is a `high` issue — no SBOM is written.
+workspaces it depends on), with scope derived from the workspace's dependencies. When any of
+the workspace's dependencies cannot be resolved in that lockfile — it is out of sync with
+`package.json`, or it is a yarn Classic link to another workspace, which yarn.lock does not
+record — the SBOM covers every workspace instead, which the aspect reports as an `info` issue. A lockfile that cannot be parsed is a `high` issue — no SBOM is written.
 
 By default the SBOM is written to `.techaudit-sbom.json` in the project root:
 
