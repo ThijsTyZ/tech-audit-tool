@@ -4,7 +4,7 @@ import {
   type BatchPostResult,
   type CommentPlacement,
   type PostPlan,
-} from '../reporters/GithubPrReporter';
+} from '../reporters/pr/BasePrReporter';
 import { type AuditIssue, type AuditResult } from '../types';
 import { computeIssueFingerprint } from '../utils/issueFingerprint';
 
