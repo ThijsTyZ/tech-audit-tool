@@ -31,6 +31,11 @@ export interface LockfileDependencyGraph {
    */
   readonly importerPaths: ReadonlyArray<string>;
   /**
+   * Whether `importerPaths` lists every workspace. yarn.lock records no importers, so for yarn
+   * only the root is known and the dependencies of the other workspaces cannot be walked.
+   */
+  readonly areImportersComplete: boolean;
+  /**
    * Maps a root importer's direct dependency (its declared name and, for yarn, its exact
    * declared range) to the locator it resolves to.
    */
@@ -54,6 +59,12 @@ interface NpmLockfilePackageEntry {
   readonly dependencies?: Record<string, string>;
   readonly devDependencies?: Record<string, string>;
   readonly optionalDependencies?: Record<string, string>;
+  readonly peerDependencies?: Record<string, string>;
+  readonly peerDependenciesMeta?: Record<
+    string,
+    // eslint-disable-next-line @typescript-eslint/naming-convention -- mirrors the npm lockfile schema
+    { readonly optional?: boolean } | undefined
+  >;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- mirrors the npm lockfile schema
   readonly link?: boolean;
 }
@@ -247,6 +258,10 @@ function collectNpmGraph(lockfileContent: string): LockfileDependencyGraph | und
         dependencyNames: [
           ...Object.keys(entry.dependencies ?? {}),
           ...Object.keys(entry.optionalDependencies ?? {}),
+          // npm 7+ installs required peers, so they belong to the package's closure.
+          ...Object.keys(entry.peerDependencies ?? {}).filter(
+            (peerName) => entry.peerDependenciesMeta?.[peerName]?.optional !== true,
+          ),
         ],
       });
     }
@@ -283,6 +298,7 @@ function collectNpmGraph(lockfileContent: string): LockfileDependencyGraph | und
   return {
     edges,
     importerPaths,
+    areImportersComplete: true,
     resolveRoot: resolveFrom(''),
     resolveImporterRoots: (importerPath, manifest): ImporterRoots => {
       const sections = lockfile.packages?.[importerPath] ?? manifest;
@@ -460,6 +476,7 @@ function collectYarnGraph(lockfileContent: string): LockfileDependencyGraph {
     edges,
     // yarn.lock records no importers with a dependency-kind split, so only the root is known.
     importerPaths: [''],
+    areImportersComplete: false,
     resolveRoot,
     resolveImporterRoots: (_importerPath, manifest): ImporterRoots =>
       manifest === undefined ? emptyRoots : buildImporterRoots(manifest, resolveRoot),
@@ -552,9 +569,12 @@ function collectPnpmGraph(lockfileContent: string): LockfileDependencyGraph | un
         );
         return importersByKey.has(target) ? `${pnpmImporterLocatorPrefix}${target}` : undefined;
       }
-      // v9 snapshot keys include the peer suffix, so an exact match picks the right variant.
-      const exactKey = `${name}@${version}`;
-      if (exactKey in entriesByKey) return exactKey;
+      // Keys carry the peer suffix (v9 `name@1.0.0(peer@2.0.0)`, v6 with a leading slash, v5
+      // `/name/1.0.0_peer@2.0.0`), so an exact match picks the right peer variant.
+      const exactKey = [`${name}@${version}`, `/${name}@${version}`, `/${name}/${version}`].find(
+        (candidate) => candidate in entriesByKey,
+      );
+      if (exactKey !== undefined) return exactKey;
       return locatorByNameVersion.get(`${name}@${stripPnpmPeerSuffix(version)}`);
     };
 
@@ -583,17 +603,21 @@ function collectPnpmGraph(lockfileContent: string): LockfileDependencyGraph | un
   return {
     edges,
     importerPaths: [...importersByKey.keys()].map((key) => fromPnpmImporterKey(key)),
+    areImportersComplete: true,
     resolveRoot: (name): string | undefined => {
       const version =
         rootSections.dependencies?.[name] ?? rootSections.optionalDependencies?.[name];
       return version === undefined ? undefined : resolveFromRoot(name, version);
     },
-    resolveImporterRoots: (importerPath): ImporterRoots => {
+    resolveImporterRoots: (importerPath, manifest): ImporterRoots => {
       const importerKey = toPnpmImporterKey(importerPath);
       const importer = importersByKey.get(importerKey);
-      return importer === undefined
-        ? emptyRoots
-        : buildImporterRoots(toPnpmImporterSections(importer), resolveFrom(importerKey));
+      if (importer !== undefined) {
+        return buildImporterRoots(toPnpmImporterSections(importer), resolveFrom(importerKey));
+      }
+      // A stale lockfile without this importer: report the manifest's declared dependencies
+      // as unresolved rather than claiming the importer has none.
+      return manifest === undefined ? emptyRoots : buildImporterRoots(manifest, () => undefined);
     },
     toPackageIdentifier: (locator): string | undefined => {
       if (locator.startsWith(pnpmImporterLocatorPrefix)) return undefined;

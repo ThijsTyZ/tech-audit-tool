@@ -270,3 +270,80 @@ describe('parsePnpmKey', () => {
     });
   });
 });
+
+describe('buildLockfileGraph edge cases', () => {
+  it('follows required npm peer dependencies but not optional ones', () => {
+    const graph = buildGraph(
+      'npm',
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          '': { dependencies: { 'react-dom': '^18.0.0' } },
+          'node_modules/react-dom': {
+            version: '18.2.0',
+            peerDependencies: { react: '^18.0.0', 'optional-peer': '*' },
+            peerDependenciesMeta: { 'optional-peer': { optional: true } },
+          },
+          'node_modules/react': { version: '18.2.0' },
+          'node_modules/optional-peer': { version: '1.0.0' },
+        },
+      }),
+    );
+
+    expect(closureOf(graph, graph.resolveImporterRoots('', undefined).production)).toEqual([
+      'react-dom@18.2.0',
+      'react@18.2.0',
+    ]);
+  });
+
+  it('picks the exact peer variant of a pnpm v6 key with a leading slash', () => {
+    const graph = buildGraph(
+      'pnpm',
+      [
+        "lockfileVersion: '6.0'",
+        'importers:',
+        '  packages/legacy:',
+        '    dependencies:',
+        '      plugin:',
+        '        specifier: ^1.0.0',
+        '        version: 1.0.0(react@17.0.2)',
+        '  packages/modern:',
+        '    dependencies:',
+        '      plugin:',
+        '        specifier: ^1.0.0',
+        '        version: 1.0.0(react@18.2.0)',
+        'packages:',
+        '  /plugin@1.0.0(react@17.0.2):',
+        '    dependencies:',
+        '      react: 17.0.2',
+        '  /plugin@1.0.0(react@18.2.0):',
+        '    dependencies:',
+        '      react: 18.2.0',
+        '  /react@17.0.2: {}',
+        '  /react@18.2.0: {}',
+        '',
+      ].join('\n'),
+    );
+
+    expect(
+      closureOf(graph, graph.resolveImporterRoots('packages/legacy', undefined).production),
+    ).toEqual(['plugin@1.0.0', 'react@17.0.2']);
+  });
+
+  it('reports the manifest dependencies of an importer missing from a stale pnpm lockfile as unresolved', () => {
+    const graph = buildGraph(
+      'pnpm',
+      ["lockfileVersion: '9.0'", 'importers:', '  .: {}', ''].join('\n'),
+    );
+
+    expect(
+      graph.resolveImporterRoots('packages/new', { dependencies: { react: '^18.0.0' } }),
+    ).toEqual({ production: [], development: [], declaredCount: 1 });
+  });
+
+  it('marks only yarn as not enumerating every importer', () => {
+    expect(buildGraph('yarn', '').areImportersComplete).toBe(false);
+    expect(buildGraph('npm', '{}').areImportersComplete).toBe(true);
+    expect(buildGraph('pnpm', "lockfileVersion: '9.0'").areImportersComplete).toBe(true);
+  });
+});
