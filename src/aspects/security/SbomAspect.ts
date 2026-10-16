@@ -9,8 +9,18 @@ import {
   type AuditContext,
   type AuditIssue,
 } from '../../types';
+import {
+  buildLockfileGraph,
+  collectReachableLocators,
+  type ImporterManifest,
+  toPackageIdentifiers,
+} from '../../utils/lockfileGraph';
 import { extractLockfilePackages, type ResolvedPackage } from '../../utils/lockfilePackages';
-import { findLockfile, hasPullRequestDependencyChanges } from '../../utils/lockfiles';
+import {
+  findLockfile,
+  hasPullRequestDependencyChanges,
+  type LockfileInfo,
+} from '../../utils/lockfiles';
 import { createMissingPackageJsonResult, readPackageJson } from '../../utils/packageDependencies';
 
 interface CycloneDxLicenseChoice {
@@ -49,9 +59,20 @@ interface CycloneDxDocument {
   readonly components: ReadonlyArray<CycloneDxComponent>;
 }
 
-interface ProjectPackageJson {
+interface ProjectPackageJson extends ImporterManifest {
   readonly name?: string;
   readonly version?: string;
+}
+
+/**
+ * Package identifiers (`name@version`) classified by walking the lockfile's dependency graph
+ * from the importers' declared roots.
+ */
+interface DependencyScoping {
+  /** Whether the SBOM is narrowed to one workspace's closure of a monorepo-root lockfile. */
+  readonly isWorkspaceScoped: boolean;
+  readonly productionIdentifiers: ReadonlySet<string>;
+  readonly reachableIdentifiers: ReadonlySet<string>;
 }
 
 export const defaultSbomFileName = '.techaudit-sbom.json';
@@ -72,6 +93,87 @@ const licenseLookupConcurrency = 8;
 function toPackageUrl(name: string, version: string): string {
   const encodedName = name.startsWith('@') ? `%40${name.slice(1)}` : name;
   return `pkg:npm/${encodedName}@${version}`;
+}
+
+/**
+ * Walks the lockfile's dependency graph from the declared roots. For a workspace that falls
+ * back to the monorepo-root lockfile only that workspace's importer is walked; otherwise every
+ * importer the lockfile records is, since the SBOM then covers all of them.
+ *
+ * Returns `undefined` when the graph cannot be built or none of the declared roots resolve
+ * (a lockfile out of sync with package.json), so callers keep the unscoped inventory.
+ */
+function resolveDependencyScoping(
+  lockfile: LockfileInfo,
+  packageJson: ProjectPackageJson,
+): DependencyScoping | undefined {
+  const graph = buildLockfileGraph(lockfile);
+  if (graph === undefined) {
+    return undefined;
+  }
+
+  const ownImporterPath = lockfile.isInMonorepoRoot ? lockfile.projectRelativePath : '';
+  const ownRoots = graph.resolveImporterRoots(ownImporterPath, packageJson);
+  if (
+    ownRoots.declaredCount > 0 &&
+    ownRoots.production.length + ownRoots.development.length === 0
+  ) {
+    return undefined;
+  }
+
+  const importerRoots = lockfile.isInMonorepoRoot
+    ? [ownRoots]
+    : graph.importerPaths.map((importerPath) =>
+        importerPath === ownImporterPath
+          ? ownRoots
+          : graph.resolveImporterRoots(importerPath, undefined),
+      );
+
+  const productionLocators = collectReachableLocators(
+    graph,
+    importerRoots.flatMap((roots) => roots.production),
+  );
+  const reachableLocators = collectReachableLocators(
+    graph,
+    importerRoots.flatMap((roots) => [...roots.production, ...roots.development]),
+  );
+
+  return {
+    isWorkspaceScoped: lockfile.isInMonorepoRoot,
+    productionIdentifiers: toPackageIdentifiers(graph, productionLocators),
+    reachableIdentifiers: toPackageIdentifiers(graph, reachableLocators),
+  };
+}
+
+/**
+ * Narrows a workspace SBOM to that workspace's dependency closure and fills in the
+ * dev/production scope from graph reachability. A scope the lockfile records itself (npm,
+ * pnpm v5/v6) is kept for a whole-lockfile SBOM, because it also accounts for edges the graph
+ * does not model (such as auto-installed peer dependencies).
+ */
+function applyDependencyScoping(
+  packages: ReadonlyArray<ResolvedPackage>,
+  scoping: DependencyScoping,
+): ReadonlyArray<ResolvedPackage> {
+  return packages
+    .filter(
+      (entry) =>
+        !scoping.isWorkspaceScoped ||
+        scoping.reachableIdentifiers.has(`${entry.name}@${entry.version}`),
+    )
+    .map((entry) => {
+      if (!scoping.isWorkspaceScoped && entry.isDevelopmentOnly !== undefined) {
+        return entry;
+      }
+      const identifier = `${entry.name}@${entry.version}`;
+      if (scoping.productionIdentifiers.has(identifier)) {
+        return { ...entry, isDevelopmentOnly: false };
+      }
+      if (scoping.reachableIdentifiers.has(identifier)) {
+        return { ...entry, isDevelopmentOnly: true };
+      }
+      return entry;
+    });
 }
 
 export class SbomAspect implements AuditAspect {
@@ -146,8 +248,13 @@ export class SbomAspect implements AuditAspect {
       };
     }
 
-    const packages = await this.enrichLicenses(context, extracted);
-    const document = this.buildDocument(packageJson as ProjectPackageJson, packages);
+    const projectPackageJson = packageJson as ProjectPackageJson;
+    const scoping = resolveDependencyScoping(lockfile, projectPackageJson);
+    const scoped = scoping === undefined ? extracted : applyDependencyScoping(extracted, scoping);
+    const isWorkspaceScoped = scoping?.isWorkspaceScoped === true;
+
+    const packages = await this.enrichLicenses(context, scoped);
+    const document = this.buildDocument(projectPackageJson, packages);
 
     const issues: Array<AuditIssue> = [];
     let score = 100;
@@ -178,14 +285,14 @@ export class SbomAspect implements AuditAspect {
 
     score -= this.checkLicenseCoverage(document.components, issues);
 
-    if (lockfile.isInMonorepoRoot) {
+    if (lockfile.isInMonorepoRoot && !isWorkspaceScoped) {
       issues.push({
         severity: 'info',
         message:
           'The SBOM was built from the monorepo-root lockfile, so it inventories every workspace, not just this project',
         filePath: lockfile.filePathFromProjectRoot,
         recommendation:
-          "Treat this SBOM as covering the whole monorepo. Per-workspace scoping requires resolving each workspace's own dependency closure.",
+          "Treat this SBOM as covering the whole monorepo. Per-workspace scoping needs this workspace's dependencies to be resolvable in the lockfile; regenerate it if it is out of sync with package.json.",
       });
     }
 
@@ -202,7 +309,13 @@ export class SbomAspect implements AuditAspect {
       aspectName: this.name,
       score: Math.max(0, score),
       summary: this.buildSummary(document.components.length, writtenPath),
-      details: this.buildDetails(document, lockfile.fileName, writtenPath, isWriteEnabled),
+      details: this.buildDetails(
+        document,
+        lockfile,
+        isWorkspaceScoped,
+        writtenPath,
+        isWriteEnabled,
+      ),
       issues,
     };
   }
@@ -392,7 +505,8 @@ export class SbomAspect implements AuditAspect {
 
   private buildDetails(
     document: CycloneDxDocument,
-    lockfileName: string,
+    lockfile: LockfileInfo,
+    isWorkspaceScoped: boolean,
     writtenPath: string | undefined,
     isWriteEnabled: boolean,
   ): string {
@@ -412,11 +526,17 @@ export class SbomAspect implements AuditAspect {
         : `${productionCount.toString()} in production scope`;
 
     const parts: Array<string> = [
-      `Built a CycloneDX ${document.specVersion} SBOM from ${lockfileName}: ` +
+      `Built a CycloneDX ${document.specVersion} SBOM from ${lockfile.fileName}: ` +
         `${document.components.length.toString()} component(s), ` +
         `${scopeSummary}, ` +
         `${licensedCount.toString()} with a declared license.`,
     ];
+
+    if (isWorkspaceScoped) {
+      parts.push(
+        `Scoped to the dependency closure of workspace '${lockfile.projectRelativePath}' in the monorepo-root lockfile.`,
+      );
+    }
 
     if (writtenPath !== undefined) {
       parts.push(`SBOM written to ${writtenPath}.`);

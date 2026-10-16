@@ -1,5 +1,6 @@
 import { parse as parseYaml } from 'yaml';
 
+import { parsePnpmKey } from './lockfileGraph';
 import { type LockfileInfo } from './lockfiles';
 
 /**
@@ -203,23 +204,6 @@ function collectYarnPackages(lockfileContent: string): ReadonlyArray<ResolvedPac
   }
 
   return collected;
-}
-
-/**
- * Splits a pnpm package key into name and version. Handles the leading slash of v5/v6
- * keys, the `/name/1.0.0` separator of v5, and any number of trailing peer-dependency
- * suffixes such as `foo@1.0.0(bar@2.0.0)(baz@3.0.0)`.
- */
-function parsePnpmKey(
-  key: string,
-): { readonly name: string; readonly version: string } | undefined {
-  const normalizedKey = key.startsWith('/') ? key.slice(1) : key;
-  const withoutPeerSuffix = normalizedKey.replace(/(?:\([^()]*\))+$/, '');
-  const match = /^((?:@[^/@]+\/)?[^/@]+)[@/](.+)$/.exec(withoutPeerSuffix);
-  if (match?.[1] === undefined || match[2] === undefined) {
-    return undefined;
-  }
-  return { name: match[1], version: match[2] };
 }
 
 function collectPnpmPackages(lockfileContent: string): ReadonlyArray<ResolvedPackage> | undefined {
