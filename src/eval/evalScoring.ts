@@ -111,9 +111,53 @@ function describeExpected(expected: ExpectedIssue): string {
 }
 
 /**
+ * Pairs annotations with reported issues one-to-one, maximizing the number of
+ * pairs (Kuhn's augmenting-path bipartite matching) so the result does not
+ * depend on annotation order: a greedy "closest first" choice can strand an
+ * annotation whose only candidate was taken by a neighbour. Line distance is a
+ * secondary preference: each annotation tries its closest candidates first.
+ * Returns a map from annotation index to reported-issue index.
+ */
+function assignMatches(
+  expectedIssues: ReadonlyArray<ExpectedIssue>,
+  findings: ReadonlyArray<ReportedIssue>,
+  lineTolerance: number,
+): ReadonlyMap<number, number> {
+  const candidates = expectedIssues.map((expected) =>
+    findings
+      .flatMap((reported, index) => {
+        if (reported.aspect !== expected.aspect) return [];
+        const distance = matchDistance(expected, reported.issue, lineTolerance);
+        return distance === undefined ? [] : [{ index, distance }];
+      })
+      .toSorted((left, right) => left.distance - right.distance || left.index - right.index)
+      .map((candidate) => candidate.index),
+  );
+
+  const expectedByFinding = new Map<number, number>();
+  const tryAssign = (expectedIndex: number, visited: Set<number>): boolean => {
+    for (const findingIndex of candidates[expectedIndex] ?? []) {
+      if (visited.has(findingIndex)) continue;
+      visited.add(findingIndex);
+      const holder = expectedByFinding.get(findingIndex);
+      if (holder === undefined || tryAssign(holder, visited)) {
+        expectedByFinding.set(findingIndex, expectedIndex);
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const expectedIndex of expectedIssues.keys()) tryAssign(expectedIndex, new Set());
+
+  return new Map(
+    [...expectedByFinding].map(([findingIndex, expectedIndex]) => [expectedIndex, findingIndex]),
+  );
+}
+
+/**
  * Matches the issues the aspects reported on one fixture against its
- * annotations, one-to-one: each annotation consumes at most one reported issue
- * (the closest by line). Unconsumed reports are false positives, unmatched
+ * annotations, one-to-one with the maximum number of matches (see
+ * `assignMatches`). Unconsumed reports are false positives, unmatched
  * annotations false negatives. Execution failures are counted separately and
  * never treated as findings.
  */
@@ -135,23 +179,14 @@ export function matchFixtureIssues(
     else findings.push(reported);
   }
 
-  const consumed = new Set<number>();
+  const assignment = assignMatches(expectedIssues, findings, lineTolerance);
+  const consumed = new Set(assignment.values());
   const falseNegatives: Array<UnmatchedIssue> = [];
 
-  for (const expected of expectedIssues) {
-    let bestIndex: number | undefined;
-    let bestDistance = Number.POSITIVE_INFINITY;
-    for (const [index, reported] of findings.entries()) {
-      if (consumed.has(index) || reported.aspect !== expected.aspect) continue;
-      const distance = matchDistance(expected, reported.issue, lineTolerance);
-      if (distance !== undefined && distance < bestDistance) {
-        bestIndex = index;
-        bestDistance = distance;
-      }
-    }
-
-    const matched = bestIndex === undefined ? undefined : findings[bestIndex];
-    if (bestIndex === undefined || matched === undefined) {
+  for (const [expectedIndex, expected] of expectedIssues.entries()) {
+    const findingIndex = assignment.get(expectedIndex);
+    const matched = findingIndex === undefined ? undefined : findings[findingIndex];
+    if (matched === undefined) {
       bump(expected.aspect, { falseNegatives: 1 });
       falseNegatives.push({
         fixture,
@@ -163,7 +198,6 @@ export function matchFixtureIssues(
       continue;
     }
 
-    consumed.add(bestIndex);
     const isSeverityMismatch =
       expected.severity !== undefined && expected.severity !== matched.issue.severity;
     bump(expected.aspect, { truePositives: 1, severityMismatches: isSeverityMismatch ? 1 : 0 });

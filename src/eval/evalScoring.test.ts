@@ -96,6 +96,31 @@ describe('matchFixtureIssues', () => {
     });
   });
 
+  it.each([
+    ['in file order', [10, 12]],
+    ['in reverse order', [12, 10]],
+  ])(
+    'finds the maximum matching for overlapping candidates regardless of annotation order (%s)',
+    (_label, lines) => {
+      const result = matchFixtureIssues(
+        'demo',
+        [secrets],
+        lines.map((line) => expected({ file: 'src/a.ts', line })),
+        [
+          reported(secrets, { filePath: 'src/a.ts', line: 11 }),
+          reported(secrets, { filePath: 'src/a.ts', line: 8 }),
+        ],
+        2,
+      );
+
+      expect(result.countsByAspect.get(secrets)).toMatchObject({
+        truePositives: 2,
+        falsePositives: 0,
+        falseNegatives: 0,
+      });
+    },
+  );
+
   it('matches file-less issues case-insensitively by message and never across aspects', () => {
     const result = matchFixtureIssues(
       'demo',
