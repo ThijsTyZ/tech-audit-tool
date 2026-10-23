@@ -1,0 +1,33 @@
+{
+  "description": "Double cast through unknown, cast to any and an explicit any return type.",
+  "aspects": [
+    "typescript-casting",
+    "typescript-types"
+  ],
+  "issues": [
+    {
+      "aspect": "typescript-casting",
+      "file": "src/user.ts",
+      "line": 7,
+      "note": "Force cast via unknown"
+    },
+    {
+      "aspect": "typescript-casting",
+      "file": "src/user.ts",
+      "line": 11,
+      "note": "Cast to any"
+    },
+    {
+      "aspect": "typescript-types",
+      "file": "src/user.ts",
+      "line": 10,
+      "note": "any return type"
+    },
+    {
+      "aspect": "typescript-types",
+      "file": "src/user.ts",
+      "line": 11,
+      "note": "any in a cast"
+    }
+  ]
+}

@@ -105,9 +105,9 @@ export default [
       'accessor-pairs': 'error',
       'array-callback-return': 'error',
       'arrow-body-style': ['error', 'as-needed'],
-      'camelcase': 'off', // Disabled - External APIs use snake_case
-      'curly': 'off',
-      'eqeqeq': 'error',
+      camelcase: 'off', // Disabled - External APIs use snake_case
+      curly: 'off',
+      eqeqeq: 'error',
       'class-methods-use-this': 'warn',
       'consistent-return': 'off',
       'default-case': 'error',
@@ -193,10 +193,10 @@ export default [
       'prefer-rest-params': 'error',
       'prefer-spread': 'error',
       'prefer-template': 'error',
-      'radix': 'error',
-      'strict': ['error', 'never'],
+      radix: 'error',
+      strict: ['error', 'never'],
       'symbol-description': 'error',
-      'yoda': 'error',
+      yoda: 'error',
       'no-restricted-imports': [
         'error',
         {
@@ -304,19 +304,26 @@ export default [
           types: ['boolean'],
           format: ['PascalCase'],
           prefix: ['is', 'should', 'has', 'can', 'did', 'will', 'are'],
-          filter: { regex: 'enabled|disabled|required|value|strict|checked|absolute|dot|recursive|default|overwrite', match: false },
+          filter: {
+            regex:
+              'enabled|disabled|required|value|strict|checked|absolute|dot|recursive|default|overwrite',
+            match: false,
+          },
         },
       ],
       '@typescript-eslint/no-shadow': 'error',
-      'unicorn/prevent-abbreviations': ['error', {
-        replacements: {
-          props: false,
-          ref: false,
-          refs: false,
-          params: false,
-          dev: false,
-        }
-      }],
+      'unicorn/prevent-abbreviations': [
+        'error',
+        {
+          replacements: {
+            props: false,
+            ref: false,
+            refs: false,
+            params: false,
+            dev: false,
+          },
+        },
+      ],
       'unicorn/custom-error-definition': 'error',
       'unicorn/filename-case': ['error', { cases: { camelCase: true, pascalCase: true } }],
       'unicorn/no-nested-ternary': 'off',
@@ -371,6 +378,6 @@ export default [
     },
   },
   {
-    ignores: ['dist/', 'node_modules/', 'coverage/', 'audit-reports/'],
-  }
+    ignores: ['dist/', 'node_modules/', 'coverage/', 'audit-reports/', 'eval/fixtures/'],
+  },
 ];

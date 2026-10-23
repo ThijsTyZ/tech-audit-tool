@@ -1,0 +1,26 @@
+{
+  "description": "TODO/FIXME/HACK markers; the domain word \"todo\" in a todo-list app is not one.",
+  "aspects": [
+    "todo-comments"
+  ],
+  "issues": [
+    {
+      "aspect": "todo-comments",
+      "file": "src/orders.ts",
+      "line": 2,
+      "note": "TODO marker"
+    },
+    {
+      "aspect": "todo-comments",
+      "file": "src/orders.ts",
+      "line": 7,
+      "note": "FIXME marker"
+    },
+    {
+      "aspect": "todo-comments",
+      "file": "src/orders.ts",
+      "line": 12,
+      "note": "HACK marker"
+    }
+  ]
+}

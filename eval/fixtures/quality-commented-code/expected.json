@@ -1,0 +1,14 @@
+{
+  "description": "A block of commented-out code; ordinary prose doc comments must not be flagged.",
+  "aspects": [
+    "commented-code"
+  ],
+  "issues": [
+    {
+      "aspect": "commented-code",
+      "file": "src/cart.ts",
+      "line": 2,
+      "note": "Commented-out code block"
+    }
+  ]
+}
