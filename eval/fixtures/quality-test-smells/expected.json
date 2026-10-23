@@ -1,0 +1,26 @@
+{
+  "description": "Focused and skipped tests plus a test without assertions.",
+  "aspects": [
+    "test-quality"
+  ],
+  "issues": [
+    {
+      "aspect": "test-quality",
+      "file": "src/math.test.ts",
+      "line": 4,
+      "note": "Focused test (.only)"
+    },
+    {
+      "aspect": "test-quality",
+      "file": "src/math.test.ts",
+      "line": 8,
+      "note": "Skipped test"
+    },
+    {
+      "aspect": "test-quality",
+      "file": "src/math.test.ts",
+      "line": 12,
+      "note": "Test without assertions"
+    }
+  ]
+}

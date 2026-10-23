@@ -1,0 +1,20 @@
+{
+  "description": "Swallowed exception and an unhandled promise; a rethrow with cause is correct.",
+  "aspects": [
+    "error-handling"
+  ],
+  "issues": [
+    {
+      "aspect": "error-handling",
+      "file": "src/storage.ts",
+      "line": 4,
+      "note": "Empty catch block"
+    },
+    {
+      "aspect": "error-handling",
+      "file": "src/storage.ts",
+      "line": 9,
+      "note": ".then() without .catch()"
+    }
+  ]
+}

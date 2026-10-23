@@ -43,6 +43,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Eval corpus (precision/recall vs. baseline)
+        run: node dist/bin/eval.js
+
   # Dogfooding: audit this repository with the CLI built from this commit.
   # This job runs untrusted PR code (npm ci, build, audit), so it only gets a read-only token;
   # the jobs below that need write access only consume its artifact.

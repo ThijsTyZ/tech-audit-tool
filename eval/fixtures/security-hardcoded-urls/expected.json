@@ -1,0 +1,20 @@
+{
+  "description": "Production URLs hard-coded in source; URLs in comments must not be flagged.",
+  "aspects": [
+    "hardcoded-urls"
+  ],
+  "issues": [
+    {
+      "aspect": "hardcoded-urls",
+      "file": "src/apiClient.ts",
+      "line": 1,
+      "note": "API base URL literal"
+    },
+    {
+      "aspect": "hardcoded-urls",
+      "file": "src/apiClient.ts",
+      "line": 8,
+      "note": "Health-check URL literal"
+    }
+  ]
+}

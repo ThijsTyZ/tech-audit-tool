@@ -22,6 +22,7 @@ npm run review-pr      # Run compiled PR review CLI
 npm run dev:review-pr  # PR review via ts-node
 npm run review-report  # Run compiled report review CLI
 npm run dev:review-report # Report review via ts-node
+npm run eval           # Build + per-aspect precision/recall on eval/fixtures; non-zero exit on regression vs eval/baseline.json
 ```
 
 Run a single test file: `npx vitest run src/utils/fileFilters.test.ts`
@@ -59,6 +60,8 @@ Pre-push (all files): format:check + type-check + eslint
 **Aspect registry** (`src/config/aspects.ts`): Maps aspect IDs to metadata including `isPrRelevant` flag for PR mode filtering. `src/config/aspectRegistry.consistency.test.ts` fails when a registered aspect is missing from the README list, lacks a co-located test, or the README intro count ("ships N audit aspects") is out of date.
 
 **Services** (`src/services/`): `AiService` interface with `AnthropicService` and `OpenAiService` implementations. AI is optional — aspects degrade gracefully when unavailable.
+
+**Evaluation** (`src/eval/`, `src/bin/eval.ts`): runs aspects on the annotated fixtures in `eval/fixtures/<scenario>/` (`expected.json` + `project/`) and compares per-aspect precision/recall with `eval/baseline.json`. Fixture code is deliberately flawed and excluded from Prettier/ESLint/self-audit.
 
 **Reporters** (`src/reporters/`): `GithubPrReporter` (posts to PR), `HtmlReporter`, `PromptReporter`, `ReviewReporter` (AI review output).
 

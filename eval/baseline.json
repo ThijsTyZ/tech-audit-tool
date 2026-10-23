@@ -1,0 +1,125 @@
+{
+  "mode": "static",
+  "aspects": {
+    "async-patterns": {
+      "truePositives": 3,
+      "falsePositives": 1,
+      "falseNegatives": 0,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "precision": 0.75,
+      "recall": 1,
+      "f1": 0.8571
+    },
+    "code-security": {
+      "truePositives": 3,
+      "falsePositives": 0,
+      "falseNegatives": 1,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "precision": 1,
+      "recall": 0.75,
+      "f1": 0.8571
+    },
+    "commented-code": {
+      "truePositives": 1,
+      "falsePositives": 1,
+      "falseNegatives": 0,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "precision": 0.5,
+      "recall": 1,
+      "f1": 0.6667
+    },
+    "error-handling": {
+      "truePositives": 1,
+      "falsePositives": 1,
+      "falseNegatives": 1,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "precision": 0.5,
+      "recall": 0.5,
+      "f1": 0.5
+    },
+    "git-hooks": {
+      "truePositives": 1,
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1
+    },
+    "hardcoded-urls": {
+      "truePositives": 2,
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1
+    },
+    "pipeline": {
+      "truePositives": 1,
+      "falsePositives": 0,
+      "falseNegatives": 1,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "precision": 1,
+      "recall": 0.5,
+      "f1": 0.6667
+    },
+    "secrets": {
+      "truePositives": 2,
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1
+    },
+    "test-quality": {
+      "truePositives": 3,
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1
+    },
+    "todo-comments": {
+      "truePositives": 3,
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1
+    },
+    "typescript-casting": {
+      "truePositives": 2,
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1
+    },
+    "typescript-types": {
+      "truePositives": 1,
+      "falsePositives": 0,
+      "falseNegatives": 1,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "precision": 1,
+      "recall": 0.5,
+      "f1": 0.6667
+    }
+  }
+}
