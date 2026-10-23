@@ -269,4 +269,258 @@ describe('SbomAspect', () => {
     expect(result.score).toBe(0);
     expect(result.issues[0]?.severity).toBe('critical');
   });
+
+  const componentScopes = async (projectRoot: string): Promise<Record<string, unknown>> => {
+    const sbom = await readSbom(projectRoot);
+    const components = sbom['components'] as ReadonlyArray<{
+      readonly name: string;
+      readonly version: string;
+      readonly scope?: string;
+    }>;
+    return Object.fromEntries(
+      components.map((component) => [`${component.name}@${component.version}`, component.scope]),
+    );
+  };
+
+  it('derives the CycloneDX scope for a yarn lockfile from production reachability', async () => {
+    const projectRoot = await createProject({
+      'package.json': JSON.stringify({
+        name: 'fixture',
+        version: '1.0.0',
+        dependencies: { react: '^18.0.0' },
+        devDependencies: { jest: '^29.0.0' },
+      }),
+      'yarn.lock': [
+        '# yarn lockfile v1',
+        '',
+        'react@^18.0.0:',
+        '  version "18.2.0"',
+        '  dependencies:',
+        '    loose-envify "^1.1.0"',
+        '',
+        'loose-envify@^1.1.0:',
+        '  version "1.4.0"',
+        '',
+        'jest@^29.0.0:',
+        '  version "29.7.0"',
+        '  dependencies:',
+        '    loose-envify "^1.1.0"',
+        '',
+      ].join('\n'),
+    });
+
+    await aspect.run(contextFor(projectRoot));
+
+    expect(await componentScopes(projectRoot)).toEqual({
+      'jest@29.7.0': 'optional',
+      // Also a dev-tool dependency, but reachable from a production root.
+      'loose-envify@1.4.0': 'required',
+      'react@18.2.0': 'required',
+    });
+  });
+
+  const pnpmV9WorkspaceLockfile = [
+    "lockfileVersion: '9.0'",
+    'importers:',
+    '  .:',
+    '    devDependencies:',
+    '      vitest:',
+    '        specifier: ^1.0.0',
+    '        version: 1.6.0',
+    '  packages/app:',
+    '    dependencies:',
+    '      react:',
+    '        specifier: ^18.0.0',
+    '        version: 18.2.0',
+    '    devDependencies:',
+    '      jest:',
+    '        specifier: ^29.0.0',
+    '        version: 29.7.0',
+    '  packages/other:',
+    '    dependencies:',
+    '      express:',
+    '        specifier: ^4.0.0',
+    '        version: 4.18.2',
+    'packages:',
+    '  react@18.2.0: {}',
+    '  loose-envify@1.4.0: {}',
+    '  jest@29.7.0: {}',
+    '  express@4.18.2: {}',
+    '  vitest@1.6.0: {}',
+    'snapshots:',
+    '  react@18.2.0:',
+    '    dependencies:',
+    '      loose-envify: 1.4.0',
+    '  loose-envify@1.4.0: {}',
+    '  jest@29.7.0: {}',
+    '  express@4.18.2: {}',
+    '  vitest@1.6.0: {}',
+    '',
+  ].join('\n');
+
+  it('derives the CycloneDX scope for a pnpm v9 lockfile across all importers', async () => {
+    const projectRoot = await createProject({
+      'package.json': JSON.stringify({ name: 'monorepo', version: '1.0.0' }),
+      'pnpm-lock.yaml': pnpmV9WorkspaceLockfile,
+    });
+
+    await aspect.run(contextFor(projectRoot));
+
+    expect(await componentScopes(projectRoot)).toEqual({
+      'express@4.18.2': 'required',
+      'jest@29.7.0': 'optional',
+      'loose-envify@1.4.0': 'required',
+      'react@18.2.0': 'required',
+      'vitest@1.6.0': 'optional',
+    });
+  });
+
+  it("scopes a workspace SBOM to that workspace's dependency closure (pnpm v9)", async () => {
+    const monorepoRoot = await createProject({
+      'package.json': JSON.stringify({ name: 'monorepo', version: '1.0.0' }),
+      'pnpm-lock.yaml': pnpmV9WorkspaceLockfile,
+      'packages/app/package.json': JSON.stringify({ name: 'app', version: '1.0.0' }),
+    });
+    const projectRoot = path.join(monorepoRoot, 'packages/app');
+
+    const result = await aspect.run(contextFor(projectRoot, { monorepoRoot }));
+
+    expect(await componentScopes(projectRoot)).toEqual({
+      'jest@29.7.0': 'optional',
+      'loose-envify@1.4.0': 'required',
+      'react@18.2.0': 'required',
+    });
+    expect(result.issues.map((issue) => issue.message)).not.toContainEqual(
+      expect.stringContaining('inventories every workspace'),
+    );
+    expect(result.details).toContain("workspace 'packages/app'");
+  });
+
+  it("scopes a workspace SBOM to that workspace's dependency closure (npm)", async () => {
+    const monorepoRoot = await createProject({
+      'package.json': JSON.stringify({ name: 'monorepo', version: '1.0.0' }),
+      'package-lock.json': JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          '': { name: 'monorepo', workspaces: ['packages/*'] },
+          'packages/app': { name: 'app', dependencies: { shared: '*' } },
+          'packages/shared': { name: 'shared', dependencies: { lodash: '^4.0.0' } },
+          'packages/other': { name: 'other', dependencies: { express: '^4.0.0' } },
+          'node_modules/app': { resolved: 'packages/app', link: true },
+          'node_modules/shared': { resolved: 'packages/shared', link: true },
+          'node_modules/other': { resolved: 'packages/other', link: true },
+          'node_modules/lodash': { version: '4.17.21', license: 'MIT' },
+          'node_modules/express': { version: '4.18.2', license: 'MIT' },
+        },
+      }),
+      'packages/app/package.json': JSON.stringify({ name: 'app', version: '1.0.0' }),
+    });
+    const projectRoot = path.join(monorepoRoot, 'packages/app');
+
+    await aspect.run(contextFor(projectRoot, { monorepoRoot }));
+
+    expect(await componentScopes(projectRoot)).toEqual({ 'lodash@4.17.21': 'required' });
+  });
+
+  it('keeps the whole-monorepo inventory when the workspace roots cannot be resolved', async () => {
+    const monorepoRoot = await createProject({
+      'package.json': JSON.stringify({ name: 'monorepo', version: '1.0.0' }),
+      'yarn.lock': ['# yarn lockfile v1', '', 'lodash@^4.0.0:', '  version "4.17.21"', ''].join(
+        '\n',
+      ),
+      'packages/app/package.json': JSON.stringify({
+        name: 'app',
+        version: '1.0.0',
+        dependencies: { 'not-in-lockfile': '^1.0.0' },
+      }),
+    });
+    const projectRoot = path.join(monorepoRoot, 'packages/app');
+
+    const result = await aspect.run(contextFor(projectRoot, { monorepoRoot }));
+
+    expect(await componentScopes(projectRoot)).toEqual({ 'lodash@4.17.21': undefined });
+    expect(result.issues.map((issue) => issue.message)).toContainEqual(
+      expect.stringContaining('inventories every workspace'),
+    );
+  });
+
+  it('keeps the npm peer dependencies of a workspace in its scoped SBOM', async () => {
+    const monorepoRoot = await createProject({
+      'package.json': JSON.stringify({ name: 'monorepo', version: '1.0.0' }),
+      'package-lock.json': JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          '': { name: 'monorepo', workspaces: ['packages/*'] },
+          'packages/app': { name: 'app', dependencies: { 'react-dom': '^18.0.0' } },
+          'node_modules/app': { resolved: 'packages/app', link: true },
+          'node_modules/react-dom': {
+            version: '18.2.0',
+            license: 'MIT',
+            peerDependencies: { react: '^18.0.0' },
+          },
+          'node_modules/react': { version: '18.2.0', license: 'MIT' },
+        },
+      }),
+      'packages/app/package.json': JSON.stringify({ name: 'app', version: '1.0.0' }),
+    });
+    const projectRoot = path.join(monorepoRoot, 'packages/app');
+
+    await aspect.run(contextFor(projectRoot, { monorepoRoot }));
+
+    expect(await componentScopes(projectRoot)).toEqual({
+      'react-dom@18.2.0': 'required',
+      'react@18.2.0': 'required',
+    });
+  });
+
+  it('does not scope a yarn Classic workspace whose workspace links are absent from yarn.lock', async () => {
+    const monorepoRoot = await createProject({
+      'package.json': JSON.stringify({ name: 'monorepo', version: '1.0.0' }),
+      'yarn.lock': [
+        '# yarn lockfile v1',
+        '',
+        'react@^18.0.0:',
+        '  version "18.2.0"',
+        '',
+        'lodash@^4.0.0:',
+        '  version "4.17.21"',
+        '',
+      ].join('\n'),
+      'packages/app/package.json': JSON.stringify({
+        name: 'app',
+        version: '1.0.0',
+        dependencies: { react: '^18.0.0', shared: '1.0.0' },
+      }),
+    });
+    const projectRoot = path.join(monorepoRoot, 'packages/app');
+
+    const result = await aspect.run(contextFor(projectRoot, { monorepoRoot }));
+
+    // `shared` (and so its `lodash` dependency) cannot be followed, so nothing is dropped.
+    expect(Object.keys(await componentScopes(projectRoot))).toEqual([
+      'lodash@4.17.21',
+      'react@18.2.0',
+    ]);
+    expect(result.issues.map((issue) => issue.message)).toContainEqual(
+      expect.stringContaining('inventories every workspace'),
+    );
+  });
+
+  it('leaves the scope unknown for a yarn monorepo root whose workspaces it cannot walk', async () => {
+    const projectRoot = await createProject({
+      'package.json': JSON.stringify({
+        name: 'monorepo',
+        version: '1.0.0',
+        workspaces: ['packages/*'],
+        devDependencies: { react: '^18.0.0' },
+      }),
+      'yarn.lock': ['# yarn lockfile v1', '', 'react@^18.0.0:', '  version "18.2.0"', ''].join(
+        '\n',
+      ),
+    });
+
+    await aspect.run(contextFor(projectRoot));
+
+    expect(await componentScopes(projectRoot)).toEqual({ 'react@18.2.0': undefined });
+  });
 });
