@@ -175,8 +175,29 @@ function dockerAspectIds(): ReadonlyArray<string> {
     .map((aspect) => aspect.id);
 }
 
+const quotedSingleQuote = String.raw`'\''`;
+
+/** Quotes `value` as a single POSIX shell word when it is not plainly safe. */
+export function shellQuote(value: string): string {
+  return /^[\w./@-]+$/.test(value) ? value : `'${value.replaceAll("'", quotedSingleQuote)}'`;
+}
+
+/**
+ * Renders a command as a YAML scalar: plain when that cannot be misread,
+ * otherwise double-quoted (a JSON string is a valid YAML double-quoted scalar).
+ */
+function yamlScalar(command: string): string {
+  return /^[\w(][\w ./()&@=-]*$/.test(command) ? command : JSON.stringify(command);
+}
+
 function auditStep({ failUnder, projectPath }: CiJob): string {
-  return `${auditCommand} --fail-under ${failUnder.toString()} ${projectPath}`;
+  return yamlScalar(
+    `${auditCommand} --fail-under ${failUnder.toString()} ${shellQuote(projectPath)}`,
+  );
+}
+
+function installStep({ installCommand }: CiJob): string {
+  return yamlScalar(installCommand);
 }
 
 function gitlabPipeline(job: CiJob): GeneratedFile {
@@ -190,7 +211,7 @@ function gitlabPipeline(job: CiJob): GeneratedFile {
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   script:
-    - ${job.installCommand}
+    - ${installStep(job)}
     - ${auditStep(job)}
   # Optional: set ANTHROPIC_API_KEY as a masked CI/CD variable to enable AI-powered aspects.
 `,
@@ -211,7 +232,7 @@ pipelines:
           services:
             - docker
           script:
-            - ${job.installCommand}
+            - ${installStep(job)}
             - ${auditStep(job)}
 # Optional: set ANTHROPIC_API_KEY as a secured repository variable to enable AI-powered aspects.
 `,
@@ -237,7 +258,7 @@ steps:
   - task: NodeTool@0
     inputs:
       versionSpec: '22.x'
-  - script: ${job.installCommand}
+  - script: ${installStep(job)}
     displayName: Install dependencies
   - script: ${auditStep(job)}
     displayName: Tech Audit
@@ -301,10 +322,14 @@ export async function resolveInstallCommand(
     if (lockfileType === undefined) continue;
     const relativeDirectory = toPosixRelative(repositoryRoot, directory);
     const command = installCommands[lockfileType];
-    return relativeDirectory === '.' ? command : `(cd ${relativeDirectory} && ${command})`;
+    return relativeDirectory === '.'
+      ? command
+      : `(cd ${shellQuote(relativeDirectory)} && ${command})`;
   }
   const relativeProject = toPosixRelative(repositoryRoot, projectRoot);
-  return relativeProject === '.' ? 'npm install' : `(cd ${relativeProject} && npm install)`;
+  return relativeProject === '.'
+    ? 'npm install'
+    : `(cd ${shellQuote(relativeProject)} && npm install)`;
 }
 
 /**
@@ -348,13 +373,21 @@ function parseFailUnder(value: string): number {
   return score;
 }
 
+export interface DetectedDefaults {
+  readonly profile: AuditProfile;
+  readonly ciPlatform: CiPlatform;
+  /** Effective overall threshold of an existing config that init will keep. */
+  readonly failUnder?: number;
+}
+
 /**
- * Resolves the answers without prompting: explicit flags win, everything else
- * falls back to the detected defaults. Used for `--yes` and as the prompt defaults.
+ * Resolves the answers without prompting: explicit flags win, then the
+ * threshold of a kept config, then the detected defaults. Used for `--yes` and
+ * as the prompt defaults.
  */
 export function resolveDefaultAnswers(
   options: InitOptions,
-  detected: { readonly profile: AuditProfile; readonly ciPlatform: CiPlatform },
+  detected: DetectedDefaults,
   isGitRepository: boolean,
 ): InitAnswers {
   const profile = options.profile === undefined ? detected.profile : parseProfile(options.profile);
@@ -362,7 +395,7 @@ export function resolveDefaultAnswers(
     profile,
     failUnder:
       options.failUnder === undefined
-        ? defaultFailUnder(profile)
+        ? (detected.failUnder ?? defaultFailUnder(profile))
         : parseFailUnder(options.failUnder),
     ciPlatform:
       options.ciPlatform === undefined ? detected.ciPlatform : parseCiPlatform(options.ciPlatform),
@@ -370,7 +403,14 @@ export function resolveDefaultAnswers(
   };
 }
 
-async function promptAnswers(defaults: InitAnswers, options: InitOptions): Promise<InitAnswers> {
+/**
+ * `isFailUnderFixed`: the gate came from `--fail-under` or a kept config, so it
+ * does not follow the profile chosen in the prompt.
+ */
+async function promptAnswers(
+  defaults: InitAnswers,
+  isFailUnderFixed: boolean,
+): Promise<InitAnswers> {
   const inquirerModule = await import('inquirer');
   const inquirer = inquirerModule.default;
 
@@ -389,7 +429,7 @@ async function promptAnswers(defaults: InitAnswers, options: InitOptions): Promi
       type: 'number',
       name: 'failUnder',
       message: 'Fail CI when the overall score is below:',
-      default: options.failUnder === undefined ? defaultFailUnder(profile) : defaults.failUnder,
+      default: isFailUnderFixed ? defaults.failUnder : defaultFailUnder(profile),
     },
     {
       type: 'list',
@@ -515,6 +555,21 @@ function formatFileOutcome({ path: filePath, outcome }: InitFileResult): string 
   return chalk.yellow(`• Did not write ${filePath}`);
 }
 
+/**
+ * The existing config init will keep (none with `--force`), so the CI gate can
+ * default to the policy that stays in effect instead of a new profile's.
+ */
+async function loadKeptConfig(
+  projectRoot: string,
+  shouldOverwrite: boolean,
+): Promise<AuditConfig | undefined> {
+  if (shouldOverwrite || !(await pathExists(path.join(projectRoot, configFileName)))) {
+    return undefined;
+  }
+  await assertConfigParses(projectRoot);
+  return loadConfig(projectRoot);
+}
+
 /** Entry point of `tech-audit init`. */
 export async function runInit(projectRoot: string, options: InitOptions): Promise<InitResult> {
   const projectProfile = await detectProjectProfile(projectRoot);
@@ -522,16 +577,25 @@ export async function runInit(projectRoot: string, options: InitOptions): Promis
   console.log(formatProfileSummary(projectProfile));
 
   const repositoryRoot = await resolveRepositoryRoot(projectRoot);
+  const keptConfig = await loadKeptConfig(projectRoot, options.force === true);
+  const keptFailUnder = keptConfig?.thresholds?.overall;
   const defaults = resolveDefaultAnswers(
     options,
     {
-      profile: suggestAuditProfile(projectProfile),
+      profile: keptConfig?.profile ?? suggestAuditProfile(projectProfile),
       // CI files live in the repository root, also for a nested project.
       ciPlatform: await detectCiPlatform(repositoryRoot ?? projectRoot),
+      ...(keptFailUnder === undefined ? {} : { failUnder: keptFailUnder }),
     },
     repositoryRoot !== undefined,
   );
-  const answers = options.yes === true ? defaults : await promptAnswers(defaults, options);
+  const answers =
+    options.yes === true
+      ? defaults
+      : await promptAnswers(
+          defaults,
+          options.failUnder !== undefined || keptFailUnder !== undefined,
+        );
 
   const result = await applyInit(projectRoot, answers, options.force === true);
   for (const file of result.files) {

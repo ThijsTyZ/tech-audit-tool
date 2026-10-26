@@ -16,6 +16,7 @@ import {
   resolveDefaultAnswers,
   resolveInstallCommand,
   runInit,
+  shellQuote,
   suggestAuditProfile,
 } from './init';
 import { type ProjectProfile } from '../core/ProjectProfileDetector';
@@ -153,8 +154,42 @@ describe('generateCiConfig', () => {
     ]);
   });
 
+  it.each(['gitlab', 'bitbucket', 'azure'] as const)(
+    'keeps a project path with spaces and quotes one shell word on %s',
+    async (platform) => {
+      const file = generateCiConfig(
+        platform,
+        ciJob(60, {
+          projectPath: "packages/web app's",
+          installCommand: await resolveInstallCommand(
+            path.join(os.tmpdir(), 'no-such-repo', "packages/web app's"),
+            path.join(os.tmpdir(), 'no-such-repo'),
+          ),
+        }),
+      );
+      const content = file?.content ?? '';
+
+      // Parses as YAML and keeps each command intact.
+      parseYaml(content);
+      expect(content).toContain(
+        JSON.stringify(String.raw`npx tech-audit --ci --fail-under 60 'packages/web app'\''s'`),
+      );
+      expect(content).toContain(
+        JSON.stringify(String.raw`(cd 'packages/web app'\''s' && npm install)`),
+      );
+    },
+  );
+
   it('generates nothing for none', () => {
     expect(generateCiConfig('none', ciJob(50))).toBeUndefined();
+  });
+});
+
+describe('shellQuote', () => {
+  it('leaves safe words alone and single-quotes the rest', () => {
+    expect(shellQuote('packages/web-app_1.0')).toBe('packages/web-app_1.0');
+    expect(shellQuote('web app')).toBe("'web app'");
+    expect(shellQuote("it's")).toBe(String.raw`'it'\''s'`);
   });
 });
 
@@ -185,6 +220,14 @@ describe('resolveDefaultAnswers', () => {
       shouldInstallHook: false,
     });
     expect(resolveDefaultAnswers({ failUnder: '42' }, detected, true).failUnder).toBe(42);
+  });
+
+  it("gates on a kept config's threshold unless --fail-under is given", () => {
+    const kept = { ...detected, failUnder: 75 };
+
+    expect(resolveDefaultAnswers({}, kept, true).failUnder).toBe(75);
+    expect(resolveDefaultAnswers({ profile: 'prototype' }, kept, true).failUnder).toBe(75);
+    expect(resolveDefaultAnswers({ failUnder: '42' }, kept, true).failUnder).toBe(42);
   });
 
   it.each([
@@ -274,6 +317,20 @@ describe('applying init to a project', () => {
     expect(await readFile(path.join(projectRoot, '.git', 'hooks', 'pre-commit'), 'utf8')).toContain(
       'npx tech-audit-precommit',
     );
+  });
+
+  it("gates CI on a kept config's effective threshold", async () => {
+    await writeFile(path.join(projectRoot, '.techauditrc.json'), '{ "profile": "enterprise" }\n');
+    await writeFile(
+      path.join(projectRoot, 'package.json'),
+      JSON.stringify({ devDependencies: { vitest: '^4.0.0' } }),
+    );
+
+    const result = await runInit(projectRoot, { yes: true, ciPlatform: 'gitlab', hook: false });
+
+    expect(result.config.profile).toBe('enterprise');
+    const pipeline = parseYaml(await readFile(path.join(projectRoot, '.gitlab-ci.yml'), 'utf8'));
+    expect(at(pipeline, 'tech-audit', 'script', 1)).toBe('npx tech-audit --ci --fail-under 75 .');
   });
 
   it('runs non-interactively with --yes using the detected setup', async () => {
