@@ -1,0 +1,18 @@
+{
+  "description": "A small, well-kept project: every aspect listed here must report nothing.",
+  "aspects": [
+    "secrets",
+    "code-security",
+    "hardcoded-urls",
+    "todo-comments",
+    "error-handling",
+    "async-patterns",
+    "commented-code",
+    "test-quality",
+    "typescript-casting",
+    "typescript-types",
+    "git-hooks",
+    "pipeline"
+  ],
+  "issues": []
+}

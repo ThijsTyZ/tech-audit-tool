@@ -1,0 +1,20 @@
+{
+  "description": "Hard-coded credentials in source; an environment-backed config must stay clean.",
+  "aspects": [
+    "secrets"
+  ],
+  "issues": [
+    {
+      "aspect": "secrets",
+      "file": "src/awsClient.ts",
+      "line": 2,
+      "note": "AWS access key id"
+    },
+    {
+      "aspect": "secrets",
+      "file": "src/paymentGateway.ts",
+      "line": 3,
+      "note": "Generic API key literal"
+    }
+  ]
+}

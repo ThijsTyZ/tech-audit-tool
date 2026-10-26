@@ -1,0 +1,26 @@
+{
+  "description": "Async Promise executor, sequential awaits in a loop and an async function without await.",
+  "aspects": [
+    "async-patterns"
+  ],
+  "issues": [
+    {
+      "aspect": "async-patterns",
+      "file": "src/loader.ts",
+      "line": 2,
+      "note": "Async Promise executor"
+    },
+    {
+      "aspect": "async-patterns",
+      "file": "src/loader.ts",
+      "line": 12,
+      "note": "async without await"
+    },
+    {
+      "aspect": "async-patterns",
+      "file": "src/loader.ts",
+      "line": 5,
+      "note": "Sequential await inside a loop"
+    }
+  ]
+}
