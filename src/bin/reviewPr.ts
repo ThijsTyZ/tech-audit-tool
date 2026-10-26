@@ -60,6 +60,7 @@ import {
   saveSelectedAspects,
 } from '../utils/projectHistory';
 import { cloneForPullRequestReview } from '../utils/repoCloner';
+import { toolVersion } from '../version';
 
 // Load environment variables
 dotenv.config();
@@ -171,7 +172,7 @@ const program = new Command();
 program
   .name('review-pr')
   .description('Interactive PR review tool — audit changes between two branches')
-  .version('1.0.0')
+  .version(toolVersion)
   .argument(
     '[directory-or-url]',
     'Directory to audit, or a GitHub / Azure DevOps / GitLab / Bitbucket PR or MR URL',
