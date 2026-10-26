@@ -1,0 +1,39 @@
+name: Release Please
+
+# On every push to main, release-please opens or updates a release PR per component
+# (root CLI package and the VS Code extension) with the version bump and CHANGELOG
+# entries derived from Conventional Commits. Merging a release PR creates the git tag
+# and a GitHub Release with the generated notes. Nothing is published to npm, GHCR or
+# a marketplace here; those steps belong to separate workflows (#261, #262, #264).
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: googleapis/release-please-action@v4
+        id: release
+        with:
+          # Release PRs opened with the default GITHUB_TOKEN do not trigger the CI workflow.
+          # Set the optional RELEASE_PLEASE_TOKEN secret (fine-grained PAT with contents and
+          # pull-requests write access) to get CI checks on release PRs.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+    outputs:
+      # Exposed for follow-up publish jobs (npm, GHCR, Marketplace).
+      cli-release-created: ${{ steps.release.outputs.release_created }}
+      cli-tag-name: ${{ steps.release.outputs.tag_name }}
+      extension-release-created: ${{ steps.release.outputs['extension--release_created'] }}
+      extension-tag-name: ${{ steps.release.outputs['extension--tag_name'] }}
