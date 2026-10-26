@@ -163,8 +163,8 @@ tech-audit init --yes --profile production --ci-platform gitlab --fail-under 70 
 
 - **`.techauditrc.json`**: `{ "profile": "<profile>" }`. The profile is suggested from the
   project: tests, CI and TypeScript → `production`; tests or CI → `startup`; otherwise
-  `prototype`. `enterprise` is opt-in only. The written config is loaded back through the config
-  loader, so a broken result fails immediately.
+  `prototype`. `enterprise` is opt-in only. The config is loaded back through the config loader,
+  so an unparsable file fails immediately.
 - **CI configuration** that audits every pull/merge request and fails below the gate (default: the
   profile's overall threshold). The platform is detected from existing CI files and defaults to
   GitHub:
@@ -177,7 +177,13 @@ tech-audit init --yes --profile production --ci-platform gitlab --fail-under 70 
   | `azure`         | `azure-pipelines.yml`              | `npx tech-audit --ci` on pull requests  |
   | `none`          | —                                  | —                                       |
 
-- **Pre-commit hook**: installs [`tech-audit-precommit`](#pre-commit-fast-mode) (Husky-aware).
+  The GitLab job sets `DISABLED_ASPECTS` to the Docker-based aspects, because Docker-in-Docker
+  cannot bind-mount the job's checkout; the Bitbucket step enables the `docker` service instead.
+  Azure Repos ignores the YAML `pr` trigger, so `init` reminds you to add a build validation
+  branch policy that runs the pipeline.
+
+- **Pre-commit hook**: installs [`tech-audit-precommit`](#pre-commit-fast-mode) (Husky-aware; the
+  hooks directory is resolved through git, so worktrees and `core.hooksPath` work).
   This is the default inside a git repository; skip it with `--no-hook`.
 
 Existing files are never overwritten unless you pass `--force`. A skipped file is reported, so you
@@ -854,6 +860,7 @@ Or configure it in `.techauditrc.json`:
 | `BITBUCKET_TOKEN`            | Bitbucket repository/workspace access token for posting PR comments                                        |
 | `BITBUCKET_EMAIL`            | Atlassian account email, used with `BITBUCKET_API_TOKEN` for Basic auth                                    |
 | `BITBUCKET_API_TOKEN`        | Atlassian account API token, used with `BITBUCKET_EMAIL` for Basic auth                                    |
+| `DISABLED_ASPECTS`           | Comma-separated aspect ids to skip, e.g. the Docker-based aspects on a runner without Docker               |
 | `PR_NUMBER`                  | Pull request number (for CI/CD automation)                                                                 |
 | `SLACK_WEBHOOK_URL`          | Slack incoming webhook URL for audit summary notifications                                                 |
 | `TEAMS_WEBHOOK_URL`          | Microsoft Teams incoming webhook URL for audit summary notifications                                       |

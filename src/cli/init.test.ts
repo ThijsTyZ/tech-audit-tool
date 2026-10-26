@@ -94,6 +94,10 @@ describe('generateCiConfig', () => {
     expect(file?.path).toBe('.gitlab-ci.yml');
     expect(at(pipeline, 'tech-audit', 'rules', 0, 'if')).toContain('merge_request_event');
     expect(at(pipeline, 'tech-audit', 'script')).toEqual(['npx tech-audit --ci --fail-under 55 .']);
+    // No usable Docker on a plain GitLab runner: the Docker-based aspects are disabled.
+    const disabled = String(at(pipeline, 'tech-audit', 'variables', 'DISABLED_ASPECTS')).split(',');
+    expect(disabled).toEqual(expect.arrayContaining(['strict-eslint', 'sonarjs']));
+    expect(disabled).not.toContain('typescript');
   });
 
   it('generates a Bitbucket pipeline for every pull request', () => {
@@ -101,9 +105,9 @@ describe('generateCiConfig', () => {
     const pipeline = parseYaml(file?.content ?? '');
 
     expect(file?.path).toBe('bitbucket-pipelines.yml');
-    expect(at(pipeline, 'pipelines', 'pull-requests', '**', 0, 'step', 'script')).toEqual([
-      'npx tech-audit --ci --fail-under 40 .',
-    ]);
+    const step = at(pipeline, 'pipelines', 'pull-requests', '**', 0, 'step');
+    expect(at(step, 'script')).toEqual(['npx tech-audit --ci --fail-under 40 .']);
+    expect(at(step, 'services')).toEqual(['docker']);
   });
 
   it('generates an Azure pipeline triggered by pull requests only', () => {
@@ -118,6 +122,8 @@ describe('generateCiConfig', () => {
       'NodeTool@0',
       'npx tech-audit --ci --fail-under 80 .',
     ]);
+    // Azure Repos needs a build validation policy; init reports it as a next step.
+    expect(file?.setupNote).toContain('build validation branch policy');
   });
 
   it('generates nothing for none', () => {
@@ -208,6 +214,19 @@ describe('applying init to a project', () => {
     const forced = await applyInit(projectRoot, { ...answers, ciPlatform: 'none' }, true);
     expect(forced.files).toEqual([{ path: '.techauditrc.json', outcome: 'written' }]);
     expect(forced.config.profile).toBe('production');
+  });
+
+  it('accepts a kept config without a profile', async () => {
+    await writeFile(
+      path.join(projectRoot, '.techauditrc.json'),
+      '{ "thresholds": { "overall": 70 } }\n',
+    );
+
+    const kept = await applyInit(projectRoot, { ...answers, ciPlatform: 'none' });
+
+    expect(kept.files).toEqual([{ path: '.techauditrc.json', outcome: 'skipped-existing' }]);
+    expect(kept.config).toMatchObject({ thresholds: { overall: 70 } });
+    expect(kept.config.profile).toBeUndefined();
   });
 
   it('fails when the existing config cannot be loaded back', async () => {

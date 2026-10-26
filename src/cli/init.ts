@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { installHook } from '../bin/precommitAudit';
+import { getAvailableAspects } from '../config/aspects';
 import { getProfileDefaults } from '../config/profiles';
 import { loadConfig } from '../core/ConfigLoader';
 import {
@@ -51,12 +52,20 @@ export interface InitOptions {
 export interface GeneratedFile {
   readonly path: string;
   readonly content: string;
+  /** Setup the file cannot do itself and the user still has to perform. */
+  readonly setupNote?: string;
 }
 
 export type FileOutcome = 'written' | 'skipped-existing';
 
+export interface InitFileResult {
+  readonly path: string;
+  readonly outcome: FileOutcome;
+  readonly setupNote?: string;
+}
+
 export interface InitResult {
-  readonly files: ReadonlyArray<{ readonly path: string; readonly outcome: FileOutcome }>;
+  readonly files: ReadonlyArray<InitFileResult>;
   readonly isHookInstalled: boolean;
   readonly config: AuditConfig;
 }
@@ -137,11 +146,21 @@ jobs:
   };
 }
 
+/** Ids of the aspects that run their tooling in Docker containers. */
+function dockerAspectIds(): ReadonlyArray<string> {
+  return getAvailableAspects()
+    .filter((aspect) => aspect.isDockerRequired === true)
+    .map((aspect) => aspect.id);
+}
+
 function gitlabPipeline(failUnder: number): GeneratedFile {
   return {
     path: '.gitlab-ci.yml',
     content: `tech-audit:
   image: node:22
+  variables:
+    # Docker-in-Docker cannot bind-mount the job's checkout, so the Docker-based aspects are skipped.
+    DISABLED_ASPECTS: ${dockerAspectIds().join(',')}
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   script:
@@ -161,6 +180,9 @@ pipelines:
     '**':
       - step:
           name: Tech Audit
+          # The Docker-based aspects need the Docker service.
+          services:
+            - docker
           script:
             - ${auditCommand} --fail-under ${failUnder.toString()} .
 # Optional: set ANTHROPIC_API_KEY as a secured repository variable to enable AI-powered aspects.
@@ -171,7 +193,9 @@ pipelines:
 function azurePipeline(failUnder: number): GeneratedFile {
   return {
     path: 'azure-pipelines.yml',
-    content: `trigger: none
+    content: `# The pr trigger only applies to GitHub and Bitbucket hosted repositories. For Azure Repos,
+# add a build validation branch policy that runs this pipeline on pull requests.
+trigger: none
 
 pr:
   branches:
@@ -192,6 +216,10 @@ steps:
     # env:
     #   ANTHROPIC_API_KEY: $(ANTHROPIC_API_KEY)
 `,
+    setupNote:
+      'Azure Repos ignores the YAML pr trigger: add a build validation branch policy ' +
+      '(Project settings → Repositories → Policies → Branch policies → Build validation) ' +
+      'that runs this pipeline, so pull requests are gated.',
   };
 }
 
@@ -318,6 +346,22 @@ async function writeIfAbsent(
 }
 
 /**
+ * `loadConfig` only warns and falls back to defaults on unparsable JSON, so the
+ * file is parsed here to fail loudly. A valid config without a `profile` (e.g. a
+ * kept, hand-written one) is fine.
+ */
+async function assertConfigParses(projectRoot: string): Promise<void> {
+  const content = await fs.readFile(path.join(projectRoot, configFileName));
+  try {
+    JSON.parse(content.toString());
+  } catch (error) {
+    throw new Error(
+      `${configFileName} could not be loaded back; check it for errors (${(error as Error).message}).`,
+    );
+  }
+}
+
+/**
  * Writes the config and CI files for the given answers (never overwriting
  * existing files unless `shouldOverwrite`), installs the hook when asked, and
  * reloads the config through `ConfigLoader` so a broken result fails loudly.
@@ -334,20 +378,19 @@ export async function applyInit(
   const ciFile = generateCiConfig(answers.ciPlatform, answers.failUnder);
   const generated = ciFile === undefined ? [configFile] : [configFile, ciFile];
 
-  const files: Array<{ readonly path: string; readonly outcome: FileOutcome }> = [];
+  const files: Array<InitFileResult> = [];
   for (const file of generated) {
     files.push({
       path: file.path,
       outcome: await writeIfAbsent(projectRoot, file, shouldOverwrite),
+      ...(file.setupNote === undefined ? {} : { setupNote: file.setupNote }),
     });
   }
 
   if (answers.shouldInstallHook) await installHook(projectRoot);
 
+  await assertConfigParses(projectRoot);
   const config = await loadConfig(projectRoot);
-  if (config.profile === undefined) {
-    throw new Error(`${configFileName} could not be loaded back; check it for errors.`);
-  }
   return { files, isHookInstalled: answers.shouldInstallHook, config };
 }
 
@@ -375,12 +418,15 @@ export async function runInit(projectRoot: string, options: InitOptions): Promis
         ? chalk.green(`✔ Wrote ${file.path}`)
         : chalk.yellow(`• Kept existing ${file.path} (use --force to overwrite)`),
     );
+    if (file.outcome === 'written' && file.setupNote !== undefined) {
+      console.log(chalk.yellow(`  Next step: ${file.setupNote}`));
+    }
   }
+  const profile =
+    result.config.profile === undefined
+      ? 'No profile set in the existing config'
+      : `Profile "${result.config.profile}"`;
   const gate = answers.ciPlatform === 'none' ? '' : `, CI gate at ${answers.failUnder.toString()}`;
-  console.log(
-    chalk.green(
-      `\nDone. Profile "${result.config.profile ?? answers.profile}"${gate}. Run \`tech-audit\` for a first audit.`,
-    ),
-  );
+  console.log(chalk.green(`\nDone. ${profile}${gate}. Run \`tech-audit\` for a first audit.`));
   return result;
 }

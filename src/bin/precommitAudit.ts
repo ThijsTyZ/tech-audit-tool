@@ -56,6 +56,24 @@ const hooksDirectoryName = '.husky';
 const preCommitHookFileName = 'pre-commit';
 export const preCommitHookCommand = 'npx tech-audit-precommit';
 
+/**
+ * Resolves the directory git runs hooks from. Asking git (rather than assuming
+ * `.git/hooks`) handles worktrees and submodules, where `.git` is a file, and a
+ * configured `core.hooksPath`. Falls back to `.git/hooks` outside a git checkout.
+ */
+async function resolveGitHooksDirectory(projectRoot: string): Promise<string> {
+  try {
+    const { stdout } = await execFileAsync('git', ['rev-parse', '--git-path', 'hooks'], {
+      cwd: projectRoot,
+    });
+    const hooksDirectory = stdout.trim();
+    if (hooksDirectory !== '') return path.resolve(projectRoot, hooksDirectory);
+  } catch {
+    // Not a git checkout (or git is unavailable): use the conventional location.
+  }
+  return path.join(projectRoot, '.git', 'hooks');
+}
+
 export async function installHook(projectRoot: string): Promise<void> {
   const huskyDirectory = path.join(projectRoot, hooksDirectoryName);
   const huskyHookPath = path.join(huskyDirectory, preCommitHookFileName);
@@ -67,7 +85,9 @@ export async function installHook(projectRoot: string): Promise<void> {
     hasHusky = false;
   }
 
-  const hookPath = hasHusky ? huskyHookPath : path.join(projectRoot, '.git', 'hooks', 'pre-commit');
+  const hookPath = hasHusky
+    ? huskyHookPath
+    : path.join(await resolveGitHooksDirectory(projectRoot), preCommitHookFileName);
 
   let existingContent = '';
   try {
@@ -84,6 +104,7 @@ export async function installHook(projectRoot: string): Promise<void> {
   const separator = existingContent.endsWith('\n') || existingContent === '' ? '' : '\n';
   const updatedContent = `${existingContent}${separator}${preCommitHookCommand}\n`;
 
+  await fs.mkdir(path.dirname(hookPath), { recursive: true });
   await fs.writeFile(hookPath, updatedContent);
   // The hook is invoked directly by git, so it must be executable, like the
   // pre-commit/pre-push scripts this project ships in .husky/.
