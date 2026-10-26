@@ -67,6 +67,10 @@ Pre-push (all files): format:check + type-check + eslint
 
 **Types** (`src/types/index.ts`): Core interfaces — `AuditAspect`, `AuditContext`, `AspectResult`, `AuditResult`, `AuditIssue`. Uses branded types (`AspectId`, `RuleId`, `ProjectId`).
 
+## Releases
+
+release-please (`.github/workflows/release-please.yml`, `release-please-config.json`) derives versions and `CHANGELOG.md` from Conventional Commit PR titles. Don't bump versions or edit changelogs by hand. The CLI version lives in `src/version.ts` (`toolVersion`, kept in sync with `package.json`); never hard-code a version string elsewhere.
+
 ## Coding Standards
 
 This project enforces ultra-strict TypeScript and ESLint rules. Full reference: `CODING_STANDARDS.md`.

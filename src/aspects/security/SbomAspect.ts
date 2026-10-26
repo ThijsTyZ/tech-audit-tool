@@ -22,6 +22,7 @@ import {
   type LockfileInfo,
 } from '../../utils/lockfiles';
 import { createMissingPackageJsonResult, readPackageJson } from '../../utils/packageDependencies';
+import { toolVersion } from '../../version';
 
 interface CycloneDxLicenseChoice {
   readonly license: { readonly name: string };
@@ -364,7 +365,7 @@ export class SbomAspect implements AuditAspect {
       version: 1,
       metadata: {
         timestamp: new Date().toISOString(),
-        tools: [{ vendor: 'tech-audit-tool', name: 'tech-audit', version: '1.0.0' }],
+        tools: [{ vendor: 'tech-audit-tool', name: 'tech-audit', version: toolVersion }],
         component: {
           type: 'application',
           name: projectName,
