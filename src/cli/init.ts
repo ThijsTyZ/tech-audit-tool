@@ -1,6 +1,8 @@
 import chalk from 'chalk';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 import { installHook } from '../bin/precommitAudit';
 import { getAvailableAspects } from '../config/aspects';
@@ -12,6 +14,9 @@ import {
   formatProfileSummary,
 } from '../core/ProjectProfileDetector';
 import { type AuditConfig, type AuditProfile } from '../types';
+import { type LockfileType, lockfileCandidates } from '../utils/lockfiles';
+
+const execFileAsync = promisify(execFile);
 
 export const ciPlatforms = ['github', 'gitlab', 'bitbucket', 'azure', 'none'] as const;
 export type CiPlatform = (typeof ciPlatforms)[number];
@@ -56,7 +61,20 @@ export interface GeneratedFile {
   readonly setupNote?: string;
 }
 
-export type FileOutcome = 'written' | 'skipped-existing';
+/**
+ * `skipped-nested-project`: the GitHub Action audits the whole repository, so no
+ * workflow is generated for a project below the repository root.
+ */
+export type FileOutcome = 'written' | 'skipped-existing' | 'skipped-nested-project';
+
+/** Where and how the generated CI job runs, relative to the repository root. */
+export interface CiJob {
+  readonly failUnder: number;
+  /** Project directory relative to the repository root (`.` for the root itself). */
+  readonly projectPath: string;
+  /** Shell command that installs the project's dependencies before the audit. */
+  readonly installCommand: string;
+}
 
 export interface InitFileResult {
   readonly path: string;
@@ -117,9 +135,13 @@ export function buildInitConfig(profile: AuditProfile): AuditConfig {
   return { profile };
 }
 
-function githubWorkflow(failUnder: number): GeneratedFile {
+const githubWorkflowPath = '.github/workflows/tech-audit.yml';
+
+// The action reviews the PR in a fresh clone and skips the aspects that need
+// installed dependencies itself, so it needs no install step.
+function githubWorkflow({ failUnder }: CiJob): GeneratedFile {
   return {
-    path: '.github/workflows/tech-audit.yml',
+    path: githubWorkflowPath,
     content: `name: Tech Audit
 
 on:
@@ -153,7 +175,11 @@ function dockerAspectIds(): ReadonlyArray<string> {
     .map((aspect) => aspect.id);
 }
 
-function gitlabPipeline(failUnder: number): GeneratedFile {
+function auditStep({ failUnder, projectPath }: CiJob): string {
+  return `${auditCommand} --fail-under ${failUnder.toString()} ${projectPath}`;
+}
+
+function gitlabPipeline(job: CiJob): GeneratedFile {
   return {
     path: '.gitlab-ci.yml',
     content: `tech-audit:
@@ -164,13 +190,14 @@ function gitlabPipeline(failUnder: number): GeneratedFile {
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   script:
-    - ${auditCommand} --fail-under ${failUnder.toString()} .
+    - ${job.installCommand}
+    - ${auditStep(job)}
   # Optional: set ANTHROPIC_API_KEY as a masked CI/CD variable to enable AI-powered aspects.
 `,
   };
 }
 
-function bitbucketPipeline(failUnder: number): GeneratedFile {
+function bitbucketPipeline(job: CiJob): GeneratedFile {
   return {
     path: 'bitbucket-pipelines.yml',
     content: `image: node:22
@@ -184,13 +211,14 @@ pipelines:
           services:
             - docker
           script:
-            - ${auditCommand} --fail-under ${failUnder.toString()} .
+            - ${job.installCommand}
+            - ${auditStep(job)}
 # Optional: set ANTHROPIC_API_KEY as a secured repository variable to enable AI-powered aspects.
 `,
   };
 }
 
-function azurePipeline(failUnder: number): GeneratedFile {
+function azurePipeline(job: CiJob): GeneratedFile {
   return {
     path: 'azure-pipelines.yml',
     content: `# The pr trigger only applies to GitHub and Bitbucket hosted repositories. For Azure Repos,
@@ -209,7 +237,9 @@ steps:
   - task: NodeTool@0
     inputs:
       versionSpec: '22.x'
-  - script: ${auditCommand} --fail-under ${failUnder.toString()} .
+  - script: ${job.installCommand}
+    displayName: Install dependencies
+  - script: ${auditStep(job)}
     displayName: Tech Audit
     # Optional: define a secret ANTHROPIC_API_KEY pipeline variable and uncomment to enable
     # AI-powered aspects (secret variables must be mapped explicitly).
@@ -223,9 +253,7 @@ steps:
   };
 }
 
-const ciGenerators: Readonly<
-  Record<Exclude<CiPlatform, 'none'>, (failUnder: number) => GeneratedFile>
-> = {
+const ciGenerators: Readonly<Record<Exclude<CiPlatform, 'none'>, (job: CiJob) => GeneratedFile>> = {
   github: githubWorkflow,
   gitlab: gitlabPipeline,
   bitbucket: bitbucketPipeline,
@@ -233,14 +261,67 @@ const ciGenerators: Readonly<
 };
 
 /**
- * Renders the CI configuration that runs the audit on pull/merge requests for
- * the given platform, gated on `failUnder`. Returns `undefined` for `none`.
+ * Renders the CI configuration (its path relative to the repository root) that
+ * runs the audit on pull/merge requests for the given platform, gated on
+ * `job.failUnder`. Returns `undefined` for `none`.
  */
-export function generateCiConfig(
-  platform: CiPlatform,
-  failUnder: number,
-): GeneratedFile | undefined {
-  return platform === 'none' ? undefined : ciGenerators[platform](failUnder);
+export function generateCiConfig(platform: CiPlatform, job: CiJob): GeneratedFile | undefined {
+  return platform === 'none' ? undefined : ciGenerators[platform](job);
+}
+
+const installCommands: Readonly<Record<LockfileType, string>> = {
+  npm: 'npm ci',
+  yarn: 'corepack enable && yarn install --frozen-lockfile',
+  pnpm: 'corepack enable && pnpm install --frozen-lockfile',
+};
+
+async function findLockfileType(directory: string): Promise<LockfileType | undefined> {
+  for (const candidate of lockfileCandidates) {
+    if (await pathExists(path.join(directory, candidate.fileName))) return candidate.type;
+  }
+  return undefined;
+}
+
+function toPosixRelative(from: string, to: string): string {
+  return path.relative(from, to).split(path.sep).join('/') || '.';
+}
+
+/**
+ * The command that installs the dependencies the audit's tooling-based aspects
+ * (licenses, vulnerabilities, ...) need, using the package manager of the
+ * project's lockfile or, in a workspace, the repository root's lockfile.
+ */
+export async function resolveInstallCommand(
+  projectRoot: string,
+  repositoryRoot: string,
+): Promise<string> {
+  const candidates = projectRoot === repositoryRoot ? [projectRoot] : [projectRoot, repositoryRoot];
+  for (const directory of candidates) {
+    const lockfileType = await findLockfileType(directory);
+    if (lockfileType === undefined) continue;
+    const relativeDirectory = toPosixRelative(repositoryRoot, directory);
+    const command = installCommands[lockfileType];
+    return relativeDirectory === '.' ? command : `(cd ${relativeDirectory} && ${command})`;
+  }
+  const relativeProject = toPosixRelative(repositoryRoot, projectRoot);
+  return relativeProject === '.' ? 'npm install' : `(cd ${relativeProject} && npm install)`;
+}
+
+/**
+ * The git repository root containing `projectRoot` (symlinks resolved), or
+ * `undefined` outside a git checkout. CI files must live there for the CI
+ * platform to discover them.
+ */
+export async function resolveRepositoryRoot(projectRoot: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileAsync('git', ['rev-parse', '--show-toplevel'], {
+      cwd: projectRoot,
+    });
+    const repositoryRoot = stdout.trim();
+    return repositoryRoot === '' ? undefined : await fs.realpath(repositoryRoot);
+  } catch {
+    return undefined;
+  }
 }
 
 function parseProfile(value: string): AuditProfile {
@@ -361,9 +442,41 @@ async function assertConfigParses(projectRoot: string): Promise<void> {
   }
 }
 
+async function writeCiFile(
+  projectRoot: string,
+  repositoryRoot: string,
+  answers: InitAnswers,
+  shouldOverwrite: boolean,
+): Promise<InitFileResult | undefined> {
+  const projectPath = toPosixRelative(repositoryRoot, projectRoot);
+  const ciFile = generateCiConfig(answers.ciPlatform, {
+    failUnder: answers.failUnder,
+    projectPath,
+    installCommand: await resolveInstallCommand(projectRoot, repositoryRoot),
+  });
+  if (ciFile === undefined) return undefined;
+
+  const displayPath = toPosixRelative(projectRoot, path.join(repositoryRoot, ciFile.path));
+  if (answers.ciPlatform === 'github' && projectPath !== '.') {
+    return {
+      path: displayPath,
+      outcome: 'skipped-nested-project',
+      setupNote:
+        `The GitHub Action audits the whole repository, not ${projectPath}: run ` +
+        '`tech-audit init --ci-platform github` from the repository root to add the workflow.',
+    };
+  }
+  return {
+    path: displayPath,
+    outcome: await writeIfAbsent(repositoryRoot, ciFile, shouldOverwrite),
+    ...(ciFile.setupNote === undefined ? {} : { setupNote: ciFile.setupNote }),
+  };
+}
+
 /**
- * Writes the config and CI files for the given answers (never overwriting
- * existing files unless `shouldOverwrite`), installs the hook when asked, and
+ * Writes the config (in the project) and CI file (in the repository root, where
+ * the CI platform discovers it) for the given answers, never overwriting
+ * existing files unless `shouldOverwrite`. Installs the hook when asked and
  * reloads the config through `ConfigLoader` so a broken result fails loudly.
  */
 export async function applyInit(
@@ -375,17 +488,17 @@ export async function applyInit(
     path: configFileName,
     content: `${JSON.stringify(buildInitConfig(answers.profile), undefined, 2)}\n`,
   };
-  const ciFile = generateCiConfig(answers.ciPlatform, answers.failUnder);
-  const generated = ciFile === undefined ? [configFile] : [configFile, ciFile];
+  const resolvedProjectRoot = await fs.realpath(projectRoot);
+  const repositoryRoot = (await resolveRepositoryRoot(projectRoot)) ?? resolvedProjectRoot;
 
-  const files: Array<InitFileResult> = [];
-  for (const file of generated) {
-    files.push({
-      path: file.path,
-      outcome: await writeIfAbsent(projectRoot, file, shouldOverwrite),
-      ...(file.setupNote === undefined ? {} : { setupNote: file.setupNote }),
-    });
-  }
+  const files: Array<InitFileResult> = [
+    {
+      path: configFile.path,
+      outcome: await writeIfAbsent(projectRoot, configFile, shouldOverwrite),
+    },
+  ];
+  const ciFile = await writeCiFile(resolvedProjectRoot, repositoryRoot, answers, shouldOverwrite);
+  if (ciFile !== undefined) files.push(ciFile);
 
   if (answers.shouldInstallHook) await installHook(projectRoot);
 
@@ -394,31 +507,36 @@ export async function applyInit(
   return { files, isHookInstalled: answers.shouldInstallHook, config };
 }
 
+function formatFileOutcome({ path: filePath, outcome }: InitFileResult): string {
+  if (outcome === 'written') return chalk.green(`✔ Wrote ${filePath}`);
+  if (outcome === 'skipped-existing') {
+    return chalk.yellow(`• Kept existing ${filePath} (use --force to overwrite)`);
+  }
+  return chalk.yellow(`• Did not write ${filePath}`);
+}
+
 /** Entry point of `tech-audit init`. */
 export async function runInit(projectRoot: string, options: InitOptions): Promise<InitResult> {
   const projectProfile = await detectProjectProfile(projectRoot);
   console.log(chalk.blue('Detected project setup:'));
   console.log(formatProfileSummary(projectProfile));
 
-  const isGitRepository = await pathExists(path.join(projectRoot, '.git'));
+  const repositoryRoot = await resolveRepositoryRoot(projectRoot);
   const defaults = resolveDefaultAnswers(
     options,
     {
       profile: suggestAuditProfile(projectProfile),
-      ciPlatform: await detectCiPlatform(projectRoot),
+      // CI files live in the repository root, also for a nested project.
+      ciPlatform: await detectCiPlatform(repositoryRoot ?? projectRoot),
     },
-    isGitRepository,
+    repositoryRoot !== undefined,
   );
   const answers = options.yes === true ? defaults : await promptAnswers(defaults, options);
 
   const result = await applyInit(projectRoot, answers, options.force === true);
   for (const file of result.files) {
-    console.log(
-      file.outcome === 'written'
-        ? chalk.green(`✔ Wrote ${file.path}`)
-        : chalk.yellow(`• Kept existing ${file.path} (use --force to overwrite)`),
-    );
-    if (file.outcome === 'written' && file.setupNote !== undefined) {
+    console.log(formatFileOutcome(file));
+    if (file.outcome !== 'skipped-existing' && file.setupNote !== undefined) {
       console.log(chalk.yellow(`  Next step: ${file.setupNote}`));
     }
   }

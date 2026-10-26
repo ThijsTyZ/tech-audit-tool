@@ -1,16 +1,20 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 
 import {
+  type CiJob,
   type InitAnswers,
   applyInit,
   defaultFailUnder,
   detectCiPlatform,
   generateCiConfig,
   resolveDefaultAnswers,
+  resolveInstallCommand,
   runInit,
   suggestAuditProfile,
 } from './init';
@@ -34,7 +38,13 @@ const bareProfile: ProjectProfile = {
   hasAiSdk: false,
 };
 
+const execFileAsync = promisify(execFile);
+
 type YamlRecord = Readonly<Record<string, unknown>>;
+
+function ciJob(failUnder: number, overrides: Partial<CiJob> = {}): CiJob {
+  return { failUnder, projectPath: '.', installCommand: 'npm ci', ...overrides };
+}
 
 function parseYaml(content: string): YamlRecord {
   return parse(content) as YamlRecord;
@@ -69,7 +79,7 @@ describe('defaultFailUnder', () => {
 
 describe('generateCiConfig', () => {
   it('generates a GitHub workflow that runs the action with the score gate', () => {
-    const file = generateCiConfig('github', 70);
+    const file = generateCiConfig('github', ciJob(70));
     const workflow = parseYaml(file?.content ?? '');
 
     expect(file?.path).toBe('.github/workflows/tech-audit.yml');
@@ -88,12 +98,15 @@ describe('generateCiConfig', () => {
   });
 
   it('generates a GitLab job that runs on merge requests', () => {
-    const file = generateCiConfig('gitlab', 55);
+    const file = generateCiConfig('gitlab', ciJob(55));
     const pipeline = parseYaml(file?.content ?? '');
 
     expect(file?.path).toBe('.gitlab-ci.yml');
     expect(at(pipeline, 'tech-audit', 'rules', 0, 'if')).toContain('merge_request_event');
-    expect(at(pipeline, 'tech-audit', 'script')).toEqual(['npx tech-audit --ci --fail-under 55 .']);
+    expect(at(pipeline, 'tech-audit', 'script')).toEqual([
+      'npm ci',
+      'npx tech-audit --ci --fail-under 55 .',
+    ]);
     // No usable Docker on a plain GitLab runner: the Docker-based aspects are disabled.
     const disabled = String(at(pipeline, 'tech-audit', 'variables', 'DISABLED_ASPECTS')).split(',');
     expect(disabled).toEqual(expect.arrayContaining(['strict-eslint', 'sonarjs']));
@@ -101,17 +114,17 @@ describe('generateCiConfig', () => {
   });
 
   it('generates a Bitbucket pipeline for every pull request', () => {
-    const file = generateCiConfig('bitbucket', 40);
+    const file = generateCiConfig('bitbucket', ciJob(40));
     const pipeline = parseYaml(file?.content ?? '');
 
     expect(file?.path).toBe('bitbucket-pipelines.yml');
     const step = at(pipeline, 'pipelines', 'pull-requests', '**', 0, 'step');
-    expect(at(step, 'script')).toEqual(['npx tech-audit --ci --fail-under 40 .']);
+    expect(at(step, 'script')).toEqual(['npm ci', 'npx tech-audit --ci --fail-under 40 .']);
     expect(at(step, 'services')).toEqual(['docker']);
   });
 
   it('generates an Azure pipeline triggered by pull requests only', () => {
-    const file = generateCiConfig('azure', 80);
+    const file = generateCiConfig('azure', ciJob(80));
     const pipeline = parseYaml(file?.content ?? '');
 
     expect(file?.path).toBe('azure-pipelines.yml');
@@ -120,14 +133,28 @@ describe('generateCiConfig', () => {
     const steps = at(pipeline, 'steps') as ReadonlyArray<YamlRecord>;
     expect(steps.map((step) => step['script'] ?? step['task'])).toEqual([
       'NodeTool@0',
+      'npm ci',
       'npx tech-audit --ci --fail-under 80 .',
     ]);
     // Azure Repos needs a build validation policy; init reports it as a next step.
     expect(file?.setupNote).toContain('build validation branch policy');
   });
 
+  it('audits a nested project by its path from the repository root', () => {
+    const file = generateCiConfig(
+      'gitlab',
+      ciJob(60, { projectPath: 'packages/web', installCommand: '(cd packages/web && npm ci)' }),
+    );
+    const pipeline = parseYaml(file?.content ?? '');
+
+    expect(at(pipeline, 'tech-audit', 'script')).toEqual([
+      '(cd packages/web && npm ci)',
+      'npx tech-audit --ci --fail-under 60 packages/web',
+    ]);
+  });
+
   it('generates nothing for none', () => {
-    expect(generateCiConfig('none', 50)).toBeUndefined();
+    expect(generateCiConfig('none', ciJob(50))).toBeUndefined();
   });
 });
 
@@ -250,7 +277,7 @@ describe('applying init to a project', () => {
   });
 
   it('runs non-interactively with --yes using the detected setup', async () => {
-    await mkdir(path.join(projectRoot, '.git', 'hooks'), { recursive: true });
+    await execFileAsync('git', ['init', '--quiet'], { cwd: projectRoot });
     await writeFile(path.join(projectRoot, 'bitbucket-pipelines.yml'), 'pipelines: {}\n');
     await writeFile(
       path.join(projectRoot, 'package.json'),
@@ -266,6 +293,97 @@ describe('applying init to a project', () => {
       { path: 'bitbucket-pipelines.yml', outcome: 'skipped-existing' },
     ]);
     expect(result.isHookInstalled).toBe(true);
+  });
+});
+
+describe('resolveInstallCommand', () => {
+  let repositoryRoot: string;
+  let projectRoot: string;
+
+  beforeEach(async () => {
+    repositoryRoot = await mkdtemp(path.join(os.tmpdir(), 'tech-audit-init-install-'));
+    projectRoot = path.join(repositoryRoot, 'packages', 'web');
+    await mkdir(projectRoot, { recursive: true });
+  });
+
+  afterEach(async () => {
+    await rm(repositoryRoot, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['package-lock.json', 'npm ci'],
+    ['yarn.lock', 'corepack enable && yarn install --frozen-lockfile'],
+    ['pnpm-lock.yaml', 'corepack enable && pnpm install --frozen-lockfile'],
+  ])('uses the package manager of %s', async (lockfile, command) => {
+    await writeFile(path.join(repositoryRoot, lockfile), '');
+
+    expect(await resolveInstallCommand(repositoryRoot, repositoryRoot)).toBe(command);
+  });
+
+  it('installs in the workspace root when only the repository has a lockfile', async () => {
+    await writeFile(path.join(repositoryRoot, 'pnpm-lock.yaml'), '');
+
+    expect(await resolveInstallCommand(projectRoot, repositoryRoot)).toBe(
+      'corepack enable && pnpm install --frozen-lockfile',
+    );
+  });
+
+  it('installs in the nested project when it has its own lockfile or none at all', async () => {
+    expect(await resolveInstallCommand(projectRoot, repositoryRoot)).toBe(
+      '(cd packages/web && npm install)',
+    );
+    await writeFile(path.join(projectRoot, 'package-lock.json'), '{}');
+    expect(await resolveInstallCommand(projectRoot, repositoryRoot)).toBe(
+      '(cd packages/web && npm ci)',
+    );
+  });
+});
+
+describe('init in a nested project', () => {
+  let repositoryRoot: string;
+  let projectRoot: string;
+
+  beforeEach(async () => {
+    repositoryRoot = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tech-audit-init-repo-')));
+    projectRoot = path.join(repositoryRoot, 'packages', 'web');
+    await mkdir(projectRoot, { recursive: true });
+    await execFileAsync('git', ['init', '--quiet'], { cwd: repositoryRoot });
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await rm(repositoryRoot, { recursive: true, force: true });
+  });
+
+  const nestedAnswers: InitAnswers = {
+    profile: 'startup',
+    failUnder: 50,
+    ciPlatform: 'gitlab',
+    shouldInstallHook: false,
+  };
+
+  it('writes the CI file to the repository root, auditing the project path', async () => {
+    const result = await applyInit(projectRoot, nestedAnswers);
+
+    expect(result.files).toEqual([
+      { path: '.techauditrc.json', outcome: 'written' },
+      { path: '../../.gitlab-ci.yml', outcome: 'written' },
+    ]);
+    const pipeline = parseYaml(await readFile(path.join(repositoryRoot, '.gitlab-ci.yml'), 'utf8'));
+    expect(at(pipeline, 'tech-audit', 'script', 1)).toBe(
+      'npx tech-audit --ci --fail-under 50 packages/web',
+    );
+  });
+
+  it('does not generate a GitHub workflow below the repository root', async () => {
+    const result = await applyInit(projectRoot, { ...nestedAnswers, ciPlatform: 'github' });
+
+    expect(result.files[1]).toMatchObject({
+      path: '../../.github/workflows/tech-audit.yml',
+      outcome: 'skipped-nested-project',
+    });
+    expect(result.files[1]?.setupNote).toContain('from the repository root');
   });
 });
 
