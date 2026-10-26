@@ -30,17 +30,33 @@ const categoryLabels: Readonly<Record<AuditCategory, string>> = {
   vibecheck: 'Vibe Check',
 };
 
+function parseAspectIdList(value: string): ReadonlySet<string> {
+  return new Set(value.split(',').map((s) => s.trim().toLowerCase()));
+}
+
+/**
+ * Drops the aspects listed in the `DISABLED_ASPECTS` env var (comma-separated
+ * ids), e.g. the Docker-based aspects on a CI runner without Docker.
+ */
+function withoutDisabledAspects(
+  aspects: ReadonlyArray<AspectMetadata>,
+): ReadonlyArray<AspectMetadata> {
+  const disabledAspectsEnvironment = process.env['DISABLED_ASPECTS'];
+  if (!disabledAspectsEnvironment) return aspects;
+  const disabled = parseAspectIdList(disabledAspectsEnvironment);
+  return aspects.filter((aspect) => !disabled.has(aspect.id));
+}
+
 export async function selectAspectIds(
-  availableAspects: ReadonlyArray<AspectMetadata>,
+  allAspects: ReadonlyArray<AspectMetadata>,
   projectProfile?: ProjectProfile,
   previouslySelectedAspects?: ReadonlyArray<string>,
   isAllAspectsFlagSet = false,
 ): Promise<ReadonlyArray<AspectId>> {
+  const availableAspects = withoutDisabledAspects(allAspects);
   const enabledAspectsEnvironment = process.env['ENABLED_ASPECTS'];
   if (enabledAspectsEnvironment) {
-    const environmentAspects = new Set(
-      enabledAspectsEnvironment.split(',').map((s) => s.trim().toLowerCase()),
-    );
+    const environmentAspects = parseAspectIdList(enabledAspectsEnvironment);
     const selected = availableAspects.filter((a) => environmentAspects.has(a.id)).map((a) => a.id);
     if (selected.length > 0) return selected;
 
