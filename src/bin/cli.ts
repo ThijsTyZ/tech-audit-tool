@@ -17,6 +17,7 @@ import {
   selectProjectsToAudit,
   setNonInteractiveMode,
 } from './shared';
+import { type InitOptions, runInit } from '../cli/init';
 import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
 import { detectProjectProfile, formatProfileSummary } from '../core/ProjectProfileDetector';
 import { hasAnyCloudAiCredentials } from '../services/aiProviderCredentials';
@@ -127,6 +128,8 @@ async function initializeAiService(
 const program = new Command();
 
 program
+  // Root options must precede a subcommand, so `init --fail-under` reaches `init`.
+  .enablePositionalOptions()
   .name('tech-audit')
   .description('AI-powered tech audit tool for frontend projects')
   .version(toolVersion)
@@ -362,6 +365,31 @@ Examples:
         rootDirectory,
         options,
       );
+    }
+  });
+
+program
+  .command('init')
+  .description(
+    'Set up tech-audit in a project: write .techauditrc.json, a CI workflow and a pre-commit hook',
+  )
+  .argument('[directory]', 'Project directory (defaults to the current directory)')
+  .option('-y, --yes', 'Accept the detected defaults without prompting')
+  .option('--profile <profile>', 'Audit profile (prototype, startup, production, enterprise)')
+  .option(
+    '--ci-platform <platform>',
+    'CI configuration to generate (github, gitlab, bitbucket, azure, none)',
+  )
+  .option('--fail-under <score>', "CI score gate (defaults to the profile's overall threshold)")
+  .option('--hook', 'Install the pre-commit fast-mode hook')
+  .option('--no-hook', 'Do not install the pre-commit hook')
+  .option('--force', 'Overwrite existing config and CI files')
+  .action(async (directory: string | undefined, options: InitOptions): Promise<void> => {
+    try {
+      await runInit(path.resolve(process.cwd(), directory ?? '.'), options);
+    } catch (error: unknown) {
+      console.error(chalk.red('Init failed:'), error instanceof Error ? error.message : error);
+      process.exitCode = 1;
     }
   });
 

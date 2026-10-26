@@ -1,0 +1,386 @@
+import chalk from 'chalk';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+import { installHook } from '../bin/precommitAudit';
+import { getProfileDefaults } from '../config/profiles';
+import { loadConfig } from '../core/ConfigLoader';
+import {
+  type ProjectProfile,
+  detectProjectProfile,
+  formatProfileSummary,
+} from '../core/ProjectProfileDetector';
+import { type AuditConfig, type AuditProfile } from '../types';
+
+export const ciPlatforms = ['github', 'gitlab', 'bitbucket', 'azure', 'none'] as const;
+export type CiPlatform = (typeof ciPlatforms)[number];
+
+export const auditProfiles: ReadonlyArray<AuditProfile> = [
+  'prototype',
+  'startup',
+  'production',
+  'enterprise',
+];
+
+export const configFileName = '.techauditrc.json';
+
+/** Command each generated CI job runs: a full non-interactive audit gated on the score. */
+const auditCommand = 'npx tech-audit --ci';
+
+const fallbackFailUnder = 50;
+
+export interface InitAnswers {
+  readonly profile: AuditProfile;
+  readonly failUnder: number;
+  readonly ciPlatform: CiPlatform;
+  readonly shouldInstallHook: boolean;
+}
+
+export interface InitOptions {
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --yes flag
+  readonly yes?: boolean;
+  readonly profile?: string;
+  readonly ciPlatform?: string;
+  readonly failUnder?: string;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --hook/--no-hook flag
+  readonly hook?: boolean;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --force flag
+  readonly force?: boolean;
+}
+
+export interface GeneratedFile {
+  readonly path: string;
+  readonly content: string;
+}
+
+export type FileOutcome = 'written' | 'skipped-existing';
+
+export interface InitResult {
+  readonly files: ReadonlyArray<{ readonly path: string; readonly outcome: FileOutcome }>;
+  readonly isHookInstalled: boolean;
+  readonly config: AuditConfig;
+}
+
+/**
+ * Proposes an audit profile from what the project already has in place: a
+ * project with tests, CI and TypeScript is held to production standards, one
+ * with tests or CI to startup standards, anything else is treated as a
+ * prototype. `enterprise` is never proposed automatically; it is an opt-in.
+ */
+export function suggestAuditProfile(profile: ProjectProfile): AuditProfile {
+  if (profile.hasTestingSetup && profile.hasCiPipeline && profile.hasTypeScript) {
+    return 'production';
+  }
+  if (profile.hasTestingSetup || profile.hasCiPipeline) return 'startup';
+  return 'prototype';
+}
+
+/** The profile's overall threshold, used as the default `--fail-under` gate in CI. */
+export function defaultFailUnder(profile: AuditProfile): number {
+  return getProfileDefaults(profile).thresholds?.overall ?? fallbackFailUnder;
+}
+
+async function pathExists(filePath: string): Promise<boolean> {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const ciMarkers: ReadonlyArray<readonly [CiPlatform, string]> = [
+  ['github', '.github'],
+  ['gitlab', '.gitlab-ci.yml'],
+  ['bitbucket', 'bitbucket-pipelines.yml'],
+  ['azure', 'azure-pipelines.yml'],
+];
+
+/** Picks the CI platform the project already uses, defaulting to GitHub Actions. */
+export async function detectCiPlatform(projectRoot: string): Promise<CiPlatform> {
+  for (const [platform, marker] of ciMarkers) {
+    if (await pathExists(path.join(projectRoot, marker))) return platform;
+  }
+  return 'github';
+}
+
+export function buildInitConfig(profile: AuditProfile): AuditConfig {
+  return { profile };
+}
+
+function githubWorkflow(failUnder: number): GeneratedFile {
+  return {
+    path: '.github/workflows/tech-audit.yml',
+    content: `name: Tech Audit
+
+on:
+  pull_request:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ThijsTyZ/tech-audit-tool@main
+        with:
+          pr-url: \${{ github.event.pull_request.html_url }}
+          fail-under: '${failUnder.toString()}'
+          # Optional: enables AI-powered aspects. Without it they are skipped.
+          anthropic-api-key: \${{ secrets.ANTHROPIC_API_KEY }}
+`,
+  };
+}
+
+function gitlabPipeline(failUnder: number): GeneratedFile {
+  return {
+    path: '.gitlab-ci.yml',
+    content: `tech-audit:
+  image: node:22
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - ${auditCommand} --fail-under ${failUnder.toString()} .
+  # Optional: set ANTHROPIC_API_KEY as a masked CI/CD variable to enable AI-powered aspects.
+`,
+  };
+}
+
+function bitbucketPipeline(failUnder: number): GeneratedFile {
+  return {
+    path: 'bitbucket-pipelines.yml',
+    content: `image: node:22
+
+pipelines:
+  pull-requests:
+    '**':
+      - step:
+          name: Tech Audit
+          script:
+            - ${auditCommand} --fail-under ${failUnder.toString()} .
+# Optional: set ANTHROPIC_API_KEY as a secured repository variable to enable AI-powered aspects.
+`,
+  };
+}
+
+function azurePipeline(failUnder: number): GeneratedFile {
+  return {
+    path: 'azure-pipelines.yml',
+    content: `trigger: none
+
+pr:
+  branches:
+    include:
+      - '*'
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - task: NodeTool@0
+    inputs:
+      versionSpec: '22.x'
+  - script: ${auditCommand} --fail-under ${failUnder.toString()} .
+    displayName: Tech Audit
+    # Optional: define a secret ANTHROPIC_API_KEY pipeline variable and uncomment to enable
+    # AI-powered aspects (secret variables must be mapped explicitly).
+    # env:
+    #   ANTHROPIC_API_KEY: $(ANTHROPIC_API_KEY)
+`,
+  };
+}
+
+const ciGenerators: Readonly<
+  Record<Exclude<CiPlatform, 'none'>, (failUnder: number) => GeneratedFile>
+> = {
+  github: githubWorkflow,
+  gitlab: gitlabPipeline,
+  bitbucket: bitbucketPipeline,
+  azure: azurePipeline,
+};
+
+/**
+ * Renders the CI configuration that runs the audit on pull/merge requests for
+ * the given platform, gated on `failUnder`. Returns `undefined` for `none`.
+ */
+export function generateCiConfig(
+  platform: CiPlatform,
+  failUnder: number,
+): GeneratedFile | undefined {
+  return platform === 'none' ? undefined : ciGenerators[platform](failUnder);
+}
+
+function parseProfile(value: string): AuditProfile {
+  const profile = auditProfiles.find((candidate) => candidate === value);
+  if (profile === undefined) {
+    throw new Error(`Unknown profile "${value}". Use one of: ${auditProfiles.join(', ')}.`);
+  }
+  return profile;
+}
+
+function parseCiPlatform(value: string): CiPlatform {
+  const platform = ciPlatforms.find((candidate) => candidate === value);
+  if (platform === undefined) {
+    throw new Error(`Unknown CI platform "${value}". Use one of: ${ciPlatforms.join(', ')}.`);
+  }
+  return platform;
+}
+
+function parseFailUnder(value: string): number {
+  const score = Number(value);
+  if (!Number.isInteger(score) || score < 0 || score > 100) {
+    throw new Error(`--fail-under must be an integer between 0 and 100, got "${value}".`);
+  }
+  return score;
+}
+
+/**
+ * Resolves the answers without prompting: explicit flags win, everything else
+ * falls back to the detected defaults. Used for `--yes` and as the prompt defaults.
+ */
+export function resolveDefaultAnswers(
+  options: InitOptions,
+  detected: { readonly profile: AuditProfile; readonly ciPlatform: CiPlatform },
+  isGitRepository: boolean,
+): InitAnswers {
+  const profile = options.profile === undefined ? detected.profile : parseProfile(options.profile);
+  return {
+    profile,
+    failUnder:
+      options.failUnder === undefined
+        ? defaultFailUnder(profile)
+        : parseFailUnder(options.failUnder),
+    ciPlatform:
+      options.ciPlatform === undefined ? detected.ciPlatform : parseCiPlatform(options.ciPlatform),
+    shouldInstallHook: options.hook ?? isGitRepository,
+  };
+}
+
+async function promptAnswers(defaults: InitAnswers, options: InitOptions): Promise<InitAnswers> {
+  const inquirerModule = await import('inquirer');
+  const inquirer = inquirerModule.default;
+
+  const { profile } = (await inquirer.prompt([
+    {
+      type: 'list',
+      name: 'profile',
+      message: 'Audit profile (sets score thresholds and category weights):',
+      choices: auditProfiles,
+      default: defaults.profile,
+    },
+  ])) as { profile: AuditProfile };
+
+  const { failUnder, ciPlatform, shouldInstallHook } = (await inquirer.prompt([
+    {
+      type: 'number',
+      name: 'failUnder',
+      message: 'Fail CI when the overall score is below:',
+      default: options.failUnder === undefined ? defaultFailUnder(profile) : defaults.failUnder,
+    },
+    {
+      type: 'list',
+      name: 'ciPlatform',
+      message: 'Generate a CI configuration for:',
+      choices: ciPlatforms,
+      default: defaults.ciPlatform,
+    },
+    {
+      type: 'confirm',
+      name: 'shouldInstallHook',
+      message: 'Install the pre-commit fast-mode hook (tech-audit-precommit)?',
+      default: defaults.shouldInstallHook,
+    },
+  ])) as { failUnder: number; ciPlatform: CiPlatform; shouldInstallHook: boolean };
+
+  return {
+    profile,
+    failUnder: parseFailUnder(String(failUnder)),
+    ciPlatform,
+    shouldInstallHook,
+  };
+}
+
+async function writeIfAbsent(
+  projectRoot: string,
+  file: GeneratedFile,
+  shouldOverwrite: boolean,
+): Promise<FileOutcome> {
+  const target = path.join(projectRoot, file.path);
+  if (!shouldOverwrite && (await pathExists(target))) return 'skipped-existing';
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.writeFile(target, file.content, 'utf8');
+  return 'written';
+}
+
+/**
+ * Writes the config and CI files for the given answers (never overwriting
+ * existing files unless `shouldOverwrite`), installs the hook when asked, and
+ * reloads the config through `ConfigLoader` so a broken result fails loudly.
+ */
+export async function applyInit(
+  projectRoot: string,
+  answers: InitAnswers,
+  shouldOverwrite = false,
+): Promise<InitResult> {
+  const configFile: GeneratedFile = {
+    path: configFileName,
+    content: `${JSON.stringify(buildInitConfig(answers.profile), undefined, 2)}\n`,
+  };
+  const ciFile = generateCiConfig(answers.ciPlatform, answers.failUnder);
+  const generated = ciFile === undefined ? [configFile] : [configFile, ciFile];
+
+  const files: Array<{ readonly path: string; readonly outcome: FileOutcome }> = [];
+  for (const file of generated) {
+    files.push({
+      path: file.path,
+      outcome: await writeIfAbsent(projectRoot, file, shouldOverwrite),
+    });
+  }
+
+  if (answers.shouldInstallHook) await installHook(projectRoot);
+
+  const config = await loadConfig(projectRoot);
+  if (config.profile === undefined) {
+    throw new Error(`${configFileName} could not be loaded back; check it for errors.`);
+  }
+  return { files, isHookInstalled: answers.shouldInstallHook, config };
+}
+
+/** Entry point of `tech-audit init`. */
+export async function runInit(projectRoot: string, options: InitOptions): Promise<InitResult> {
+  const projectProfile = await detectProjectProfile(projectRoot);
+  console.log(chalk.blue('Detected project setup:'));
+  console.log(formatProfileSummary(projectProfile));
+
+  const isGitRepository = await pathExists(path.join(projectRoot, '.git'));
+  const defaults = resolveDefaultAnswers(
+    options,
+    {
+      profile: suggestAuditProfile(projectProfile),
+      ciPlatform: await detectCiPlatform(projectRoot),
+    },
+    isGitRepository,
+  );
+  const answers = options.yes === true ? defaults : await promptAnswers(defaults, options);
+
+  const result = await applyInit(projectRoot, answers, options.force === true);
+  for (const file of result.files) {
+    console.log(
+      file.outcome === 'written'
+        ? chalk.green(`✔ Wrote ${file.path}`)
+        : chalk.yellow(`• Kept existing ${file.path} (use --force to overwrite)`),
+    );
+  }
+  const gate = answers.ciPlatform === 'none' ? '' : `, CI gate at ${answers.failUnder.toString()}`;
+  console.log(
+    chalk.green(
+      `\nDone. Profile "${result.config.profile ?? answers.profile}"${gate}. Run \`tech-audit\` for a first audit.`,
+    ),
+  );
+  return result;
+}
