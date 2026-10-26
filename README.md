@@ -150,6 +150,40 @@ npm link
 tech-audit .
 ```
 
+### Quick Setup (`tech-audit init`)
+
+`tech-audit init` sets up a project in about a minute. It detects the project setup, suggests an
+audit profile and writes the files needed to gate pull requests:
+
+```bash
+tech-audit init                  # interactive: confirm profile, CI gate, CI platform and hook
+tech-audit init --yes            # accept the detected defaults without prompting
+tech-audit init --yes --profile production --ci-platform gitlab --fail-under 70 --no-hook
+```
+
+- **`.techauditrc.json`**: `{ "profile": "<profile>" }`. The profile is suggested from the
+  project: tests, CI and TypeScript → `production`; tests or CI → `startup`; otherwise
+  `prototype`. `enterprise` is opt-in only. The written config is loaded back through the config
+  loader, so a broken result fails immediately.
+- **CI configuration** that audits every pull/merge request and fails below the gate (default: the
+  profile's overall threshold). The platform is detected from existing CI files and defaults to
+  GitHub:
+
+  | `--ci-platform` | File                               | Runs                                    |
+  | --------------- | ---------------------------------- | --------------------------------------- |
+  | `github`        | `.github/workflows/tech-audit.yml` | the [GitHub Action](#github-action)     |
+  | `gitlab`        | `.gitlab-ci.yml`                   | `npx tech-audit --ci` on merge requests |
+  | `bitbucket`     | `bitbucket-pipelines.yml`          | `npx tech-audit --ci` on pull requests  |
+  | `azure`         | `azure-pipelines.yml`              | `npx tech-audit --ci` on pull requests  |
+  | `none`          | —                                  | —                                       |
+
+- **Pre-commit hook**: installs [`tech-audit-precommit`](#pre-commit-fast-mode) (Husky-aware).
+  This is the default inside a git repository; skip it with `--no-hook`.
+
+Existing files are never overwritten unless you pass `--force`. A skipped file is reported, so you
+can merge the generated settings by hand. AI keys are optional: each generated config notes where
+to add `ANTHROPIC_API_KEY` as a CI secret.
+
 ### AI Providers
 
 AI-powered aspects (and PR/report review) work with Anthropic Claude, OpenAI GPT, xAI Grok,
