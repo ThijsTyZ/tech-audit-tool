@@ -35,16 +35,12 @@ function parseAspectIdList(value: string): ReadonlySet<string> {
 }
 
 /**
- * Drops the aspects listed in the `DISABLED_ASPECTS` env var (comma-separated
- * ids), e.g. the Docker-based aspects on a CI runner without Docker.
+ * Ids listed in the `DISABLED_ASPECTS` env var (comma-separated), e.g. the
+ * Docker-based aspects on a CI runner without Docker.
  */
-function withoutDisabledAspects(
-  aspects: ReadonlyArray<AspectMetadata>,
-): ReadonlyArray<AspectMetadata> {
+function readDisabledAspectIds(): ReadonlySet<string> {
   const disabledAspectsEnvironment = process.env['DISABLED_ASPECTS'];
-  if (!disabledAspectsEnvironment) return aspects;
-  const disabled = parseAspectIdList(disabledAspectsEnvironment);
-  return aspects.filter((aspect) => !disabled.has(aspect.id));
+  return disabledAspectsEnvironment ? parseAspectIdList(disabledAspectsEnvironment) : new Set();
 }
 
 export async function selectAspectIds(
@@ -53,12 +49,23 @@ export async function selectAspectIds(
   previouslySelectedAspects?: ReadonlyArray<string>,
   isAllAspectsFlagSet = false,
 ): Promise<ReadonlyArray<AspectId>> {
-  const availableAspects = withoutDisabledAspects(allAspects);
+  const disabledAspectIds = readDisabledAspectIds();
+  const availableAspects = allAspects.filter((aspect) => !disabledAspectIds.has(aspect.id));
   const enabledAspectsEnvironment = process.env['ENABLED_ASPECTS'];
   if (enabledAspectsEnvironment) {
     const environmentAspects = parseAspectIdList(enabledAspectsEnvironment);
-    const selected = availableAspects.filter((a) => environmentAspects.has(a.id)).map((a) => a.id);
-    if (selected.length > 0) return selected;
+    // Validate the allowlist against every aspect, so one that only names
+    // disabled aspects is respected instead of falling back to all of them.
+    const allowed = allAspects.filter((a) => environmentAspects.has(a.id));
+    if (allowed.length > 0) {
+      const selected = allowed.filter((a) => !disabledAspectIds.has(a.id)).map((a) => a.id);
+      if (selected.length === 0) {
+        throw new Error(
+          'Every aspect in ENABLED_ASPECTS is also listed in DISABLED_ASPECTS; nothing to audit.',
+        );
+      }
+      return selected;
+    }
 
     console.warn(
       chalk.yellow(

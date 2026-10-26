@@ -177,6 +177,12 @@ tech-audit init --yes --profile production --ci-platform gitlab --fail-under 70 
   | `azure`         | `azure-pipelines.yml`              | `npx tech-audit --ci` on pull requests  |
   | `none`          | —                                  | —                                       |
 
+  The CI file goes in the repository root, where the platform discovers it. For a project in a
+  subdirectory (`tech-audit init packages/web`) the GitLab, Bitbucket and Azure jobs audit that path;
+  the GitHub Action audits the whole repository, so run `init` from the root for GitHub. Those jobs
+  first install dependencies with the package manager of your lockfile (`npm ci`, or `yarn`/`pnpm`
+  via corepack), so the license and vulnerability checks have `node_modules` to inspect.
+
   The GitLab job sets `DISABLED_ASPECTS` to the Docker-based aspects, because Docker-in-Docker
   cannot bind-mount the job's checkout; the Bitbucket step enables the `docker` service instead.
   Azure Repos ignores the YAML `pr` trigger, so `init` reminds you to add a build validation
@@ -837,36 +843,36 @@ Or configure it in `.techauditrc.json`:
 
 ## Environment Variables
 
-| Variable                     | Description                                                                                                |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `ANTHROPIC_API_KEY`          | API key for Anthropic Claude AI provider                                                                   |
-| `OPENAI_API_KEY`             | API key for OpenAI GPT provider                                                                            |
-| `XAI_API_KEY`                | API key for xAI Grok provider                                                                              |
-| `XAI_MODEL`                  | Grok model to use (e.g. `grok-4.7`, `grok-4.6`)                                                            |
-| `GEMINI_API_KEY`             | API key for Google Gemini (alias: `GOOGLE_API_KEY`)                                                        |
-| `GEMINI_MODEL`               | Gemini model to use (e.g. `gemini-2.5-flash`)                                                              |
-| `OPENAI_COMPATIBLE_API_KEY`  | API key for OpenAI-compatible endpoints (OpenRouter, Mistral, Groq, …)                                     |
-| `OPENAI_COMPATIBLE_BASE_URL` | Base URL for the compatible endpoint (e.g. `https://openrouter.ai/api/v1`)                                 |
-| `OPENAI_COMPATIBLE_MODEL`    | Model id for OpenAI-compatible providers (required unless the base URL is OpenRouter)                      |
-| `AZURE_OPENAI_API_KEY`       | Azure OpenAI API key                                                                                       |
-| `AZURE_OPENAI_ENDPOINT`      | Azure resource URL; `/openai/v1` is appended when omitted                                                  |
-| `AZURE_OPENAI_DEPLOYMENT`    | Azure deployment name used as the `model` parameter                                                        |
-| `AI_PROVIDER`                | Force AI provider (`anthropic`, `openai`, `grok`, `gemini`, `azure-openai`, `openai-compatible`, `ollama`) |
-| `OLLAMA_HOST`                | Ollama server URL (default `http://localhost:11434`)                                                       |
-| `OLLAMA_MODEL`               | Ollama model to use (e.g. `llama3`, `codellama`, `mistral`)                                                |
-| `GITHUB_TOKEN`               | GitHub personal access token for posting PR comments                                                       |
-| `AZURE_DEVOPS_TOKEN`         | Azure DevOps PAT for posting PR comments                                                                   |
-| `GITLAB_TOKEN`               | GitLab personal/project access token for posting MR comments                                               |
-| `BITBUCKET_TOKEN`            | Bitbucket repository/workspace access token for posting PR comments                                        |
-| `BITBUCKET_EMAIL`            | Atlassian account email, used with `BITBUCKET_API_TOKEN` for Basic auth                                    |
-| `BITBUCKET_API_TOKEN`        | Atlassian account API token, used with `BITBUCKET_EMAIL` for Basic auth                                    |
-| `DISABLED_ASPECTS`           | Comma-separated aspect ids to skip, e.g. the Docker-based aspects on a runner without Docker               |
-| `PR_NUMBER`                  | Pull request number (for CI/CD automation)                                                                 |
-| `SLACK_WEBHOOK_URL`          | Slack incoming webhook URL for audit summary notifications                                                 |
-| `TEAMS_WEBHOOK_URL`          | Microsoft Teams incoming webhook URL for audit summary notifications                                       |
-| `BENCHMARK_URL`              | Peer benchmark server URL, used with `--benchmark`                                                         |
-| `BENCHMARK_TOKEN`            | Bearer token for a benchmark server that requires one                                                      |
-| `BENCHMARK_SALT`             | Org-wide secret mixed into the anonymous project id (keep it from the server operator)                     |
+| Variable                     | Description                                                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `ANTHROPIC_API_KEY`          | API key for Anthropic Claude AI provider                                                                                  |
+| `OPENAI_API_KEY`             | API key for OpenAI GPT provider                                                                                           |
+| `XAI_API_KEY`                | API key for xAI Grok provider                                                                                             |
+| `XAI_MODEL`                  | Grok model to use (e.g. `grok-4.7`, `grok-4.6`)                                                                           |
+| `GEMINI_API_KEY`             | API key for Google Gemini (alias: `GOOGLE_API_KEY`)                                                                       |
+| `GEMINI_MODEL`               | Gemini model to use (e.g. `gemini-2.5-flash`)                                                                             |
+| `OPENAI_COMPATIBLE_API_KEY`  | API key for OpenAI-compatible endpoints (OpenRouter, Mistral, Groq, …)                                                    |
+| `OPENAI_COMPATIBLE_BASE_URL` | Base URL for the compatible endpoint (e.g. `https://openrouter.ai/api/v1`)                                                |
+| `OPENAI_COMPATIBLE_MODEL`    | Model id for OpenAI-compatible providers (required unless the base URL is OpenRouter)                                     |
+| `AZURE_OPENAI_API_KEY`       | Azure OpenAI API key                                                                                                      |
+| `AZURE_OPENAI_ENDPOINT`      | Azure resource URL; `/openai/v1` is appended when omitted                                                                 |
+| `AZURE_OPENAI_DEPLOYMENT`    | Azure deployment name used as the `model` parameter                                                                       |
+| `AI_PROVIDER`                | Force AI provider (`anthropic`, `openai`, `grok`, `gemini`, `azure-openai`, `openai-compatible`, `ollama`)                |
+| `OLLAMA_HOST`                | Ollama server URL (default `http://localhost:11434`)                                                                      |
+| `OLLAMA_MODEL`               | Ollama model to use (e.g. `llama3`, `codellama`, `mistral`)                                                               |
+| `GITHUB_TOKEN`               | GitHub personal access token for posting PR comments                                                                      |
+| `AZURE_DEVOPS_TOKEN`         | Azure DevOps PAT for posting PR comments                                                                                  |
+| `GITLAB_TOKEN`               | GitLab personal/project access token for posting MR comments                                                              |
+| `BITBUCKET_TOKEN`            | Bitbucket repository/workspace access token for posting PR comments                                                       |
+| `BITBUCKET_EMAIL`            | Atlassian account email, used with `BITBUCKET_API_TOKEN` for Basic auth                                                   |
+| `BITBUCKET_API_TOKEN`        | Atlassian account API token, used with `BITBUCKET_EMAIL` for Basic auth                                                   |
+| `DISABLED_ASPECTS`           | Comma-separated aspect ids to skip, e.g. the Docker-based aspects on a runner without Docker; wins over `ENABLED_ASPECTS` |
+| `PR_NUMBER`                  | Pull request number (for CI/CD automation)                                                                                |
+| `SLACK_WEBHOOK_URL`          | Slack incoming webhook URL for audit summary notifications                                                                |
+| `TEAMS_WEBHOOK_URL`          | Microsoft Teams incoming webhook URL for audit summary notifications                                                      |
+| `BENCHMARK_URL`              | Peer benchmark server URL, used with `--benchmark`                                                                        |
+| `BENCHMARK_TOKEN`            | Bearer token for a benchmark server that requires one                                                                     |
+| `BENCHMARK_SALT`             | Org-wide secret mixed into the anonymous project id (keep it from the server operator)                                    |
 
 ## Configuration
 

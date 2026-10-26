@@ -583,6 +583,15 @@ describe('selectAspectIds', () => {
     process.env['ENABLED_ASPECTS'] = 'typescript,eslint';
     expect(await selectAspectIds(aspects, undefined, undefined, true)).toEqual(['typescript']);
   });
+
+  it('respects an ENABLED_ASPECTS allowlist whose aspects are all disabled', async () => {
+    process.env['DISABLED_ASPECTS'] = 'eslint';
+    process.env['ENABLED_ASPECTS'] = 'eslint';
+
+    await expect(selectAspectIds(aspects, undefined, undefined, true)).rejects.toThrow(
+      /nothing to audit/,
+    );
+  });
 });
 
 describe('AI provider selection (Ollama)', () => {
