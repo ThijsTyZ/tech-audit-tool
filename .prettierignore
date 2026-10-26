@@ -4,3 +4,5 @@ dist/
 coverage/
 tsc-out/
 extension/out/
+# Eval fixtures are deliberately flawed code; their line numbers are annotated
+eval/fixtures/

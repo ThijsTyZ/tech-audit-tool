@@ -1,0 +1,24 @@
+{
+  "description": "No git hooks, and a CI pipeline that builds but never lints or tests.",
+  "aspects": [
+    "git-hooks",
+    "pipeline"
+  ],
+  "issues": [
+    {
+      "aspect": "git-hooks",
+      "messageIncludes": "No git hooks",
+      "note": "No pre-commit hooks configured"
+    },
+    {
+      "aspect": "pipeline",
+      "messageIncludes": "No linting step",
+      "note": "CI does not lint"
+    },
+    {
+      "aspect": "pipeline",
+      "messageIncludes": "No test step",
+      "note": "CI does not run tests"
+    }
+  ]
+}

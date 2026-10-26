@@ -1326,6 +1326,53 @@ fail when statement, branch, function or line coverage drops below it. Every asp
 `src/aspects/**` has a co-located `*.test.ts` with a "bad" fixture (proves detection) and a
 "clean" fixture (guards against false positives).
 
+### Evaluation Corpus (precision / recall)
+
+Unit tests prove an aspect _can_ detect an issue; the evaluation corpus measures _how well_ it
+does on realistic code, so changes to AST logic or AI prompts can't silently add false
+positives or lose findings.
+
+```bash
+npm run eval                            # build, run the corpus, compare against eval/baseline.json
+npm run eval -- --verbose               # also list every false positive / false negative
+npm run eval -- --aspect secrets        # only one aspect (repeatable); --fixture <name> likewise
+npm run eval -- --update-baseline       # accept the current metrics as the new baseline
+npm run eval -- --ai --provider anthropic  # opt-in AI mode, compared against eval/baseline.ai.json
+```
+
+The command prints a per-aspect table (true/false positives, false negatives, precision, recall,
+F1, severity mismatches and execution failures) and **exits non-zero when any aspect's precision
+or recall drops below the baseline**, an aspect starts failing, or a baselined aspect disappears.
+CI runs it in the default static (`--no-ai`) mode, which is deterministic.
+
+Each fixture in `eval/fixtures/<scenario>/` is a mini project plus its annotations:
+
+```text
+eval/fixtures/security-secrets/
+├── expected.json   # which aspects to run and the issues a human expects them to find
+└── project/        # the code under audit (copied to a temp dir outside git before running)
+```
+
+```json
+{
+  "description": "Hard-coded credentials in source",
+  "aspects": ["secrets"],
+  "issues": [
+    { "aspect": "secrets", "file": "src/awsClient.ts", "line": 2, "note": "AWS access key id" },
+    { "aspect": "pipeline", "messageIncludes": "No test step" }
+  ]
+}
+```
+
+A reported issue matches an annotation of the same aspect when the `file` is equal, the `line` is
+within `--line-tolerance` (default 2) and the message contains `messageIncludes` (each only when
+given). Every reported issue that matches no annotation counts as a false positive, so a fixture
+with an empty `issues` list (like `clean-project`) guards against noise. Annotate what a reviewer
+_should_ flag, not what the tool currently reports: known misses stay in the baseline as false
+negatives and show up as an improvement once fixed. Aspects that need Docker are not supported in
+the corpus. To add a fixture, create the directory, run `npm run eval -- --verbose --fixture
+<name>` to check the matches, then refresh the baseline with `--update-baseline` and commit both.
+
 ### Output Formats
 
 The audit tool supports three output formats:

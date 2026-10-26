@@ -34,6 +34,8 @@
     "dev:benchmark-server": "ts-node src/bin/benchmarkServer.ts",
     "query": "node dist/bin/query.js",
     "dev:query": "ts-node src/bin/query.ts",
+    "eval": "npm run build && node dist/bin/eval.js",
+    "dev:eval": "ts-node src/bin/eval.ts",
     "extension:compile": "npm --prefix extension install && npm --prefix extension run compile",
     "test": "vitest run --coverage",
     "prepare": "husky"
