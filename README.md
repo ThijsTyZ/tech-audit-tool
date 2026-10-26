@@ -1231,6 +1231,27 @@ straight from the menu.
 
 The canonical, ordered todo list lives in [meta-issue #136](https://github.com/ThijsTyZ/tech-audit-tool/issues/136) — see [ROADMAP.md](ROADMAP.md) for how the ordering works and how to pick up the next issue (`/next-issue` skill).
 
+### Releases
+
+Releases are automated with [release-please](https://github.com/googleapis/release-please)
+(`.github/workflows/release-please.yml`), driven by the Conventional Commit titles of merged PRs:
+
+- On every push to `main`, release-please opens or updates a **release PR** per component with the
+  semver bump (`feat` → minor, `fix`/`perf` → patch, `!`/`BREAKING CHANGE` → major) and the new
+  `CHANGELOG.md` entries.
+- **Merging the release PR** creates the git tag and a GitHub Release with the generated notes.
+- **Components** (`release-please-config.json`, current versions in `.release-please-manifest.json`):
+  - the CLI package at the repository root, tagged `vX.Y.Z`, with `CHANGELOG.md`. Its version is
+    also written to `src/version.ts`, which is used by the CLIs' `--version` and the SARIF/SBOM tool
+    metadata;
+  - the VS Code extension in `extension/`, tagged `vscode-extension-vX.Y.Z`, with
+    `extension/CHANGELOG.md`. It has its own cadence: only commits touching `extension/` bump it.
+- Never edit versions or changelogs by hand. To force a specific version, add a
+  `Release-As: X.Y.Z` footer to a commit.
+
+Publishing to npm, GHCR and the VS Code Marketplace is not part of this workflow. It is tracked in
+#261, #262 and #264, which can hook into the workflow's `*-release-created` outputs.
+
 ### Self-audit (dogfooding)
 
 The `self-audit` job in `.github/workflows/ci.yml` runs after the build matrix and audits this repository with the CLI built from the same commit. It runs `node dist/bin/cli.js --non-interactive` with all aspects and no AI keys, so AI aspects are skipped.

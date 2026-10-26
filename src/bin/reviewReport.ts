@@ -10,6 +10,7 @@ import { type CliOptions, selectAiProvider } from './shared';
 import { reportReviewer } from '../core/ReportReviewer';
 import { reviewReporter } from '../reporters/ReviewReporter';
 import { parseAuditReport } from '../utils/reportParser';
+import { toolVersion } from '../version';
 
 // Load environment variables
 dotenv.config();
@@ -193,7 +194,7 @@ const program = new Command();
 program
   .name('review-report')
   .description('AI-powered review of an existing audit report')
-  .version('1.0.0')
+  .version(toolVersion)
   .argument('[report-file]', 'Path to the Markdown audit report to review')
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')

@@ -11,6 +11,7 @@ import { FileSystemAuditContext } from '../core/AuditContext';
 import { buildCodebaseIndex } from '../core/CodebaseIndex';
 import { answerCodebaseQuestion, formatQueryAnswerAsMarkdown } from '../core/CodebaseQuery';
 import { loadConfig } from '../core/ConfigLoader';
+import { toolVersion } from '../version';
 
 dotenv.config();
 
@@ -117,7 +118,7 @@ program
   .description(
     'Ask natural-language questions about a codebase, answered from its project graph + AI',
   )
-  .version('1.0.0')
+  .version(toolVersion)
   .argument('[question...]', 'The question to ask; omit to start an interactive session')
   .option('--project <dir>', 'Project directory to query (defaults to the current directory)')
   .option('--json', 'Print the answer as JSON instead of Markdown')

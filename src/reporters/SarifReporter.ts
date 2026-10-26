@@ -1,6 +1,7 @@
 import path from 'node:path';
 
 import { type AuditResult, type AuditIssue, type AspectResult, type Severity } from '../types';
+import { toolVersion } from '../version';
 
 interface SarifArtifactLocation {
   readonly uri: string;
@@ -113,7 +114,7 @@ export const sarifReporter = {
           tool: {
             driver: {
               name: 'tech-audit-tool',
-              version: '1.0.0',
+              version: toolVersion,
               informationUri: 'https://github.com/ThijsTyZ/tech-audit-tool',
               rules,
             },

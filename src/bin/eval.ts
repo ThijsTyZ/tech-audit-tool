@@ -23,6 +23,7 @@ import {
 } from '../eval/evalScoring';
 import { type AiService } from '../services/AiService';
 import { type AspectId } from '../types';
+import { toolVersion } from '../version';
 
 dotenv.config();
 
@@ -221,7 +222,7 @@ program
   .description(
     'Measure per-aspect precision/recall against the annotated ground-truth fixture corpus',
   )
-  .version('1.0.0')
+  .version(toolVersion)
   .option('--fixtures <dir>', 'Fixture corpus directory', 'eval/fixtures')
   .option(
     '--baseline <file>',

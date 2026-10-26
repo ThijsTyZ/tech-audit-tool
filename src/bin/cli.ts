@@ -28,6 +28,7 @@ import {
   getProjectHistoryEntry,
   saveSelectedAspects,
 } from '../utils/projectHistory';
+import { toolVersion } from '../version';
 
 // Load environment variables
 dotenv.config();
@@ -128,7 +129,7 @@ const program = new Command();
 program
   .name('tech-audit')
   .description('AI-powered tech audit tool for frontend projects')
-  .version('1.0.0')
+  .version(toolVersion)
   .argument('[directory]', 'Directory to audit')
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
