@@ -4,6 +4,8 @@
 
 An AI-powered command-line tool to perform technical audits on frontend web projects. This tool analyzes your project's codebase, configuration, and dependencies to provide a comprehensive health report and actionable recommendations.
 
+📖 **Documentation site:** [thijstyz.github.io/tech-audit-tool](https://thijstyz.github.io/tech-audit-tool/) — a page per audit aspect plus guides for CI integration, configuration, AI providers and policy-as-code.
+
 ## Audit Aspects
 
 The tool currently ships 85 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
@@ -1298,6 +1300,25 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 
 Publishing to npm, GHCR and the VS Code Marketplace is not part of this workflow. It is tracked in
 #261, #262 and #264, which can hook into the workflow's `*-release-created` outputs.
+
+### Documentation site
+
+The [VitePress](https://vitepress.dev) site lives in `docs/` and is deployed to GitHub Pages by
+`.github/workflows/docs.yml` on every push to `main` (pull requests only build it).
+
+- `docs/guide/` — hand-written guides (getting started, CI integration, configuration, AI
+  providers, policy-as-code, scoring).
+- `docs/aspects/` — **generated**, one page per registered aspect, by `src/bin/generateDocumentation.ts`
+  from `src/config/aspects.ts`. The generator fails when a registered aspect has no page, or when
+  an extension file does not match a registered aspect id. Not committed.
+- `docs/extensions/aspects/<aspect-id>.md` — optional hand-written content (examples, config
+  options) appended to that aspect's generated page.
+
+```bash
+npm --prefix docs install   # once: install VitePress
+npm run docs:dev            # generate the aspect pages and start the dev server
+npm run docs:build          # generate and build the static site into docs/.vitepress/dist
+```
 
 ### Self-audit (dogfooding)
 

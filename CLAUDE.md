@@ -22,6 +22,7 @@ npm run review-pr      # Run compiled PR review CLI
 npm run dev:review-pr  # PR review via ts-node
 npm run review-report  # Run compiled report review CLI
 npm run dev:review-report # Report review via ts-node
+npm run docs:build     # Generate per-aspect docs pages from the registry + build the VitePress site in docs/ (run `npm --prefix docs install` once)
 npm run eval           # Build + per-aspect precision/recall on eval/fixtures; non-zero exit on regression vs eval/baseline.json
 ```
 
