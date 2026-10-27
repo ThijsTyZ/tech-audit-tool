@@ -555,6 +555,7 @@ describe('selectAspectIds', () => {
 
   afterEach(() => {
     delete process.env['ENABLED_ASPECTS'];
+    delete process.env['DISABLED_ASPECTS'];
     setNonInteractiveMode(false);
   });
 
@@ -573,6 +574,23 @@ describe('selectAspectIds', () => {
     setNonInteractiveMode(true);
     const result = await selectAspectIds(aspects, undefined, undefined, false);
     expect(result).toEqual(['typescript', 'eslint', 'secrets']);
+  });
+
+  it('drops the aspects listed in DISABLED_ASPECTS', async () => {
+    process.env['DISABLED_ASPECTS'] = 'eslint, SECRETS';
+    expect(await selectAspectIds(aspects, undefined, undefined, true)).toEqual(['typescript']);
+
+    process.env['ENABLED_ASPECTS'] = 'typescript,eslint';
+    expect(await selectAspectIds(aspects, undefined, undefined, true)).toEqual(['typescript']);
+  });
+
+  it('respects an ENABLED_ASPECTS allowlist whose aspects are all disabled', async () => {
+    process.env['DISABLED_ASPECTS'] = 'eslint';
+    process.env['ENABLED_ASPECTS'] = 'eslint';
+
+    await expect(selectAspectIds(aspects, undefined, undefined, true)).rejects.toThrow(
+      /nothing to audit/,
+    );
   });
 });
 

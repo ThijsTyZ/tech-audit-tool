@@ -30,19 +30,42 @@ const categoryLabels: Readonly<Record<AuditCategory, string>> = {
   vibecheck: 'Vibe Check',
 };
 
+function parseAspectIdList(value: string): ReadonlySet<string> {
+  return new Set(value.split(',').map((s) => s.trim().toLowerCase()));
+}
+
+/**
+ * Ids listed in the `DISABLED_ASPECTS` env var (comma-separated), e.g. the
+ * Docker-based aspects on a CI runner without Docker.
+ */
+function readDisabledAspectIds(): ReadonlySet<string> {
+  const disabledAspectsEnvironment = process.env['DISABLED_ASPECTS'];
+  return disabledAspectsEnvironment ? parseAspectIdList(disabledAspectsEnvironment) : new Set();
+}
+
 export async function selectAspectIds(
-  availableAspects: ReadonlyArray<AspectMetadata>,
+  allAspects: ReadonlyArray<AspectMetadata>,
   projectProfile?: ProjectProfile,
   previouslySelectedAspects?: ReadonlyArray<string>,
   isAllAspectsFlagSet = false,
 ): Promise<ReadonlyArray<AspectId>> {
+  const disabledAspectIds = readDisabledAspectIds();
+  const availableAspects = allAspects.filter((aspect) => !disabledAspectIds.has(aspect.id));
   const enabledAspectsEnvironment = process.env['ENABLED_ASPECTS'];
   if (enabledAspectsEnvironment) {
-    const environmentAspects = new Set(
-      enabledAspectsEnvironment.split(',').map((s) => s.trim().toLowerCase()),
-    );
-    const selected = availableAspects.filter((a) => environmentAspects.has(a.id)).map((a) => a.id);
-    if (selected.length > 0) return selected;
+    const environmentAspects = parseAspectIdList(enabledAspectsEnvironment);
+    // Validate the allowlist against every aspect, so one that only names
+    // disabled aspects is respected instead of falling back to all of them.
+    const allowed = allAspects.filter((a) => environmentAspects.has(a.id));
+    if (allowed.length > 0) {
+      const selected = allowed.filter((a) => !disabledAspectIds.has(a.id)).map((a) => a.id);
+      if (selected.length === 0) {
+        throw new Error(
+          'Every aspect in ENABLED_ASPECTS is also listed in DISABLED_ASPECTS; nothing to audit.',
+        );
+      }
+      return selected;
+    }
 
     console.warn(
       chalk.yellow(
