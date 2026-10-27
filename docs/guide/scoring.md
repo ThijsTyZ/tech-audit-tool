@@ -40,6 +40,7 @@ code quality, not the number of visible issues.
 
 ## PR mode
 
-In `review-pr`, issues on lines the pull request did not change are demoted one severity step
-(`diffAware.mode: demote`) or removed (`suppress`), so the gate focuses on what the pull
-request introduces.
+In PR mode, issues on lines the pull request did not change are removed by default
+(`diffAware.mode: suppress`), so the gate focuses on what the pull request introduces. Use
+`--diff-aware demote` (or `"diffAware": { "mode": "demote" }`) to keep them, lowered one
+severity step, or `off` to report every issue at its original severity.

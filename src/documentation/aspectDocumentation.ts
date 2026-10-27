@@ -1,4 +1,4 @@
-import { type AspectMetadata } from '../config/aspects';
+import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
 import { defaultCategoryWeights } from '../core/AuditRunner';
 import { type ProjectProfile } from '../core/ProjectProfileDetector';
 import { type AuditCategory } from '../types';
@@ -68,8 +68,11 @@ function profileWithOnly(flag: keyof ProjectProfile): ProjectProfile {
 }
 
 /**
- * Describes when a profile-dependent aspect runs, by finding the profile flags that each
- * make the predicate true on their own. Returns undefined for aspects that always run.
+ * Describes which projects a profile-dependent aspect applies to, by finding the profile flags
+ * that each make the predicate true on their own. Returns undefined for aspects without a
+ * predicate. The predicate is not an execution gate: it sets the interactive default selection
+ * and filters pre-commit fast mode and the VS Code extension, but `--ci`, `--all-aspects` and
+ * `ENABLED_ASPECTS` run the aspect on any project.
  */
 export function describeRelevance(relevance: AspectMetadata['relevance']): string | undefined {
   if (relevance === undefined) return undefined;
@@ -78,21 +81,43 @@ export function describeRelevance(relevance: AspectMetadata['relevance']): strin
     .filter((flag) => relevance(profileWithOnly(flag)))
     .map((flag) => profileFlagLabels[flag]);
   if (triggers.length === 0) {
-    return 'Runs only when the detected project profile matches.';
+    return 'Projects whose detected profile matches.';
   }
   return triggers.length === 1
-    ? `Runs only when the project uses ${triggers[0] ?? ''}.`
-    : `Runs only when the project uses ${triggers.slice(0, -1).join(', ')} or ${triggers.at(-1) ?? ''}.`;
+    ? `Projects that use ${triggers[0] ?? ''}.`
+    : `Projects that use ${triggers.slice(0, -1).join(', ')} or ${triggers.at(-1) ?? ''}.`;
 }
 
 function describeAi(aspect: DocumentedAspect): string {
-  if (aspect.isAiOnly || aspect.aiMode === 'required') {
-    return 'Required: the aspect only runs when an AI provider is configured.';
+  if (aspect.isAiOnly) {
+    return 'Required: the aspect is only available when an AI provider is configured.';
+  }
+  if (aspect.aiMode === 'required') {
+    return 'Required: without an AI provider the aspect skips its analysis.';
   }
   if (aspect.aiMode === 'optional') {
     return 'Optional: static analysis always runs; an AI provider adds deeper analysis.';
   }
   return 'Not used.';
+}
+
+/** Every registered aspect, AI-only ones included, with what its page needs from the instance. */
+export function documentRegisteredAspects(
+  extensions: ReadonlyMap<string, string> = new Map(),
+): ReadonlyArray<DocumentedAspect> {
+  // A truthy AI service includes the AI-only aspects, so every registered aspect gets a page.
+  const allAspects = getAvailableAspects({});
+  const nonAiAspectIds = new Set<string>(getAvailableAspects().map((aspect) => aspect.id));
+  return allAspects.map((metadata) => {
+    const instance = metadata.create();
+    return {
+      metadata,
+      isAiOnly: !nonAiAspectIds.has(metadata.id),
+      aiMode: instance.aiMode,
+      isResultCacheable: instance.isResultCacheable !== false,
+      extension: extensions.get(metadata.id),
+    };
+  });
 }
 
 const yesNo = (value: boolean | undefined): string => (value === true ? 'Yes' : 'No');
@@ -104,7 +129,7 @@ function escapeMarkdown(text: string): string {
 
 export function renderAspectPage(aspect: DocumentedAspect): string {
   const { metadata } = aspect;
-  const relevance = describeRelevance(metadata.relevance) ?? 'Runs on every project.';
+  const relevance = describeRelevance(metadata.relevance);
   const lines: Array<string> = [
     '---',
     `title: ${JSON.stringify(metadata.name)}`,
@@ -123,7 +148,7 @@ export function renderAspectPage(aspect: DocumentedAspect): string {
     '| --- | --- |',
     `| Aspect id | \`${metadata.id}\` |`,
     `| Category | [${categoryLabels[metadata.category]}](./#${metadata.category}) |`,
-    `| When it runs | ${relevance} |`,
+    `| Applies to | ${relevance ?? 'All projects.'} |`,
     `| PR review mode | ${metadata.isPullRequestRelevant === true ? 'Yes — runs on changed files in `review-pr`' : 'No — full audits only'} |`,
     `| AI | ${describeAi(aspect)} |`,
     `| Requires Docker | ${yesNo(metadata.isDockerRequired)} |`,
@@ -157,6 +182,15 @@ export function renderAspectPage(aspect: DocumentedAspect): string {
     `\`DISABLED_ASPECTS=${metadata.id}\`; run only this aspect with \`ENABLED_ASPECTS=${metadata.id}\`.`,
     'See the [configuration reference](../guide/configuration).',
   ];
+
+  if (relevance !== undefined) {
+    lines.push(
+      '',
+      'The interactive aspect picker only pre-selects this aspect for the projects it applies to,',
+      'and pre-commit fast mode and the VS Code extension skip it elsewhere. `--ci`,',
+      '`--all-aspects` and `ENABLED_ASPECTS` run it on any project.',
+    );
+  }
 
   if (aspect.extension !== undefined && aspect.extension.trim() !== '') {
     lines.push('', aspect.extension.trim());

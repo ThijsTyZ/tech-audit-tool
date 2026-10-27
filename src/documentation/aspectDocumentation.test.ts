@@ -5,6 +5,7 @@ import {
   buildAspectSidebar,
   categoryLabels,
   describeRelevance,
+  documentRegisteredAspects,
   findMissingAspectPages,
   findOrphanExtensions,
   renderAspectIndex,
@@ -43,20 +44,18 @@ describe('describeRelevance', () => {
   });
 
   it('names the single profile flag that enables the aspect', () => {
-    expect(describeRelevance((profile) => profile.hasReact)).toBe(
-      'Runs only when the project uses React.',
-    );
+    expect(describeRelevance((profile) => profile.hasReact)).toBe('Projects that use React.');
   });
 
   it('lists every flag of an or-predicate', () => {
     expect(describeRelevance((profile) => profile.hasServer || profile.hasDocker)).toBe(
-      'Runs only when the project uses a server / backend or Docker.',
+      'Projects that use a server / backend or Docker.',
     );
   });
 
   it('falls back to a generic sentence when no single flag enables the aspect', () => {
     expect(describeRelevance((profile) => profile.hasReact && profile.hasTypeScript)).toBe(
-      'Runs only when the detected project profile matches.',
+      'Projects whose detected profile matches.',
     );
   });
 });
@@ -79,7 +78,8 @@ describe('renderAspectPage', () => {
     expect(page).toContain('Checks &lt;Example> things');
     expect(page).toContain('| Aspect id | `example-aspect` |');
     expect(page).toContain('| Category | [Security](./#security) |');
-    expect(page).toContain('Runs only when the project uses a server / backend.');
+    expect(page).toContain('| Applies to | Projects that use a server / backend. |');
+    expect(page).toContain('`--all-aspects` and `ENABLED_ASPECTS` run it on any project.');
     expect(page).toContain('Yes — runs on changed files in `review-pr`');
     expect(page).toContain('Optional: static analysis always runs');
     expect(page).toContain('| Requires Docker | Yes |');
@@ -89,10 +89,20 @@ describe('renderAspectPage', () => {
     expect(page).toContain('DISABLED_ASPECTS=example-aspect');
   });
 
-  it('marks AI-only aspects as requiring AI', () => {
-    const page = renderAspectPage(documented(createAspect(), { isAiOnly: true }));
+  it('applies aspects without a relevance predicate to all projects', () => {
+    const page = renderAspectPage(documented(createAspect()));
 
-    expect(page).toContain('Required: the aspect only runs when an AI provider is configured.');
+    expect(page).toContain('| Applies to | All projects. |');
+    expect(page).not.toContain('pre-selects this aspect');
+  });
+
+  it('distinguishes AI-only aspects from aspects that skip their analysis without AI', () => {
+    expect(renderAspectPage(documented(createAspect(), { isAiOnly: true }))).toContain(
+      'Required: the aspect is only available when an AI provider is configured.',
+    );
+    expect(renderAspectPage(documented(createAspect(), { aiMode: 'required' }))).toContain(
+      'Required: without an AI provider the aspect skips its analysis.',
+    );
   });
 
   it('appends the hand-written extension', () => {
@@ -130,6 +140,36 @@ describe('renderAspectIndex and buildAspectSidebar', () => {
       { text: 'Alpha', link: '/aspects/alpha' },
       { text: 'Zeta', link: '/aspects/zeta' },
     ]);
+  });
+});
+
+describe('documentRegisteredAspects', () => {
+  const documentedAspects = documentRegisteredAspects(new Map([['sbom', '## Extra']]));
+  const pageFor = (id: string): string => {
+    const aspect = documentedAspects.find((candidate) => candidate.metadata.id === id);
+    if (aspect === undefined) throw new Error(`aspect ${id} is not registered`);
+    return renderAspectPage(aspect);
+  };
+
+  it('documents every registered aspect, AI-only ones included', () => {
+    expect(documentedAspects.map((aspect) => aspect.metadata.id)).toEqual(
+      getAvailableAspects({}).map((aspect) => aspect.id),
+    );
+  });
+
+  it('labels the documentation aspect as optional AI because its static checks run without AI', () => {
+    expect(pageFor('documentation')).toContain('| AI | Optional: static analysis always runs');
+  });
+
+  it('labels AI-only and AI-required registry entries as required', () => {
+    expect(pageFor('naming-analysis')).toContain(
+      'only available when an AI provider is configured',
+    );
+    expect(pageFor('architecture-analysis')).toContain('without an AI provider the aspect skips');
+  });
+
+  it('attaches the extension of the matching aspect', () => {
+    expect(pageFor('sbom').trimEnd().endsWith('## Extra')).toBe(true);
   });
 });
 
