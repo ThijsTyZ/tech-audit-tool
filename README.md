@@ -1044,8 +1044,9 @@ aspect, as long as at least one other chunk succeeded.
 ### Diff-Aware Severity Weighting (PR mode)
 
 In PR review mode, issues on lines the PR actually changed keep their full severity,
-while issues on untouched (pre-existing) code are **demoted one severity step** by
-default (`critical` → `high` → `medium` → `low` → `info`). This keeps the gatekeeper
+while issues on untouched (pre-existing) code are **removed** by default (`suppress`), or
+**demoted one severity step** with `demote` (`critical` → `high` → `medium` → `low` → `info`).
+This keeps the gatekeeper
 focused on what the PR introduces — "you did not break this" — and dramatically reduces
 noise on large legacy files that are only touched slightly.
 
@@ -1059,10 +1060,10 @@ noise on large legacy files that are only touched slightly.
 
 Modes:
 
-- `demote` (default) — pre-existing issues are kept but lowered one severity step; the
-  issue and aspect details note the demotion.
-- `suppress` — pre-existing issues are removed from the results entirely (a cheaper
-  alternative to a baseline for PR runs).
+- `suppress` (default in PR mode, also via `--only-changed-lines`) — pre-existing issues are
+  removed from the results entirely (a cheaper alternative to a baseline for PR runs).
+- `demote` — pre-existing issues are kept but lowered one severity step; the issue and aspect
+  details note the demotion.
 - `off` — disable diff-aware weighting; all issues keep their reported severity.
 
 Classification is line-based: an issue is _pre-existing_ when its file is not part of
@@ -1244,8 +1245,18 @@ that file so CI can compare against it. Refresh it when growth is intended:
 npm run audit -- --update-bundle-baseline
 ```
 
-A budget violation or a regression is reported as a `high` issue and lowers the aspect score,
-so it fails the gate through `--fail-under` or a category threshold like any other finding.
+A budget violation or a regression is reported as a `high` issue and lowers the aspect score
+(20 points per violated budget, 15 for a regression). That does **not** guarantee a failing gate:
+in a full audit the penalty is diluted by every other aspect, so the overall score can still clear
+`--fail-under`. When every violation must block CI, run the aspect in a dedicated step that fails
+on any deduction:
+
+```bash
+ENABLED_ASPECTS=bundle-budget npx tech-audit --ci --fail-under 100 .
+```
+
+This step also fails on the `low` warning for a budget pattern that matches no asset. Without
+build output the aspect scores 100 and the step passes, so build before auditing.
 In PR mode the baseline is never written — it must describe the base branch, not the PR
 branch — so a missing baseline is reported as `info` and `--update-bundle-baseline` is
 ignored there. When no build output is present (the usual case

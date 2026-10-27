@@ -6,8 +6,8 @@ import path from 'node:path';
 
 import { getAvailableAspects } from '../config/aspects';
 import {
-  type DocumentedAspect,
   buildAspectSidebar,
+  documentRegisteredAspects,
   findMissingAspectPages,
   findOrphanExtensions,
   renderAspectIndex,
@@ -38,9 +38,7 @@ async function readExtensions(): Promise<ReadonlyMap<string, string>> {
 }
 
 async function generateDocumentation(): Promise<void> {
-  // A truthy AI service includes the AI-only aspects, so every registered aspect gets a page.
   const allAspects = getAvailableAspects({});
-  const nonAiAspectIds = new Set<string>(getAvailableAspects().map((aspect) => aspect.id));
   const extensions = await readExtensions();
 
   const orphanExtensions = findOrphanExtensions(allAspects, [...extensions.keys()]);
@@ -50,16 +48,7 @@ async function generateDocumentation(): Promise<void> {
     );
   }
 
-  const documentedAspects: ReadonlyArray<DocumentedAspect> = allAspects.map((metadata) => {
-    const instance = metadata.create();
-    return {
-      metadata,
-      isAiOnly: !nonAiAspectIds.has(metadata.id),
-      aiMode: instance.aiMode,
-      isResultCacheable: instance.isResultCacheable !== false,
-      extension: extensions.get(metadata.id),
-    };
-  });
+  const documentedAspects = documentRegisteredAspects(extensions);
 
   // Start from an empty directory so pages of removed aspects do not linger.
   await rm(pagesDirectory, { recursive: true, force: true });

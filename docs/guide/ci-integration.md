@@ -110,14 +110,14 @@ pipeline. PR review mode posts comment threads and a PR status with `--azure-tok
 
 ## Gating options
 
-| Option                 | Effect                                                                    |
-| ---------------------- | ------------------------------------------------------------------------- |
-| `--fail-under <score>` | Fail below an overall score                                               |
-| `thresholds.critical`  | Fail when a category score drops below its threshold                      |
-| `gate.budget`          | Allow a PR a bounded amount of new quality debt instead of a hard score   |
-| `gate.minConfidence`   | Ignore findings below a confidence level                                  |
-| `diffAware.mode`       | `demote` (default), `suppress` or `off` for issues on untouched lines     |
-| `--set-commit-status`  | Post a real commit status so the result can be a required check           |
-| `--baseline <path>`    | Suppress issues recorded in a baseline when adopting the tool on old code |
+| Option                 | Effect                                                                        |
+| ---------------------- | ----------------------------------------------------------------------------- |
+| `--fail-under <score>` | Fail below an overall score                                                   |
+| `thresholds.critical`  | Fail when a category score drops below its threshold                          |
+| `gate.budget`          | Allow a PR a bounded amount of new quality debt instead of a hard score       |
+| `gate.minConfidence`   | Ignore findings below a confidence level                                      |
+| `diffAware.mode`       | `suppress` (PR-mode default), `demote` or `off` for issues on untouched lines |
+| `--set-commit-status`  | Post a real commit status so the result can be a required check               |
+| `--baseline <path>`    | Suppress issues recorded in a baseline when adopting the tool on old code     |
 
 See the [configuration reference](./configuration) for the config keys.

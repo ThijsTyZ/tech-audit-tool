@@ -13,7 +13,7 @@ Configure the tool with a `.techauditrc.json` file in the project root. Every ke
   "aspectWeights": { "secrets": 4 },
   "aspectTimeouts": { "strict-eslint": 900000 },
   "gate": { "minConfidence": "medium", "budget": { "overall": 20 } },
-  "diffAware": { "mode": "demote" }
+  "diffAware": { "mode": "suppress" }
 }
 ```
 
@@ -31,34 +31,34 @@ the config file win over the profile.
 
 ## Keys
 
-| Key                              | Description                                                                    |
-| -------------------------------- | ------------------------------------------------------------------------------ |
-| `extends`                        | Shared policy file(s) to inherit from — see [Policy as code](./policy-as-code) |
-| `profile`                        | `prototype`, `startup`, `production` or `enterprise`                           |
-| `aspects.enabled`                | Only run these [aspect ids](../aspects/)                                       |
-| `aspects.disabled`               | Never run these aspect ids                                                     |
-| `ignore`                         | Glob patterns excluded from the scanned files                                  |
-| `thresholds.overall`             | Minimum overall score (0–100)                                                  |
-| `thresholds.critical`            | Minimum score per category                                                     |
-| `weights`                        | Weight per category in the overall score — see [Scoring](./scoring)            |
-| `aspectWeights`                  | Weight per aspect id; overrides the category weight                            |
-| `securityScoreCap`               | Cap the overall score when a security aspect reports a `critical` issue        |
-| `concurrency`                    | Number of aspects run in parallel (default 5)                                  |
-| `aspectTimeoutMs`                | Timeout for regular aspects (default 180000)                                   |
-| `aiAspectTimeoutMs`              | Timeout for AI-assisted aspects (default 300000)                               |
-| `aspectTimeouts`                 | Timeout per aspect id                                                          |
-| `licenses.allowed` / `.highRisk` | Extra allowed and high-risk SPDX licenses for `license-check`                  |
-| `baseline.path`                  | Baseline file of suppressed issues (default `.techauditrc.baseline.json`)      |
-| `falsePositives.path`            | Recorded false positives (default `.techauditrc.falsepositives.json`)          |
-| `gate.minConfidence`             | Hide issues below `low`, `medium` or `high` confidence                         |
-| `gate.budget`                    | Quality-debt budget for PR mode, `overall` and per `categories`                |
-| `diffAware.mode`                 | PR mode handling of pre-existing issues: `demote`, `suppress` or `off`         |
-| `cache.enabled` / `cache.path`   | Result cache between runs (default `.techaudit-cache.json`)                    |
-| `prSize`                         | Thresholds for the `pr-size` aspect                                            |
-| `sbom`                           | Output settings for the `sbom` aspect                                          |
-| `bundleBudget`                   | Budgets for the `bundle-budget` aspect                                         |
-| `techDebt`                       | Hourly rate and estimates for the tech-debt report                             |
-| `remediation`                    | Guardrails for `--apply-fixes` / `--fix-pr`                                    |
+| Key                              | Description                                                                      |
+| -------------------------------- | -------------------------------------------------------------------------------- |
+| `extends`                        | Shared policy file(s) to inherit from — see [Policy as code](./policy-as-code)   |
+| `profile`                        | `prototype`, `startup`, `production` or `enterprise`                             |
+| `aspects.enabled`                | Only run these [aspect ids](../aspects/)                                         |
+| `aspects.disabled`               | Never run these aspect ids                                                       |
+| `ignore`                         | Glob patterns excluded from the scanned files                                    |
+| `thresholds.overall`             | Minimum overall score (0–100)                                                    |
+| `thresholds.critical`            | Minimum score per category                                                       |
+| `weights`                        | Weight per category in the overall score — see [Scoring](./scoring)              |
+| `aspectWeights`                  | Weight per aspect id; overrides the category weight                              |
+| `securityScoreCap`               | Cap the overall score when a security aspect reports a `critical` issue          |
+| `concurrency`                    | Number of aspects run in parallel (default 5)                                    |
+| `aspectTimeoutMs`                | Timeout for regular aspects (default 180000)                                     |
+| `aiAspectTimeoutMs`              | Timeout for AI-assisted aspects (default 300000)                                 |
+| `aspectTimeouts`                 | Timeout per aspect id                                                            |
+| `licenses.allowed` / `.highRisk` | Extra allowed and high-risk SPDX licenses for `license-check`                    |
+| `baseline.path`                  | Baseline file of suppressed issues (default `.techauditrc.baseline.json`)        |
+| `falsePositives.path`            | Recorded false positives (default `.techauditrc.falsepositives.json`)            |
+| `gate.minConfidence`             | Hide issues below `low`, `medium` or `high` confidence                           |
+| `gate.budget`                    | Quality-debt budget for PR mode, `overall` and per `categories`                  |
+| `diffAware.mode`                 | PR mode handling of pre-existing issues: `suppress` (default), `demote` or `off` |
+| `cache.enabled` / `cache.path`   | Result cache between runs (default `.techaudit-cache.json`)                      |
+| `prSize`                         | Thresholds for the `pr-size` aspect                                              |
+| `sbom`                           | Output settings for the `sbom` aspect                                            |
+| `bundleBudget`                   | Budgets for the `bundle-budget` aspect                                           |
+| `techDebt`                       | Hourly rate and estimates for the tech-debt report                               |
+| `remediation`                    | Guardrails for `--apply-fixes` / `--fix-pr`                                      |
 
 Per-aspect options are documented on the [aspect pages](../aspects/).
 
