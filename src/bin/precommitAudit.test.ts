@@ -194,4 +194,29 @@ describe('installHook', () => {
     const occurrences = content.split('npx tech-audit-precommit').length - 1;
     expect(occurrences).toBe(1);
   });
+
+  it('installs into the main repository hooks directory from a git worktree', async () => {
+    const fs = await import('node:fs/promises');
+    const repository = path.join(projectRoot, 'repository');
+    const worktree = path.join(projectRoot, 'worktree');
+    await fs.mkdir(repository);
+    const git = async (cwd: string, ...gitArguments: ReadonlyArray<string>): Promise<void> => {
+      await execFileAsync(
+        'git',
+        ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...gitArguments],
+        {
+          cwd,
+        },
+      );
+    };
+    await git(repository, 'init', '--quiet');
+    await git(repository, 'commit', '--quiet', '--allow-empty', '-m', 'initial');
+    await git(repository, 'worktree', 'add', '--quiet', worktree);
+
+    // In a worktree `.git` is a file, so `.git/hooks/pre-commit` cannot be written.
+    await installHook(worktree);
+
+    const content = await fs.readFile(path.join(repository, '.git', 'hooks', 'pre-commit'), 'utf8');
+    expect(content).toContain('npx tech-audit-precommit');
+  });
 });
