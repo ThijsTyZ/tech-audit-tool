@@ -686,6 +686,29 @@ npm run review-report -- report.md --provider anthropic --output my-review.md
 
 The review analyzes each aspect's score, validates issue severity, checks for false positives, and produces a `*-review.md` report with suggested improvements.
 
+### Programmatic API (`runAudit`)
+
+Run an audit from your own Node.js code. `runAudit` returns the `AuditResult` (overall score,
+per-aspect results and issues) without writing reports, posting to a PR or setting
+`process.exitCode`:
+
+```js
+const { runAudit } = require('tech-audit-tool');
+
+const result = await runAudit({ projectPath: '.', aspectIds: ['typescript', 'secrets'] });
+if (result.overallScore < 70) process.exitCode = 1;
+```
+
+Options: `aspectIds` (default: every aspect relevant to the project, except Docker-based),
+`aiService` (e.g. `new AnthropicService(key)`), `config` (overrides `.techauditrc.json`),
+`pullRequestBase`/`pullRequestHead`, `shouldUseCache` (default `false`) and
+`shouldApplySuppressions` (baseline, false positives and confidence gate; default `true`).
+[`examples/runAudit.cjs`](examples/runAudit.cjs) is a runnable script.
+
+Only what `src/index.ts` exports is public API under semantic versioning; other modules in
+`dist/` are internal. The typedoc reference is generated with `npm run docs:api` and published
+with the [documentation site](#documentation-site).
+
 ### Codebase Query (natural language)
 
 Ask structural questions about a codebase in plain English. The tool first builds a deterministic
@@ -1328,7 +1351,8 @@ The [VitePress](https://vitepress.dev) site lives in `docs/` and is deployed to 
 ```bash
 npm --prefix docs install   # once: install VitePress
 npm run docs:dev            # generate the aspect pages and start the dev server
-npm run docs:build          # generate and build the static site into docs/.vitepress/dist
+npm run docs:api            # generate the typedoc API reference into docs/public/api
+npm run docs:build          # generate pages + API reference and build the site into docs/.vitepress/dist
 ```
 
 ### Self-audit (dogfooding)

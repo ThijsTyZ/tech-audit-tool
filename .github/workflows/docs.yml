@@ -32,7 +32,8 @@ jobs:
           npm ci
           npm --prefix docs ci
 
-      # Generates one page per registered aspect (fails when one is missing), then builds VitePress.
+      # Generates one page per registered aspect (fails when one is missing) and the typedoc API
+      # reference (fails on warnings), then builds VitePress.
       - name: Build docs site
         run: npm run docs:build
 
