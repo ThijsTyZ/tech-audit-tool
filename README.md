@@ -4,6 +4,8 @@
 
 An AI-powered command-line tool to perform technical audits on frontend web projects. This tool analyzes your project's codebase, configuration, and dependencies to provide a comprehensive health report and actionable recommendations.
 
+📖 **Documentation site:** [thijstyz.github.io/tech-audit-tool](https://thijstyz.github.io/tech-audit-tool/) — a page per audit aspect plus guides for CI integration, configuration, AI providers and policy-as-code.
+
 ## Audit Aspects
 
 The tool currently ships 85 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
@@ -1042,8 +1044,9 @@ aspect, as long as at least one other chunk succeeded.
 ### Diff-Aware Severity Weighting (PR mode)
 
 In PR review mode, issues on lines the PR actually changed keep their full severity,
-while issues on untouched (pre-existing) code are **demoted one severity step** by
-default (`critical` → `high` → `medium` → `low` → `info`). This keeps the gatekeeper
+while issues on untouched (pre-existing) code are **removed** by default (`suppress`), or
+**demoted one severity step** with `demote` (`critical` → `high` → `medium` → `low` → `info`).
+This keeps the gatekeeper
 focused on what the PR introduces — "you did not break this" — and dramatically reduces
 noise on large legacy files that are only touched slightly.
 
@@ -1057,10 +1060,10 @@ noise on large legacy files that are only touched slightly.
 
 Modes:
 
-- `demote` (default) — pre-existing issues are kept but lowered one severity step; the
-  issue and aspect details note the demotion.
-- `suppress` — pre-existing issues are removed from the results entirely (a cheaper
-  alternative to a baseline for PR runs).
+- `suppress` (default in PR mode, also via `--only-changed-lines`) — pre-existing issues are
+  removed from the results entirely (a cheaper alternative to a baseline for PR runs).
+- `demote` — pre-existing issues are kept but lowered one severity step; the issue and aspect
+  details note the demotion.
 - `off` — disable diff-aware weighting; all issues keep their reported severity.
 
 Classification is line-based: an issue is _pre-existing_ when its file is not part of
@@ -1242,8 +1245,18 @@ that file so CI can compare against it. Refresh it when growth is intended:
 npm run audit -- --update-bundle-baseline
 ```
 
-A budget violation or a regression is reported as a `high` issue and lowers the aspect score,
-so it fails the gate through `--fail-under` or a category threshold like any other finding.
+A budget violation or a regression is reported as a `high` issue and lowers the aspect score
+(20 points per violated budget, 15 for a regression). That does **not** guarantee a failing gate:
+in a full audit the penalty is diluted by every other aspect, so the overall score can still clear
+`--fail-under`. When every violation must block CI, run the aspect in a dedicated step that fails
+on any deduction:
+
+```bash
+ENABLED_ASPECTS=bundle-budget npx tech-audit --ci --fail-under 100 .
+```
+
+This step also fails on the `low` warning for a budget pattern that matches no asset. Without
+build output the aspect scores 100 and the step passes, so build before auditing.
 In PR mode the baseline is never written — it must describe the base branch, not the PR
 branch — so a missing baseline is reported as `info` and `--update-bundle-baseline` is
 ignored there. When no build output is present (the usual case
@@ -1298,6 +1311,25 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 
 Publishing to npm, GHCR and the VS Code Marketplace is not part of this workflow. It is tracked in
 #261, #262 and #264, which can hook into the workflow's `*-release-created` outputs.
+
+### Documentation site
+
+The [VitePress](https://vitepress.dev) site lives in `docs/` and is deployed to GitHub Pages by
+`.github/workflows/docs.yml` on every push to `main` (pull requests only build it).
+
+- `docs/guide/` — hand-written guides (getting started, CI integration, configuration, AI
+  providers, policy-as-code, scoring).
+- `docs/aspects/` — **generated**, one page per registered aspect, by `src/bin/generateDocumentation.ts`
+  from `src/config/aspects.ts`. The generator fails when a registered aspect has no page, or when
+  an extension file does not match a registered aspect id. Not committed.
+- `docs/extensions/aspects/<aspect-id>.md` — optional hand-written content (examples, config
+  options) appended to that aspect's generated page.
+
+```bash
+npm --prefix docs install   # once: install VitePress
+npm run docs:dev            # generate the aspect pages and start the dev server
+npm run docs:build          # generate and build the static site into docs/.vitepress/dist
+```
 
 ### Self-audit (dogfooding)
 

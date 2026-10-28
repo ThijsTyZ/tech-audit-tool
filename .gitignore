@@ -44,3 +44,9 @@ lint-results.json
 
 # Self-audit CI output
 self-audit/
+
+# Documentation site (generated aspect pages, VitePress output)
+docs/aspects/
+docs/.vitepress/aspectSidebar.generated.json
+docs/.vitepress/cache/
+docs/.vitepress/dist/
