@@ -43,6 +43,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Programmatic API smoke test (plain Node script against dist/)
+        run: node examples/runAudit.cjs .
+
       - name: Eval corpus (precision/recall vs. baseline)
         run: node dist/bin/eval.js
 

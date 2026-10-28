@@ -22,7 +22,8 @@ npm run review-pr      # Run compiled PR review CLI
 npm run dev:review-pr  # PR review via ts-node
 npm run review-report  # Run compiled report review CLI
 npm run dev:review-report # Report review via ts-node
-npm run docs:build     # Generate per-aspect docs pages from the registry + build the VitePress site in docs/ (run `npm --prefix docs install` once)
+npm run docs:api       # typedoc API reference of the public entry point (src/index.ts) into docs/public/api; fails on warnings
+npm run docs:build     # Generate per-aspect docs pages + API reference and build the VitePress site in docs/ (run `npm --prefix docs install` once)
 npm run eval           # Build + per-aspect precision/recall on eval/fixtures; non-zero exit on regression vs eval/baseline.json
 ```
 
@@ -65,6 +66,8 @@ Pre-push (all files): format:check + type-check + eslint
 **Evaluation** (`src/eval/`, `src/bin/eval.ts`): runs aspects on the annotated fixtures in `eval/fixtures/<scenario>/` (`expected.json` + `project/`) and compares per-aspect precision/recall with `eval/baseline.json`. Fixture code is deliberately flawed and excluded from Prettier/ESLint/self-audit.
 
 **Reporters** (`src/reporters/`): `GithubPrReporter` (posts to PR), `HtmlReporter`, `PromptReporter`, `ReviewReporter` (AI review output).
+
+**Public API** (`src/index.ts`): the only stable surface; `runAudit` (`src/api/runAudit.ts`) is the library facade. Everything not exported there is internal. Types referenced by exported symbols must be exported too, or `npm run docs:api` fails.
 
 **Types** (`src/types/index.ts`): Core interfaces — `AuditAspect`, `AuditContext`, `AspectResult`, `AuditResult`, `AuditIssue`. Uses branded types (`AspectId`, `RuleId`, `ProjectId`).
 
