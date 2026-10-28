@@ -35,7 +35,8 @@ interface DocumentationAnalysisResult {
 export class DocumentationAspect implements AuditAspect {
   public readonly id = 'documentation' as AspectId;
   public readonly name = 'Documentation (AI)';
-  public readonly aiMode = 'required' as const;
+  // Static checks run without AI; an AI provider adds the README analysis.
+  public readonly aiMode = 'optional' as const;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     // Always run static checks
