@@ -1,4 +1,8 @@
+import fastGlob from 'fast-glob';
+
+import { FileSystemAuditContext } from './AuditContext';
 import { type CodebaseIndex, type ModuleFacts } from './CodebaseIndex';
+import { loadConfig } from './ConfigLoader';
 import { type AiService } from '../services/AiService';
 import { parseAiResponse } from '../utils/aiResponseParser';
 
@@ -321,6 +325,29 @@ function toReferences(
     });
   }
   return { references, droppedCount };
+}
+
+/**
+ * An audit context over the project's source files (respecting `ignore` from the config),
+ * for building the {@link CodebaseIndex} a question is answered from.
+ */
+export async function createCodebaseQueryContext(
+  projectRoot: string,
+): Promise<FileSystemAuditContext> {
+  const config = await loadConfig(projectRoot);
+  const files = await fastGlob(['**/*.{ts,tsx,js,jsx,mjs,cjs}', 'tsconfig.json', '.gitignore'], {
+    cwd: projectRoot,
+    ignore: [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/build/**',
+      '**/.git/**',
+      '**/coverage/**',
+      ...(config.ignore ?? []),
+    ],
+    dot: true,
+  });
+  return new FileSystemAuditContext(projectRoot, files, undefined, undefined, projectRoot, config);
 }
 
 /**
