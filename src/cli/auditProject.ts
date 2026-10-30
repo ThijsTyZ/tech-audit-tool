@@ -50,7 +50,7 @@ import { type AspectId, type AuditCategory, type AuditConfig } from '../types';
 import { filterResultsByLevel } from '../utils/levelFilter';
 import { resolveCacheFilePath, ResultCache } from '../utils/resultCache';
 
-async function collectProjectFiles(
+export async function collectProjectFiles(
   project: ProjectInfo,
   allProjects: ReadonlyArray<ProjectInfo>,
   configIgnorePatterns: ReadonlyArray<string>,
@@ -105,7 +105,7 @@ function resolveDiffAwareConfig(
   return rawConfig.diffAware;
 }
 
-function applyDiffAwareToConfig(
+export function applyDiffAwareToConfig(
   rawConfig: AuditConfig,
   options: CliOptions,
   isPrMode: boolean,

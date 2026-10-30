@@ -25,6 +25,8 @@ export interface AuditRunnerOptions {
    * Result cache to consult/populate. Ignored in PR mode, where the changed-file
    * set and diff context vary run to run in ways a whole-project file hash can't
    * capture.
+   *
+   * @internal
    */
   readonly cache?: ResultCache;
 }
