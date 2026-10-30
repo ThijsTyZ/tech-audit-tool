@@ -54,14 +54,24 @@ function errorResult(message: string): CallToolResult {
   return { content: [{ type: 'text', text: message }], isError: true };
 }
 
+/**
+ * Ids are the baseline fingerprint plus an occurrence suffix (`-2`, `-3`, …) for repeats: the
+ * fingerprint ignores line numbers, so identical issues in one file would otherwise collide.
+ */
 function identifyIssues(result: AuditResult): ReadonlyArray<IdentifiedIssue> {
+  const occurrences = new Map<string, number>();
   return result.aspects.flatMap((aspect) =>
-    aspect.issues.map((issue) => ({
-      id: computeIssueFingerprint(aspect.aspectId, issue),
-      aspectId: aspect.aspectId,
-      aspectName: aspect.aspectName,
-      issue,
-    })),
+    aspect.issues.map((issue) => {
+      const fingerprint = computeIssueFingerprint(aspect.aspectId, issue);
+      const occurrence = (occurrences.get(fingerprint) ?? 0) + 1;
+      occurrences.set(fingerprint, occurrence);
+      return {
+        id: occurrence === 1 ? fingerprint : `${fingerprint}-${occurrence.toString()}`,
+        aspectId: aspect.aspectId,
+        aspectName: aspect.aspectName,
+        issue,
+      };
+    }),
   );
 }
 
@@ -131,6 +141,8 @@ async function readCodeAround(
  * Creates an MCP server that lets AI coding agents run audits, inspect and explain issues,
  * ask questions about the codebase and request fixes. Audit results are kept in memory per
  * project, so `list_issues`, `explain_issue` and `suggest_fix` work on the latest `run_audit`.
+ * The codebase index behind `query_codebase` is cached until the next `run_audit` of the
+ * project or a query with `shouldRefreshIndex`.
  */
 export function createMcpServer(options: McpServerOptions): McpServer {
   const audit = options.audit ?? runAudit;
@@ -199,6 +211,8 @@ export function createMcpServer(options: McpServerOptions): McpServer {
         });
         const state: ProjectState = { result, issues: identifyIssues(result) };
         projectStates.set(projectPath, state);
+        // The code may have changed since the index was built; rebuild it on the next query.
+        codebaseIndexes.delete(projectPath);
         return textResult(summarizeAudit(state));
       } catch (error: unknown) {
         return errorResult(
@@ -282,7 +296,14 @@ export function createMcpServer(options: McpServerOptions): McpServer {
     {
       description:
         'Answer a natural-language question about the codebase from its project graph and source (needs AI).',
-      inputSchema: { question: z.string().min(1), projectPath: z.string().optional() },
+      inputSchema: {
+        question: z.string().min(1),
+        projectPath: z.string().optional(),
+        shouldRefreshIndex: z
+          .boolean()
+          .optional()
+          .describe('Rebuild the codebase index first, e.g. after editing files (default false)'),
+      },
     },
     async (input): Promise<CallToolResult> => {
       if (aiService === undefined) {
@@ -290,12 +311,21 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       }
       const projectPath = resolveProjectPath(input.projectPath);
       const context = await createCodebaseQueryContext(projectPath);
-      let index = codebaseIndexes.get(projectPath);
-      if (index === undefined) {
-        index = buildCodebaseIndex(context);
-        codebaseIndexes.set(projectPath, index);
+      let indexPromise =
+        input.shouldRefreshIndex === true ? undefined : codebaseIndexes.get(projectPath);
+      if (indexPromise === undefined) {
+        indexPromise = buildCodebaseIndex(context);
+        codebaseIndexes.set(projectPath, indexPromise);
       }
-      const answer = await answerCodebaseQuestion(input.question, await index, aiService, (file) =>
+      let index: CodebaseIndex;
+      try {
+        index = await indexPromise;
+      } catch (error: unknown) {
+        // Never cache a failed build.
+        codebaseIndexes.delete(projectPath);
+        throw error;
+      }
+      const answer = await answerCodebaseQuestion(input.question, index, aiService, (file) =>
         context.readFile(file),
       );
       return textResult(answer);

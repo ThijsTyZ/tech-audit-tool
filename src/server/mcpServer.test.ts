@@ -140,6 +140,77 @@ describe('MCP server', () => {
     expect(textOf(query)).toContain('needs an AI provider');
   });
 
+  it('gives identical issues in one file distinct ids', async () => {
+    const duplicate = { severity: 'low' as const, message: 'TODO found', filePath: 'index.js' };
+    const audit: McpServerOptions['audit'] = vi.fn(async () => ({
+      projectName: 'mcp-fixture',
+      timestamp: '2026-01-01T00:00:00',
+      overallScore: 90,
+      isPullRequestMode: false,
+      aspects: [
+        {
+          aspectId: 'todo-comments' as AspectId,
+          aspectName: 'TODO Comments',
+          score: 90,
+          summary: '2 markers',
+          details: '',
+          issues: [
+            { ...duplicate, line: 1 },
+            { ...duplicate, line: 2 },
+          ],
+        },
+      ],
+    }));
+    await connect({ audit });
+
+    await call('run_audit');
+    const { issues } = parse<{ readonly issues: Array<ListedIssue> }>(await call('list_issues'));
+    const [first, second] = issues;
+
+    expect(new Set(issues.map((issue) => issue.id)).size).toBe(2);
+    expect(second?.id).toBe(`${first?.id ?? ''}-2`);
+    const explained = parse<{ readonly line: number }>(
+      await call('explain_issue', { issueId: second?.id }),
+    );
+    expect(explained.line).toBe(2);
+  });
+
+  it('rebuilds the codebase index on request and after an audit', async () => {
+    const generate = vi
+      .fn<AiService['generate']>()
+      .mockResolvedValue(JSON.stringify({ answer: 'ok', references: [], confidence: 'low' }));
+    const aiService: AiService = {
+      generate,
+      setModel: vi.fn(),
+      setEffort: vi.fn(),
+      getAvailableModels: vi.fn(async () => []),
+    };
+    const audit: McpServerOptions['audit'] = vi.fn(async () => ({
+      projectName: 'mcp-fixture',
+      timestamp: '2026-01-01T00:00:00',
+      overallScore: 100,
+      isPullRequestMode: false,
+      aspects: [],
+    }));
+    await connect({ aiService, audit });
+    const lastPrompt = (): string => generate.mock.lastCall?.[0] ?? '';
+    const question = { question: 'Which modules exist?' };
+
+    await call('query_codebase', question);
+    await writeFile(path.join(projectPath, 'added.js'), 'export const added = 1;\n');
+
+    await call('query_codebase', question);
+    expect(lastPrompt()).not.toContain('added.js');
+
+    await call('query_codebase', { ...question, shouldRefreshIndex: true });
+    expect(lastPrompt()).toContain('added.js');
+
+    await writeFile(path.join(projectPath, 'later.js'), 'export const later = 1;\n');
+    await call('run_audit');
+    await call('query_codebase', question);
+    expect(lastPrompt()).toContain('later.js');
+  });
+
   it('answers questions and suggests fixes with an AI provider', async () => {
     const generate = vi
       .fn<AiService['generate']>()

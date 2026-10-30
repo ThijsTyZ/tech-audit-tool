@@ -750,13 +750,13 @@ from the index.
 so AI coding agents (Claude Code, Cursor, …) can run audits, inspect issues and fix them
 themselves. It exposes five tools:
 
-| Tool             | What it does                                                                                                    |
-| ---------------- | --------------------------------------------------------------------------------------------------------------- |
-| `run_audit`      | Audit a project (`projectPath`, `aspectIds`, `pullRequestBase`/`pullRequestHead`); scores + counts              |
-| `list_issues`    | Issues of the latest audit, most severe first; filter by `severity` (minimum), `aspectId`, `filePath`           |
-| `explain_issue`  | Details, recommendation and the code around one issue (by the `id` from `list_issues`)                          |
-| `query_codebase` | Natural-language question about the codebase (see [Codebase Query](#codebase-query-natural-language)); needs AI |
-| `suggest_fix`    | A concrete code fix for one issue; needs AI                                                                     |
+| Tool             | What it does                                                                                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `run_audit`      | Audit a project (`projectPath`, `aspectIds`, `pullRequestBase`/`pullRequestHead`); scores + counts                                                                                         |
+| `list_issues`    | Issues of the latest audit, most severe first; filter by `severity` (minimum), `aspectId`, `filePath`                                                                                      |
+| `explain_issue`  | Details, recommendation and the code around one issue (by the `id` from `list_issues`)                                                                                                     |
+| `query_codebase` | Natural-language question about the codebase (see [Codebase Query](#codebase-query-natural-language)); needs AI. The index is rebuilt after `run_audit` or with `shouldRefreshIndex: true` |
+| `suggest_fix`    | A concrete code fix for one issue; needs AI                                                                                                                                                |
 
 Paths default to the directory the server was started in. `run_audit` reuses the
 [result cache](#result-caching) by default (`shouldUseCache: false` turns it off), so repeated
