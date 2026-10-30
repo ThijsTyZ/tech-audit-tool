@@ -235,6 +235,8 @@ export default [
             resources: 'always',
             json: 'always',
           },
+          // The MCP SDK's subpath exports map to files, so its imports need the `.js` extension.
+          pathGroupOverrides: [{ pattern: '@modelcontextprotocol/sdk/**', action: 'ignore' }],
         },
       ],
       'import/first': 'error',
