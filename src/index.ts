@@ -1,9 +1,20 @@
 /**
- * Programmatic entry point for embedding the audit engine (the VS Code
- * extension in `extension/` is the first consumer). The CLIs in `src/bin` stay
- * the supported way to run a full audit; this surface exposes the pieces an
- * editor or another tool needs to run aspects itself.
+ * Programmatic API of Tech Audit Tool.
+ *
+ * - {@link runAudit} audits a project and returns its {@link AuditResult}: the stable entry
+ *   point for scripts, plugins and integrations such as the MCP server.
+ * - {@link runLiveDiagnostics} runs the fast aspect subset over a few files (used by the VS Code
+ *   extension).
+ * - The types describe results ({@link AuditResult}, {@link AspectResult}, {@link AuditIssue})
+ *   and the contract for custom aspects ({@link AuditAspect}, {@link AuditContext}).
+ *
+ * Only what this entry point exports is public and follows semantic versioning. Every other
+ * module under `dist/` is internal and may change in any release; do not import it directly.
+ *
+ * @packageDocumentation
  */
+
+export { runAudit, type RunAuditOptions } from './api/runAudit';
 
 export { getAvailableAspects, type AspectMetadata } from './config/aspects';
 export { isFastModeEligible } from './config/fastAspects';
@@ -22,6 +33,14 @@ export {
   type LiveExecutionFailure,
 } from './core/LiveDiagnostics';
 export { detectProjectProfile, type ProjectProfile } from './core/ProjectProfileDetector';
+export { type AiEffort, type AiService } from './services/AiService';
+export { AnthropicService } from './services/AnthropicService';
+export { AzureOpenAiService } from './services/AzureOpenAiService';
+export { GeminiService } from './services/GeminiService';
+export { GrokService } from './services/GrokService';
+export { OllamaService } from './services/OllamaService';
+export { OpenAiCompatibleService } from './services/OpenAiCompatibleService';
+export { OpenAiService } from './services/OpenAiService';
 export {
   type AspectId,
   type AspectResult,
@@ -30,7 +49,35 @@ export {
   type AuditConfig,
   type AuditContext,
   type AuditIssue,
+  type AuditProfile,
   type AuditResult,
+  type BaselineConfig,
+  type BenchmarkComparison,
+  type Brand,
+  type BudgetConfig,
+  type BundleBudgetConfig,
+  type BundleBudgetEntry,
+  type CacheConfig,
+  type CategoryWeights,
+  type CodeContext,
+  type CodeContextLine,
+  type Confidence,
+  type DiffAwareConfig,
+  type DiffAwareMode,
+  type FalsePositivesConfig,
+  type GateConfig,
+  type PrSizeConfig,
+  type PrSizeFileTypeWeights,
+  type ProductionReadiness,
+  type ProjectGraph,
+  type ProjectGraphExport,
+  type ProjectGraphImport,
+  type ProjectGraphModule,
+  type QualityDebt,
+  type RemediationConfig,
+  type SbomConfig,
   type Severity,
+  type TechDebtConfig,
+  type TechDebtEstimate,
 } from './types';
 export { allSeverityLevels, isSeverityAtLeast } from './utils/levelFilter';
