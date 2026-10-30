@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.3.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.2.0...v1.3.0) (2026-10-30)
+
+
+### Features
+
+* documentation site generated from the aspect registry ([#313](https://github.com/ThijsTyZ/tech-audit-tool/issues/313)) ([1dd001a](https://github.com/ThijsTyZ/tech-audit-tool/commit/1dd001a3ac3cd19e0405a04b21bfb44ac18df7e4))
+* stable programmatic API (runAudit) with typedoc ([706e8de](https://github.com/ThijsTyZ/tech-audit-tool/commit/706e8de0deef1dc7e93e351ec635bf7c45a1f300)), closes [#266](https://github.com/ThijsTyZ/tech-audit-tool/issues/266)
+* stable programmatic API (runAudit) with typedoc ([#315](https://github.com/ThijsTyZ/tech-audit-tool/issues/315)) ([7af8671](https://github.com/ThijsTyZ/tech-audit-tool/commit/7af86714423d9ee6f99d5fc4e002ffc7ffde0ac9))
+
+
+### Bug Fixes
+
+* address Copilot review feedback on runAudit ([158ca41](https://github.com/ThijsTyZ/tech-audit-tool/commit/158ca41bc7257c54cdbe66f0253da204effab134))
+* address Copilot review feedback on the docs site ([3b6642e](https://github.com/ThijsTyZ/tech-audit-tool/commit/3b6642e2212443fc3b8f6d83d40c1bab24d4968d))
+
 ## [1.2.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.1.0...v1.2.0) (2026-10-27)
 
 
