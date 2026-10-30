@@ -1,4 +1,5 @@
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -90,6 +91,68 @@ describe('runAudit (public API)', () => {
     expect(gated.aspects[0]?.issues).toEqual([]);
     expect(ungated.aspects[0]?.issues).toHaveLength(2);
     expect(gated.overallScore).toBe(ungated.overallScore);
+  });
+
+  it('analyzes the SBOM without writing it unless the config opts in', async () => {
+    await writeFile(
+      path.join(projectPath, 'package-lock.json'),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: { 'node_modules/react': { version: '18.2.0', license: 'MIT' } },
+      }),
+    );
+
+    const result = await audit({ aspectIds: ['sbom'] });
+
+    expect(result.aspects.map((aspect) => aspect.aspectId)).toEqual(['sbom']);
+    expect(await readdir(projectPath)).not.toContain('.techaudit-sbom.json');
+
+    await audit({ aspectIds: ['sbom'], config: { sbom: { enabled: true } } });
+
+    expect(await readdir(projectPath)).toContain('.techaudit-sbom.json');
+  });
+
+  it('maps changed files of a pull-request audit below the git root', async () => {
+    const git = (...gitArguments: Array<string>): void => {
+      execFileSync('git', gitArguments, { cwd: projectPath, stdio: 'ignore' });
+    };
+    const appPath = path.join(projectPath, 'packages', 'app');
+    await mkdir(appPath, { recursive: true });
+    await writeFile(path.join(appPath, 'package.json'), JSON.stringify({ name: 'app' }));
+    await writeFile(path.join(appPath, 'index.js'), 'export const value = 1;\n');
+    git('init', '--quiet', '--initial-branch=main');
+    git('add', '.');
+    git(
+      '-c',
+      'user.name=test',
+      '-c',
+      'user.email=test@example.com',
+      'commit',
+      '--quiet',
+      '-m',
+      'base',
+    );
+    await writeFile(path.join(appPath, 'index.js'), '// TODO: changed\nexport const value = 2;\n');
+    git('add', '.');
+    git(
+      '-c',
+      'user.name=test',
+      '-c',
+      'user.email=test@example.com',
+      'commit',
+      '--quiet',
+      '-m',
+      'change',
+    );
+
+    const result = await runAudit({
+      projectPath: appPath,
+      aspectIds: ['todo-comments'],
+      pullRequestBase: 'HEAD~1',
+    });
+
+    expect(result.isPullRequestMode).toBe(true);
+    expect(result.filesScanned).toEqual(['index.js']);
   });
 
   it('keeps the documented entry points exported', () => {
