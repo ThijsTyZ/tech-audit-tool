@@ -34,7 +34,7 @@ for (const aspect of result.aspects) {
 | `shouldUseCache`          | Reuse and update the result cache                                                                                    | `false`                                                       |
 | `shouldApplySuppressions` | Remove issues in the baseline, marked as false positives, or below `gate.minConfidence`. Scores are not recalculated | `true`                                                        |
 
-Unlike the CLI, `runAudit` writes no report, posts nothing to a pull request, records no score
+Unlike the CLI, `runAudit` writes no report or SBOM (unless `config` sets `sbom.enabled: true`), posts nothing to a pull request, records no score
 history and does not set `process.exitCode`: gate on the returned score yourself. Progress is
 logged to the console while aspects run.
 

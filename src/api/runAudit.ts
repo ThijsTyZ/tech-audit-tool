@@ -1,4 +1,6 @@
+import { execFile } from 'node:child_process';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 import { filterAspectsByConfig } from '../cli/aspectSelection';
 import {
@@ -36,7 +38,11 @@ export interface RunAuditOptions {
    * and the others run their static analysis only.
    */
   readonly aiService?: AiService;
-  /** Config keys that override the project's `.techauditrc.json` (shallow merge). */
+  /**
+   * Config keys that override the project's `.techauditrc.json` (shallow merge, applied before
+   * `extends` and `profile` are resolved). SBOM output is off unless this sets
+   * `sbom.enabled: true`; the file's own `sbom` setting is ignored.
+   */
   readonly config?: AuditConfig;
   /** Base branch for a pull-request audit: only changes against it are reviewed. */
   readonly pullRequestBase?: string;
@@ -49,6 +55,38 @@ export interface RunAuditOptions {
    * `gate.minConfidence`, as the CLI does. On by default; scores are never recalculated.
    */
   readonly shouldApplySuppressions?: boolean;
+}
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * The root of the git repository containing `projectPath`, expressed from `projectPath` itself
+ * (so symlinks in it are kept), or `projectPath` outside a git checkout. Git reports changed
+ * files relative to this root.
+ */
+async function resolveGitRoot(projectPath: string): Promise<string> {
+  try {
+    const { stdout } = await execFileAsync('git', ['rev-parse', '--show-cdup'], {
+      cwd: projectPath,
+    });
+    return path.resolve(projectPath, stdout.trim());
+  } catch {
+    return projectPath;
+  }
+}
+
+/**
+ * Keeps the SBOM aspect's analysis but stops it from writing `.techaudit-sbom.json`, unless the
+ * caller explicitly opted in through the `config` option.
+ */
+function disableSbomOutputUnlessRequested(
+  config: AuditConfig,
+  overrides: AuditConfig | undefined,
+): AuditConfig {
+  if (overrides?.sbom?.enabled === true) {
+    return config;
+  }
+  return { ...config, sbom: { ...config.sbom, enabled: false } };
 }
 
 function resolveAspects(
@@ -98,8 +136,8 @@ function applySuppressions(
 }
 
 /**
- * Audits one project and returns the result, without writing reports, posting to a pull
- * request, recording score history or setting `process.exitCode`. Gate on the returned
+ * Audits one project and returns the result, without writing reports or an SBOM, posting to
+ * a pull request, recording score history or setting `process.exitCode`. Gate on the returned
  * `overallScore` (and `qualityDebt` in pull-request mode) yourself.
  * See the programmatic API guide in the documentation site for examples.
  */
@@ -112,11 +150,10 @@ export async function runAudit(options: RunAuditOptions): Promise<AuditResult> {
   };
   const isPullRequestMode = options.pullRequestBase !== undefined;
 
-  const loadedConfig = await loadConfig(projectPath);
-  const config = applyDiffAwareToConfig(
-    { ...loadedConfig, ...options.config },
-    {},
-    isPullRequestMode,
+  const loadedConfig = await loadConfig(projectPath, options.config);
+  const config = disableSbomOutputUnlessRequested(
+    applyDiffAwareToConfig(loadedConfig, {}, isPullRequestMode),
+    options.config,
   );
 
   const availableAspects = getAvailableAspects(options.aiService);
@@ -139,7 +176,7 @@ export async function runAudit(options: RunAuditOptions): Promise<AuditResult> {
     [...files],
     [],
     options.aiService,
-    projectPath,
+    await resolveGitRoot(projectPath),
     config,
     options.pullRequestBase,
     options.pullRequestHead,

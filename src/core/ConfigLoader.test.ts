@@ -783,6 +783,43 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('overrides', () => {
+    const enoent = (): Error => Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+
+    it('expands the defaults of an overridden profile', async () => {
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify({ profile: 'prototype' })));
+
+      const config = await loadConfig('/project', { profile: 'production' });
+
+      expect(config.profile).toBe('production');
+      expect(config.thresholds?.overall).toBe(65);
+    });
+
+    it('applies a profile override when no config file exists', async () => {
+      mockFs.access.mockRejectedValue(enoent());
+
+      const config = await loadConfig('/project', { profile: 'enterprise' });
+
+      expect(config.thresholds?.overall).toBe(75);
+    });
+
+    it('resolves an extends override', async () => {
+      mockFs.access.mockImplementation(async (target) => {
+        if (target === '/project/org-policy.json') {
+          return undefined;
+        }
+        throw enoent();
+      });
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify({ concurrency: 2 })));
+
+      const config = await loadConfig('/project', { extends: './org-policy.json' });
+
+      expect(config.concurrency).toBe(2);
+      expect('extends' in config).toBe(false);
+    });
+  });
+
   describe('remediation config', () => {
     it('keeps a valid remediation section', async () => {
       mockFs.access.mockResolvedValue(undefined);

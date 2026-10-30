@@ -19,7 +19,8 @@ import {
 } from '../types';
 import { resolveLayeredConfig } from './policyResolver';
 
-const configFiles = ['.techauditrc.json'];
+const defaultConfigFile = '.techauditrc.json';
+const configFiles = [defaultConfigFile];
 
 const validCategories = new Set<AuditCategory>([
   'architecture',
@@ -1170,28 +1171,43 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
 
 const validProfiles = new Set<AuditProfile>(['prototype', 'startup', 'production', 'enterprise']);
 
-export async function loadConfig(projectRoot: string): Promise<AuditConfig> {
+async function resolveConfig(
+  rawConfig: AuditConfig,
+  configPath: string,
+  projectRoot: string,
+): Promise<AuditConfig> {
+  const layered = await resolveLayeredConfig(rawConfig, configPath, projectRoot);
+  const config = validateAndSanitizeConfig(layered, configPath);
+
+  if (config.profile === undefined) {
+    return config;
+  }
+  if (validProfiles.has(config.profile)) {
+    return mergeConfigWithProfile(config, config.profile);
+  }
+  console.warn(
+    `Warning: Unknown profile "${config.profile}" in ${configPath}. ` +
+      `Valid profiles are: ${[...validProfiles].join(', ')}.`,
+  );
+  return config;
+}
+
+/**
+ * Loads the project's `.techauditrc.json`. `overrides` are shallow-merged into the raw file
+ * before `extends` and the profile are resolved, so an overridden `profile` or `extends` takes
+ * full effect.
+ */
+export async function loadConfig(
+  projectRoot: string,
+  overrides?: AuditConfig,
+): Promise<AuditConfig> {
   for (const configFile of configFiles) {
     const configPath = path.join(projectRoot, configFile);
     try {
       await fs.access(configPath);
       const content = await fs.readFile(configPath);
       const parsed = JSON.parse(content.toString()) as AuditConfig;
-      const layered = await resolveLayeredConfig(parsed, configPath, projectRoot);
-      let config = validateAndSanitizeConfig(layered, configPath);
-
-      if (config.profile !== undefined) {
-        if (validProfiles.has(config.profile)) {
-          config = mergeConfigWithProfile(config, config.profile);
-        } else {
-          console.warn(
-            `Warning: Unknown profile "${config.profile}" in ${configPath}. ` +
-              `Valid profiles are: ${[...validProfiles].join(', ')}.`,
-          );
-        }
-      }
-
-      return config;
+      return await resolveConfig({ ...parsed, ...overrides }, configPath, projectRoot);
     } catch (error) {
       if ((error as { code?: string }).code !== 'ENOENT') {
         console.warn(`Warning: Failed to parse configuration file at ${configPath}:`, error);
@@ -1199,5 +1215,8 @@ export async function loadConfig(projectRoot: string): Promise<AuditConfig> {
     }
   }
 
-  return {};
+  if (overrides === undefined) {
+    return {};
+  }
+  return resolveConfig(overrides, path.join(projectRoot, defaultConfigFile), projectRoot);
 }
