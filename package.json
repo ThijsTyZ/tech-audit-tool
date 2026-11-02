@@ -13,7 +13,8 @@
   },
   "files": [
     "dist",
-    "action.yml"
+    "action.yml",
+    "skills"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && mkdir -p dist/configs dist/docker && cp src/configs/strictEslint.config.mjs dist/configs/ && cp docker/* dist/docker/ && cp package.json package-lock.json* dist/docker/",
