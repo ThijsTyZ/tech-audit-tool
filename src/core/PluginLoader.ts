@@ -3,8 +3,14 @@ import path from 'node:path';
 
 import { validCategories } from './ConfigLoader';
 import { type ProjectProfile } from './ProjectProfileDetector';
-import { type AspectMetadata } from '../config/aspects';
-import { type AspectId, type AspectResult, type AuditAspect, type AuditCategory } from '../types';
+import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
+import {
+  type AspectId,
+  type AspectResult,
+  type AuditAspect,
+  type AuditCategory,
+  type Severity,
+} from '../types';
 
 /** One aspect contributed by a plugin, with the registry metadata the built-in aspects carry. */
 export interface PluginAspectDefinition {
@@ -59,28 +65,46 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null;
 }
 
-/** Accepts `module.exports = plugin` as well as an ES module's (or transpiled) default export. */
-function extractPlugin(moduleExports: unknown): Readonly<Record<string, unknown>> | undefined {
+interface PluginModule {
+  readonly name?: string;
+  readonly aspects: ReadonlyArray<unknown>;
+}
+
+/**
+ * Accepts `module.exports = plugin` as well as an ES module's (or transpiled) default export.
+ * Reads every property once, so getters on the exports cannot change between checks.
+ */
+function extractPlugin(moduleExports: unknown): PluginModule | undefined {
   if (!isRecord(moduleExports)) {
     return undefined;
   }
-  if (Array.isArray(moduleExports['aspects'])) {
-    return moduleExports;
+  const aspects = moduleExports['aspects'];
+  const candidate = Array.isArray(aspects) ? moduleExports : moduleExports['default'];
+  if (!isRecord(candidate)) {
+    return undefined;
   }
-  const defaultExport = moduleExports['default'];
-  return isRecord(defaultExport) && Array.isArray(defaultExport['aspects'])
-    ? defaultExport
-    : undefined;
+  const candidateAspects = candidate === moduleExports ? aspects : candidate['aspects'];
+  if (!Array.isArray(candidateAspects)) {
+    return undefined;
+  }
+  const name = candidate['name'];
+  return {
+    ...(typeof name === 'string' && name !== '' ? { name } : {}),
+    aspects: [...(candidateAspects as ReadonlyArray<unknown>)],
+  };
 }
 
-function validateDefinition(value: unknown, reservedIds: ReadonlySet<string>): string | undefined {
-  if (!isRecord(value)) {
-    return 'Aspect definition must be an object.';
-  }
-  const { id, name, description, category, isPullRequestRelevant, relevance, create } = value;
-  if (typeof id !== 'string' || !aspectIdPattern.test(id)) {
-    return `Aspect id ${JSON.stringify(id)} must be a kebab-case string.`;
-  }
+/** Describes an arbitrary value for an error message without serializing it (BigInt, cycles). */
+function describeValue(value: unknown): string {
+  return typeof value === 'string' ? `"${value}"` : `a value of type ${typeof value}`;
+}
+
+function findDefinitionProblem(
+  id: string,
+  reservedIds: ReadonlySet<string>,
+  fields: Readonly<Record<string, unknown>>,
+): string | undefined {
+  const { name, description, category, isPullRequestRelevant, relevance, create } = fields;
   if (reservedIds.has(id)) {
     return `Aspect id "${id}" is already used by a built-in aspect or another plugin.`;
   }
@@ -91,7 +115,7 @@ function validateDefinition(value: unknown, reservedIds: ReadonlySet<string>): s
     return `Aspect "${id}" has a description that is not a string.`;
   }
   if (typeof category !== 'string' || !validCategories.has(category as AuditCategory)) {
-    return `Aspect "${id}" has unknown category ${JSON.stringify(category)}; expected one of ${[...validCategories].join(', ')}.`;
+    return `Aspect "${id}" has unknown category ${describeValue(category)}; expected one of ${[...validCategories].join(', ')}.`;
   }
   if (isPullRequestRelevant !== undefined && typeof isPullRequestRelevant !== 'boolean') {
     return `Aspect "${id}" has an isPullRequestRelevant value that is not a boolean.`;
@@ -105,13 +129,90 @@ function validateDefinition(value: unknown, reservedIds: ReadonlySet<string>): s
   return undefined;
 }
 
+type DefinitionValidation =
+  | { readonly definition: PluginAspectDefinition; readonly problem?: undefined }
+  | { readonly definition?: undefined; readonly problem: string; readonly aspectId?: string };
+
+/**
+ * Validates one aspect definition and returns a plain copy of it, so later reads cannot hit
+ * plugin getters. Never throws: a throwing getter becomes a problem of this definition only.
+ */
+function validateDefinition(
+  value: unknown,
+  reservedIds: ReadonlySet<string>,
+): DefinitionValidation {
+  let aspectId: string | undefined;
+  try {
+    if (!isRecord(value)) {
+      return { problem: 'Aspect definition must be an object.' };
+    }
+    // Read the id first, so a later throwing getter can still be attributed to this aspect.
+    const id = value['id'];
+    if (typeof id !== 'string' || !aspectIdPattern.test(id)) {
+      return { problem: `Aspect id ${describeValue(id)} must be a kebab-case string.` };
+    }
+    aspectId = id;
+    const { name, description, category, isPullRequestRelevant, relevance, create } = value;
+    const problem = findDefinitionProblem(id, reservedIds, {
+      name,
+      description,
+      category,
+      isPullRequestRelevant,
+      relevance,
+      create,
+    });
+    if (problem !== undefined) {
+      return { problem, aspectId };
+    }
+    return {
+      definition: {
+        id,
+        name: name as string,
+        ...(description === undefined ? {} : { description: description as string }),
+        category: category as AuditCategory,
+        ...(isPullRequestRelevant === undefined
+          ? {}
+          : { isPullRequestRelevant: isPullRequestRelevant as boolean }),
+        ...(relevance === undefined
+          ? {}
+          : { relevance: relevance as PluginAspectDefinition['relevance'] & object }),
+        create: create as PluginAspectDefinition['create'],
+      },
+    };
+  } catch (error: unknown) {
+    return {
+      problem: `Aspect definition could not be read: ${errorMessage(error)}`,
+      ...(aspectId === undefined ? {} : { aspectId }),
+    };
+  }
+}
+
+const validSeverities: ReadonlySet<string> = new Set<Severity>([
+  'critical',
+  'high',
+  'medium',
+  'low',
+  'info',
+]);
+
+/** Every issue must be an object with a known severity and a message: reports read both. */
+function isIssueShape(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value['severity'] === 'string' &&
+    validSeverities.has(value['severity']) &&
+    typeof value['message'] === 'string'
+  );
+}
+
 function isAspectResultShape(value: unknown): value is AspectResult {
   return (
     isRecord(value) &&
     typeof value['score'] === 'number' &&
     Number.isFinite(value['score']) &&
     typeof value['summary'] === 'string' &&
-    Array.isArray(value['issues'])
+    Array.isArray(value['issues']) &&
+    value['issues'].every((issue) => isIssueShape(issue))
   );
 }
 
@@ -167,7 +268,7 @@ function isolateAspect(definition: PluginAspectDefinition, plugin: string): Audi
       const result: unknown = await aspect.run(context);
       if (!isAspectResultShape(result)) {
         throw new Error(
-          `Plugin "${plugin}" aspect "${id}" returned an invalid result (expected score, summary and issues).`,
+          `Plugin "${plugin}" aspect "${id}" returned an invalid result (expected a score, a summary and issues with a severity and a message).`,
         );
       }
       return {
@@ -239,26 +340,47 @@ function toFailureMetadata(plugin: string, errors: ReadonlyArray<PluginLoadError
   };
 }
 
+/**
+ * Module-cache keys each plugin entry added on its previous load. Deleting them before the next
+ * load makes a long-running process (the MCP server, repeated `runAudit` calls) pick up edits
+ * to a plugin, while modules that were already loaded before the plugin (the tool itself,
+ * shared dependencies) stay cached.
+ */
+const pluginModuleKeys = new Map<string, ReadonlyArray<string>>();
+
 function requirePlugin(projectRoot: string, specifier: string): unknown {
   // Resolve like Node would from a file in the project root: relative paths against the
   // project, package names from the project's node_modules.
   const projectRequire = createRequire(path.join(projectRoot, 'package.json'));
   const isPath = specifier.startsWith('.') || path.isAbsolute(specifier);
-  return projectRequire(isPath ? path.resolve(projectRoot, specifier) : specifier);
+  const entry = projectRequire.resolve(isPath ? path.resolve(projectRoot, specifier) : specifier);
+  const moduleCache = projectRequire.cache;
+  for (const key of pluginModuleKeys.get(entry) ?? []) {
+    // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- evicting the plugin's own modules from Node's cache
+    delete moduleCache[key];
+  }
+  const keysBefore = new Set(Object.keys(moduleCache));
+  try {
+    return projectRequire(entry);
+  } finally {
+    pluginModuleKeys.set(
+      entry,
+      Object.keys(moduleCache).filter((key) => !keysBefore.has(key)),
+    );
+  }
 }
 
 /** Loads one plugin module; returns the plugin object or the reason it is not one. */
 function loadPluginModule(
   projectRoot: string,
   specifier: string,
-): { readonly plugin?: Readonly<Record<string, unknown>>; readonly error?: string } {
-  let moduleExports: unknown;
+): { readonly plugin?: PluginModule; readonly error?: string } {
+  let plugin: PluginModule | undefined;
   try {
-    moduleExports = requirePlugin(projectRoot, specifier);
+    plugin = extractPlugin(requirePlugin(projectRoot, specifier));
   } catch (error: unknown) {
     return { error: errorMessage(error) };
   }
-  const plugin = extractPlugin(moduleExports);
   return plugin === undefined
     ? { error: 'The module does not export a plugin: expected an object with an aspects array.' }
     : { plugin };
@@ -274,9 +396,10 @@ function loadPluginModule(
 export function loadPluginAspects(
   projectRoot: string,
   specifiers: ReadonlyArray<string>,
-  builtInAspects: ReadonlyArray<AspectMetadata>,
 ): PluginLoadResult {
-  const reservedIds = new Set<string>(builtInAspects.map((aspect) => aspect.id));
+  // Reserve every built-in id, including the AI-only ones (a truthy service lists them), so a
+  // plugin id that is accepted without AI does not start colliding once AI is configured.
+  const reservedIds = new Set<string>(getAvailableAspects({}).map((aspect) => aspect.id));
   const aspects: Array<AspectMetadata> = [];
   const failures: Array<AspectMetadata> = [];
   const errors: Array<PluginLoadError> = [];
@@ -287,25 +410,18 @@ export function loadPluginAspects(
     if (error !== undefined) {
       pluginErrors.push({ plugin: specifier, message: error });
     }
-    const pluginName =
-      typeof plugin?.['name'] === 'string' && plugin['name'] !== '' ? plugin['name'] : specifier;
-    const definitions: ReadonlyArray<unknown> = Array.isArray(plugin?.['aspects'])
-      ? plugin['aspects']
-      : [];
-    for (const definition of definitions) {
-      const problem = validateDefinition(definition, reservedIds);
-      if (problem === undefined) {
-        const valid = definition as PluginAspectDefinition;
-        reservedIds.add(valid.id);
-        aspects.push(toMetadata(valid, pluginName));
+    const pluginName = plugin?.name ?? specifier;
+    for (const value of plugin?.aspects ?? []) {
+      const validation = validateDefinition(value, reservedIds);
+      if (validation.definition !== undefined) {
+        reservedIds.add(validation.definition.id);
+        aspects.push(toMetadata(validation.definition, pluginName));
         continue;
       }
-      const aspectId =
-        isRecord(definition) && typeof definition['id'] === 'string' ? definition['id'] : undefined;
       pluginErrors.push({
         plugin: specifier,
-        ...(aspectId === undefined ? {} : { aspectId }),
-        message: problem,
+        ...(validation.aspectId === undefined ? {} : { aspectId: validation.aspectId }),
+        message: validation.problem,
       });
     }
     if (pluginErrors.length > 0) {

@@ -321,7 +321,7 @@ Examples:
     }
     const baseAiService = getAiService(options);
     const builtInAspects = getAvailableAspects(baseAiService || (hasAiKeys ? {} : undefined));
-    const plugins = await loadConfiguredPlugins(rootDirectory, builtInAspects);
+    const plugins = await loadConfiguredPlugins(rootDirectory);
     const availableAspects = [...builtInAspects, ...plugins.aspects];
 
     if (!options.report) {

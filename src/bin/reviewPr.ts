@@ -1032,7 +1032,7 @@ When a PR URL is passed as the first argument, the tool:
       // --- Aspect Selection ---
       const hasAiKeys = hasAnyCloudAiCredentials(options);
       const builtInAspects = getAvailableAspects(aiService || (hasAiKeys ? {} : undefined));
-      const plugins = await loadConfiguredPlugins(rootDirectory, builtInAspects);
+      const plugins = await loadConfiguredPlugins(rootDirectory);
       const availableAspects = [...builtInAspects, ...plugins.aspects];
       let candidateAspects = availableAspects.filter((a) => a.isPullRequestRelevant);
 
