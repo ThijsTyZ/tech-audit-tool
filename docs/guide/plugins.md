@@ -75,6 +75,10 @@ graph and the configured AI service. `TechAuditPlugin`, `PluginAspectDefinition`
 The repository contains a complete example with two aspects in
 [`examples/plugin-example/`](https://github.com/ThijsTyZ/tech-audit-tool/tree/main/examples/plugin-example).
 
+Long-running processes (the MCP server, repeated `runAudit` calls) reload a CommonJS plugin and
+the modules it loaded on every audit, so edits take effect without a restart. ES modules cannot
+be evicted from Node's module cache; restart the process after editing an ES module plugin.
+
 ## Failure handling
 
 A broken plugin never crashes an audit:
@@ -84,8 +88,8 @@ A broken plugin never crashes an audit:
   critical execution-failure issue, so a CI gate notices it.
 - An aspect whose `create()` throws, that returns a malformed result, throws in `run` or times
   out fails on its own, exactly like a failing built-in aspect. The other aspects still run.
-- Scores outside 0–100 are clamped; the result's `aspectId` and `aspectName` are always the
-  plugin aspect's own.
+- Every issue needs a known `severity` and a `message`. Scores outside 0–100 are clamped; the
+  result's `aspectId` and `aspectName` are always the plugin aspect's own.
 
 ## Security
 

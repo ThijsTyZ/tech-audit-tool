@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { loadPluginAspects } from './PluginLoader';
 import { runAudit } from '../api/runAudit';
-import { getAvailableAspects } from '../config/aspects';
 import { type AspectId, type AuditContext } from '../types';
 
 const examplePluginPath = path.resolve(__dirname, '../../examples/plugin-example');
@@ -39,7 +38,6 @@ const stubContext = {} as AuditContext;
 
 describe('loadPluginAspects', () => {
   let projectRoot: string;
-  const builtInAspects = getAvailableAspects();
 
   beforeEach(async () => {
     projectRoot = await mkdtemp(path.join(os.tmpdir(), 'plugin-loader-'));
@@ -59,7 +57,7 @@ describe('loadPluginAspects', () => {
   it('loads a plugin from a path relative to the project root', async () => {
     await writePlugin('plugins/local.js', pluginSource('local-check'));
 
-    const result = loadPluginAspects(projectRoot, ['./plugins/local.js'], builtInAspects);
+    const result = loadPluginAspects(projectRoot, ['./plugins/local.js']);
 
     expect(result.errors).toEqual([]);
     expect(result.failures).toEqual([]);
@@ -75,7 +73,7 @@ describe('loadPluginAspects', () => {
     );
     await writePlugin('node_modules/tech-audit-plugin-acme/main.js', pluginSource('acme-check'));
 
-    const result = loadPluginAspects(projectRoot, ['tech-audit-plugin-acme'], builtInAspects);
+    const result = loadPluginAspects(projectRoot, ['tech-audit-plugin-acme']);
 
     expect(result.errors).toEqual([]);
     expect(result.aspects.map((aspect) => aspect.id)).toEqual(['acme-check']);
@@ -88,14 +86,14 @@ describe('loadPluginAspects', () => {
 exports.default = plugin;`,
     );
 
-    const result = loadPluginAspects(projectRoot, ['./esm.js'], builtInAspects);
+    const result = loadPluginAspects(projectRoot, ['./esm.js']);
 
     expect(result.errors).toEqual([]);
     expect(result.aspects.map((aspect) => aspect.id)).toEqual(['esm-check']);
   });
 
   it('loads the bundled example plugin', () => {
-    const result = loadPluginAspects(projectRoot, [examplePluginPath], builtInAspects);
+    const result = loadPluginAspects(projectRoot, [examplePluginPath]);
 
     expect(result.errors).toEqual([]);
     expect(result.aspects.map((aspect) => aspect.id)).toEqual([
@@ -105,7 +103,7 @@ exports.default = plugin;`,
   });
 
   it('reports a plugin that cannot be found without throwing', async () => {
-    const result = loadPluginAspects(projectRoot, ['./missing-plugin.js'], builtInAspects);
+    const result = loadPluginAspects(projectRoot, ['./missing-plugin.js']);
 
     expect(result.aspects).toEqual([]);
     expect(result.errors).toHaveLength(1);
@@ -123,7 +121,7 @@ exports.default = plugin;`,
   it('reports a plugin whose module throws while loading', async () => {
     await writePlugin('broken.js', "throw new Error('boom at load');");
 
-    const result = loadPluginAspects(projectRoot, ['./broken.js'], builtInAspects);
+    const result = loadPluginAspects(projectRoot, ['./broken.js']);
 
     expect(result.errors[0]?.message).toContain('boom at load');
     expect(result.failures).toHaveLength(1);
@@ -132,7 +130,7 @@ exports.default = plugin;`,
   it('reports a module that does not export a plugin', async () => {
     await writePlugin('not-a-plugin.js', 'module.exports = { hello: "world" };');
 
-    const result = loadPluginAspects(projectRoot, ['./not-a-plugin.js'], builtInAspects);
+    const result = loadPluginAspects(projectRoot, ['./not-a-plugin.js']);
 
     expect(result.errors[0]?.message).toContain('does not export a plugin');
   });
@@ -140,7 +138,7 @@ exports.default = plugin;`,
   it('rejects aspect ids that collide with a built-in aspect', async () => {
     await writePlugin('collide.js', pluginSource('todo-comments'));
 
-    const result = loadPluginAspects(projectRoot, ['./collide.js'], builtInAspects);
+    const result = loadPluginAspects(projectRoot, ['./collide.js']);
 
     expect(result.aspects).toEqual([]);
     expect(result.errors).toEqual([
@@ -153,7 +151,7 @@ exports.default = plugin;`,
     await writePlugin('first.js', pluginSource('shared-check'));
     await writePlugin('second.js', pluginSource('shared-check'));
 
-    const result = loadPluginAspects(projectRoot, ['./first.js', './second.js'], builtInAspects);
+    const result = loadPluginAspects(projectRoot, ['./first.js', './second.js']);
 
     expect(result.aspects.map((aspect) => aspect.id)).toEqual(['shared-check']);
     expect(result.errors).toEqual([expect.objectContaining({ plugin: './second.js' })]);
@@ -163,7 +161,7 @@ exports.default = plugin;`,
   it('loads a duplicate specifier only once', async () => {
     await writePlugin('once.js', pluginSource('once-check'));
 
-    const result = loadPluginAspects(projectRoot, ['./once.js', './once.js'], builtInAspects);
+    const result = loadPluginAspects(projectRoot, ['./once.js', './once.js']);
 
     expect(result.errors).toEqual([]);
     expect(result.aspects).toHaveLength(1);
@@ -186,7 +184,7 @@ module.exports = {
     );
     await writePlugin('valid.js', pluginSource('valid-check'));
 
-    const result = loadPluginAspects(projectRoot, ['./mixed.js'], builtInAspects);
+    const result = loadPluginAspects(projectRoot, ['./mixed.js']);
 
     expect(result.aspects.map((aspect) => aspect.id)).toEqual(['valid-check']);
     expect(result.errors.map((error) => error.message)).toEqual([
@@ -199,6 +197,69 @@ module.exports = {
     expect(result.failures).toHaveLength(1);
   });
 
+  it('reserves AI-only built-in ids even when no AI service is configured', async () => {
+    await writePlugin('naming.js', pluginSource('naming-analysis'));
+
+    const result = loadPluginAspects(projectRoot, ['./naming.js']);
+
+    expect(result.aspects).toEqual([]);
+    expect(result.errors[0]?.message).toContain('already used');
+  });
+
+  it('reports a plugin whose aspects getter throws', async () => {
+    await writePlugin(
+      'getter.js',
+      "Object.defineProperty(module.exports, 'aspects', { get() { throw new Error('getter broke'); } });",
+    );
+
+    const result = loadPluginAspects(projectRoot, ['./getter.js']);
+
+    expect(result.errors).toEqual([expect.objectContaining({ plugin: './getter.js' })]);
+    expect(result.errors[0]?.message).toContain('getter broke');
+  });
+
+  it('reports unserializable or throwing definitions without aborting the other aspects', async () => {
+    await writePlugin('valid.js', pluginSource('valid-check'));
+    await writePlugin(
+      'hostile.js',
+      `const valid = require('./valid.js');
+module.exports = {
+  aspects: [
+    { id: 1n, name: 'x', category: 'quality', create: () => ({}) },
+    { id: 'big-category', name: 'x', category: 2n, create: () => ({}) },
+    { id: 'throwing-name', get name() { throw new Error('name getter broke'); } },
+    ...valid.aspects,
+  ],
+};`,
+    );
+
+    const result = loadPluginAspects(projectRoot, ['./hostile.js']);
+
+    expect(result.aspects.map((aspect) => aspect.id)).toEqual(['valid-check']);
+    expect(result.errors.map((error) => error.message)).toEqual([
+      expect.stringContaining('a value of type bigint must be a kebab-case string'),
+      expect.stringContaining('unknown category a value of type bigint'),
+      expect.stringContaining('name getter broke'),
+    ]);
+    expect(result.errors[2]?.aspectId).toBe('throwing-name');
+  });
+
+  it('picks up edits to a plugin on the next load in the same process', async () => {
+    await writePlugin('helper.js', "module.exports = { id: 'first-version' };");
+    await writePlugin(
+      'reloading.js',
+      `const { id } = require('./helper.js');
+${pluginSource('placeholder').replaceAll("'placeholder'", 'id')}`,
+    );
+
+    const first = loadPluginAspects(projectRoot, ['./reloading.js']);
+    await writePlugin('helper.js', "module.exports = { id: 'second-version' };");
+    const second = loadPluginAspects(projectRoot, ['./reloading.js']);
+
+    expect(first.aspects.map((aspect) => aspect.id)).toEqual(['first-version']);
+    expect(second.aspects.map((aspect) => aspect.id)).toEqual(['second-version']);
+  });
+
   describe('failure isolation of loaded aspects', () => {
     const loadSingle = async (
       createBody: string,
@@ -209,7 +270,7 @@ module.exports = {
           relevance: () => { throw new Error('relevance broke'); },
           create: () => { ${createBody} } }] };`,
       );
-      const result = loadPluginAspects(projectRoot, ['./isolated.js'], builtInAspects);
+      const result = loadPluginAspects(projectRoot, ['./isolated.js']);
       const aspect = result.aspects[0];
       if (aspect === undefined) {
         throw new Error('expected the plugin aspect to load');
@@ -241,6 +302,14 @@ module.exports = {
     it('rejects malformed run results', async () => {
       const aspect = await loadSingle(
         "return { id: 'isolated', name: 'Isolated', run: async () => ({ score: 'high' }) };",
+      );
+
+      await expect(aspect.create().run(stubContext)).rejects.toThrow('invalid result');
+    });
+
+    it('rejects results with malformed issues', async () => {
+      const aspect = await loadSingle(
+        "return { id: 'isolated', name: 'Isolated', run: async () => ({ score: 100, summary: 's', issues: [null, { severity: 'fatal', message: 'x' }] }) };",
       );
 
       await expect(aspect.create().run(stubContext)).rejects.toThrow('invalid result');

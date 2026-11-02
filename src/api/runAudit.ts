@@ -165,7 +165,7 @@ export async function runAudit(options: RunAuditOptions): Promise<AuditResult> {
   );
 
   const builtInAspects = getAvailableAspects(options.aiService);
-  const plugins = loadPluginAspects(projectPath, config.plugins ?? [], builtInAspects);
+  const plugins = loadPluginAspects(projectPath, config.plugins ?? []);
   const availableAspects = [...builtInAspects, ...plugins.aspects];
   const candidateAspects =
     options.aspectIds === undefined

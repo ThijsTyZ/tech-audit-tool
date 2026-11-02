@@ -4,7 +4,6 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadConfiguredPlugins } from './plugins';
-import { getAvailableAspects } from '../config/aspects';
 
 describe('loadConfiguredPlugins', () => {
   let rootDirectory: string;
@@ -19,7 +18,7 @@ describe('loadConfiguredPlugins', () => {
   });
 
   it('loads nothing without a plugins config', async () => {
-    const result = await loadConfiguredPlugins(rootDirectory, getAvailableAspects());
+    const result = await loadConfiguredPlugins(rootDirectory);
 
     expect(result).toEqual({ aspects: [], failures: [], errors: [] });
   });
@@ -34,7 +33,7 @@ describe('loadConfiguredPlugins', () => {
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
-    const result = await loadConfiguredPlugins(rootDirectory, getAvailableAspects());
+    const result = await loadConfiguredPlugins(rootDirectory);
 
     expect(result.aspects).toHaveLength(2);
     expect(result.failures.map((failure) => failure.id)).toEqual(['plugin:./missing.js']);
