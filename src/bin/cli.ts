@@ -18,6 +18,7 @@ import {
   setNonInteractiveMode,
 } from './shared';
 import { type InitOptions, runInit } from '../cli/init';
+import { loadConfiguredPlugins } from '../cli/plugins';
 import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
 import { detectProjectProfile, formatProfileSummary } from '../core/ProjectProfileDetector';
 import { hasAnyCloudAiCredentials } from '../services/aiProviderCredentials';
@@ -319,7 +320,9 @@ Examples:
       }
     }
     const baseAiService = getAiService(options);
-    const availableAspects = getAvailableAspects(baseAiService || (hasAiKeys ? {} : undefined));
+    const builtInAspects = getAvailableAspects(baseAiService || (hasAiKeys ? {} : undefined));
+    const plugins = await loadConfiguredPlugins(rootDirectory, builtInAspects);
+    const availableAspects = [...builtInAspects, ...plugins.aspects];
 
     if (!options.report) {
       options.report = await selectReportFormat();
@@ -359,8 +362,8 @@ Examples:
       await auditProject(
         project,
         allDiscoveredProjects,
-        selectedAspectIds,
-        availableAspects,
+        [...selectedAspectIds, ...plugins.failures.map((failure) => failure.id)],
+        [...availableAspects, ...plugins.failures],
         aiService,
         rootDirectory,
         options,

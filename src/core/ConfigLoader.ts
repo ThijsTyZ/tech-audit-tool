@@ -22,7 +22,7 @@ import { resolveLayeredConfig } from './policyResolver';
 const defaultConfigFile = '.techauditrc.json';
 const configFiles = [defaultConfigFile];
 
-const validCategories = new Set<AuditCategory>([
+export const validCategories: ReadonlySet<AuditCategory> = new Set<AuditCategory>([
   'architecture',
   'devops',
   'eslint',
@@ -1116,6 +1116,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedBundleBudget = validateBundleBudgetConfig(config, configPath);
   const sanitizedTechDebt = validateTechDebtConfig(config, configPath);
   const sanitizedRemediation = validateRemediationConfig(config, configPath);
+  const sanitizedPlugins = validateOptionalStringArray(config.plugins, 'plugins', configPath);
 
   const hasWeightsChanged =
     sanitizedWeights !== config.weights || sanitizedAspectWeights !== config.aspectWeights;
@@ -1137,7 +1138,8 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     sanitizedSbom !== config.sbom ||
     sanitizedBundleBudget !== config.bundleBudget ||
     sanitizedTechDebt !== config.techDebt ||
-    sanitizedRemediation !== config.remediation;
+    sanitizedRemediation !== config.remediation ||
+    sanitizedPlugins !== config.plugins;
 
   if (!hasWeightsChanged && !hasScalarsChanged && !hasTimeoutsChanged && !hasNewFieldsChanged) {
     return config;
@@ -1166,6 +1168,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedBundleBudget === undefined ? {} : { bundleBudget: sanitizedBundleBudget }),
     ...(sanitizedTechDebt === undefined ? {} : { techDebt: sanitizedTechDebt }),
     ...(sanitizedRemediation === undefined ? {} : { remediation: sanitizedRemediation }),
+    ...(sanitizedPlugins === undefined ? {} : { plugins: sanitizedPlugins }),
   };
 }
 

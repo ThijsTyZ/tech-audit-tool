@@ -1015,6 +1015,68 @@ itself use `extends`; circular references are detected and ignored with a warnin
 Profiles still apply after merging, so `"profile"` set in a shared policy fills in any
 defaults the merged config leaves unset.
 
+### Custom Aspects (plugins)
+
+Add your own checks without forking: list plugins under `plugins` in `.techauditrc.json`.
+Their aspects run alongside the built-in ones in `tech-audit`, `review-pr`, `runAudit` and
+the MCP server, and can be selected, disabled (`aspects.disabled`) and weighted
+(`aspectWeights`) by id like any other aspect.
+
+```json
+{
+  "plugins": ["./tools/audit-plugin", "@acme/tech-audit-plugin"]
+}
+```
+
+A plugin entry is a path relative to the project root, an absolute path, or an npm package
+name resolved from the project's `node_modules`. The module (CommonJS, or an ES module's
+default export) exports a `TechAuditPlugin`: a list of aspects with the same registry metadata
+the built-ins carry.
+
+```js
+/** @type {import('tech-audit-tool').TechAuditPlugin} */
+module.exports = {
+  name: 'acme-checks',
+  aspects: [
+    {
+      id: 'org-codeowners', // unique kebab-case id
+      name: 'CODEOWNERS present',
+      description: 'Requires a CODEOWNERS file',
+      category: 'process', // weights and budgets follow the category
+      isPullRequestRelevant: true, // also run it in review-pr (default false)
+      relevance: (profile) => profile.hasCiPipeline, // optional: skip irrelevant projects
+      create: () => ({
+        id: 'org-codeowners',
+        name: 'CODEOWNERS present',
+        run: async (context) => ({
+          aspectId: 'org-codeowners',
+          aspectName: 'CODEOWNERS present',
+          score: (await context.fileExists('.github/CODEOWNERS')) ? 100 : 0,
+          summary: '…',
+          details: '',
+          issues: [],
+        }),
+      }),
+    },
+  ],
+};
+```
+
+`run` receives the same `AuditContext` as the built-in aspects (file list, `readFile`,
+`getDiff`, the project graph, the AI service, …); the types are exported from
+`tech-audit-tool`. [`examples/plugin-example/`](examples/plugin-example/) is a complete
+plugin with two aspects.
+
+A broken plugin never crashes the audit. A plugin that cannot be loaded, or an aspect with an
+invalid definition or an id that is already taken (by a built-in or an earlier plugin), is
+skipped with a warning and reported as a failed `plugin:<entry>` aspect with a critical
+execution-failure issue, so CI notices it. An aspect that throws, returns a malformed result
+or times out fails on its own, like a built-in aspect would; the other aspects still run.
+
+Plugins are regular Node.js code and run with the auditor's permissions. Only list plugins you
+trust, and keep in mind that in `review-pr` the configuration comes from the checked-out pull
+request. Plugin entries in a shared policy (`extends`) resolve from the project root as well.
+
 ### License Checks
 
 Customize allowed and high-risk licenses:
