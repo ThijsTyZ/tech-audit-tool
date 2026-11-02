@@ -786,6 +786,39 @@ Other MCP clients (Cursor `.cursor/mcp.json`, Claude Desktop `claude_desktop_con
 }
 ```
 
+#### Claude Code skill: audit-and-fix loop
+
+[`skills/audit-fix-loop/SKILL.md`](skills/audit-fix-loop/SKILL.md) is a ready-made
+[Claude Code skill](https://docs.claude.com/en/docs/claude-code/skills) on top of the MCP
+server. It audits the project, fixes the highest-value issue (severity first, then the
+weakest aspect), runs the project's own lint/type-check/test/build, re-audits to confirm the
+issue is gone and the score did not drop, and repeats until a score target or an iteration
+limit is reached. Fixes that break verification or lower the score are reverted; issues that
+need a human decision (secrets in git history, major upgrades, suspected false positives) are
+reported instead of fixed. It never commits.
+
+Install it next to the MCP server registration, per project or for all your projects:
+
+```bash
+# Per project (commit it to share with your team)
+mkdir -p .claude/skills/audit-fix-loop
+curl -fsSL -o .claude/skills/audit-fix-loop/SKILL.md \
+  https://raw.githubusercontent.com/ThijsTyZ/tech-audit-tool/main/skills/audit-fix-loop/SKILL.md
+
+# Personal: all projects
+cp -r /path/to/tech-audit-tool/skills/audit-fix-loop ~/.claude/skills/
+```
+
+The skill also ships in the npm package (`node_modules/tech-audit-tool/skills/`). Run it in
+Claude Code with optional `key=value` arguments:
+
+```text
+/audit-fix-loop                                  # target 90, at most 5 fixes
+/audit-fix-loop target=80 max=10
+/audit-fix-loop aspects=typescript,secrets       # only these aspects
+/audit-fix-loop base=main                        # only the changes against main
+```
+
 ### Stakeholder Summary
 
 The `--explain-score` flag (available on both `audit` and `review-pr`) lets AI write a concise,
