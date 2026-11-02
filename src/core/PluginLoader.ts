@@ -195,13 +195,33 @@ const validSeverities: ReadonlySet<string> = new Set<Severity>([
   'info',
 ]);
 
-/** Every issue must be an object with a known severity and a message: reports read both. */
+const optionalStringIssueFields: ReadonlyArray<string> = [
+  'filePath',
+  'snippet',
+  'details',
+  'recommendation',
+];
+
+/**
+ * Every issue must be an object with a known severity and a message, and its optional location
+ * and text fields must have their declared types: reports, diff awareness and fingerprints read
+ * them outside the per-aspect error handling.
+ */
 function isIssueShape(value: unknown): boolean {
+  if (
+    !isRecord(value) ||
+    typeof value['severity'] !== 'string' ||
+    !validSeverities.has(value['severity']) ||
+    typeof value['message'] !== 'string'
+  ) {
+    return false;
+  }
+  const line = value['line'];
   return (
-    isRecord(value) &&
-    typeof value['severity'] === 'string' &&
-    validSeverities.has(value['severity']) &&
-    typeof value['message'] === 'string'
+    (line === undefined || (typeof line === 'number' && Number.isFinite(line))) &&
+    optionalStringIssueFields.every(
+      (field) => value[field] === undefined || typeof value[field] === 'string',
+    )
   );
 }
 
@@ -226,46 +246,34 @@ function failingAspect(id: AspectId, name: string, message: string): AuditAspect
 }
 
 /**
- * Wraps a plugin aspect so that a throwing `create()`, a mismatched id or a malformed result
- * becomes an execution failure of that aspect instead of crashing the audit.
+ * Creates the plugin aspect and reads its members once, so that a throwing `create()` or getter
+ * fails here, inside {@link isolateAspect}'s error handling, rather than during registration.
  */
-function isolateAspect(definition: PluginAspectDefinition, plugin: string): AuditAspect {
+function inspectAspect(definition: PluginAspectDefinition, plugin: string): AuditAspect {
   const id = definition.id as AspectId;
-  let aspect: AuditAspect;
-  try {
-    aspect = definition.create();
-  } catch (error: unknown) {
-    return failingAspect(
-      id,
-      definition.name,
-      `Plugin "${plugin}" could not create aspect "${id}": ${errorMessage(error)}`,
-    );
+  const aspect: unknown = definition.create();
+  if (!isRecord(aspect)) {
+    throw new TypeError(`create() did not return an object with a run() method.`);
   }
-  if (!isRecord(aspect) || typeof aspect.run !== 'function') {
-    return failingAspect(
-      id,
-      definition.name,
-      `Plugin "${plugin}" aspect "${id}": create() did not return an object with a run() method.`,
-    );
+  const aspectId = aspect['id'];
+  const run = aspect['run'];
+  const aspectName = aspect['name'];
+  const aiMode = aspect['aiMode'] as AuditAspect['aiMode'];
+  if (typeof run !== 'function') {
+    throw new TypeError(`create() did not return an object with a run() method.`);
   }
-  if (aspect.id !== definition.id) {
-    return failingAspect(
-      id,
-      definition.name,
-      `Plugin "${plugin}" aspect "${id}": create() returned an aspect with id "${String(aspect.id)}".`,
-    );
+  if (aspectId !== definition.id) {
+    throw new Error(`create() returned an aspect with id "${describeValue(aspectId)}".`);
   }
-  const name =
-    typeof aspect.name === 'string' && aspect.name !== '' ? aspect.name : definition.name;
+  const name = typeof aspectName === 'string' && aspectName !== '' ? aspectName : definition.name;
   return {
     id,
     name,
-    ...(aspect.aiMode === undefined ? {} : { aiMode: aspect.aiMode }),
-    ...(aspect.isResultCacheable === undefined
-      ? {}
-      : { isResultCacheable: aspect.isResultCacheable }),
+    ...(aiMode === undefined ? {} : { aiMode }),
+    // The result cache does not hash the plugin's code, so a cached result could outlive an edit.
+    isResultCacheable: false,
     run: async (context): Promise<AspectResult> => {
-      const result: unknown = await aspect.run(context);
+      const result: unknown = await (run as AuditAspect['run']).call(aspect, context);
       if (!isAspectResultShape(result)) {
         throw new Error(
           `Plugin "${plugin}" aspect "${id}" returned an invalid result (expected a score, a summary and issues with a severity and a message).`,
@@ -280,6 +288,22 @@ function isolateAspect(definition: PluginAspectDefinition, plugin: string): Audi
       };
     },
   };
+}
+
+/**
+ * Wraps a plugin aspect so that a throwing `create()` or getter, a mismatched id or a malformed
+ * result becomes an execution failure of that aspect instead of crashing the audit.
+ */
+function isolateAspect(definition: PluginAspectDefinition, plugin: string): AuditAspect {
+  try {
+    return inspectAspect(definition, plugin);
+  } catch (error: unknown) {
+    return failingAspect(
+      definition.id as AspectId,
+      definition.name,
+      `Plugin "${plugin}" aspect "${definition.id}": ${errorMessage(error)}`,
+    );
+  }
 }
 
 function toMetadata(definition: PluginAspectDefinition, plugin: string): AspectMetadata {

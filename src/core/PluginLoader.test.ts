@@ -315,6 +315,33 @@ ${pluginSource('placeholder').replaceAll("'placeholder'", 'id')}`,
       await expect(aspect.create().run(stubContext)).rejects.toThrow('invalid result');
     });
 
+    it('rejects issues whose optional fields have the wrong type', async () => {
+      const aspect = await loadSingle(
+        "return { id: 'isolated', name: 'Isolated', run: async () => ({ score: 100, summary: 's', issues: [{ severity: 'high', message: 'x', filePath: null }] }) };",
+      );
+
+      await expect(aspect.create().run(stubContext)).rejects.toThrow('invalid result');
+    });
+
+    it('turns throwing getters on the created instance into an aspect that fails when run', async () => {
+      const aspect = await loadSingle(
+        "return { id: 'isolated', get run() { throw new Error('run getter broke'); } };",
+      );
+
+      const instance = aspect.create();
+
+      expect(instance.id).toBe('isolated');
+      await expect(instance.run(stubContext)).rejects.toThrow('run getter broke');
+    });
+
+    it('never lets the result cache reuse a plugin result', async () => {
+      const aspect = await loadSingle(
+        "return { id: 'isolated', name: 'Isolated', isResultCacheable: true, run: async () => ({ score: 1, summary: 's', issues: [] }) };",
+      );
+
+      expect(aspect.create().isResultCacheable).toBe(false);
+    });
+
     it('normalizes a valid result: id, name, details and a clamped score', async () => {
       const aspect = await loadSingle(
         "return { id: 'isolated', name: 'Isolated', run: async () => ({ aspectId: 'spoofed', score: 140, summary: 's', issues: [] }) };",
