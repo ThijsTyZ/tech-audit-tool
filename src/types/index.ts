@@ -268,6 +268,13 @@ export interface AuditConfig {
   readonly bundleBudget?: BundleBudgetConfig;
   readonly techDebt?: TechDebtConfig;
   readonly remediation?: RemediationConfig;
+  /**
+   * Plugins that add custom aspects: paths relative to the project root (`./audit-plugin`),
+   * absolute paths, or npm package names resolved from the project's `node_modules`. Each
+   * exports a `TechAuditPlugin`. Plugin aspects run alongside the built-in ones; load errors
+   * are reported in the audit instead of aborting it.
+   */
+  readonly plugins?: ReadonlyArray<string>;
 }
 
 /**

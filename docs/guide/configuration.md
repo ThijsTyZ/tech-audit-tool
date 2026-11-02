@@ -59,6 +59,7 @@ the config file win over the profile.
 | `bundleBudget`                   | Budgets for the `bundle-budget` aspect                                           |
 | `techDebt`                       | Hourly rate and estimates for the tech-debt report                               |
 | `remediation`                    | Guardrails for `--apply-fixes` / `--fix-pr`                                      |
+| `plugins`                        | Plugins with custom aspects — see [Plugins](./plugins)                           |
 
 Per-aspect options are documented on the [aspect pages](../aspects/).
 
