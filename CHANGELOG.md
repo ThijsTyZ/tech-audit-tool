@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.4.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.3.0...v1.4.0) (2026-11-02)
+
+
+### Features
+
+* bundled Claude Code skill for an audit-and-fix loop ([3511314](https://github.com/ThijsTyZ/tech-audit-tool/commit/351131419cd4b82aa201b302cf1dd5e905ea648e)), closes [#268](https://github.com/ThijsTyZ/tech-audit-tool/issues/268)
+* bundled Claude Code skill for an audit-and-fix loop ([#317](https://github.com/ThijsTyZ/tech-audit-tool/issues/317)) ([d2abbcc](https://github.com/ThijsTyZ/tech-audit-tool/commit/d2abbccdb36dc80915e2d32e87883e857188dee7))
+
+
+### Bug Fixes
+
+* address Copilot review feedback on the audit-fix-loop skill ([d145beb](https://github.com/ThijsTyZ/tech-audit-tool/commit/d145beb5a59215f6e010f04d2fb2d3504c4e3791))
+
 ## [1.3.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.2.0...v1.3.0) (2026-10-30)
 
 
