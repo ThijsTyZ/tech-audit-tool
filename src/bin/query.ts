@@ -2,15 +2,16 @@
 import chalk from 'chalk';
 import { Command } from 'commander';
 import dotenv from 'dotenv';
-import fastGlob from 'fast-glob';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { type CliOptions, selectAiProvider } from './shared';
-import { FileSystemAuditContext } from '../core/AuditContext';
 import { buildCodebaseIndex } from '../core/CodebaseIndex';
-import { answerCodebaseQuestion, formatQueryAnswerAsMarkdown } from '../core/CodebaseQuery';
-import { loadConfig } from '../core/ConfigLoader';
+import {
+  answerCodebaseQuestion,
+  createCodebaseQueryContext,
+  formatQueryAnswerAsMarkdown,
+} from '../core/CodebaseQuery';
 import { toolVersion } from '../version';
 
 dotenv.config();
@@ -19,23 +20,6 @@ interface QueryCliOptions extends CliOptions {
   readonly project?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --json flag
   readonly json?: boolean;
-}
-
-async function createContext(projectRoot: string): Promise<FileSystemAuditContext> {
-  const config = await loadConfig(projectRoot);
-  const files = await fastGlob(['**/*.{ts,tsx,js,jsx,mjs,cjs}', 'tsconfig.json', '.gitignore'], {
-    cwd: projectRoot,
-    ignore: [
-      '**/node_modules/**',
-      '**/dist/**',
-      '**/build/**',
-      '**/.git/**',
-      '**/coverage/**',
-      ...(config.ignore ?? []),
-    ],
-    dot: true,
-  });
-  return new FileSystemAuditContext(projectRoot, files, undefined, undefined, projectRoot, config);
 }
 
 async function promptQuestion(): Promise<string> {
@@ -78,7 +62,7 @@ async function runQuery(
   }
 
   log(chalk.blue(`Indexing ${projectRoot}…`));
-  const context = await createContext(projectRoot);
+  const context = await createCodebaseQueryContext(projectRoot);
   const index = await buildCodebaseIndex(context);
   log(
     chalk.blue(
