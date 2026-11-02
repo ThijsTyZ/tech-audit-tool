@@ -24,7 +24,9 @@ Parse `$ARGUMENTS` (all optional, `key=value`, any order):
 | `path`    | Project directory (`projectPath`)                              | cwd        |
 
 Pass `aspects`, `base` and `path` to **every** `run_audit` call, so the scores of all
-iterations are comparable.
+iterations are comparable. The server resolves `projectPath` per call and does not remember
+the last audited directory, so also pass `path` as `projectPath` to every `list_issues`,
+`explain_issue` and `suggest_fix` call, and run the verification commands in that directory.
 
 ## 1. Pre-flight
 
@@ -35,9 +37,10 @@ iterations are comparable.
    (or `node /path/to/tech-audit-tool/dist/bin/mcpServer.js` from a checkout), then restart
    the session.
 2. **Working tree.** Run `git status --porcelain`. If there are uncommitted changes, tell the
-   user and ask whether to continue: the loop's own changes must stay distinguishable, and a
-   failed fix is reverted per file. Remember which files were already dirty and never revert
-   those.
+   user and ask whether to continue: the loop's own changes must stay distinguishable from
+   theirs. Rollbacks never use `git checkout`/`git restore` (that would also discard the
+   user's edits and earlier fixes in the same file); they restore per-iteration snapshots
+   instead (see 3c).
 3. **Verification commands.** Detect the project's checks once and reuse them every
    iteration. From `package.json` scripts, in this order, take the ones that exist:
    `lint`, `type-check` (or `typecheck`, else `npx tsc --noEmit` when a `tsconfig.json`
@@ -58,13 +61,21 @@ score already meets `target`, report that and stop.
 
 ## 3. The loop
 
-Repeat until a stop condition (section 4) holds. Keep a list of **attempted issue ids**
-(fixed, reverted or skipped) so no issue is tried twice.
+Repeat until a stop condition (section 4) holds. Keep a list of **attempted issues** (fixed,
+reverted or skipped) so no issue is tried twice. Record each one by id **and** by aspect,
+file, line and message: an id is `<fingerprint>` or, for repeats of an identical finding,
+`<fingerprint>-2`, `-3`, … — those suffixes are renumbered on every audit, so once the first
+occurrence is fixed the next one inherits its id. Treat ids that share a fingerprint as one
+**group**: match attempted issues by aspect + file + message + nearest line, not by the
+suffixed id.
 
 ### 3a. Pick the highest-value issue
 
 Call `list_issues` (most severe first; use `severity: "medium"` first and widen to `low`
-only when nothing fixable is left). Choose the issue that gives the most score for the least
+only when nothing fixable is left). It returns at most `limit` issues (default 50) plus the
+`total` of matches: when `total` exceeds what was returned, call it again with a `limit` of at
+least `total` (or narrow it with `aspectId` / `filePath`) before picking an issue or deciding
+that nothing fixable is left. Choose the issue that gives the most score for the least
 risk:
 
 1. **Severity** — `critical` > `high` > `medium` > `low` > `info`.
@@ -96,6 +107,11 @@ code; never apply it blindly. `suggest_fix` returning an error just means: fix i
 
 ### 3c. Fix
 
+Before the first edit of the iteration, snapshot every file you are about to change (copy it
+to a scratch directory, or keep its full content) and note the files you create. A rollback
+in this iteration restores exactly these snapshots and deletes the created files, so earlier
+verified fixes and the user's own edits in the same files survive.
+
 Make the **smallest change that resolves the issue** and follows the project's conventions
 (its `CLAUDE.md`, lint rules and surrounding code). Do not reformat unrelated code, do not
 fix several issues in one iteration unless they are the same issue repeated in one file,
@@ -105,25 +121,28 @@ skipped tests, or config changes that only hide the finding).
 ### 3d. Verify
 
 Run the verification commands from pre-flight. If a check fails because of the fix, repair
-it (at most two attempts). Still red → revert the files this iteration changed
-(`git checkout -- <file>` / delete files it created; never touch files that were dirty
-before the loop), record the issue as **reverted** with the failure, and continue with the
-next issue.
+it (at most two attempts). Still red → **roll back** the iteration (restore the snapshots
+from 3c, delete the files it created), record the issue as **reverted** with the failure,
+then call `run_audit` once more: the server keeps the latest audit in memory, and the next
+`list_issues`, the stop conditions and the final score must describe the restored code.
 
 ### 3e. Re-audit
 
 Call `run_audit` again with the same arguments, then check:
 
-- the fixed issue's id is gone from `list_issues` (ids are fingerprints that ignore line
-  numbers, so they survive unrelated edits);
+- the fixed issue is gone from `list_issues` (use `filePath` and a `limit` of at least
+  `total`). For a single-occurrence id this is simply the id disappearing — fingerprints
+  ignore line numbers, so they survive unrelated edits. For a fingerprint group (see above)
+  check that the group has one occurrence fewer, not that the suffixed id is gone;
 - the overall score did not drop, and no new `critical`/`high` issue appeared in the files
   you touched;
 - the fixed issue's aspect score went up. The overall score averages every aspect and often
   moves by only a point (or not at all) per fix, so the aspect score is the sharper signal.
 
-If the score dropped or the fix introduced a new serious issue, revert the iteration as in
-3d and record why. A new `medium`/`low` issue in the same aspect is acceptable when the
-aspect score still rose; mention it in the report. Otherwise record the iteration as **fixed** with the score delta.
+If the score dropped or the fix introduced a new serious issue, roll back the iteration and
+re-audit as in 3d, and record why. A new `medium`/`low` issue in the same aspect is
+acceptable when the aspect score still rose; mention it in the report. Otherwise record the
+iteration as **fixed** with the score delta.
 
 Give the user a one-line progress update per iteration, e.g.
 `Iteration 2/5: fixed <aspectId> issue in src/api/client.ts (high) — score 74 → 77`.
