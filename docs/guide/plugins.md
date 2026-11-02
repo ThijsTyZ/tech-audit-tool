@@ -79,6 +79,9 @@ Long-running processes (the MCP server, repeated `runAudit` calls) reload a Comm
 the modules it loaded on every audit, so edits take effect without a restart. ES modules cannot
 be evicted from Node's module cache; restart the process after editing an ES module plugin.
 
+Plugin aspects always run: the result cache (`--cache`) does not hash plugin code, so their
+results are never reused from it.
+
 ## Failure handling
 
 A broken plugin never crashes an audit:
