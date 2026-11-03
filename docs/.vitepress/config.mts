@@ -38,6 +38,7 @@ export default defineConfig({
             { text: 'Policy as code', link: '/guide/policy-as-code' },
             { text: 'Scoring', link: '/guide/scoring' },
             { text: 'Programmatic API', link: '/guide/programmatic-api' },
+            { text: 'Custom rules', link: '/guide/custom-rules' },
             { text: 'Plugins', link: '/guide/plugins' },
           ],
         },

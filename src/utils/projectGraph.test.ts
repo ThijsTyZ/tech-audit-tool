@@ -65,6 +65,26 @@ describe('buildProjectGraph', () => {
     expect(moduleA?.unresolvedImports).toHaveLength(0);
   });
 
+  it('records package and built-in imports and re-exports as external imports', async () => {
+    const context = mockContext(['src/a.ts'], {
+      'src/a.ts': [
+        "import chalk from 'chalk';",
+        "import path from 'node:path';",
+        "export { merge } from 'lodash/merge';",
+        "import { missing } from './does-not-exist';",
+      ].join('\n'),
+    });
+
+    const graph = await buildProjectGraph(context);
+    const moduleA = graph.modules.get('src/a.ts');
+    expect(moduleA?.externalImports).toEqual([
+      { specifier: 'chalk', line: 1 },
+      { specifier: 'node:path', line: 2 },
+      { specifier: 'lodash/merge', line: 3 },
+    ]);
+    expect(moduleA?.unresolvedImports).toEqual(['./does-not-exist']);
+  });
+
   it('collects named exports declared in the file', async () => {
     const context = mockContext(['src/a.ts'], {
       'src/a.ts': 'export function foo() {}\nexport const bar = 1;',

@@ -529,6 +529,28 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('customRules validation', () => {
+    it('keeps valid custom rules and drops invalid ones with a warning', async () => {
+      const configData = {
+        profile: 'production',
+        customRules: [
+          { id: 'readme', type: 'requiredFile', message: 'README required', path: 'README.md' },
+          { id: 'broken', type: 'maxFileLines', message: 'Too long' },
+        ],
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(config.customRules).toEqual([
+        { id: 'readme', type: 'requiredFile', message: 'README required', path: 'README.md' },
+      ]);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"customRules[1]"'));
+    });
+  });
+
   describe('falsePositives validation', () => {
     it('accepts a valid falsePositives.path value', async () => {
       const configData = { falsePositives: { path: '.techauditrc.falsepositives.json' } };

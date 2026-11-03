@@ -133,6 +133,13 @@ export interface ProjectGraphImport {
   readonly line: number;
 }
 
+/** An import of a module outside the project (a package or Node.js built-in), as written in source. */
+export interface ProjectGraphExternalImport {
+  /** Original import specifier as written in source (e.g. `'lodash/fp'`). */
+  readonly specifier: string;
+  readonly line: number;
+}
+
 /** A single named export declared by a project file. */
 export interface ProjectGraphExport {
   readonly name: string;
@@ -146,6 +153,8 @@ export interface ProjectGraphModule {
   readonly exports: ReadonlyArray<ProjectGraphExport>;
   /** Relative-path imports that could not be resolved to a project file. */
   readonly unresolvedImports: ReadonlyArray<string>;
+  /** Imports of packages and built-ins (bare specifiers that do not resolve to a project file). */
+  readonly externalImports?: ReadonlyArray<ProjectGraphExternalImport>;
 }
 
 /**
@@ -275,7 +284,74 @@ export interface AuditConfig {
    * are reported in the audit instead of aborting it.
    */
   readonly plugins?: ReadonlyArray<string>;
+  /**
+   * Declarative, organisation-specific rules checked by the `custom-rules` aspect: forbidden
+   * imports, forbidden patterns, required files and file-length limits — no plugin code needed.
+   */
+  readonly customRules?: ReadonlyArray<CustomRule>;
 }
+
+/** Fields shared by every declarative custom rule. */
+export interface CustomRuleBase {
+  /** Unique, stable identifier, shown in issues and used for baselines/false-positive marks. */
+  readonly id: string;
+  /** Issue message reported for every violation. */
+  readonly message: string;
+  /** Severity of each violation. Defaults to `medium`. */
+  readonly severity?: Severity;
+  readonly recommendation?: string;
+}
+
+/** Glob scope shared by the rule types that inspect individual files. */
+export interface CustomRuleFileScope {
+  /**
+   * Globs (relative to the project root) of the files the rule applies to. Supports `**`, `*`,
+   * `?` and `{a,b}`. Defaults to all source files (tests, vendor and build output excluded).
+   */
+  readonly files?: ReadonlyArray<string>;
+  /** Globs of files excluded from the rule, even when `files` matches them. */
+  readonly exclude?: ReadonlyArray<string>;
+}
+
+/** Forbids files in scope from importing matching modules (project files or packages). */
+export interface ForbiddenImportRule extends CustomRuleBase, CustomRuleFileScope {
+  readonly type: 'forbiddenImport';
+  /**
+   * What may not be imported: globs matched against the resolved project path of an internal
+   * import (`src/legacy/**`) and against the specifier as written (`lodash`, `@/internal/*`). A
+   * package name also forbids its subpaths, so `lodash` matches `lodash/fp`.
+   */
+  readonly imports: ReadonlyArray<string>;
+}
+
+/** Reports every line in scope that matches a regular expression. */
+export interface ForbiddenPatternRule extends CustomRuleBase, CustomRuleFileScope {
+  readonly type: 'forbiddenPattern';
+  /** JavaScript regular expression source, matched line by line. */
+  readonly pattern: string;
+  /** Regular-expression flags such as `i`; `g` is implied. */
+  readonly flags?: string;
+}
+
+/** Requires a file to exist in the project. */
+export interface RequiredFileRule extends CustomRuleBase {
+  readonly type: 'requiredFile';
+  /** A path relative to the project root, or a glob that at least one file must match. */
+  readonly path: string;
+}
+
+/** Limits the number of lines of each file in scope. */
+export interface MaxFileLinesRule extends CustomRuleBase, CustomRuleFileScope {
+  readonly type: 'maxFileLines';
+  readonly maxLines: number;
+}
+
+/** A declarative rule configured under `customRules` in `.techauditrc.json`. */
+export type CustomRule =
+  | ForbiddenImportRule
+  | ForbiddenPatternRule
+  | RequiredFileRule
+  | MaxFileLinesRule;
 
 /**
  * Guardrails for agentic remediation (`--apply-fixes` / `--fix-pr`): which AI
@@ -386,7 +462,7 @@ export interface BundleBudgetEntry {
   readonly name?: string;
   /**
    * Glob matched against asset paths relative to the build output directory.
-   * Supports `*` (within a path segment), `**` (across segments) and `?`.
+   * Supports `*` (within a path segment), `**` (across segments), `?` and `{a,b}`.
    */
   readonly pattern: string;
   /** Combined budget, in kilobytes, for every asset matching `pattern`. */
