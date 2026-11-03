@@ -1,32 +1,64 @@
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { CustomRulesAspect } from './CustomRulesAspect';
 import { type AuditContext, type CustomRule } from '../../types';
+import { computeIssueFingerprint } from '../../utils/issueFingerprint';
 import { buildProjectGraph } from '../../utils/projectGraph';
 
 interface ContextOptions {
   readonly isPullRequestMode?: boolean;
   readonly changedFiles?: ReadonlyArray<string>;
+  readonly diff?: string;
+  /** Files listed in `context.files`; defaults to every written file. */
+  readonly contextFiles?: ReadonlyArray<string>;
+  readonly readFile?: (filePath: string) => Promise<string>;
 }
 
-function createContext(
+const temporaryDirectories: Array<string> = [];
+
+afterEach(async () => {
+  await Promise.all(
+    temporaryDirectories
+      .splice(0)
+      .map((directory) => fs.rm(directory, { recursive: true, force: true })),
+  );
+});
+
+/** Writes `files` to a temporary project and returns a context over it. */
+async function createContext(
   files: Readonly<Record<string, string>>,
   customRules: ReadonlyArray<CustomRule> | undefined,
   options: ContextOptions = {},
-): AuditContext {
+): Promise<AuditContext> {
+  const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'custom-rules-'));
+  temporaryDirectories.push(projectRoot);
+  for (const [relativePath, content] of Object.entries(files)) {
+    const absolutePath = path.join(projectRoot, relativePath);
+    await fs.mkdir(path.dirname(absolutePath), { recursive: true });
+    await fs.writeFile(absolutePath, content);
+  }
+
+  const readFromDisk = async (filePath: string): Promise<string> =>
+    fs.readFile(path.resolve(projectRoot, filePath), 'utf8');
   const context = {
-    projectRoot: '/project',
-    files: Object.keys(files),
+    projectRoot,
+    files: options.contextFiles ?? Object.keys(files),
     isPullRequestMode: options.isPullRequestMode ?? false,
     config: customRules === undefined ? {} : { customRules },
-    readFile: async (filePath: string): Promise<string> => {
-      const content = files[filePath];
-      if (content === undefined) throw new Error(`ENOENT: ${filePath}`);
-      return content;
+    readFile: options.readFile ?? readFromDisk,
+    fileExists: async (filePath: string): Promise<boolean> => {
+      try {
+        await fs.access(path.resolve(projectRoot, filePath));
+        return true;
+      } catch {
+        return false;
+      }
     },
-    fileExists: async (filePath: string): Promise<boolean> => files[filePath] !== undefined,
     getChangedFiles: async (): Promise<ReadonlyArray<string>> => options.changedFiles ?? [],
-    getDiff: async (): Promise<string> => '',
+    getDiff: async (): Promise<string> => options.diff ?? '',
   } as unknown as AuditContext;
   return { ...context, getProjectGraph: async () => buildProjectGraph(context) };
 }
@@ -36,7 +68,7 @@ describe('CustomRulesAspect', () => {
 
   it('scores 100 and reports nothing when no custom rules are configured', async () => {
     const result = await aspect.run(
-      createContext({ 'src/a.ts': 'export const a = 1;' }, undefined),
+      await createContext({ 'src/a.ts': 'export const a = 1;' }, undefined),
     );
 
     expect(result.score).toBe(100);
@@ -58,7 +90,7 @@ describe('CustomRulesAspect', () => {
     ];
 
     it('reports forbidden project and package imports in scope (bad fixture)', async () => {
-      const context = createContext(
+      const context = await createContext(
         {
           'src/features/cart.ts': [
             "import { format } from 'moment/locale';",
@@ -93,7 +125,7 @@ describe('CustomRulesAspect', () => {
     });
 
     it('accepts allowed imports (clean fixture)', async () => {
-      const context = createContext(
+      const context = await createContext(
         {
           'src/features/cart.ts': [
             "import { price } from '../core/pricing';",
@@ -114,7 +146,7 @@ describe('CustomRulesAspect', () => {
     });
 
     it('skips files matched by exclude', async () => {
-      const context = createContext(
+      const context = await createContext(
         {
           'src/features/legacyBridge.ts': "import { oldPrice } from '../legacy/pricing';",
           'src/legacy/pricing.ts': 'export const oldPrice = 1;',
@@ -139,7 +171,7 @@ describe('CustomRulesAspect', () => {
     ];
 
     it('reports every matching line with a snippet (bad fixture)', async () => {
-      const context = createContext(
+      const context = await createContext(
         {
           'src/a.ts': "const value = 1;\nconsole.log('debug', value);\nconsole.log(value);",
           // Test files are not part of the default scope.
@@ -161,7 +193,7 @@ describe('CustomRulesAspect', () => {
     });
 
     it('accepts files without a match (clean fixture)', async () => {
-      const context = createContext(
+      const context = await createContext(
         { 'src/a.ts': "import { logger } from './logger';\nlogger.info('ok');" },
         rules,
       );
@@ -172,7 +204,7 @@ describe('CustomRulesAspect', () => {
     });
 
     it('honours flags and an explicit files scope, including non-source files', async () => {
-      const context = createContext(
+      const context = await createContext(
         {
           'docs/guide.md': 'Do NOT use TODO markers here.\nTodo: write docs',
           'src/a.ts': '// todo: not in scope',
@@ -198,7 +230,7 @@ describe('CustomRulesAspect', () => {
     });
 
     it('only inspects changed files in pull request mode', async () => {
-      const context = createContext(
+      const context = await createContext(
         {
           'src/a.ts': "console.log('old');",
           'src/b.ts': "console.log('new');",
@@ -214,7 +246,7 @@ describe('CustomRulesAspect', () => {
 
     it('caps the issues listed per rule and summarises the rest', async () => {
       const content = Array.from({ length: 55 }, () => 'console.log(1);').join('\n');
-      const context = createContext({ 'src/noisy.ts': content }, rules);
+      const context = await createContext({ 'src/noisy.ts': content }, rules);
 
       const result = await aspect.run(context);
 
@@ -245,7 +277,7 @@ describe('CustomRulesAspect', () => {
     ];
 
     it('reports missing files (bad fixture)', async () => {
-      const context = createContext({ 'src/a.ts': 'export const a = 1;' }, rules);
+      const context = await createContext({ 'src/a.ts': 'export const a = 1;' }, rules);
 
       const result = await aspect.run(context);
 
@@ -258,7 +290,7 @@ describe('CustomRulesAspect', () => {
     });
 
     it('accepts an existing file and a glob with at least one match (clean fixture)', async () => {
-      const context = createContext(
+      const context = await createContext(
         {
           '.github/CODEOWNERS': '* @team',
           'docs/adr/0001-use-typescript.md': '# Use TypeScript',
@@ -284,7 +316,7 @@ describe('CustomRulesAspect', () => {
     ];
 
     it('reports files over the limit (bad fixture)', async () => {
-      const context = createContext(
+      const context = await createContext(
         {
           'src/components/Big.tsx': 'line 1\nline 2\nline 3\nline 4\n',
           'src/utils/long.ts': 'a\nb\nc\nd\ne',
@@ -300,7 +332,7 @@ describe('CustomRulesAspect', () => {
     });
 
     it('accepts files at the limit, ignoring the trailing newline (clean fixture)', async () => {
-      const context = createContext(
+      const context = await createContext(
         { 'src/components/Small.tsx': 'line 1\nline 2\nline 3\n' },
         rules,
       );
@@ -312,7 +344,7 @@ describe('CustomRulesAspect', () => {
   });
 
   it('reports a rule that cannot be checked as an execution failure without failing the others', async () => {
-    const context = createContext({ 'src/a.ts': "console.log('x');" }, [
+    const context = await createContext({ 'src/a.ts': "console.log('x');" }, [
       {
         id: 'imports',
         type: 'forbiddenImport',
@@ -342,5 +374,190 @@ describe('CustomRulesAspect', () => {
     });
     expect(result.issues[1]?.message).toBe('[no-console] No console');
     expect(result.score).toBe(95);
+    expect(result.summary).toBe('1 of 2 custom rule(s) violated; 1 of 2 could not be checked.');
+    expect(result.details).toContain('- imports: could not be checked');
+  });
+
+  it('does not report a clean audit when a rule could not be checked', async () => {
+    const context = await createContext({ 'src/a.ts': 'export const a = 1;' }, [
+      { id: 'imports', type: 'forbiddenImport', message: 'No lodash', imports: ['lodash'] },
+    ]);
+    const failingContext: AuditContext = {
+      ...context,
+      getProjectGraph: async () => {
+        throw new Error('graph unavailable');
+      },
+    };
+
+    const result = await aspect.run(failingContext);
+
+    expect(result.summary).toBe('1 of 1 could not be checked.');
+  });
+
+  it('opts out of result caching, because requiredFile looks beyond context.files', () => {
+    expect(aspect.isResultCacheable).toBe(false);
+  });
+
+  describe('review regressions', () => {
+    const consoleRule: CustomRule = {
+      id: 'no-console',
+      type: 'forbiddenPattern',
+      message: 'No console',
+      pattern: 'console',
+    };
+
+    it('reports a rule as not checked when a file in scope cannot be read', async () => {
+      const permissionError = Object.assign(new Error('EACCES: permission denied'), {
+        code: 'EACCES',
+      });
+      const context = await createContext({ 'src/a.ts': "console.log('x');" }, [consoleRule], {
+        readFile: async () => {
+          throw permissionError;
+        },
+      });
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toEqual([
+        expect.objectContaining({
+          message: '[no-console] Custom rule could not be checked',
+          isExecutionFailure: true,
+        }),
+      ]);
+      expect(result.summary).toBe('1 of 1 could not be checked.');
+    });
+
+    it('skips a changed file that the pull request deleted', async () => {
+      const context = await createContext({ 'src/a.ts': 'export const a = 1;' }, [consoleRule], {
+        isPullRequestMode: true,
+        changedFiles: ['src/a.ts', 'src/deleted.ts'],
+      });
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(0);
+      expect(result.summary).toBe('All 1 custom rule(s) pass.');
+    });
+
+    it('resolves imports of unchanged files in pull request mode', async () => {
+      const context = await createContext(
+        {
+          'src/features/cart.ts': "import { oldPrice } from '../legacy/pricing';",
+          'src/legacy/pricing.ts': 'export const oldPrice = 1;',
+        },
+        [
+          {
+            id: 'no-legacy',
+            type: 'forbiddenImport',
+            message: 'No legacy imports',
+            imports: ['src/legacy/**'],
+          },
+        ],
+        { isPullRequestMode: true, changedFiles: ['src/features/cart.ts'] },
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(1);
+      expect(result.issues[0]?.details).toContain('(src/legacy/pricing.ts)');
+    });
+
+    it('gives each forbidden import in a file its own fingerprint', async () => {
+      const context = await createContext(
+        { 'src/a.ts': "import moment from 'moment';\nimport _ from 'lodash';" },
+        [
+          {
+            id: 'no-heavy-deps',
+            type: 'forbiddenImport',
+            message: 'No heavy dependencies',
+            imports: ['moment', 'lodash'],
+          },
+        ],
+      );
+
+      const result = await aspect.run(context);
+
+      const fingerprints = result.issues.map((issue) => computeIssueFingerprint(aspect.id, issue));
+      expect(fingerprints).toHaveLength(2);
+      expect(new Set(fingerprints).size).toBe(2);
+      expect(result.issues.map((issue) => issue.snippet)).toEqual([
+        "from 'moment'",
+        "from 'lodash'",
+      ]);
+    });
+
+    it('finds required files on disk even when context.files holds only staged files', async () => {
+      const context = await createContext(
+        { 'docs/adr/0001-record.md': '# ADR', 'src/a.ts': 'export const a = 1;' },
+        [{ id: 'adr', type: 'requiredFile', message: 'ADR required', path: 'docs/adr/*.md' }],
+        { contextFiles: ['src/a.ts'] },
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(0);
+    });
+
+    it('attributes a required file deleted by the pull request to the change', async () => {
+      const diff = [
+        'diff --git a/.github/CODEOWNERS b/.github/CODEOWNERS',
+        'deleted file mode 100644',
+        'index 1234567..0000000',
+        '--- a/.github/CODEOWNERS',
+        '+++ /dev/null',
+        '@@ -1 +0,0 @@',
+        '-* @team',
+      ].join('\n');
+      const context = await createContext(
+        { 'src/a.ts': 'export const a = 1;' },
+        [
+          {
+            id: 'codeowners',
+            type: 'requiredFile',
+            message: 'CODEOWNERS required',
+            path: '.github/CODEOWNERS',
+          },
+        ],
+        { isPullRequestMode: true, changedFiles: ['src/a.ts'], diff },
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(1);
+      expect(result.issues[0]?.isIntroducedByChange).toBe(true);
+      expect(result.issues[0]?.details).toContain('Removed by this change: .github/CODEOWNERS');
+    });
+
+    it('leaves a required file that was already missing as a project-level finding', async () => {
+      const context = await createContext(
+        { 'src/a.ts': 'export const a = 1;' },
+        [{ id: 'adr', type: 'requiredFile', message: 'ADR required', path: 'docs/adr/*.md' }],
+        {
+          isPullRequestMode: true,
+          changedFiles: ['src/a.ts'],
+          diff: 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-x\n+y',
+        },
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(1);
+      expect(result.issues[0]?.isIntroducedByChange).toBeUndefined();
+    });
+
+    it('does not treat the trailing newline as an extra blank line', async () => {
+      const context = await createContext({ 'src/a.ts': 'export const a = 1;\n' }, [
+        {
+          id: 'no-blank-lines',
+          type: 'forbiddenPattern',
+          message: 'No blank lines',
+          pattern: String.raw`^\s*$`,
+        },
+      ]);
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(0);
+    });
   });
 });

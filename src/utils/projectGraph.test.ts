@@ -85,6 +85,18 @@ describe('buildProjectGraph', () => {
     expect(moduleA?.unresolvedImports).toEqual(['./does-not-exist']);
   });
 
+  it('resolves imports against resolvableFiles without adding them as modules', async () => {
+    const context = mockContext(['src/a.ts'], {
+      'src/a.ts': "import { b } from './b';",
+    });
+
+    const graph = await buildProjectGraph(context, { resolvableFiles: ['src/b.ts'] });
+    const moduleA = graph.modules.get('src/a.ts');
+    expect(moduleA?.imports[0]?.resolvedPath).toBe('src/b.ts');
+    expect(moduleA?.unresolvedImports).toHaveLength(0);
+    expect(graph.modules.has('src/b.ts')).toBe(false);
+  });
+
   it('collects named exports declared in the file', async () => {
     const context = mockContext(['src/a.ts'], {
       'src/a.ts': 'export function foo() {}\nexport const bar = 1;',

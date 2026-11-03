@@ -96,7 +96,9 @@ inspect non-source files such as Markdown or YAML.
 | `path` | A path relative to the project root, or a glob at least one file must match |
 
 `".github/CODEOWNERS"` requires that exact file; `"docs/adr/*.md"` requires at least one
-architecture decision record.
+architecture decision record. The check looks at the files on disk (outside `node_modules` and
+`.git`), not just the files selected for analysis, so it behaves the same in the pre-commit fast
+mode, where only staged files are audited.
 
 ### `maxFileLines`
 
@@ -112,7 +114,12 @@ architecture decision record.
   expression that does not compile) and rules with a duplicate `id` are skipped with a warning
   when the config is loaded; the remaining rules still run.
 - **PR mode.** `forbiddenImport`, `forbiddenPattern` and `maxFileLines` only inspect the
-  changed files; `requiredFile` always checks the whole project.
+  changed files (imports of unchanged files are still resolved). `requiredFile` always checks
+  the whole project; a required file the PR deletes or renames away is reported as introduced
+  by the PR, so diff-aware mode keeps it at full severity, while a file that was already
+  missing counts as a pre-existing finding.
+- **No result cache.** `requiredFile` looks at files on disk (also build output or gitignored
+  files), which the result cache does not track, so this aspect always re-runs.
 - **Noise cap.** At most 50 issues are listed per rule; the rest are counted in one extra
   `info` issue.
 - **Shared policies.** `customRules` is an array, so a repository that sets it replaces the

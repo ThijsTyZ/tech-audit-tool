@@ -40,6 +40,11 @@ function classifyIssue(
     return 'in-diff';
   }
 
+  if (issue.isIntroducedByChange === true) {
+    // The aspect traced the finding to the change itself (e.g. a deleted file).
+    return 'in-diff';
+  }
+
   if (issue.filePath === undefined) {
     if (aspectId !== undefined && prProcessAspectIds.has(aspectId)) {
       return 'in-diff';
