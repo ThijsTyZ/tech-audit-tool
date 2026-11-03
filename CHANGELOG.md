@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.5.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.4.0...v1.5.0) (2026-11-03)
+
+
+### Features
+
+* plugin system for custom aspects ([#319](https://github.com/ThijsTyZ/tech-audit-tool/issues/319)) ([3453f8d](https://github.com/ThijsTyZ/tech-audit-tool/commit/3453f8db8ce34ff52034941e22118ba088a63b0e))
+
+
+### Bug Fixes
+
+* address Copilot review feedback on plugin aspect isolation ([77463a2](https://github.com/ThijsTyZ/tech-audit-tool/commit/77463a24e4166015c5f70e621b2920da58586d74))
+
 ## [1.4.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.3.0...v1.4.0) (2026-11-02)
 
 
