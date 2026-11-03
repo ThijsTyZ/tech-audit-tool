@@ -12,7 +12,7 @@ import {
   type AuditContext,
   type ProjectGraph,
   type ProjectGraphExport,
-  type ProjectGraphExternalImport,
+  type ProjectGraphImportSite,
   type ProjectGraphImport,
   type ProjectGraphModule,
 } from '../types';
@@ -163,7 +163,7 @@ function resolveSpecifier(
 interface CollectedImports {
   readonly imports: Array<ProjectGraphImport>;
   readonly unresolvedImports: Array<string>;
-  readonly externalImports: Array<ProjectGraphExternalImport>;
+  readonly nonProjectImports: Array<ProjectGraphImportSite>;
 }
 
 function collectImports(
@@ -174,14 +174,11 @@ function collectImports(
 ): CollectedImports {
   const imports: Array<ProjectGraphImport> = [];
   const unresolvedImports: Array<string> = [];
-  const externalImports: Array<ProjectGraphExternalImport> = [];
+  const nonProjectImports: Array<ProjectGraphImportSite> = [];
 
   const recordUnresolved = (specifier: string, line: number): void => {
-    if (specifier.startsWith('.')) {
-      unresolvedImports.push(specifier);
-    } else if (!specifier.startsWith('/')) {
-      externalImports.push({ specifier, line });
-    }
+    if (specifier.startsWith('.')) unresolvedImports.push(specifier);
+    nonProjectImports.push({ specifier, line });
   };
 
   for (const importDeclaration of sourceFile.getImportDeclarations()) {
@@ -221,7 +218,7 @@ function collectImports(
     });
   }
 
-  return { imports, unresolvedImports, externalImports };
+  return { imports, unresolvedImports, nonProjectImports };
 }
 
 function collectExports(sourceFile: SourceFile): ReadonlyArray<ProjectGraphExport> {
@@ -350,7 +347,7 @@ export async function buildProjectGraph(
       continue;
     }
 
-    const { imports, unresolvedImports, externalImports } = collectImports(
+    const { imports, unresolvedImports, nonProjectImports } = collectImports(
       sourceFile,
       relativePath,
       knownFiles,
@@ -361,7 +358,7 @@ export async function buildProjectGraph(
       imports,
       exports: collectExports(sourceFile),
       unresolvedImports,
-      externalImports,
+      nonProjectImports,
     });
   }
 

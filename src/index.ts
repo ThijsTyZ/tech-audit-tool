@@ -79,7 +79,7 @@ export {
   type ProductionReadiness,
   type ProjectGraph,
   type ProjectGraphExport,
-  type ProjectGraphExternalImport,
+  type ProjectGraphImportSite,
   type ProjectGraphImport,
   type ProjectGraphModule,
   type QualityDebt,
