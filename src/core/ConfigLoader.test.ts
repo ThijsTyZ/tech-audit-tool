@@ -494,6 +494,41 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('plugins validation', () => {
+    it('accepts an array of plugin specifiers', async () => {
+      const configData = { plugins: ['./audit-plugin', 'tech-audit-plugin-acme'] };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+      expect(config.plugins).toEqual(['./audit-plugin', 'tech-audit-plugin-acme']);
+    });
+
+    it('keeps plugins when another key is sanitized', async () => {
+      const configData = { plugins: ['./audit-plugin'], concurrency: -1 };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(config.plugins).toEqual(['./audit-plugin']);
+      expect(config.concurrency).toBeUndefined();
+    });
+
+    it('drops a non-array plugins value with a warning', async () => {
+      const configData = { plugins: './audit-plugin' };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"plugins"'));
+      expect(config.plugins).toBeUndefined();
+    });
+  });
+
   describe('falsePositives validation', () => {
     it('accepts a valid falsePositives.path value', async () => {
       const configData = { falsePositives: { path: '.techauditrc.falsepositives.json' } };

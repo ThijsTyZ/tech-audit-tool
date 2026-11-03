@@ -16,6 +16,7 @@ import { AuditRunner } from '../core/AuditRunner';
 import { applyBaselineSuppression, loadBaselineFingerprints } from '../core/Baseline';
 import { loadConfig } from '../core/ConfigLoader';
 import { applyFalsePositiveSuppression, loadFalsePositives } from '../core/FalsePositives';
+import { loadPluginAspects, type PluginLoadError } from '../core/PluginLoader';
 import { detectProjectProfile } from '../core/ProjectProfileDetector';
 import { computeQualityDebt } from '../core/QualityDebt';
 import { estimateTechDebt } from '../core/TechDebt';
@@ -29,8 +30,10 @@ export interface RunAuditOptions {
   /** Directory of the project to audit; resolved against the current working directory. */
   readonly projectPath: string;
   /**
-   * Aspect ids to run (see `getAvailableAspects()`). Defaults to every aspect that applies to
-   * the detected project profile, except the ones that need Docker. Unknown ids throw.
+   * Aspect ids to run (see `getAvailableAspects()`, plus the aspects of the project's
+   * `plugins`). Defaults to every aspect that applies to the detected project profile, except
+   * the ones that need Docker. Unknown ids throw. Plugins that fail to load are always run, so
+   * their errors appear in the result as execution failures.
    */
   readonly aspectIds?: ReadonlyArray<string>;
   /**
@@ -92,12 +95,17 @@ function disableSbomOutputUnlessRequested(
 function resolveAspects(
   availableAspects: ReadonlyArray<AspectMetadata>,
   aspectIds: ReadonlyArray<string>,
+  pluginErrors: ReadonlyArray<PluginLoadError>,
 ): ReadonlyArray<AspectMetadata> {
   const unknownIds = aspectIds.filter((id) => !availableAspects.some((aspect) => aspect.id === id));
   if (unknownIds.length > 0) {
+    const pluginHint =
+      pluginErrors.length === 0
+        ? ''
+        : ` Plugin load errors: ${pluginErrors.map((error) => `${error.plugin}: ${error.message}`).join('; ')}`;
     throw new Error(
       `Unknown or unavailable aspect id(s): ${unknownIds.join(', ')}. ` +
-        'Aspects that need AI are only available when an aiService is passed.',
+        `Aspects that need AI are only available when an aiService is passed.${pluginHint}`,
     );
   }
   return availableAspects.filter((aspect) => aspectIds.includes(aspect.id));
@@ -156,18 +164,23 @@ export async function runAudit(options: RunAuditOptions): Promise<AuditResult> {
     options.config,
   );
 
-  const availableAspects = getAvailableAspects(options.aiService);
+  const builtInAspects = getAvailableAspects(options.aiService);
+  const plugins = loadPluginAspects(projectPath, config.plugins ?? []);
+  const availableAspects = [...builtInAspects, ...plugins.aspects];
   const candidateAspects =
     options.aspectIds === undefined
       ? await selectDefaultAspects(availableAspects, projectPath)
-      : resolveAspects(availableAspects, options.aspectIds);
+      : resolveAspects(availableAspects, options.aspectIds, plugins.errors);
   const selectedIds = new Set<AspectId>(
     filterAspectsByConfig(
       candidateAspects.map((aspect) => aspect.id),
       config,
     ),
   );
-  const selectedAspects = candidateAspects.filter((aspect) => selectedIds.has(aspect.id));
+  const selectedAspects = [
+    ...candidateAspects.filter((aspect) => selectedIds.has(aspect.id)),
+    ...plugins.failures,
+  ];
   await assertDockerIsRunning([...selectedIds], selectedAspects);
 
   const files = await collectProjectFiles(project, [project], config.ignore ?? []);

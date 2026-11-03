@@ -6,7 +6,8 @@
  * - {@link runLiveDiagnostics} runs the fast aspect subset over a few files (used by the VS Code
  *   extension).
  * - The types describe results ({@link AuditResult}, {@link AspectResult}, {@link AuditIssue})
- *   and the contract for custom aspects ({@link AuditAspect}, {@link AuditContext}).
+ *   and the contract for custom aspects ({@link AuditAspect}, {@link AuditContext}), which
+ *   plugins ({@link TechAuditPlugin}) ship to add their own checks.
  *
  * Only what this entry point exports is public and follows semantic versioning. Every other
  * module under `dist/` is internal and may change in any release; do not import it directly.
@@ -32,6 +33,7 @@ export {
   type LiveDiagnosticsResult,
   type LiveExecutionFailure,
 } from './core/LiveDiagnostics';
+export { type PluginAspectDefinition, type TechAuditPlugin } from './core/PluginLoader';
 export { detectProjectProfile, type ProjectProfile } from './core/ProjectProfileDetector';
 export { type AiEffort, type AiService } from './services/AiService';
 export { AnthropicService } from './services/AnthropicService';
