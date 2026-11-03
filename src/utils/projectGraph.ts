@@ -12,6 +12,7 @@ import {
   type AuditContext,
   type ProjectGraph,
   type ProjectGraphExport,
+  type ProjectGraphExternalImport,
   type ProjectGraphImport,
   type ProjectGraphModule,
 } from '../types';
@@ -151,20 +152,35 @@ function resolveSpecifier(
   return resolveAliasImport(specifier, aliasConfig, knownFiles);
 }
 
+interface CollectedImports {
+  readonly imports: Array<ProjectGraphImport>;
+  readonly unresolvedImports: Array<string>;
+  readonly externalImports: Array<ProjectGraphExternalImport>;
+}
+
 function collectImports(
   sourceFile: SourceFile,
   relativePath: string,
   knownFiles: ReadonlySet<string>,
   aliasConfig: PathAliasConfig | undefined,
-): { readonly imports: Array<ProjectGraphImport>; readonly unresolvedImports: Array<string> } {
+): CollectedImports {
   const imports: Array<ProjectGraphImport> = [];
   const unresolvedImports: Array<string> = [];
+  const externalImports: Array<ProjectGraphExternalImport> = [];
+
+  const recordUnresolved = (specifier: string, line: number): void => {
+    if (specifier.startsWith('.')) {
+      unresolvedImports.push(specifier);
+    } else if (!specifier.startsWith('/')) {
+      externalImports.push({ specifier, line });
+    }
+  };
 
   for (const importDeclaration of sourceFile.getImportDeclarations()) {
     const specifier = importDeclaration.getModuleSpecifierValue();
     const resolvedPath = resolveSpecifier(relativePath, specifier, knownFiles, aliasConfig);
     if (resolvedPath === undefined) {
-      if (specifier.startsWith('.')) unresolvedImports.push(specifier);
+      recordUnresolved(specifier, importDeclaration.getStartLineNumber());
       continue;
     }
 
@@ -185,7 +201,7 @@ function collectImports(
 
     const resolvedPath = resolveSpecifier(relativePath, specifier, knownFiles, aliasConfig);
     if (resolvedPath === undefined) {
-      if (specifier.startsWith('.')) unresolvedImports.push(specifier);
+      recordUnresolved(specifier, exportDeclaration.getStartLineNumber());
       continue;
     }
 
@@ -197,7 +213,7 @@ function collectImports(
     });
   }
 
-  return { imports, unresolvedImports };
+  return { imports, unresolvedImports, externalImports };
 }
 
 function collectExports(sourceFile: SourceFile): ReadonlyArray<ProjectGraphExport> {
@@ -314,7 +330,7 @@ export async function buildProjectGraph(context: AuditContext): Promise<ProjectG
       continue;
     }
 
-    const { imports, unresolvedImports } = collectImports(
+    const { imports, unresolvedImports, externalImports } = collectImports(
       sourceFile,
       relativePath,
       knownFiles,
@@ -325,6 +341,7 @@ export async function buildProjectGraph(context: AuditContext): Promise<ProjectG
       imports,
       exports: collectExports(sourceFile),
       unresolvedImports,
+      externalImports,
     });
   }
 

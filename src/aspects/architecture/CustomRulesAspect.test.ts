@@ -1,0 +1,346 @@
+import { describe, expect, it } from 'vitest';
+
+import { CustomRulesAspect } from './CustomRulesAspect';
+import { type AuditContext, type CustomRule } from '../../types';
+import { buildProjectGraph } from '../../utils/projectGraph';
+
+interface ContextOptions {
+  readonly isPullRequestMode?: boolean;
+  readonly changedFiles?: ReadonlyArray<string>;
+}
+
+function createContext(
+  files: Readonly<Record<string, string>>,
+  customRules: ReadonlyArray<CustomRule> | undefined,
+  options: ContextOptions = {},
+): AuditContext {
+  const context = {
+    projectRoot: '/project',
+    files: Object.keys(files),
+    isPullRequestMode: options.isPullRequestMode ?? false,
+    config: customRules === undefined ? {} : { customRules },
+    readFile: async (filePath: string): Promise<string> => {
+      const content = files[filePath];
+      if (content === undefined) throw new Error(`ENOENT: ${filePath}`);
+      return content;
+    },
+    fileExists: async (filePath: string): Promise<boolean> => files[filePath] !== undefined,
+    getChangedFiles: async (): Promise<ReadonlyArray<string>> => options.changedFiles ?? [],
+    getDiff: async (): Promise<string> => '',
+  } as unknown as AuditContext;
+  return { ...context, getProjectGraph: async () => buildProjectGraph(context) };
+}
+
+describe('CustomRulesAspect', () => {
+  const aspect = new CustomRulesAspect();
+
+  it('scores 100 and reports nothing when no custom rules are configured', async () => {
+    const result = await aspect.run(
+      createContext({ 'src/a.ts': 'export const a = 1;' }, undefined),
+    );
+
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+    expect(result.summary).toBe('No custom rules configured.');
+  });
+
+  describe('forbiddenImport', () => {
+    const rules: ReadonlyArray<CustomRule> = [
+      {
+        id: 'no-legacy-from-features',
+        type: 'forbiddenImport',
+        message: 'Features must not import the legacy layer',
+        severity: 'high',
+        recommendation: 'Use the replacement in src/core instead.',
+        files: ['src/features/**'],
+        imports: ['src/legacy/**', 'moment'],
+      },
+    ];
+
+    it('reports forbidden project and package imports in scope (bad fixture)', async () => {
+      const context = createContext(
+        {
+          'src/features/cart.ts': [
+            "import { format } from 'moment/locale';",
+            "import { oldPrice } from '../legacy/pricing';",
+            "import { useState } from 'react';",
+            'export const cart = format(oldPrice, useState);',
+          ].join('\n'),
+          'src/legacy/pricing.ts': 'export const oldPrice = 1;',
+          // Out of scope: the rule only applies to src/features/**.
+          'src/legacy/report.ts':
+            "import { oldPrice } from './pricing';\nexport const r = oldPrice;",
+        },
+        rules,
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(2);
+      expect(result.issues.map((issue) => issue.line)).toEqual([2, 1]);
+      expect(result.issues[0]).toMatchObject({
+        severity: 'high',
+        message: '[no-legacy-from-features] Features must not import the legacy layer',
+        filePath: 'src/features/cart.ts',
+        recommendation: 'Use the replacement in src/core instead.',
+      });
+      expect(result.issues[0]?.details).toContain(
+        "Import: '../legacy/pricing' (src/legacy/pricing.ts)",
+      );
+      expect(result.issues[1]?.details).toContain("Import: 'moment/locale'");
+      expect(result.score).toBe(80);
+      expect(result.summary).toBe('1 of 1 custom rule(s) violated.');
+    });
+
+    it('accepts allowed imports (clean fixture)', async () => {
+      const context = createContext(
+        {
+          'src/features/cart.ts': [
+            "import { price } from '../core/pricing';",
+            "import { useState } from 'react';",
+            "import { momentum } from 'momentum';",
+            'export const cart = [price, useState, momentum];',
+          ].join('\n'),
+          'src/core/pricing.ts': 'export const price = 1;',
+        },
+        rules,
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(0);
+      expect(result.score).toBe(100);
+      expect(result.summary).toBe('All 1 custom rule(s) pass.');
+    });
+
+    it('skips files matched by exclude', async () => {
+      const context = createContext(
+        {
+          'src/features/legacyBridge.ts': "import { oldPrice } from '../legacy/pricing';",
+          'src/legacy/pricing.ts': 'export const oldPrice = 1;',
+        },
+        [{ ...rules[0], exclude: ['src/features/legacyBridge.ts'] } as CustomRule],
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(0);
+    });
+  });
+
+  describe('forbiddenPattern', () => {
+    const rules: ReadonlyArray<CustomRule> = [
+      {
+        id: 'no-console-log',
+        type: 'forbiddenPattern',
+        message: 'Use the logger instead of console.log',
+        pattern: String.raw`console\.log\(`,
+      },
+    ];
+
+    it('reports every matching line with a snippet (bad fixture)', async () => {
+      const context = createContext(
+        {
+          'src/a.ts': "const value = 1;\nconsole.log('debug', value);\nconsole.log(value);",
+          // Test files are not part of the default scope.
+          'src/a.test.ts': "console.log('allowed in tests');",
+        },
+        rules,
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(2);
+      expect(result.issues[0]).toMatchObject({
+        severity: 'medium',
+        filePath: 'src/a.ts',
+        line: 2,
+        snippet: "console.log('debug', value);",
+      });
+      expect(result.score).toBe(90);
+    });
+
+    it('accepts files without a match (clean fixture)', async () => {
+      const context = createContext(
+        { 'src/a.ts': "import { logger } from './logger';\nlogger.info('ok');" },
+        rules,
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(0);
+    });
+
+    it('honours flags and an explicit files scope, including non-source files', async () => {
+      const context = createContext(
+        {
+          'docs/guide.md': 'Do NOT use TODO markers here.\nTodo: write docs',
+          'src/a.ts': '// todo: not in scope',
+        },
+        [
+          {
+            id: 'no-todo-in-docs',
+            type: 'forbiddenPattern',
+            message: 'Docs must not contain TODO markers',
+            pattern: String.raw`\btodo\b`,
+            flags: 'i',
+            files: ['docs/**/*.md'],
+          },
+        ],
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues.map((issue) => [issue.filePath, issue.line])).toEqual([
+        ['docs/guide.md', 1],
+        ['docs/guide.md', 2],
+      ]);
+    });
+
+    it('only inspects changed files in pull request mode', async () => {
+      const context = createContext(
+        {
+          'src/a.ts': "console.log('old');",
+          'src/b.ts': "console.log('new');",
+        },
+        rules,
+        { isPullRequestMode: true, changedFiles: ['src/b.ts'] },
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues.map((issue) => issue.filePath)).toEqual(['src/b.ts']);
+    });
+
+    it('caps the issues listed per rule and summarises the rest', async () => {
+      const content = Array.from({ length: 55 }, () => 'console.log(1);').join('\n');
+      const context = createContext({ 'src/noisy.ts': content }, rules);
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(51);
+      expect(result.issues.at(-1)).toMatchObject({
+        severity: 'info',
+        message: '[no-console-log] 5 more violation(s) not listed',
+      });
+      expect(result.score).toBe(0);
+    });
+  });
+
+  describe('requiredFile', () => {
+    const rules: ReadonlyArray<CustomRule> = [
+      {
+        id: 'codeowners',
+        type: 'requiredFile',
+        message: 'A CODEOWNERS file is required',
+        severity: 'low',
+        path: '.github/CODEOWNERS',
+      },
+      {
+        id: 'adr',
+        type: 'requiredFile',
+        message: 'Record at least one architecture decision',
+        path: 'docs/adr/*.md',
+      },
+    ];
+
+    it('reports missing files (bad fixture)', async () => {
+      const context = createContext({ 'src/a.ts': 'export const a = 1;' }, rules);
+
+      const result = await aspect.run(context);
+
+      expect(result.issues.map((issue) => issue.message)).toEqual([
+        '[codeowners] A CODEOWNERS file is required',
+        '[adr] Record at least one architecture decision',
+      ]);
+      expect(result.issues[0]?.severity).toBe('low');
+      expect(result.score).toBe(93);
+    });
+
+    it('accepts an existing file and a glob with at least one match (clean fixture)', async () => {
+      const context = createContext(
+        {
+          '.github/CODEOWNERS': '* @team',
+          'docs/adr/0001-use-typescript.md': '# Use TypeScript',
+        },
+        rules,
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(0);
+    });
+  });
+
+  describe('maxFileLines', () => {
+    const rules: ReadonlyArray<CustomRule> = [
+      {
+        id: 'small-components',
+        type: 'maxFileLines',
+        message: 'Components must stay below 3 lines',
+        files: ['src/components/**/*.{ts,tsx}'],
+        maxLines: 3,
+      },
+    ];
+
+    it('reports files over the limit (bad fixture)', async () => {
+      const context = createContext(
+        {
+          'src/components/Big.tsx': 'line 1\nline 2\nline 3\nline 4\n',
+          'src/utils/long.ts': 'a\nb\nc\nd\ne',
+        },
+        rules,
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(1);
+      expect(result.issues[0]).toMatchObject({ filePath: 'src/components/Big.tsx' });
+      expect(result.issues[0]?.details).toContain('4 lines (limit 3)');
+    });
+
+    it('accepts files at the limit, ignoring the trailing newline (clean fixture)', async () => {
+      const context = createContext(
+        { 'src/components/Small.tsx': 'line 1\nline 2\nline 3\n' },
+        rules,
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(0);
+    });
+  });
+
+  it('reports a rule that cannot be checked as an execution failure without failing the others', async () => {
+    const context = createContext({ 'src/a.ts': "console.log('x');" }, [
+      {
+        id: 'imports',
+        type: 'forbiddenImport',
+        message: 'No lodash',
+        imports: ['lodash'],
+      },
+      {
+        id: 'no-console',
+        type: 'forbiddenPattern',
+        message: 'No console',
+        pattern: 'console',
+      },
+    ]);
+    const failingContext: AuditContext = {
+      ...context,
+      getProjectGraph: async () => {
+        throw new Error('graph unavailable');
+      },
+    };
+
+    const result = await aspect.run(failingContext);
+
+    expect(result.issues[0]).toMatchObject({
+      message: '[imports] Custom rule could not be checked',
+      details: 'graph unavailable',
+      isExecutionFailure: true,
+    });
+    expect(result.issues[1]?.message).toBe('[no-console] No console');
+    expect(result.score).toBe(95);
+  });
+});

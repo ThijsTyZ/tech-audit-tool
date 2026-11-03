@@ -2,6 +2,7 @@ import { ApiContractValidationAspect } from '../aspects/architecture/ApiContract
 import { ArchitectureAspect } from '../aspects/architecture/ArchitectureAspect';
 import { ArchitectureBoundariesAspect } from '../aspects/architecture/ArchitectureBoundariesAspect';
 import { ConcernSeparationAspect } from '../aspects/architecture/ConcernSeparationAspect';
+import { CustomRulesAspect } from '../aspects/architecture/CustomRulesAspect';
 import { DependenciesAspect } from '../aspects/architecture/DependenciesAspect';
 import { DependencyHygieneAspect } from '../aspects/architecture/DependencyHygieneAspect';
 import { SqlMigrationQualityAspect } from '../aspects/architecture/SqlMigrationQualityAspect';
@@ -303,6 +304,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isPullRequestRelevant: true,
     relevance: (profile) => profile.hasServer,
     create: () => new ApiContractValidationAspect(),
+  },
+  {
+    id: 'custom-rules' as AspectId,
+    name: 'Custom Rules',
+    description:
+      'Checks the declarative rules in the customRules config: forbidden imports, forbidden patterns, required files and file-length limits',
+    value: 'custom-rules',
+    category: 'architecture',
+    isPullRequestRelevant: true,
+    create: () => new CustomRulesAspect(),
   },
   {
     id: 'git-hooks' as AspectId,
