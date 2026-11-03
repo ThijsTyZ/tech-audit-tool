@@ -37,8 +37,10 @@ jobs:
       - name: Build docs site
         run: npm run docs:build
 
+      # Publishing is opt-in: set the repository variable PAGES_ENABLED=true once GitHub Pages is
+      # enabled (Settings → Pages → Source: GitHub Actions). Without it only the build runs as a check.
       - name: Upload Pages artifact
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && vars.PAGES_ENABLED == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: docs/.vitepress/dist
@@ -46,7 +48,9 @@ jobs:
   deploy:
     name: deploy to GitHub Pages
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      vars.PAGES_ENABLED == 'true'
     runs-on: ubuntu-latest
     permissions:
       pages: write
