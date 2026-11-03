@@ -139,9 +139,9 @@ export interface ProjectGraphImport {
   readonly line: number;
 }
 
-/** An import of a module outside the project (a package or Node.js built-in), as written in source. */
-export interface ProjectGraphExternalImport {
-  /** Original import specifier as written in source (e.g. `'lodash/fp'`). */
+/** An import that does not resolve to a parsed project file, as written in source. */
+export interface ProjectGraphImportSite {
+  /** Original import specifier as written in source (e.g. `'lodash/fp'` or `'./styles.css'`). */
   readonly specifier: string;
   readonly line: number;
 }
@@ -159,8 +159,11 @@ export interface ProjectGraphModule {
   readonly exports: ReadonlyArray<ProjectGraphExport>;
   /** Relative-path imports that could not be resolved to a project file. */
   readonly unresolvedImports: ReadonlyArray<string>;
-  /** Imports of packages and built-ins (bare specifiers that do not resolve to a project file). */
-  readonly externalImports?: ReadonlyArray<ProjectGraphExternalImport>;
+  /**
+   * Imports that do not resolve to a parsed project file — packages, built-ins and relative paths
+   * outside the graph (e.g. `'./styles.css'`) — with their line.
+   */
+  readonly nonProjectImports?: ReadonlyArray<ProjectGraphImportSite>;
 }
 
 /**

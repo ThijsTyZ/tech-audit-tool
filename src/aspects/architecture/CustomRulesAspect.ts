@@ -1,4 +1,5 @@
 import fastGlob from 'fast-glob';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -25,7 +26,11 @@ import {
 } from '../../utils/fileFilters';
 import { globToRegExp, hasGlobSyntax, matchesAnyGlob } from '../../utils/glob';
 import { buildProjectGraph, graphExtensions } from '../../utils/projectGraph';
-import { parseDiffFileChanges } from '../../utils/unifiedDiff';
+import {
+  extractChangedLineRangesByFile,
+  parseDiffFileChanges,
+  type LineRange,
+} from '../../utils/unifiedDiff';
 
 /** Extensions scanned by `forbiddenPattern` / `maxFileLines` when a rule sets no `files`. */
 const defaultSourceExtensions: ReadonlyArray<string> = [
@@ -236,12 +241,20 @@ async function readFileIfPresent(
   }
 }
 
+/**
+ * The candidate project path of a relative import the graph could not resolve (a stylesheet,
+ * an asset, a missing file), so path-based patterns such as `src/legacy/**` still apply to it.
+ */
+function relativeImportPath(importerPath: string, specifier: string): string | undefined {
+  if (!specifier.startsWith('.')) return undefined;
+  return path.posix.normalize(path.posix.join(path.posix.dirname(importerPath), specifier));
+}
+
 async function checkForbiddenImport(
   rule: ForbiddenImportRule,
-  context: AuditContext,
-  gitignoreFilter: GitignoreFilter,
+  getImportGraph: () => Promise<ProjectGraph>,
 ): Promise<ReadonlyArray<AuditIssue>> {
-  const graph = await loadImportGraph(context, gitignoreFilter);
+  const graph = await getImportGraph();
   const scope = compileScope(rule);
   const patterns = rule.imports.map((rawPattern) => ({
     rawPattern,
@@ -278,9 +291,10 @@ async function checkForbiddenImport(
         reportImport(module, importEntry.specifier, importEntry.line, importEntry.resolvedPath);
       }
     }
-    for (const externalImport of module.externalImports ?? []) {
-      if (isForbidden(externalImport.specifier, undefined)) {
-        reportImport(module, externalImport.specifier, externalImport.line);
+    for (const site of module.nonProjectImports ?? []) {
+      const candidatePath = relativeImportPath(module.filePath, site.specifier);
+      if (isForbidden(site.specifier, candidatePath)) {
+        reportImport(module, site.specifier, site.line, candidatePath);
       }
     }
   }
@@ -317,6 +331,16 @@ async function checkForbiddenPattern(
   return issues;
 }
 
+/** Whether `relativePath` is a regular file — a directory of that name does not count. */
+async function isRegularFile(context: AuditContext, relativePath: string): Promise<boolean> {
+  try {
+    const stats = await fs.stat(path.resolve(context.projectRoot, relativePath));
+    return stats.isFile();
+  } catch {
+    return false;
+  }
+}
+
 async function checkRequiredFile(
   rule: RequiredFileRule,
   context: AuditContext,
@@ -326,7 +350,7 @@ async function checkRequiredFile(
     const matches = await listProjectFiles(context, rule.path);
     doesExist = matches.length > 0;
   } else {
-    doesExist = await context.fileExists(rule.path);
+    doesExist = await isRegularFile(context, rule.path);
   }
   if (doesExist) return [];
 
@@ -367,19 +391,86 @@ async function checkMaxFileLines(
   return issues;
 }
 
+/** What every rule check needs; the import graph is built at most once per aspect run. */
+interface RuleEnvironment {
+  readonly context: AuditContext;
+  readonly gitignoreFilter: GitignoreFilter;
+  readonly getImportGraph: () => Promise<ProjectGraph>;
+}
+
 async function checkRule(
   rule: CustomRule,
-  context: AuditContext,
-  gitignoreFilter: GitignoreFilter,
+  environment: RuleEnvironment,
 ): Promise<ReadonlyArray<AuditIssue>> {
+  const { context, gitignoreFilter } = environment;
   if (rule.type === 'forbiddenImport') {
-    return checkForbiddenImport(rule, context, gitignoreFilter);
+    return checkForbiddenImport(rule, environment.getImportGraph);
   }
   if (rule.type === 'forbiddenPattern') {
     return checkForbiddenPattern(rule, context, gitignoreFilter);
   }
   if (rule.type === 'requiredFile') return checkRequiredFile(rule, context);
   return checkMaxFileLines(rule, context, gitignoreFilter);
+}
+
+/** Changed line ranges of the change under review, keyed by project-relative POSIX path. */
+async function loadChangedLines(
+  context: AuditContext,
+): Promise<ReadonlyMap<string, ReadonlyArray<LineRange>>> {
+  let diffText: string;
+  try {
+    diffText = await context.getDiff();
+  } catch {
+    return new Map();
+  }
+  const gitRoot = context.monorepoRoot ?? context.projectRoot;
+  const changedLines = new Map<string, ReadonlyArray<LineRange>>();
+  for (const [diffPath, ranges] of extractChangedLineRangesByFile(diffText)) {
+    const projectPath = path
+      .relative(context.projectRoot, path.resolve(gitRoot, diffPath))
+      .replaceAll('\\', '/');
+    changedLines.set(projectPath, ranges);
+  }
+  return changedLines;
+}
+
+function isOnChangedLine(
+  issue: AuditIssue,
+  changedLines: ReadonlyMap<string, ReadonlyArray<LineRange>>,
+): boolean {
+  if (issue.filePath === undefined) return false;
+  const ranges = changedLines.get(issue.filePath);
+  if (ranges === undefined) return false;
+  const { line } = issue;
+  return line === undefined || ranges.some((range) => line >= range.start && line <= range.end);
+}
+
+/**
+ * Applies the per-rule display cap. In PR mode violations on changed lines are listed first, so
+ * the cap never hides a new violation behind pre-existing ones that diff awareness drops later.
+ */
+async function capRuleIssues(
+  rule: CustomRule,
+  ruleIssues: ReadonlyArray<AuditIssue>,
+  context: AuditContext,
+): Promise<ReadonlyArray<AuditIssue>> {
+  if (ruleIssues.length <= maxIssuesPerRule) return ruleIssues;
+
+  let ordered = ruleIssues;
+  if (context.isPullRequestMode) {
+    const changedLines = await loadChangedLines(context);
+    ordered = [
+      ...ruleIssues.filter((issue) => isOnChangedLine(issue, changedLines)),
+      ...ruleIssues.filter((issue) => !isOnChangedLine(issue, changedLines)),
+    ];
+  }
+  return [
+    ...ordered.slice(0, maxIssuesPerRule),
+    {
+      severity: 'info',
+      message: `[${rule.id}] ${(ruleIssues.length - maxIssuesPerRule).toString()} more violation(s) not listed`,
+    },
+  ];
 }
 
 function summarize(ruleCount: number, violatedCount: number, failedCount: number): string {
@@ -434,6 +525,13 @@ export class CustomRulesAspect implements AuditAspect {
     }
 
     const gitignoreFilter = await createGitignoreFilter(context);
+    let importGraph: Promise<ProjectGraph> | undefined;
+    const environment: RuleEnvironment = {
+      context,
+      gitignoreFilter,
+      // A failed build is shared too, so every import rule reports it as not checked.
+      getImportGraph: async () => (importGraph ??= loadImportGraph(context, gitignoreFilter)),
+    };
     const issues: Array<AuditIssue> = [];
     const violationCounts: Array<string> = [];
     const failedRuleIds: Array<string> = [];
@@ -441,7 +539,7 @@ export class CustomRulesAspect implements AuditAspect {
     for (const rule of rules) {
       let ruleIssues: ReadonlyArray<AuditIssue>;
       try {
-        ruleIssues = await checkRule(rule, context, gitignoreFilter);
+        ruleIssues = await checkRule(rule, environment);
       } catch (error) {
         issues.push({
           severity: 'high',
@@ -453,13 +551,7 @@ export class CustomRulesAspect implements AuditAspect {
         continue;
       }
 
-      issues.push(...ruleIssues.slice(0, maxIssuesPerRule));
-      if (ruleIssues.length > maxIssuesPerRule) {
-        issues.push({
-          severity: 'info',
-          message: `[${rule.id}] ${(ruleIssues.length - maxIssuesPerRule).toString()} more violation(s) not listed`,
-        });
-      }
+      issues.push(...(await capRuleIssues(rule, ruleIssues, context)));
       if (ruleIssues.length > 0) {
         violationCounts.push(`- ${rule.id}: ${ruleIssues.length.toString()} violation(s)`);
       }

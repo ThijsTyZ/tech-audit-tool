@@ -545,6 +545,99 @@ describe('CustomRulesAspect', () => {
       expect(result.issues[0]?.isIntroducedByChange).toBeUndefined();
     });
 
+    it('matches relative imports the graph cannot resolve, such as stylesheets', async () => {
+      const context = await createContext(
+        {
+          'src/features/cart.ts': "import './cart.css';\nimport '../legacy/theme.scss';",
+          'src/features/cart.css': '.cart {}',
+          'src/legacy/theme.scss': '$x: 1;',
+        },
+        [
+          {
+            id: 'no-css-imports',
+            type: 'forbiddenImport',
+            message: 'No stylesheet imports',
+            imports: ['**/*.css'],
+          },
+          {
+            id: 'no-legacy',
+            type: 'forbiddenImport',
+            message: 'No legacy imports',
+            imports: ['src/legacy/**'],
+          },
+        ],
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues.map((issue) => [issue.message, issue.line])).toEqual([
+        ['[no-css-imports] No stylesheet imports', 1],
+        ['[no-legacy] No legacy imports', 2],
+      ]);
+      expect(result.issues[1]?.details).toContain('(src/legacy/theme.scss)');
+    });
+
+    it('builds the import graph once for all forbiddenImport rules', async () => {
+      const context = await createContext({ 'src/a.ts': "import _ from 'lodash';" }, [
+        { id: 'no-lodash', type: 'forbiddenImport', message: 'No lodash', imports: ['lodash'] },
+        { id: 'no-moment', type: 'forbiddenImport', message: 'No moment', imports: ['moment'] },
+        { id: 'no-legacy', type: 'forbiddenImport', message: 'No legacy', imports: ['src/x/**'] },
+      ]);
+      let graphBuildCount = 0;
+      const countingContext: AuditContext = {
+        ...context,
+        getProjectGraph: async () => {
+          graphBuildCount += 1;
+          return context.getProjectGraph();
+        },
+      };
+
+      const result = await aspect.run(countingContext);
+
+      expect(graphBuildCount).toBe(1);
+      expect(result.issues.map((issue) => issue.message)).toEqual(['[no-lodash] No lodash']);
+    });
+
+    it('does not accept a directory named like a required file', async () => {
+      const context = await createContext({ '.github/CODEOWNERS/README.md': 'not a file' }, [
+        {
+          id: 'codeowners',
+          type: 'requiredFile',
+          message: 'CODEOWNERS required',
+          path: '.github/CODEOWNERS',
+        },
+      ]);
+
+      const result = await aspect.run(context);
+
+      expect(result.issues.map((issue) => issue.message)).toEqual([
+        '[codeowners] CODEOWNERS required',
+      ]);
+    });
+
+    it('lists violations on changed lines first when the per-rule cap applies', async () => {
+      const oldLines = Array.from({ length: 55 }, () => 'console.log(1);');
+      const content = [...oldLines, "console.log('new');"].join('\n');
+      const diff = [
+        'diff --git a/src/noisy.ts b/src/noisy.ts',
+        '--- a/src/noisy.ts',
+        '+++ b/src/noisy.ts',
+        '@@ -55,0 +56 @@',
+        "+console.log('new');",
+      ].join('\n');
+      const context = await createContext({ 'src/noisy.ts': content }, [consoleRule], {
+        isPullRequestMode: true,
+        changedFiles: ['src/noisy.ts'],
+        diff,
+      });
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(51);
+      expect(result.issues[0]).toMatchObject({ filePath: 'src/noisy.ts', line: 56 });
+      expect(result.issues.at(-1)?.message).toBe('[no-console] 6 more violation(s) not listed');
+    });
+
     it('does not treat the trailing newline as an extra blank line', async () => {
       const context = await createContext({ 'src/a.ts': 'export const a = 1;\n' }, [
         {
