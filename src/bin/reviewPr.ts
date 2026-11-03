@@ -17,6 +17,7 @@ import {
   selectProjectsToAudit,
   setNonInteractiveMode,
 } from './shared';
+import { loadConfiguredPlugins } from '../cli/plugins';
 import { getAvailableAspects } from '../config/aspects';
 import { detectProjectProfile, formatProfileSummary } from '../core/ProjectProfileDetector';
 import { hasAnyCloudAiCredentials } from '../services/aiProviderCredentials';
@@ -1030,7 +1031,9 @@ When a PR URL is passed as the first argument, the tool:
 
       // --- Aspect Selection ---
       const hasAiKeys = hasAnyCloudAiCredentials(options);
-      const availableAspects = getAvailableAspects(aiService || (hasAiKeys ? {} : undefined));
+      const builtInAspects = getAvailableAspects(aiService || (hasAiKeys ? {} : undefined));
+      const plugins = await loadConfiguredPlugins(rootDirectory);
+      const availableAspects = [...builtInAspects, ...plugins.aspects];
       let candidateAspects = availableAspects.filter((a) => a.isPullRequestRelevant);
 
       // In remote mode without --install-deps, filter out aspects that require local tooling
@@ -1259,8 +1262,8 @@ When a PR URL is passed as the first argument, the tool:
         await auditProject(
           project,
           allDiscoveredProjects,
-          selectedAspectIds,
-          availableAspects,
+          [...selectedAspectIds, ...plugins.failures.map((failure) => failure.id)],
+          [...availableAspects, ...plugins.failures],
           aiService,
           rootDirectory,
           options,
