@@ -44,6 +44,12 @@ export interface AuditIssue {
    * awareness must never suppress or demote these, regardless of `filePath`.
    */
   readonly isExecutionFailure?: boolean;
+  /**
+   * Set when the aspect itself established that the change under review introduced this
+   * finding even though it has no changed line to point at — for example a required file the
+   * PR deletes. Diff awareness keeps such issues at full severity.
+   */
+  readonly isIntroducedByChange?: boolean;
 }
 
 export interface AspectResult {
