@@ -336,8 +336,10 @@ async function isRegularFile(context: AuditContext, relativePath: string): Promi
   try {
     const stats = await fs.stat(path.resolve(context.projectRoot, relativePath));
     return stats.isFile();
-  } catch {
-    return false;
+  } catch (error: unknown) {
+    // Only a missing path means "absent"; EACCES or I/O errors must surface as a failed check.
+    if (isMissingFileError(error)) return false;
+    throw error;
   }
 }
 

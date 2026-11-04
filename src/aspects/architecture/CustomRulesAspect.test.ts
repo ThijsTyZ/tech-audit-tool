@@ -615,6 +615,20 @@ describe('CustomRulesAspect', () => {
       ]);
     });
 
+    it('reports a required file that cannot be checked as an execution failure', async () => {
+      const context = await createContext({ 'README.md': '# readme' }, [
+        { id: 'loop', type: 'requiredFile', message: 'Loop required', path: 'loop' },
+      ]);
+      // A symlink pointing at itself makes stat fail with ELOOP — an error other than "missing".
+      await fs.symlink('loop', path.join(context.projectRoot, 'loop'));
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toHaveLength(1);
+      expect(result.issues[0]?.message).toBe('[loop] Custom rule could not be checked');
+      expect(result.issues[0]?.isExecutionFailure).toBe(true);
+    });
+
     it('lists violations on changed lines first when the per-rule cap applies', async () => {
       const oldLines = Array.from({ length: 55 }, () => 'console.log(1);');
       const content = [...oldLines, "console.log('new');"].join('\n');
