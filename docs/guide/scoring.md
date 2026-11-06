@@ -26,7 +26,9 @@ The overall score is the weighted mean of all aspect scores that ran. An aspect'
 
 Aspects that were selected but could not run — the Docker-based aspects when Docker is not
 installed or not running — are listed under "Skipped Aspects" in the report (and in
-`skippedAspects` of the JSON result) with the reason. They are not part of the overall score, so
+`skippedAspects` of the JSON result) with the reason. The inline PR comment formats post the
+same list as one summary comment, also when there are no issues to post (once per distinct set,
+so a rerun does not repeat it). They are not part of the overall score, so
 a missing prerequisite does not lower it.
 
 When `securityScoreCap` is set (the `production` and `enterprise` profiles do this), a

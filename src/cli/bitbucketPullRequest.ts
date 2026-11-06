@@ -5,6 +5,7 @@ import {
   computeFingerprintsByIssue,
   formatIssueLocation,
   logBatchResult,
+  postSkippedAspectsNotice,
   printDryRunPlan,
   severityColor,
 } from '../cli/pullRequestPreview';
@@ -36,6 +37,7 @@ async function selectAndPostBitbucketIssues(
   const allIssues = result.aspects.flatMap((aspect) => [...aspect.issues]);
   if (allIssues.length === 0) {
     console.log(chalk.green('No issues found — nothing to post.'));
+    await postSkippedAspectsNotice(poster, result, options.dryRun === true);
     return;
   }
   const fingerprints = computeFingerprintsByIssue(result);
@@ -52,10 +54,10 @@ async function selectAndPostBitbucketIssues(
       );
     }
     if (options.dryRun === true) {
-      printDryRunPlan(poster.renderPlan(allIssues, ciFixes, fingerprints));
+      printDryRunPlan(poster.renderPlan(allIssues, ciFixes, fingerprints, result.skippedAspects));
       return;
     }
-    logBatchResult(await poster.postBatch(allIssues, ciFixes, fingerprints));
+    logBatchResult(await poster.postBatch(allIssues, ciFixes, fingerprints, result.skippedAspects));
     return;
   }
 
@@ -116,6 +118,7 @@ async function selectAndPostBitbucketIssues(
 
   if (selectedIssues.length === 0) {
     console.log(chalk.yellow('No issues selected to post.'));
+    await postSkippedAspectsNotice(poster, result, options.dryRun === true);
     return;
   }
 
@@ -139,11 +142,13 @@ async function selectAndPostBitbucketIssues(
   }
 
   if (options.dryRun === true) {
-    printDryRunPlan(poster.renderPlan(selectedIssues, fixes, fingerprints));
+    printDryRunPlan(poster.renderPlan(selectedIssues, fixes, fingerprints, result.skippedAspects));
     return;
   }
 
-  logBatchResult(await poster.postBatch(selectedIssues, fixes, fingerprints));
+  logBatchResult(
+    await poster.postBatch(selectedIssues, fixes, fingerprints, result.skippedAspects),
+  );
 }
 
 export async function postToBitbucket(
@@ -220,7 +225,9 @@ export async function postToBitbucket(
       }
 
       if (options.dryRun === true) {
-        printDryRunPlan(poster.renderPlan(issuesToPost, fixes, fingerprints));
+        printDryRunPlan(
+          poster.renderPlan(issuesToPost, fixes, fingerprints, result.skippedAspects),
+        );
         return;
       }
 
