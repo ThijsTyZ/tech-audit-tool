@@ -5,6 +5,9 @@ ones in `tech-audit`, `review-pr`, [`runAudit`](./programmatic-api) and the MCP 
 selected, disabled (`aspects.disabled`) and weighted (`aspectWeights`) by id like any other
 aspect.
 
+For simple checks (forbidden imports or patterns, required files, file-length limits) you do not
+need a plugin: declare them as [custom rules](./custom-rules) instead.
+
 ## Configure
 
 List plugins under `plugins` in `.techauditrc.json`:

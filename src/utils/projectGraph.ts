@@ -12,12 +12,21 @@ import {
   type AuditContext,
   type ProjectGraph,
   type ProjectGraphExport,
+  type ProjectGraphImportSite,
   type ProjectGraphImport,
   type ProjectGraphModule,
 } from '../types';
 import { createGitignoreFilter, filterSourceFiles, toRelativePosixPath } from './fileFilters';
 
-const graphExtensions: ReadonlyArray<string> = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'];
+/** Source-file extensions parsed into the project graph. */
+export const graphExtensions: ReadonlyArray<string> = [
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+];
 const resolvableExtensions: ReadonlyArray<string> = [
   '.ts',
   '.tsx',
@@ -151,20 +160,32 @@ function resolveSpecifier(
   return resolveAliasImport(specifier, aliasConfig, knownFiles);
 }
 
+interface CollectedImports {
+  readonly imports: Array<ProjectGraphImport>;
+  readonly unresolvedImports: Array<string>;
+  readonly nonProjectImports: Array<ProjectGraphImportSite>;
+}
+
 function collectImports(
   sourceFile: SourceFile,
   relativePath: string,
   knownFiles: ReadonlySet<string>,
   aliasConfig: PathAliasConfig | undefined,
-): { readonly imports: Array<ProjectGraphImport>; readonly unresolvedImports: Array<string> } {
+): CollectedImports {
   const imports: Array<ProjectGraphImport> = [];
   const unresolvedImports: Array<string> = [];
+  const nonProjectImports: Array<ProjectGraphImportSite> = [];
+
+  const recordUnresolved = (specifier: string, line: number): void => {
+    if (specifier.startsWith('.')) unresolvedImports.push(specifier);
+    nonProjectImports.push({ specifier, line });
+  };
 
   for (const importDeclaration of sourceFile.getImportDeclarations()) {
     const specifier = importDeclaration.getModuleSpecifierValue();
     const resolvedPath = resolveSpecifier(relativePath, specifier, knownFiles, aliasConfig);
     if (resolvedPath === undefined) {
-      if (specifier.startsWith('.')) unresolvedImports.push(specifier);
+      recordUnresolved(specifier, importDeclaration.getStartLineNumber());
       continue;
     }
 
@@ -185,7 +206,7 @@ function collectImports(
 
     const resolvedPath = resolveSpecifier(relativePath, specifier, knownFiles, aliasConfig);
     if (resolvedPath === undefined) {
-      if (specifier.startsWith('.')) unresolvedImports.push(specifier);
+      recordUnresolved(specifier, exportDeclaration.getStartLineNumber());
       continue;
     }
 
@@ -197,7 +218,7 @@ function collectImports(
     });
   }
 
-  return { imports, unresolvedImports };
+  return { imports, unresolvedImports, nonProjectImports };
 }
 
 function collectExports(sourceFile: SourceFile): ReadonlyArray<ProjectGraphExport> {
@@ -270,6 +291,15 @@ function findCycles(
   return cycles;
 }
 
+export interface ProjectGraphOptions {
+  /**
+   * Extra project-relative POSIX paths that imports may resolve to without becoming modules of
+   * the graph themselves. In PR mode the graph only parses the changed files, so an import of an
+   * unchanged file stays unresolved unless the full project inventory is passed here.
+   */
+  readonly resolvableFiles?: ReadonlyArray<string>;
+}
+
 /**
  * Builds the shared import/export graph for a project from `context.files`,
  * reading each file's content via `context.readFile`. Uses a dedicated,
@@ -278,12 +308,15 @@ function findCycles(
  * correctly; the project is discarded once the graph is built. Unparseable
  * files are skipped.
  */
-export async function buildProjectGraph(context: AuditContext): Promise<ProjectGraph> {
+export async function buildProjectGraph(
+  context: AuditContext,
+  options: ProjectGraphOptions = {},
+): Promise<ProjectGraph> {
   const gitignoreFilter = await createGitignoreFilter(context);
   const sourceFiles = await filterSourceFiles(context, gitignoreFilter, graphExtensions);
 
   const relativePaths = sourceFiles.map((file) => toRelativePosixPath(file, context.projectRoot));
-  const knownFiles = new Set(relativePaths);
+  const knownFiles = new Set([...relativePaths, ...(options.resolvableFiles ?? [])]);
   const aliasConfig = await loadPathAliasConfig(context);
 
   const project = new Project({
@@ -314,7 +347,7 @@ export async function buildProjectGraph(context: AuditContext): Promise<ProjectG
       continue;
     }
 
-    const { imports, unresolvedImports } = collectImports(
+    const { imports, unresolvedImports, nonProjectImports } = collectImports(
       sourceFile,
       relativePath,
       knownFiles,
@@ -325,6 +358,7 @@ export async function buildProjectGraph(context: AuditContext): Promise<ProjectG
       imports,
       exports: collectExports(sourceFile),
       unresolvedImports,
+      nonProjectImports,
     });
   }
 

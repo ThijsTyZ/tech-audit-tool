@@ -17,6 +17,7 @@ import {
   type Severity,
   type TechDebtConfig,
 } from '../types';
+import { validateCustomRules } from './customRulesConfig';
 import { resolveLayeredConfig } from './policyResolver';
 
 const defaultConfigFile = '.techauditrc.json';
@@ -1084,6 +1085,15 @@ function validateRemediationConfig(
   return Object.keys(sanitized).length === 0 ? undefined : sanitized;
 }
 
+type DefinedOnly<T> = { [Key in keyof T]?: Exclude<T[Key], undefined> };
+
+/** Copies only the defined entries, so absent sections stay absent (`exactOptionalPropertyTypes`). */
+function definedOnly<T extends Readonly<Record<string, unknown>>>(entries: T): DefinedOnly<T> {
+  return Object.fromEntries(
+    Object.entries(entries).filter(([, value]) => value !== undefined),
+  ) as DefinedOnly<T>;
+}
+
 function validateAndSanitizeConfig(config: AuditConfig, configPath: string): AuditConfig {
   const sanitizedWeights = validateCategoryWeights(config, configPath);
   const sanitizedAspectWeights = validateAspectWeights(config, configPath);
@@ -1117,6 +1127,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedTechDebt = validateTechDebtConfig(config, configPath);
   const sanitizedRemediation = validateRemediationConfig(config, configPath);
   const sanitizedPlugins = validateOptionalStringArray(config.plugins, 'plugins', configPath);
+  const sanitizedCustomRules = validateCustomRules(config.customRules, configPath);
 
   const hasWeightsChanged =
     sanitizedWeights !== config.weights || sanitizedAspectWeights !== config.aspectWeights;
@@ -1139,7 +1150,8 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     sanitizedBundleBudget !== config.bundleBudget ||
     sanitizedTechDebt !== config.techDebt ||
     sanitizedRemediation !== config.remediation ||
-    sanitizedPlugins !== config.plugins;
+    sanitizedPlugins !== config.plugins ||
+    sanitizedCustomRules !== config.customRules;
 
   if (!hasWeightsChanged && !hasScalarsChanged && !hasTimeoutsChanged && !hasNewFieldsChanged) {
     return config;
@@ -1168,7 +1180,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedBundleBudget === undefined ? {} : { bundleBudget: sanitizedBundleBudget }),
     ...(sanitizedTechDebt === undefined ? {} : { techDebt: sanitizedTechDebt }),
     ...(sanitizedRemediation === undefined ? {} : { remediation: sanitizedRemediation }),
-    ...(sanitizedPlugins === undefined ? {} : { plugins: sanitizedPlugins }),
+    ...definedOnly({ plugins: sanitizedPlugins, customRules: sanitizedCustomRules }),
   };
 }
 

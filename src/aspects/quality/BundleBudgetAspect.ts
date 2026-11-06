@@ -10,6 +10,7 @@ import {
   type AuditIssue,
   type BundleBudgetEntry,
 } from '../../types';
+import { globToRegExp } from '../../utils/glob';
 
 interface BundleAsset {
   // Path relative to the build output directory, always using forward slashes.
@@ -68,45 +69,6 @@ const maxListedAssets = 3;
 
 function toKilobytes(bytes: number): string {
   return `${(bytes / bytesPerKilobyte).toFixed(1)}KB`;
-}
-
-/**
- * Compiles a bundle-budget glob into a regular expression. `**` crosses path
- * separators, `*` stays within one segment and `?` matches a single character.
- */
-function globToRegExp(pattern: string): RegExp {
-  let source = '';
-  let index = 0;
-
-  while (index < pattern.length) {
-    const character = pattern[index];
-    if (character === '*') {
-      if (pattern[index + 1] === '*') {
-        // `**/` also matches zero directories, so `**/*.css` matches `main.css`.
-        if (pattern[index + 2] === '/') {
-          source += '(?:.*/)?';
-          index += 3;
-        } else {
-          source += '.*';
-          index += 2;
-        }
-        continue;
-      }
-      source += '[^/]*';
-      index += 1;
-      continue;
-    }
-    if (character === '?') {
-      source += '[^/]';
-      index += 1;
-      continue;
-    }
-    source +=
-      character === undefined ? '' : character.replaceAll(/[.+^${}()|[\]\\]/g, String.raw`\$&`);
-    index += 1;
-  }
-
-  return new RegExp(`^${source}$`);
 }
 
 export class BundleBudgetAspect implements AuditAspect {

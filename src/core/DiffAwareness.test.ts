@@ -136,6 +136,24 @@ describe('applyDiffAwareness', () => {
     expect(results[0]?.issues[0]?.severity).toBe('critical');
   });
 
+  it('should keep issues the aspect traced to the change at full severity', async () => {
+    const results = await applyDiffAwareness(
+      [
+        makeResult([
+          {
+            severity: 'high',
+            message: 'Required file deleted by this change',
+            isIntroducedByChange: true,
+          },
+        ]),
+      ],
+      makeContext({}, 'suppress'),
+    );
+
+    expect(results[0]?.issues).toHaveLength(1);
+    expect(results[0]?.issues[0]?.severity).toBe('high');
+  });
+
   it('should keep file-level issues on a changed file untouched', async () => {
     const results = await applyDiffAwareness(
       [makeResult([{ severity: 'high', message: 'File-level', filePath: 'src/app.ts' }])],
