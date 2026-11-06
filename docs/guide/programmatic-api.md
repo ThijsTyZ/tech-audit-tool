@@ -35,7 +35,10 @@ for (const aspect of result.aspects) {
 | `shouldApplySuppressions` | Remove issues in the baseline, marked as false positives, or below `gate.minConfidence`. Scores are not recalculated | `true`                                                        |
 
 Unlike the CLI, `runAudit` writes no report or SBOM (unless `config` sets `sbom.enabled: true`), posts nothing to a pull request, records no score
-history and does not set `process.exitCode`: gate on the returned score yourself. Progress is
+history and does not set `process.exitCode`: gate on the returned score yourself.
+Docker-based aspects passed in `aspectIds` are skipped when Docker is unavailable; they are
+listed in the result's `skippedAspects` with the reason and do not count towards
+`overallScore`. Progress is
 logged to the console while aspects run.
 
 ## With AI

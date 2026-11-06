@@ -32,6 +32,31 @@ export function isDockerRunning(): boolean {
   }
 }
 
+let cachedDockerStatus: { readonly unavailableReason: string | undefined } | undefined;
+
+/**
+ * Why Docker cannot be used right now (not installed, or the daemon is not running), or
+ * `undefined` when it can. Detected once per process; Docker-based aspects are skipped
+ * instead of failing when this returns a reason.
+ */
+export function getDockerUnavailableReason(): string | undefined {
+  if (cachedDockerStatus === undefined) {
+    let unavailableReason: string | undefined;
+    if (!isDockerAvailable()) {
+      unavailableReason = 'Docker is not installed (https://www.docker.com/get-started)';
+    } else if (!isDockerRunning()) {
+      unavailableReason = 'Docker is installed but its daemon is not running';
+    }
+    cachedDockerStatus = { unavailableReason };
+  }
+  return cachedDockerStatus.unavailableReason;
+}
+
+/** Forgets the detected Docker status, so the next call detects it again (for tests). */
+export function resetDockerStatusCache(): void {
+  cachedDockerStatus = undefined;
+}
+
 /**
  * Build Docker image for ESLint audit
  */

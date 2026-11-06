@@ -8,6 +8,8 @@ import {
   imageExists,
   runDockerContainer,
   ensureDockerImage,
+  getDockerUnavailableReason,
+  resetDockerStatusCache,
 } from './docker';
 
 vi.mock('node:child_process');
@@ -30,6 +32,37 @@ describe('docker utils', () => {
         throw new Error('Command failed');
       });
       expect(isDockerAvailable()).toBe(false);
+    });
+  });
+
+  describe('getDockerUnavailableReason', () => {
+    beforeEach(() => {
+      resetDockerStatusCache();
+    });
+
+    it('returns undefined when Docker is installed and running', () => {
+      expect(getDockerUnavailableReason()).toBeUndefined();
+    });
+
+    it('explains that Docker is not installed', () => {
+      vi.mocked(execSync).mockImplementation(() => {
+        throw new Error('command not found');
+      });
+      expect(getDockerUnavailableReason()).toContain('not installed');
+    });
+
+    it('explains that the Docker daemon is not running', () => {
+      vi.mocked(execSync).mockImplementation((command) => {
+        if (command === 'docker info') throw new Error('Cannot connect to the Docker daemon');
+        return '';
+      });
+      expect(getDockerUnavailableReason()).toContain('daemon is not running');
+    });
+
+    it('detects Docker once and reuses the result', () => {
+      getDockerUnavailableReason();
+      getDockerUnavailableReason();
+      expect(execSync).toHaveBeenCalledTimes(2); // docker --version + docker info, once
     });
   });
 

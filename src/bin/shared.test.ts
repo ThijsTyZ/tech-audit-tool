@@ -7,7 +7,7 @@ import { type AspectMetadata } from '../config/aspects';
 import { type AspectId, type AuditConfig } from '../types';
 import {
   type ProjectInfo,
-  assertDockerIsRunning,
+  assertSomeAspectCanRun,
   detectLernaPackages,
   detectNpmYarnWorkspaces,
   detectNxProjects,
@@ -20,11 +20,11 @@ import {
   selectIssuesOnly,
   selectProjectsToAudit,
   setNonInteractiveMode,
+  skipUnavailableDockerAspects,
 } from './shared';
 
 vi.mock('../utils/docker', () => ({
-  isDockerAvailable: vi.fn(),
-  isDockerRunning: vi.fn(),
+  getDockerUnavailableReason: vi.fn(),
 }));
 
 function makeAspectId(value: string): AspectId {
@@ -351,7 +351,7 @@ describe('monorepo detection', () => {
   });
 });
 
-describe('assertDockerIsRunning', () => {
+describe('skipUnavailableDockerAspects', () => {
   function makeAspectMetadata(
     overrides: Partial<AspectMetadata> & { id: AspectId },
   ): AspectMetadata {
@@ -380,62 +380,81 @@ describe('assertDockerIsRunning', () => {
     vi.restoreAllMocks();
   });
 
-  it('throws when Docker aspects are selected but Docker is not running', async () => {
-    const { isDockerAvailable, isDockerRunning } = await import('../utils/docker');
-    vi.mocked(isDockerAvailable).mockReturnValue(true);
-    vi.mocked(isDockerRunning).mockReturnValue(false);
+  it('keeps every aspect when Docker is available', async () => {
+    const { getDockerUnavailableReason } = await import('../utils/docker');
+    vi.mocked(getDockerUnavailableReason).mockReturnValue(undefined);
 
-    await expect(
-      assertDockerIsRunning(['strict-eslint' as AspectId], [dockerAspect, nonDockerAspect]),
-    ).rejects.toThrow('Docker is required but not running');
+    const selection = await skipUnavailableDockerAspects(
+      ['strict-eslint' as AspectId, 'typescript' as AspectId],
+      [dockerAspect, nonDockerAspect],
+    );
+
+    expect(selection).toEqual({
+      runnableAspectIds: ['strict-eslint', 'typescript'],
+      skippedAspects: [],
+    });
   });
 
-  it('throws when Docker aspects are selected but Docker is not installed', async () => {
-    const { isDockerAvailable } = await import('../utils/docker');
-    vi.mocked(isDockerAvailable).mockReturnValue(false);
+  it('skips the Docker aspects with the reason, and warns, when Docker is unavailable', async () => {
+    const { getDockerUnavailableReason } = await import('../utils/docker');
+    vi.mocked(getDockerUnavailableReason).mockReturnValue('Docker is not installed');
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
-    await expect(
-      assertDockerIsRunning(['strict-eslint' as AspectId], [dockerAspect, nonDockerAspect]),
-    ).rejects.toThrow('Docker is required but not installed');
+    const selection = await skipUnavailableDockerAspects(
+      ['strict-eslint' as AspectId, 'typescript' as AspectId],
+      [dockerAspect, nonDockerAspect],
+    );
+
+    expect(selection).toEqual({
+      runnableAspectIds: ['typescript'],
+      skippedAspects: [
+        {
+          aspectId: 'strict-eslint',
+          aspectName: 'Strict ESLint Audit',
+          reason: 'Docker is not installed',
+        },
+      ],
+    });
+    expect(String(warnSpy.mock.calls[0]?.[0])).toContain('Strict ESLint Audit');
   });
 
-  it('includes aspect names in the error message', async () => {
-    const { isDockerAvailable, isDockerRunning } = await import('../utils/docker');
-    vi.mocked(isDockerAvailable).mockReturnValue(true);
-    vi.mocked(isDockerRunning).mockReturnValue(false);
+  it('does not check Docker when no Docker aspects are selected', async () => {
+    const { getDockerUnavailableReason } = await import('../utils/docker');
+    vi.mocked(getDockerUnavailableReason).mockClear();
 
-    await expect(
-      assertDockerIsRunning(['strict-eslint' as AspectId], [dockerAspect, nonDockerAspect]),
-    ).rejects.toThrow('Strict ESLint Audit');
+    const selection = await skipUnavailableDockerAspects(
+      ['typescript' as AspectId],
+      [dockerAspect, nonDockerAspect],
+    );
+
+    expect(selection.runnableAspectIds).toEqual(['typescript']);
+    expect(getDockerUnavailableReason).not.toHaveBeenCalled();
+  });
+});
+
+describe('assertSomeAspectCanRun', () => {
+  const skipped = {
+    aspectId: 'strict-eslint' as AspectId,
+    aspectName: 'Strict ESLint Audit',
+    reason: 'Docker is not installed',
+  };
+
+  it('throws when every selected aspect was skipped', () => {
+    expect(() => {
+      assertSomeAspectCanRun({ runnableAspectIds: [], skippedAspects: [skipped] });
+    }).toThrow('Docker is not installed, and every selected aspect needs Docker');
   });
 
-  it('does not throw when Docker is running', async () => {
-    const { isDockerAvailable, isDockerRunning } = await import('../utils/docker');
-    vi.mocked(isDockerAvailable).mockReturnValue(true);
-    vi.mocked(isDockerRunning).mockReturnValue(true);
-
-    await expect(
-      assertDockerIsRunning(['strict-eslint' as AspectId], [dockerAspect, nonDockerAspect]),
-    ).resolves.toBeUndefined();
-  });
-
-  it('does not throw when no Docker aspects are selected', async () => {
-    await expect(
-      assertDockerIsRunning(['typescript' as AspectId], [dockerAspect, nonDockerAspect]),
-    ).resolves.toBeUndefined();
-  });
-
-  it('does not call Docker checks when no Docker aspects are selected', async () => {
-    const { isDockerAvailable, isDockerRunning } = await import('../utils/docker');
-    vi.mocked(isDockerAvailable).mockClear();
-    vi.mocked(isDockerAvailable).mockReturnValue(false);
-    vi.mocked(isDockerRunning).mockClear();
-    vi.mocked(isDockerRunning).mockReturnValue(false);
-
-    await assertDockerIsRunning(['typescript' as AspectId], [dockerAspect, nonDockerAspect]);
-
-    expect(isDockerAvailable).not.toHaveBeenCalled();
-    expect(isDockerRunning).not.toHaveBeenCalled();
+  it('passes when some aspects can still run, or nothing was skipped', () => {
+    expect(() => {
+      assertSomeAspectCanRun({
+        runnableAspectIds: ['typescript' as AspectId],
+        skippedAspects: [skipped],
+      });
+    }).not.toThrow();
+    expect(() => {
+      assertSomeAspectCanRun({ runnableAspectIds: [], skippedAspects: [] });
+    }).not.toThrow();
   });
 });
 
