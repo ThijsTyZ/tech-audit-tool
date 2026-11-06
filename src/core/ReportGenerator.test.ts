@@ -369,6 +369,27 @@ describe('reportGenerator', () => {
       expect(reportGenerator.generateMarkdown(result)).toContain(String.raw`| X | a \| b c |`);
     });
 
+    it('keeps the section in an issues-only report, also when there are no issues', () => {
+      const result = makeResult({
+        skippedAspects: [
+          {
+            aspectId: makeAspectId('strict-eslint'),
+            aspectName: 'Strict ESLint Audit',
+            reason: 'Docker is not installed',
+          },
+        ],
+      });
+      const markdown = reportGenerator.generateMarkdown(
+        result,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+      expect(markdown).toContain('| Strict ESLint Audit | Docker is not installed |');
+      expect(markdown).toContain('No issues found.');
+    });
+
     it('omits the section when nothing was skipped', () => {
       expect(reportGenerator.generateMarkdown(makeResult())).not.toContain('Skipped Aspects');
       expect(reportGenerator.generateMarkdown(makeResult({ skippedAspects: [] }))).not.toContain(

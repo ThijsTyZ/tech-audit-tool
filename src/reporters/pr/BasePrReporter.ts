@@ -103,14 +103,16 @@ export function buildIssueMarker(issue: AuditIssue): string {
 
 /**
  * Dedupe marker for the skipped-aspects notice, in the same format as `buildIssueMarker` so
- * the platforms' existing-marker scan picks it up. It changes when the set or a reason does.
+ * the platforms' existing-marker scan picks it up. It changes when the set or a reason does,
+ * not when the order does: that follows the aspect selection, which differs per run mode.
  */
 function buildSkippedAspectsMarker(skippedAspects: ReadonlyArray<SkippedAspect>): string {
+  const sortedEntries = skippedAspects
+    .map((aspect) => `${aspect.aspectId}:${aspect.reason}`)
+    .toSorted((first, second) => first.localeCompare(second, 'en'));
   // eslint-disable-next-line sonarjs/hashing -- non-cryptographic use: stable dedupe fingerprint
   const hash = createHash('sha1')
-    .update(
-      `skipped-aspects|${skippedAspects.map((aspect) => `${aspect.aspectId}:${aspect.reason}`).join('|')}`,
-    )
+    .update(`skipped-aspects|${sortedEntries.join('|')}`)
     .digest('hex')
     .slice(0, markerHashLength);
   return `<!-- tech-audit:${hash} -->`;

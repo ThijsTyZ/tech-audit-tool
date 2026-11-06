@@ -266,6 +266,22 @@ describe('htmlReporter', () => {
       expect(output).toContain('not included in the overall score');
     });
 
+    it('keeps the section in an issues-only report', () => {
+      const result: AuditResult = {
+        ...mockAuditResult,
+        skippedAspects: [
+          {
+            aspectId: 'strict-eslint' as AspectId,
+            aspectName: 'Strict ESLint Audit',
+            reason: 'Docker is not installed',
+          },
+        ],
+      };
+      const output = htmlReporter.generateHtml(result, mockAspectCategories, undefined, true);
+      expect(output).toContain('<td>Strict ESLint Audit</td><td>Docker is not installed</td>');
+      expect(output).not.toContain('class="score-card"');
+    });
+
     it('omits the section when nothing was skipped', () => {
       expect(htmlReporter.generateHtml(mockAuditResult)).not.toContain('Skipped Aspects');
     });

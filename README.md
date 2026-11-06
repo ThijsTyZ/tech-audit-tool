@@ -1489,8 +1489,9 @@ in CI without a build step) the aspect skips with an `info` note instead of fail
 The `--issues-only` flag (available on both `audit` and `review-pr`) strips everything that
 is not an issue from the `markdown` and `html` reports: scores, executive summary, roadmap,
 before-production checklist, summary table, per-aspect summaries and the files-scanned list.
-Only aspects that have issues are shown. This is handy for PR reviews where you just want to
-see what needs fixing. It combines with `--level` and `--min-confidence`:
+Only aspects that have issues are shown, plus the list of skipped aspects if any did not run, so
+a partial audit stays visible. This is handy for PR reviews where you just want to see what needs
+fixing. It combines with `--level` and `--min-confidence`:
 
 ```bash
 # Markdown report with only critical/high issues, nothing else

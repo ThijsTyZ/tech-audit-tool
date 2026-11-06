@@ -23,8 +23,10 @@ export const reportGenerator = {
     const prBadge = result.isPullRequestMode ? ' **[PR Review Mode]**' : '';
     const lines: Array<string> = [`# Tech Audit Report: ${result.projectName}${prBadge}`];
 
-    // Issues-only mode: skip all non-issue sections and render just the issues.
+    // Issues-only mode: skip all non-issue sections and render just the issues, but still say
+    // which aspects did not run: without them, "No issues found." would hide a partial audit.
     if (issuesOnly) {
+      this.addSkippedAspectsSection(lines, result);
       this.addIssuesOnlySection(lines, result);
       return lines.join('\n');
     }
