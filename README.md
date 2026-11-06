@@ -8,7 +8,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 85 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 86 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -78,6 +78,7 @@ The tool currently ships 85 audit aspects, organized by category. The canonical 
 - **Architecture Analysis (AI)** (`architecture-analysis`) — AI-powered architecture and design review
 - **Concern Separation** (`concern-separation`) — Detects API calls in components, global state, mixed state management
 - **SQL / Migration Quality** (`sql-migration-quality`) — Flags destructive migrations without a rollback path, foreign keys missing an index, `SELECT *` queries, and multi-statement writes without a transaction
+- **Custom Rules** (`custom-rules`) — Checks the declarative rules in the `customRules` config: forbidden imports, forbidden patterns, required files and file-length limits
 - **API Contract Validation** (`api-contract-validation`) — Validates OpenAPI/Swagger and GraphQL schema contracts, cross-checks them against implemented routes/resolvers, and flags breaking schema changes in PR mode
 
 ### Process
@@ -1015,6 +1016,60 @@ itself use `extends`; circular references are detected and ignored with a warnin
 Profiles still apply after merging, so `"profile"` set in a shared policy fills in any
 defaults the merged config leaves unset.
 
+### Custom Rules (no code)
+
+Simple organisation-specific rules need no plugin: declare them under `customRules` in
+`.techauditrc.json` and the built-in `custom-rules` aspect checks them.
+
+```json
+{
+  "customRules": [
+    {
+      "id": "no-legacy-in-features",
+      "type": "forbiddenImport",
+      "message": "Features must not import the legacy layer",
+      "severity": "high",
+      "files": ["src/features/**"],
+      "imports": ["src/legacy/**", "moment"]
+    },
+    {
+      "id": "no-console-log",
+      "type": "forbiddenPattern",
+      "message": "Use the logger instead of console.log",
+      "pattern": "console\\.log\\("
+    },
+    {
+      "id": "codeowners",
+      "type": "requiredFile",
+      "message": "A CODEOWNERS file is required",
+      "path": ".github/CODEOWNERS"
+    },
+    {
+      "id": "small-components",
+      "type": "maxFileLines",
+      "message": "Split components longer than 300 lines",
+      "files": ["src/components/**/*.{ts,tsx}"],
+      "maxLines": 300
+    }
+  ]
+}
+```
+
+| Type               | Rule-specific fields             | Checks                                                                                                                     |
+| ------------------ | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `forbiddenImport`  | `imports`                        | Imports (and `export … from`) matching a glob on the specifier or resolved project path; `lodash` also forbids `lodash/fp` |
+| `forbiddenPattern` | `pattern`, `flags` (`i m s u v`) | Every line matching the regular expression                                                                                 |
+| `requiredFile`     | `path` (path or glob)            | That the file exists, or that at least one file matches the glob                                                           |
+| `maxFileLines`     | `maxLines`                       | That no file in scope has more lines                                                                                       |
+
+Every rule has an `id`, a `message`, an optional `severity` (default `medium`) and an optional
+`recommendation`. All types except `requiredFile` take `files` / `exclude` globs (`**`, `*`, `?`,
+`{a,b}`); without `files` they apply to all source files (tests, vendor and build output
+excluded). Invalid rules and duplicate ids are skipped with a warning. In PR mode the
+file-scoped rules only inspect the changed files. Each violation deducts points by severity;
+without `customRules` the aspect scores 100. The full reference is in
+[`docs/guide/custom-rules.md`](docs/guide/custom-rules.md).
+
 ### Custom Aspects (plugins)
 
 Add your own checks without forking: list plugins under `plugins` in `.techauditrc.json`.
@@ -1395,7 +1450,7 @@ on growth beyond an allowed percentage versus a recorded baseline.
 | `maxRegressionPercent` | Allowed growth versus the baseline, per budget and for the total      | `10`                                                                |
 | `baselinePath`         | Where the last known-good sizes are recorded                          | `.techaudit-bundle-baseline.json`                                   |
 
-Patterns support `*` (within a path segment), `**` (across segments) and `?`. Because build
+Patterns support `*` (within a path segment), `**` (across segments), `?` and `{a,b}`. Because build
 tools put a content hash in asset names, patterns usually look like `**/index-*.js`.
 
 **Baseline workflow.** The first local run records the current sizes as the baseline; commit
