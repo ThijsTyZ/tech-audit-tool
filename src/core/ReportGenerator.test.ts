@@ -345,6 +345,38 @@ describe('reportGenerator', () => {
     });
   });
 
+  describe('skipped aspects section', () => {
+    it('lists skipped aspects with their reason and notes they are not scored', () => {
+      const result = makeResult({
+        skippedAspects: [
+          {
+            aspectId: makeAspectId('strict-eslint'),
+            aspectName: 'Strict ESLint Audit',
+            reason: 'Docker is not installed',
+          },
+        ],
+      });
+      const markdown = reportGenerator.generateMarkdown(result);
+      expect(markdown).toContain('## ⏭️ Skipped Aspects');
+      expect(markdown).toContain('not included in the overall score');
+      expect(markdown).toContain('| Strict ESLint Audit | Docker is not installed |');
+    });
+
+    it('escapes table-breaking characters in the reason', () => {
+      const result = makeResult({
+        skippedAspects: [{ aspectId: makeAspectId('x'), aspectName: 'X', reason: 'a | b\nc' }],
+      });
+      expect(reportGenerator.generateMarkdown(result)).toContain(String.raw`| X | a \| b c |`);
+    });
+
+    it('omits the section when nothing was skipped', () => {
+      expect(reportGenerator.generateMarkdown(makeResult())).not.toContain('Skipped Aspects');
+      expect(reportGenerator.generateMarkdown(makeResult({ skippedAspects: [] }))).not.toContain(
+        'Skipped Aspects',
+      );
+    });
+  });
+
   describe('files scanned section', () => {
     it('includes files scanned section when filesScanned is present', () => {
       const result = makeResult({

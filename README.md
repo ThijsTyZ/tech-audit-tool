@@ -134,6 +134,12 @@ npm install
 npm run build
 ```
 
+A few aspects (marked "via Docker" above) run their tooling in a Docker container. Without
+Docker — not installed, or the daemon is not running — those aspects are skipped with a warning
+instead of failing the audit: the report lists them under "Skipped Aspects" with the reason, and
+they are left out of the overall score. Only when every selected aspect needs Docker does the
+audit stop with an error.
+
 ## Usage
 
 You can run the audit tool using the npm script:

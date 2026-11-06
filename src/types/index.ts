@@ -61,6 +61,14 @@ export interface AspectResult {
   readonly issues: ReadonlyArray<AuditIssue>;
 }
 
+/** An aspect that was selected but not run, e.g. because Docker is unavailable. */
+export interface SkippedAspect {
+  readonly aspectId: AspectId;
+  readonly aspectName: string;
+  /** Why the aspect did not run, shown in the reports. */
+  readonly reason: string;
+}
+
 export interface ProductionReadiness {
   readonly level: number;
   readonly label: string;
@@ -126,6 +134,11 @@ export interface AuditResult {
   readonly qualityDebt?: QualityDebt;
   readonly techDebt?: TechDebtEstimate;
   readonly benchmark?: BenchmarkComparison;
+  /**
+   * Selected aspects that did not run, with the reason. They are left out of `aspects` and
+   * therefore of `overallScore`, so a missing prerequisite does not lower the score.
+   */
+  readonly skippedAspects?: ReadonlyArray<SkippedAspect>;
 }
 
 /** A single resolved import edge from one project file to another. */

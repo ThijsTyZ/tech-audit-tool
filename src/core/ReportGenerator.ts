@@ -42,6 +42,9 @@ export const reportGenerator = {
       '',
     );
 
+    // Aspects that did not run (e.g. Docker unavailable); they are not part of the score
+    this.addSkippedAspectsSection(lines, result);
+
     // Trend comparison
     if (scoreComparison !== undefined) {
       this.addTrendSection(lines, scoreComparison);
@@ -555,6 +558,31 @@ export const reportGenerator = {
     if (issue.recommendation) {
       lines.push(`  - Recommendation: ${issue.recommendation}`);
     }
+  },
+
+  addSkippedAspectsSection(lines: Array<string>, result: AuditResult): void {
+    const skipped = result.skippedAspects;
+    if (skipped === undefined || skipped.length === 0) {
+      return;
+    }
+
+    lines.push(
+      '## ⏭️ Skipped Aspects',
+      '',
+      'These aspects were selected but did not run. They are not included in the overall score.',
+      '',
+      '| Aspect | Reason |',
+      '|---|---|',
+      ...skipped.map(
+        (aspect) =>
+          `| ${this.escapeTableCell(aspect.aspectName)} | ${this.escapeTableCell(aspect.reason)} |`,
+      ),
+      '',
+    );
+  },
+
+  escapeTableCell(value: string): string {
+    return value.replaceAll('|', String.raw`\|`).replaceAll(/\r\n|\n|\r/gu, ' ');
   },
 
   addFilesScannedSection(lines: Array<string>, result: AuditResult): void {

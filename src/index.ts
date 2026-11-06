@@ -87,6 +87,7 @@ export {
   type RequiredFileRule,
   type SbomConfig,
   type Severity,
+  type SkippedAspect,
   type TechDebtConfig,
   type TechDebtEstimate,
 } from './types';

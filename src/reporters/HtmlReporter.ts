@@ -466,6 +466,8 @@ export const htmlReporter = {
       <div class="overall-score">${result.overallScore}</div>
     </div>
 
+    ${this.renderSkippedAspects(result)}
+
     ${this.renderExecutiveSummary(result)}
 
     ${this.renderQualityBudget(result, config)}
@@ -831,6 +833,27 @@ export const htmlReporter = {
         </div>
         ${blockersHtml}
         ${topIssuesHtml}
+      </div>
+    `;
+  },
+
+  renderSkippedAspects(result: AuditResult): string {
+    const skipped = result.skippedAspects;
+    if (skipped === undefined || skipped.length === 0) {
+      return '';
+    }
+
+    const rowsHtml = skipped
+      .map(
+        (aspect) =>
+          `<tr><td>${this.escapeHtml(aspect.aspectName)}</td><td>${this.escapeHtml(aspect.reason)}</td></tr>`,
+      )
+      .join('');
+    return `
+      <div class="score-card skipped-aspects" style="flex-direction: column; align-items: stretch;">
+        <h2 style="margin-top: 0;">⏭️ Skipped Aspects</h2>
+        <div class="meta">These aspects were selected but did not run. They are not included in the overall score.</div>
+        <table><thead><tr><th>Aspect</th><th>Reason</th></tr></thead><tbody>${rowsHtml}</tbody></table>
       </div>
     `;
   },
