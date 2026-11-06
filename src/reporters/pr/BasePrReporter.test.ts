@@ -65,6 +65,15 @@ describe('formatSkippedAspectsCommentBody', () => {
 
     expect(first).not.toBe(second);
   });
+
+  it('uses the same marker for the same set in a different order', () => {
+    const [first] = extractIssueMarkers([formatSkippedAspectsCommentBody(skippedAspects)]);
+    const [second] = extractIssueMarkers([
+      formatSkippedAspectsCommentBody(skippedAspects.toReversed()),
+    ]);
+
+    expect(first).toBe(second);
+  });
 });
 
 describe('createInlinePoster with skipped aspects', () => {

@@ -457,7 +457,7 @@ export const htmlReporter = {
 
     ${
       issuesOnly
-        ? ''
+        ? this.renderSkippedAspects(result)
         : `<div class="score-card">
       <div>
         <h2>Overall Score</h2>
