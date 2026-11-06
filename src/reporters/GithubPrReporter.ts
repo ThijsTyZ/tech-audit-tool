@@ -124,9 +124,10 @@ async function fetchCommentBodies(apiUrl: string, token: string): Promise<Readon
     // Dedupe is best-effort — never fail the run because comments could not be listed
     if (!response.ok) break;
 
-    const comments = (await response.json()) as ReadonlyArray<{ readonly body?: string }>;
+    // A review without a body has `body: null` or an empty string
+    const comments = (await response.json()) as ReadonlyArray<{ readonly body?: string | null }>;
     for (const comment of comments) {
-      if (comment.body !== undefined) {
+      if (typeof comment.body === 'string') {
         bodies.push(comment.body);
       }
     }
@@ -145,6 +146,8 @@ async function fetchExistingMarkers(
   const endpoints = [
     `https://api.github.com/repos/${owner}/${repo}/pulls/${pullRequestNumber}/comments`,
     `https://api.github.com/repos/${owner}/${repo}/issues/${pullRequestNumber}/comments`,
+    // The first summary body is posted as the review body when there are inline comments
+    `https://api.github.com/repos/${owner}/${repo}/pulls/${pullRequestNumber}/reviews`,
   ];
 
   const markers = new Set<string>();
@@ -598,8 +601,9 @@ export const githubPrReporter: PrReporter<string> = createPrReporter({
       changeRequestLabel: 'PR',
       summaryTarget: 'PR summary comment',
       async publish(comments): Promise<void> {
-        // Bundled summary style yields at most one summary body.
-        const [summaryBody] = comments.summary;
+        // Bundled summary style yields at most one issue summary body; a skipped-aspects
+        // notice may follow it as a separate comment.
+        const [summaryBody, ...extraSummaryBodies] = comments.summary;
 
         if (comments.inline.length > 0) {
           await sendInlineReview(
@@ -617,6 +621,9 @@ export const githubPrReporter: PrReporter<string> = createPrReporter({
           );
         } else if (summaryBody !== undefined) {
           await sendRequest(owner, repo, summaryBody, token, pullRequestNumber);
+        }
+        for (const body of extraSummaryBodies) {
+          await sendRequest(owner, repo, body, token, pullRequestNumber);
         }
 
         for (const { issue, body } of comments.fileLevel) {

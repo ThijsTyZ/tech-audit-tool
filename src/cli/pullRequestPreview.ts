@@ -3,6 +3,7 @@ import chalk from 'chalk';
 import {
   type BatchPostResult,
   type CommentPlacement,
+  type InlinePoster,
   type PostPlan,
 } from '../reporters/pr/BasePrReporter';
 import { type AuditIssue, type AuditResult } from '../types';
@@ -94,12 +95,19 @@ export function logBatchResult(batchResult: BatchPostResult): void {
   if (parts.length > 0) {
     console.log(chalk.green(`✓ Posted ${parts.join(', ')} comment(s)`));
   }
+  if (batchResult.hasPostedSkippedAspectsNotice === true) {
+    console.log(chalk.green('✓ Posted a notice listing the skipped aspects'));
+  }
   if (batchResult.skippedAlreadyPosted > 0) {
     console.log(
       chalk.dim(`⏭ Skipped ${String(batchResult.skippedAlreadyPosted)} already posted issue(s)`),
     );
   }
-  if (parts.length === 0 && batchResult.skippedAlreadyPosted === 0) {
+  if (
+    parts.length === 0 &&
+    batchResult.skippedAlreadyPosted === 0 &&
+    batchResult.hasPostedSkippedAspectsNotice !== true
+  ) {
     console.log(chalk.dim('Nothing to post.'));
   }
 }
@@ -120,4 +128,22 @@ export function computeFingerprintsByIssue(result: AuditResult): ReadonlyMap<Aud
     }
   }
   return fingerprints;
+}
+
+/**
+ * Posts only the skipped-aspects notice (or prints it in a dry run) on the paths that end
+ * without posting any issue, so a partial audit is still announced on the PR.
+ */
+export async function postSkippedAspectsNotice(
+  poster: InlinePoster,
+  result: AuditResult,
+  isDryRun: boolean,
+): Promise<void> {
+  const skippedAspects = result.skippedAspects ?? [];
+  if (skippedAspects.length === 0) return;
+  if (isDryRun) {
+    printDryRunPlan(poster.renderPlan([], undefined, undefined, skippedAspects));
+    return;
+  }
+  logBatchResult(await poster.postBatch([], undefined, undefined, skippedAspects));
 }
