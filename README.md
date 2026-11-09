@@ -1388,6 +1388,38 @@ Aspects whose inputs live outside the scanned file set, or that write an artifac
 caching and always re-run: `bundle-budget` (reads the build output, which is excluded from the
 scanned files) and `sbom` (writes the SBOM file).
 
+### Profiling Aspect Timings
+
+To find out which aspects make an audit slow or memory-hungry, pass `--profile-timings`
+(available on both `audit` and `review-pr`). After the aspects finish, a table lists each
+aspect's wall-clock duration, the part of it spent waiting on AI calls, and its peak heap
+growth, slowest first. Aspects served from the [result cache](#result-caching) did not run and
+are listed as `cached`.
+
+```bash
+npm run audit -- --profile-timings
+npm run audit -- --profile-timings --report json   # also writes the timings to the JSON report
+```
+
+The same numbers are stored in `aspectTimings` of the result, so they are part of the `json`
+report:
+
+```json
+{
+  "aspectId": "strict-eslint",
+  "aspectName": "Strict ESLint Audit",
+  "durationMs": 12400,
+  "aiDurationMs": 0,
+  "peakHeapDeltaBytes": 89128960,
+  "isCached": false
+}
+```
+
+AI time counts overlapping calls once, so it never exceeds the duration. Aspects run
+concurrently by default (`concurrency`, default 5), so durations include waiting for shared CPU
+and the heap is shared by the whole process. Set `"concurrency": 1` in `.techauditrc.json` for
+accurate per-aspect numbers.
+
 ### SBOM Generation
 
 The `sbom` aspect writes a [CycloneDX](https://cyclonedx.org/) 1.5 SBOM describing every

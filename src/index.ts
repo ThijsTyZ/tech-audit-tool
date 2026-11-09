@@ -46,6 +46,7 @@ export { OpenAiService } from './services/OpenAiService';
 export {
   type AspectId,
   type AspectResult,
+  type AspectTiming,
   type AuditAspect,
   type AuditCategory,
   type AuditConfig,

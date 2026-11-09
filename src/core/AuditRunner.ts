@@ -8,7 +8,9 @@ import {
   type AuditContext,
   type AuditCategory,
   type AspectId,
+  type AspectTiming,
 } from '../types';
+import { cachedAspectTiming, startAspectProfile } from './AspectProfiler';
 import { applyDiffAwareness } from './DiffAwareness';
 import { computeProductionReadiness } from './ProductionReadinessCalculator';
 import { computeQualityDebt } from './QualityDebt';
@@ -29,7 +31,15 @@ export interface AuditRunnerOptions {
    * @internal
    */
   readonly cache?: ResultCache;
+  /**
+   * Record each aspect's wall-clock time, AI time and peak heap growth in
+   * `AuditResult.aspectTimings` (`--profile-timings`).
+   */
+  readonly shouldProfileTimings?: boolean;
 }
+
+/** Per-aspect timings collected during one run, indexed like the registered aspects. */
+type TimingSlots = Array<AspectTiming | undefined>;
 
 class AspectTimeoutError extends Error {
   public constructor(aspectName: string, timeoutSeconds: number) {
@@ -84,7 +94,16 @@ export class AuditRunner {
     );
 
     const cacheContext = await this.resolveCacheContext(context, options?.cache);
-    const rawResults = await this.runAspectsParallel(context, concurrency, cacheContext);
+    const timingSlots: TimingSlots | undefined =
+      options?.shouldProfileTimings === true
+        ? Array.from<AspectTiming | undefined>({ length: total })
+        : undefined;
+    const rawResults = await this.runAspectsParallel(
+      context,
+      concurrency,
+      cacheContext,
+      timingSlots,
+    );
     // The security score cap must see original severities: diff-aware demotion is a
     // PR-mode reporting concern and must not let a critical security issue escape the
     // cap just because it sits outside the diff.
@@ -130,6 +149,13 @@ export class AuditRunner {
       productionReadiness,
       filesScanned,
       ...(qualityDebt === undefined ? {} : { qualityDebt }),
+      ...(timingSlots === undefined
+        ? {}
+        : {
+            aspectTimings: timingSlots.filter(
+              (timing): timing is AspectTiming => timing !== undefined,
+            ),
+          }),
     };
   }
 
@@ -165,6 +191,7 @@ export class AuditRunner {
     context: AuditContext,
     concurrency: number,
     cacheContext: CacheContext | undefined,
+    timingSlots: TimingSlots | undefined,
   ): Promise<ReadonlyArray<AspectResult>> {
     const total = this.aspects.length;
     if (total === 0) {
@@ -187,6 +214,7 @@ export class AuditRunner {
           index,
           total,
           cacheContext,
+          timingSlots,
         );
       }
     };
@@ -204,6 +232,7 @@ export class AuditRunner {
     index: number,
     total: number,
     cacheContext: CacheContext | undefined,
+    timingSlots: TimingSlots | undefined,
   ): Promise<AspectResult> {
     const position = `${(index + 1).toString()}/${total.toString()}`;
 
@@ -213,11 +242,13 @@ export class AuditRunner {
       : undefined;
     if (cached !== undefined) {
       console.log(`Using cached result for aspect ${position}: ${aspect.name}`);
+      if (timingSlots !== undefined) timingSlots[index] = cachedAspectTiming(aspect);
       return cached;
     }
 
     const timeoutMs = this.resolveTimeout(aspect, context.config);
     console.log(`Starting aspect ${position}: ${aspect.name}`);
+    const profile = timingSlots === undefined ? undefined : startAspectProfile(context);
 
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
 
@@ -229,7 +260,7 @@ export class AuditRunner {
     });
 
     try {
-      const result = await Promise.race([aspect.run(context), timeoutPromise]);
+      const result = await Promise.race([aspect.run(profile?.context ?? context), timeoutPromise]);
       console.log(
         `Completed aspect ${position}: ${aspect.name} (score: ${result.score.toString()})`,
       );
@@ -270,6 +301,9 @@ export class AuditRunner {
       };
     } finally {
       clearTimeout(timeoutHandle);
+      if (profile !== undefined && timingSlots !== undefined) {
+        timingSlots[index] = profile.finish(aspect);
+      }
     }
   }
 
