@@ -1,0 +1,184 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  createInlinePoster,
+  createPrReporter,
+  extractIssueMarkers,
+  formatSkippedAspectsCommentBody,
+  type PrPlatformAdapter,
+  type RenderedComments,
+} from './BasePrReporter';
+import { type AspectId, type AuditIssue, type SkippedAspect } from '../../types';
+
+const skippedAspects: ReadonlyArray<SkippedAspect> = [
+  {
+    aspectId: 'strict-eslint' as AspectId,
+    aspectName: 'Strict ESLint Audit',
+    reason: 'Docker is not installed',
+  },
+  {
+    aspectId: 'sonarjs' as AspectId,
+    aspectName: 'SonarJS Analysis',
+    reason: 'Docker is not installed',
+  },
+];
+
+function createAdapter(
+  existingCommentBodies: ReadonlyArray<string> = [],
+): PrPlatformAdapter & { readonly published: Array<RenderedComments> } {
+  const published: Array<RenderedComments> = [];
+  return {
+    published,
+    diffLines: new Map([['src/app.ts', new Set([3])]]),
+    existingMarkers: extractIssueMarkers(existingCommentBodies),
+    format: {
+      buildPermalink: (filePath: string): string => `https://example.test/${filePath}`,
+      falsePositiveHint: 'reply',
+      canUseSuggestionBlocks: false,
+    },
+    canPostPositionedComments: true,
+    summaryStyle: 'bundled',
+    changeRequestLabel: 'PR',
+    summaryTarget: 'PR summary comment',
+    publish: (comments): Promise<void> => {
+      published.push(comments);
+      return Promise.resolve();
+    },
+  };
+}
+
+describe('formatSkippedAspectsCommentBody', () => {
+  it('lists every skipped aspect with its reason and a dedupe marker', () => {
+    const body = formatSkippedAspectsCommentBody(skippedAspects);
+
+    expect(body).toContain('2 aspect(s) did not run');
+    expect(body).toContain('- **Strict ESLint Audit**: Docker is not installed');
+    expect(body).toContain('- **SonarJS Analysis**: Docker is not installed');
+    expect(extractIssueMarkers([body]).size).toBe(1);
+  });
+
+  it('uses a different marker when the skipped set changes', () => {
+    const [first] = extractIssueMarkers([formatSkippedAspectsCommentBody(skippedAspects)]);
+    const [second] = extractIssueMarkers([
+      formatSkippedAspectsCommentBody(skippedAspects.slice(0, 1)),
+    ]);
+
+    expect(first).not.toBe(second);
+  });
+
+  it('uses the same marker for the same set in a different order', () => {
+    const [first] = extractIssueMarkers([formatSkippedAspectsCommentBody(skippedAspects)]);
+    const [second] = extractIssueMarkers([
+      formatSkippedAspectsCommentBody(skippedAspects.toReversed()),
+    ]);
+
+    expect(first).toBe(second);
+  });
+});
+
+describe('createInlinePoster with skipped aspects', () => {
+  const summaryIssue: AuditIssue = { message: 'Project-wide issue', severity: 'low' };
+
+  it('publishes the notice as a summary comment after the issue summary', async () => {
+    const adapter = createAdapter();
+    const poster = createInlinePoster(adapter);
+
+    const result = await poster.postBatch([summaryIssue], undefined, undefined, skippedAspects);
+
+    const summaries = adapter.published[0]?.summary ?? [];
+    expect(summaries).toHaveLength(2);
+    expect(summaries[0]).toContain('Project-wide issue');
+    expect(summaries[1]).toContain('Strict ESLint Audit');
+    expect(result).toMatchObject({ postedSummary: 1, hasPostedSkippedAspectsNotice: true });
+  });
+
+  it('publishes the notice on its own when there are no issues', async () => {
+    const adapter = createAdapter();
+
+    await createInlinePoster(adapter).postBatch([], undefined, undefined, skippedAspects);
+
+    expect(adapter.published[0]?.summary).toEqual([
+      formatSkippedAspectsCommentBody(skippedAspects),
+    ]);
+  });
+
+  it('skips a notice that is already on the PR', async () => {
+    const adapter = createAdapter([formatSkippedAspectsCommentBody(skippedAspects)]);
+
+    const result = await createInlinePoster(adapter).postBatch(
+      [],
+      undefined,
+      undefined,
+      skippedAspects,
+    );
+
+    expect(adapter.published[0]?.summary).toEqual([]);
+    expect(result.hasPostedSkippedAspectsNotice).toBeUndefined();
+  });
+
+  it('includes the notice in a dry-run plan', () => {
+    const plan = createInlinePoster(createAdapter()).renderPlan(
+      [],
+      undefined,
+      undefined,
+      skippedAspects,
+    );
+
+    expect(plan.comments).toEqual([
+      {
+        placement: 'summary',
+        target: 'PR summary comment',
+        body: formatSkippedAspectsCommentBody(skippedAspects),
+      },
+    ]);
+  });
+});
+
+describe('createPrReporter.postInlineComments', () => {
+  function createReporter(adapter: PrPlatformAdapter): ReturnType<
+    typeof createPrReporter<string>
+  > & {
+    readonly createAdapter: ReturnType<typeof vi.fn>;
+  } {
+    const createAdapterMock = vi.fn(() => Promise.resolve(adapter));
+    return {
+      ...createPrReporter<string>({
+        getPullRequestUrl: () => Promise.resolve('https://example.test/pr/1'),
+        postReport: () => Promise.resolve(),
+        createAdapter: createAdapterMock,
+      }),
+      createAdapter: createAdapterMock,
+    };
+  }
+
+  const baseResult = {
+    projectName: 'project',
+    timestamp: '2026-01-01T00:00:00',
+    aspects: [],
+    overallScore: 90,
+  };
+
+  it('posts the skipped-aspects notice when there are no issues to post', async () => {
+    const adapter = createAdapter();
+    const reporter = createReporter(adapter);
+
+    const result = await reporter.postInlineComments(
+      { ...baseResult, skippedAspects },
+      'token',
+      '1',
+      undefined,
+      [],
+    );
+
+    expect(result.hasPostedSkippedAspectsNotice).toBe(true);
+    expect(adapter.published).toHaveLength(1);
+  });
+
+  it('does not contact the platform when there is nothing to post', async () => {
+    const reporter = createReporter(createAdapter());
+
+    await reporter.postInlineComments(baseResult, 'token', '1', undefined, []);
+
+    expect(reporter.createAdapter).not.toHaveBeenCalled();
+  });
+});

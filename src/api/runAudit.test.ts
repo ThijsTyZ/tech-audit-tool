@@ -2,11 +2,18 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Imports only from the package entry point, like a library consumer would.
 import * as publicApi from '../index';
 import { runAudit, type AuditResult, type RunAuditOptions } from '../index';
+
+const dockerStatus = vi.hoisted(() => ({ unavailableReason: undefined as string | undefined }));
+
+vi.mock('../utils/docker', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getDockerUnavailableReason: (): string | undefined => dockerStatus.unavailableReason,
+}));
 
 describe('runAudit (public API)', () => {
   let projectPath: string;
@@ -43,6 +50,39 @@ describe('runAudit (public API)', () => {
     ]);
     expect(result.isPullRequestMode).toBe(false);
     expect(result.techDebt).toBeDefined();
+    expect(result.skippedAspects).toBeUndefined();
+  });
+
+  describe('without Docker', () => {
+    beforeEach(() => {
+      dockerStatus.unavailableReason = 'Docker is not installed';
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      dockerStatus.unavailableReason = undefined;
+      vi.restoreAllMocks();
+    });
+
+    it('skips the Docker-based aspects with the reason and leaves them out of the score', async () => {
+      const result = await audit({ aspectIds: ['todo-comments', 'strict-eslint'] });
+
+      expect(result.aspects.map((aspect) => aspect.aspectId)).toEqual(['todo-comments']);
+      expect(result.skippedAspects).toEqual([
+        {
+          aspectId: 'strict-eslint',
+          aspectName: 'Strict ESLint Audit',
+          reason: 'Docker is not installed',
+        },
+      ]);
+      expect(result.overallScore).toBe(result.aspects[0]?.score);
+    });
+
+    it('fails when every selected aspect needs Docker', async () => {
+      await expect(audit({ aspectIds: ['strict-eslint'] })).rejects.toThrow(
+        'every selected aspect needs Docker',
+      );
+    });
   });
 
   it('writes nothing into the project by default', async () => {

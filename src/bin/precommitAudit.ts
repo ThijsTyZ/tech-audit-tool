@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { filterAspectsByConfig } from './shared';
+import { filterAspectsByConfig, skipUnavailableDockerAspects } from './shared';
 import { getAvailableAspects } from '../config/aspects';
 import { isFastModeEligible } from '../config/fastAspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
@@ -176,9 +176,13 @@ export async function runPrecommitAudit(options: PrecommitOptions): Promise<void
     (aspect) => aspect.relevance === undefined || aspect.relevance(projectProfile),
   );
 
-  const selectedAspectIds = filterAspectsByConfig(
-    relevantAspects.map((aspect) => aspect.id),
-    config,
+  // `--all-pr-aspects` can select Docker-based aspects; skip them (with a warning) without Docker.
+  const { runnableAspectIds: selectedAspectIds } = await skipUnavailableDockerAspects(
+    filterAspectsByConfig(
+      relevantAspects.map((aspect) => aspect.id),
+      config,
+    ),
+    relevantAspects,
   );
 
   if (selectedAspectIds.length === 0) {

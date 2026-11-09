@@ -8,6 +8,7 @@ import {
   type Confidence,
   type FixSuggestion,
   type Severity,
+  type SkippedAspect,
 } from '../../types';
 import { getLanguageFromFilePath } from '../../utils/languageDetection';
 
@@ -41,6 +42,8 @@ export interface BatchPostResult {
   readonly postedFileLevel: number;
   readonly postedSummary: number;
   readonly skippedAlreadyPosted: number;
+  /** Whether a notice listing the aspects that did not run (e.g. no Docker) was posted. */
+  readonly hasPostedSkippedAspectsNotice?: boolean;
 }
 
 export interface PlannedComment {
@@ -63,15 +66,21 @@ export interface FalsePositiveMark {
 export interface InlinePoster {
   readonly getPlacement: (issue: AuditIssue) => CommentPlacement;
   readonly isAlreadyPosted: (issue: AuditIssue) => boolean;
+  /**
+   * `skippedAspects` (e.g. Docker-based aspects without Docker) are announced in one summary
+   * comment alongside the issues, once per distinct set: a rerun with the same set skips it.
+   */
   readonly renderPlan: (
     issues: ReadonlyArray<AuditIssue>,
     fixes?: ReadonlyMap<AuditIssue, FixSuggestion>,
     fingerprints?: ReadonlyMap<AuditIssue, string>,
+    skippedAspects?: ReadonlyArray<SkippedAspect>,
   ) => PostPlan;
   readonly postBatch: (
     issues: ReadonlyArray<AuditIssue>,
     fixes?: ReadonlyMap<AuditIssue, FixSuggestion>,
     fingerprints?: ReadonlyMap<AuditIssue, string>,
+    skippedAspects?: ReadonlyArray<SkippedAspect>,
   ) => Promise<BatchPostResult>;
 }
 
@@ -90,6 +99,36 @@ export function buildIssueMarker(issue: AuditIssue): string {
     .digest('hex')
     .slice(0, markerHashLength);
   return `<!-- tech-audit:${hash} -->`;
+}
+
+/**
+ * Dedupe marker for the skipped-aspects notice, in the same format as `buildIssueMarker` so
+ * the platforms' existing-marker scan picks it up. It changes when the set or a reason does,
+ * not when the order does: that follows the aspect selection, which differs per run mode.
+ */
+function buildSkippedAspectsMarker(skippedAspects: ReadonlyArray<SkippedAspect>): string {
+  const sortedEntries = skippedAspects
+    .map((aspect) => `${aspect.aspectId}:${aspect.reason}`)
+    .toSorted((first, second) => first.localeCompare(second, 'en'));
+  // eslint-disable-next-line sonarjs/hashing -- non-cryptographic use: stable dedupe fingerprint
+  const hash = createHash('sha1')
+    .update(`skipped-aspects|${sortedEntries.join('|')}`)
+    .digest('hex')
+    .slice(0, markerHashLength);
+  return `<!-- tech-audit:${hash} -->`;
+}
+
+/** Summary comment listing the aspects that were selected but did not run, with the reason. */
+export function formatSkippedAspectsCommentBody(
+  skippedAspects: ReadonlyArray<SkippedAspect>,
+): string {
+  return [
+    `> ⏭️ ${String(skippedAspects.length)} aspect(s) did not run, so this review is partial. They are not included in the score.`,
+    '',
+    ...skippedAspects.map((aspect) => `- **${aspect.aspectName}**: ${aspect.reason}`),
+    '',
+    buildSkippedAspectsMarker(skippedAspects),
+  ].join('\n');
 }
 
 /**
@@ -432,14 +471,27 @@ export function createInlinePoster(adapter: PrPlatformAdapter): InlinePoster {
     }));
   }
 
+  function renderSkippedAspectsNotice(
+    skippedAspects: ReadonlyArray<SkippedAspect> | undefined,
+  ): PlannedSummary | undefined {
+    if (skippedAspects === undefined || skippedAspects.length === 0) return undefined;
+    if (existingMarkers.has(buildSkippedAspectsMarker(skippedAspects))) return undefined;
+    return {
+      target: adapter.summaryTarget,
+      body: formatSkippedAspectsCommentBody(skippedAspects),
+    };
+  }
+
   function render(
     issues: ReadonlyArray<AuditIssue>,
     fixes?: ReadonlyMap<AuditIssue, FixSuggestion>,
     fingerprints?: ReadonlyMap<AuditIssue, string>,
+    skippedAspects?: ReadonlyArray<SkippedAspect>,
   ): {
     readonly categorized: CategorizedIssues;
     readonly comments: RenderedComments;
     readonly summaries: ReadonlyArray<PlannedSummary>;
+    readonly hasSkippedAspectsNotice: boolean;
   } {
     const categorized = categorizeIssues(issues);
     function renderIssue<IssueType extends AuditIssue>(
@@ -450,10 +502,15 @@ export function createInlinePoster(adapter: PrPlatformAdapter): InlinePoster {
         body: formatInlineCommentBody(issue, format, fixes?.get(issue), fingerprints?.get(issue)),
       };
     }
-    const summaries = renderSummaries(categorized.summaryIssues, fixes, fingerprints);
+    const skippedAspectsNotice = renderSkippedAspectsNotice(skippedAspects);
+    const summaries = [
+      ...renderSummaries(categorized.summaryIssues, fixes, fingerprints),
+      ...(skippedAspectsNotice === undefined ? [] : [skippedAspectsNotice]),
+    ];
     return {
       categorized,
       summaries,
+      hasSkippedAspectsNotice: skippedAspectsNotice !== undefined,
       comments: {
         inline: categorized.inlineIssues.map((issue) => renderIssue(issue)),
         fileLevel: categorized.fileLevelIssues.map((issue) => renderIssue(issue)),
@@ -466,8 +523,13 @@ export function createInlinePoster(adapter: PrPlatformAdapter): InlinePoster {
     getPlacement,
     isAlreadyPosted,
 
-    renderPlan(issues, fixes, fingerprints): PostPlan {
-      const { categorized, comments, summaries } = render(issues, fixes, fingerprints);
+    renderPlan(issues, fixes, fingerprints, skippedAspects): PostPlan {
+      const { categorized, comments, summaries } = render(
+        issues,
+        fixes,
+        fingerprints,
+        skippedAspects,
+      );
       return {
         comments: [
           ...comments.inline.map(({ issue, body }) => ({
@@ -486,14 +548,20 @@ export function createInlinePoster(adapter: PrPlatformAdapter): InlinePoster {
       };
     },
 
-    async postBatch(issues, fixes, fingerprints): Promise<BatchPostResult> {
-      const { categorized, comments } = render(issues, fixes, fingerprints);
+    async postBatch(issues, fixes, fingerprints, skippedAspects): Promise<BatchPostResult> {
+      const { categorized, comments, hasSkippedAspectsNotice } = render(
+        issues,
+        fixes,
+        fingerprints,
+        skippedAspects,
+      );
       await adapter.publish(comments);
       return {
         postedInline: categorized.inlineIssues.length,
         postedFileLevel: categorized.fileLevelIssues.length,
         postedSummary: categorized.summaryIssues.length,
         skippedAlreadyPosted: categorized.skippedAlreadyPosted,
+        ...(hasSkippedAspectsNotice ? { hasPostedSkippedAspectsNotice: true } : {}),
       };
     },
   };
@@ -595,7 +663,7 @@ export function createPrReporter<TokenType>(
     createInlinePoster: createPoster,
 
     async postInlineComments(
-      _result,
+      result,
       token,
       pullRequestNumber,
       projectRoot,
@@ -603,11 +671,12 @@ export function createPrReporter<TokenType>(
       fixes,
       fingerprints,
     ): Promise<BatchPostResult> {
-      if (issuesToPost.length === 0) {
+      const skippedAspects = result.skippedAspects ?? [];
+      if (issuesToPost.length === 0 && skippedAspects.length === 0) {
         return { postedInline: 0, postedFileLevel: 0, postedSummary: 0, skippedAlreadyPosted: 0 };
       }
       const poster = await createPoster(token, pullRequestNumber, projectRoot);
-      return poster.postBatch(issuesToPost, fixes, fingerprints);
+      return poster.postBatch(issuesToPost, fixes, fingerprints, skippedAspects);
     },
   };
 }

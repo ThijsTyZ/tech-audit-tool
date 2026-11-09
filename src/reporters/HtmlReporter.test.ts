@@ -248,6 +248,45 @@ describe('htmlReporter', () => {
     });
   });
 
+  describe('generateHtml with skipped aspects', () => {
+    it('renders the skipped aspects with an escaped reason', () => {
+      const result: AuditResult = {
+        ...mockAuditResult,
+        skippedAspects: [
+          {
+            aspectId: 'strict-eslint' as AspectId,
+            aspectName: 'Strict ESLint Audit',
+            reason: 'Docker <missing>',
+          },
+        ],
+      };
+      const output = htmlReporter.generateHtml(result);
+      expect(output).toContain('Skipped Aspects');
+      expect(output).toContain('<td>Strict ESLint Audit</td><td>Docker &lt;missing&gt;</td>');
+      expect(output).toContain('not included in the overall score');
+    });
+
+    it('keeps the section in an issues-only report', () => {
+      const result: AuditResult = {
+        ...mockAuditResult,
+        skippedAspects: [
+          {
+            aspectId: 'strict-eslint' as AspectId,
+            aspectName: 'Strict ESLint Audit',
+            reason: 'Docker is not installed',
+          },
+        ],
+      };
+      const output = htmlReporter.generateHtml(result, mockAspectCategories, undefined, true);
+      expect(output).toContain('<td>Strict ESLint Audit</td><td>Docker is not installed</td>');
+      expect(output).not.toContain('class="score-card"');
+    });
+
+    it('omits the section when nothing was skipped', () => {
+      expect(htmlReporter.generateHtml(mockAuditResult)).not.toContain('Skipped Aspects');
+    });
+  });
+
   describe('generateHtml with quality budget', () => {
     it('does not include a quality budget section when qualityDebt is absent', () => {
       const output = htmlReporter.generateHtml(mockAuditResult);

@@ -28,4 +28,8 @@ export {
   type PackageJson,
   type ProjectInfo,
 } from '../cli/options';
-export { assertDockerIsRunning, auditProject } from '../cli/auditProject';
+export {
+  assertSomeAspectCanRun,
+  auditProject,
+  skipUnavailableDockerAspects,
+} from '../cli/auditProject';

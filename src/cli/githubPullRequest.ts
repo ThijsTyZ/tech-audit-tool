@@ -5,6 +5,7 @@ import {
   computeFingerprintsByIssue,
   formatIssueLocation,
   logBatchResult,
+  postSkippedAspectsNotice,
   printDryRunPlan,
   printIssuePreview,
   severityColor,
@@ -32,6 +33,7 @@ async function selectAndPostIssues(
   const allIssues = result.aspects.flatMap((aspect) => [...aspect.issues]);
   if (allIssues.length === 0) {
     console.log(chalk.green('No issues found — nothing to post.'));
+    await postSkippedAspectsNotice(poster, result, options.dryRun === true);
     return;
   }
   const fingerprints = computeFingerprintsByIssue(result);
@@ -49,10 +51,10 @@ async function selectAndPostIssues(
       );
     }
     if (options.dryRun === true) {
-      printDryRunPlan(poster.renderPlan(allIssues, ciFixes, fingerprints));
+      printDryRunPlan(poster.renderPlan(allIssues, ciFixes, fingerprints, result.skippedAspects));
       return;
     }
-    logBatchResult(await poster.postBatch(allIssues, ciFixes, fingerprints));
+    logBatchResult(await poster.postBatch(allIssues, ciFixes, fingerprints, result.skippedAspects));
     return;
   }
 
@@ -110,6 +112,7 @@ async function selectAndPostIssues(
 
   if (selectedIssues.length === 0) {
     console.log(chalk.dim('No issues selected — nothing posted.'));
+    await postSkippedAspectsNotice(poster, result, options.dryRun === true);
     return;
   }
 
@@ -144,6 +147,7 @@ async function selectAndPostIssues(
 
   if (issuesToPost.length === 0) {
     console.log(chalk.dim('No issues left after review — nothing posted.'));
+    await postSkippedAspectsNotice(poster, result, options.dryRun === true);
     return;
   }
 
@@ -168,12 +172,17 @@ async function selectAndPostIssues(
   }
 
   if (options.dryRun === true) {
-    printDryRunPlan(poster.renderPlan(issuesToPost, fixes, fingerprints));
+    printDryRunPlan(poster.renderPlan(issuesToPost, fixes, fingerprints, result.skippedAspects));
     return;
   }
 
   console.log(chalk.cyan(`Posting ${String(issuesToPost.length)} issue(s) to the PR...`));
-  const batchResult = await poster.postBatch(issuesToPost, fixes, fingerprints);
+  const batchResult = await poster.postBatch(
+    issuesToPost,
+    fixes,
+    fingerprints,
+    result.skippedAspects,
+  );
   logBatchResult(batchResult);
 }
 
@@ -257,7 +266,9 @@ export async function postToGitHub(
       }
 
       if (options.dryRun === true) {
-        printDryRunPlan(poster.renderPlan(issuesToPost, fixes, fingerprints));
+        printDryRunPlan(
+          poster.renderPlan(issuesToPost, fixes, fingerprints, result.skippedAspects),
+        );
         return;
       }
 
