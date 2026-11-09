@@ -5,8 +5,9 @@ import { promisify } from 'node:util';
 import { filterAspectsByConfig } from '../cli/aspectSelection';
 import {
   applyDiffAwareToConfig,
-  assertDockerIsRunning,
+  assertSomeAspectCanRun,
   collectProjectFiles,
+  skipUnavailableDockerAspects,
 } from '../cli/auditProject';
 import { resolveMinConfidence, resolveTechDebtOptions } from '../cli/gating';
 import { type ProjectInfo } from '../cli/options';
@@ -177,11 +178,18 @@ export async function runAudit(options: RunAuditOptions): Promise<AuditResult> {
       config,
     ),
   );
-  const selectedAspects = [
+  const configSelectedAspects = [
     ...candidateAspects.filter((aspect) => selectedIds.has(aspect.id)),
     ...plugins.failures,
   ];
-  await assertDockerIsRunning([...selectedIds], selectedAspects);
+  const dockerSelection = await skipUnavailableDockerAspects(
+    configSelectedAspects.map((aspect) => aspect.id),
+    configSelectedAspects,
+  );
+  assertSomeAspectCanRun(dockerSelection);
+  const { skippedAspects } = dockerSelection;
+  const runnableIds = new Set(dockerSelection.runnableAspectIds);
+  const selectedAspects = configSelectedAspects.filter((aspect) => runnableIds.has(aspect.id));
 
   const files = await collectProjectFiles(project, [project], config.ignore ?? []);
   const context = new FileSystemAuditContext(
@@ -211,6 +219,9 @@ export async function runAudit(options: RunAuditOptions): Promise<AuditResult> {
     resultCache === undefined ? undefined : { cache: resultCache },
   );
   await resultCache?.save();
+  if (skippedAspects.length > 0) {
+    result = { ...result, skippedAspects };
+  }
 
   if (options.shouldApplySuppressions !== false) {
     result = applySuppressions(

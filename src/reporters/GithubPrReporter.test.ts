@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { type AuditIssue, type AuditResult, type FixSuggestion } from '../types';
+import { type AspectId, type AuditIssue, type AuditResult, type FixSuggestion } from '../types';
 import {
   buildFalsePositiveMarker,
   buildIssueMarker,
@@ -9,6 +9,7 @@ import {
   githubPrReporter,
   resolveFalsePositiveMarks,
 } from './GithubPrReporter';
+import { formatSkippedAspectsCommentBody } from './pr/BasePrReporter';
 
 const { mockExecAsync } = vi.hoisted(() => ({
   mockExecAsync: vi.fn<() => Promise<{ stdout: string; stderr: string }>>(),
@@ -355,6 +356,7 @@ describe('GithubPrReporter', () => {
 
     function stubGithubApi(
       existingCommentBodies: ReadonlyArray<string> = [],
+      existingReviewBodies: ReadonlyArray<string | null> = [],
     ): () => CapturedRequests {
       let reviewRequestBody: { body?: string; comments?: Array<{ body: string }> } | undefined;
       let reviewCallCount = 0;
@@ -380,6 +382,13 @@ describe('GithubPrReporter', () => {
             return {
               ok: true,
               json: async () => existingCommentBodies.map((body) => ({ body })),
+            } as unknown as Response;
+          }
+          if (url.includes('/reviews?per_page=')) {
+            // Listing existing reviews for dedupe
+            return {
+              ok: true,
+              json: async () => existingReviewBodies.map((body) => ({ body })),
             } as unknown as Response;
           }
           if (url.endsWith('/pulls/42/reviews')) {
@@ -444,6 +453,98 @@ describe('GithubPrReporter', () => {
       );
       expect(fallbackBody).toContain('**Details:** Strict mode is recommended.');
       expect(fallbackBody).toContain('> 💡 **Recommendation:** Set "strict": true.');
+    });
+
+    describe('skipped-aspects notice', () => {
+      const resultWithSkippedAspects: AuditResult = {
+        ...mockAuditResult,
+        skippedAspects: [
+          {
+            aspectId: 'strict-eslint' as AspectId,
+            aspectName: 'Strict ESLint Audit',
+            reason: 'Docker is not installed',
+          },
+        ],
+      };
+
+      function postedIssueComments(): ReadonlyArray<string> {
+        return vi
+          .mocked(fetch)
+          .mock.calls.filter(
+            ([url, options]) =>
+              (url as string).endsWith('/issues/42/comments') && options?.method === 'POST',
+          )
+          .map(([, options]) => (options?.body ?? '') as string);
+      }
+
+      it('posts the notice as its own comment next to the bundled out-of-diff summary', async () => {
+        const getRequests = stubGithubApi();
+
+        const batchResult = await githubPrReporter.postInlineComments(
+          resultWithSkippedAspects,
+          mockToken,
+          '42',
+          undefined,
+          [inDiffIssue, outOfDiffIssue],
+        );
+
+        expect(getRequests().review.body).toContain('strict mode disabled');
+        const notices = postedIssueComments();
+        expect(notices).toHaveLength(1);
+        expect(notices[0]).toContain('Strict ESLint Audit');
+        expect(notices[0]).toContain('Docker is not installed');
+        expect(batchResult.hasPostedSkippedAspectsNotice).toBe(true);
+      });
+
+      it('posts the notice even when there are no issues to post', async () => {
+        stubGithubApi();
+
+        await githubPrReporter.postInlineComments(
+          resultWithSkippedAspects,
+          mockToken,
+          '42',
+          undefined,
+          [],
+        );
+
+        expect(postedIssueComments()).toHaveLength(1);
+      });
+
+      it('does not repeat a notice that is already on the PR', async () => {
+        stubGithubApi([
+          formatSkippedAspectsCommentBody(resultWithSkippedAspects.skippedAspects ?? []),
+        ]);
+
+        const batchResult = await githubPrReporter.postInlineComments(
+          resultWithSkippedAspects,
+          mockToken,
+          '42',
+          undefined,
+          [],
+        );
+
+        expect(postedIssueComments()).toHaveLength(0);
+        expect(batchResult.hasPostedSkippedAspectsNotice).toBeUndefined();
+      });
+
+      it('does not repeat a notice that was posted as a review body', async () => {
+        const notice = formatSkippedAspectsCommentBody(
+          resultWithSkippedAspects.skippedAspects ?? [],
+        );
+        const getRequests = stubGithubApi([], [null, notice]);
+
+        const batchResult = await githubPrReporter.postInlineComments(
+          resultWithSkippedAspects,
+          mockToken,
+          '42',
+          undefined,
+          [inDiffIssue],
+        );
+
+        expect(getRequests().review.body).toBeUndefined();
+        expect(postedIssueComments()).toHaveLength(0);
+        expect(batchResult.hasPostedSkippedAspectsNotice).toBeUndefined();
+      });
     });
 
     it('should embed a GitHub suggestion block when the fix exactly matches the issue line', async () => {

@@ -134,6 +134,13 @@ npm install
 npm run build
 ```
 
+A few aspects (marked "via Docker" above) run their tooling in a Docker container. Without
+Docker — not installed, or the daemon is not running — those aspects are skipped with a warning
+instead of failing the audit: the report (and, for the inline PR comment formats, a summary
+comment on the pull request) lists them under "Skipped Aspects" with the reason, and
+they are left out of the overall score. Only when every selected aspect needs Docker does the
+audit stop with an error.
+
 ## Usage
 
 You can run the audit tool using the npm script:
@@ -1482,8 +1489,9 @@ in CI without a build step) the aspect skips with an `info` note instead of fail
 The `--issues-only` flag (available on both `audit` and `review-pr`) strips everything that
 is not an issue from the `markdown` and `html` reports: scores, executive summary, roadmap,
 before-production checklist, summary table, per-aspect summaries and the files-scanned list.
-Only aspects that have issues are shown. This is handy for PR reviews where you just want to
-see what needs fixing. It combines with `--level` and `--min-confidence`:
+Only aspects that have issues are shown, plus the list of skipped aspects if any did not run, so
+a partial audit stays visible. This is handy for PR reviews where you just want to see what needs
+fixing. It combines with `--level` and `--min-confidence`:
 
 ```bash
 # Markdown report with only critical/high issues, nothing else

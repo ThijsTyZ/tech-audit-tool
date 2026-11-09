@@ -23,8 +23,10 @@ export const reportGenerator = {
     const prBadge = result.isPullRequestMode ? ' **[PR Review Mode]**' : '';
     const lines: Array<string> = [`# Tech Audit Report: ${result.projectName}${prBadge}`];
 
-    // Issues-only mode: skip all non-issue sections and render just the issues.
+    // Issues-only mode: skip all non-issue sections and render just the issues, but still say
+    // which aspects did not run: without them, "No issues found." would hide a partial audit.
     if (issuesOnly) {
+      this.addSkippedAspectsSection(lines, result);
       this.addIssuesOnlySection(lines, result);
       return lines.join('\n');
     }
@@ -41,6 +43,9 @@ export const reportGenerator = {
       `**Overall Score:** ${result.overallScore.toString()}/100`,
       '',
     );
+
+    // Aspects that did not run (e.g. Docker unavailable); they are not part of the score
+    this.addSkippedAspectsSection(lines, result);
 
     // Trend comparison
     if (scoreComparison !== undefined) {
@@ -555,6 +560,31 @@ export const reportGenerator = {
     if (issue.recommendation) {
       lines.push(`  - Recommendation: ${issue.recommendation}`);
     }
+  },
+
+  addSkippedAspectsSection(lines: Array<string>, result: AuditResult): void {
+    const skipped = result.skippedAspects;
+    if (skipped === undefined || skipped.length === 0) {
+      return;
+    }
+
+    lines.push(
+      '## ⏭️ Skipped Aspects',
+      '',
+      'These aspects were selected but did not run. They are not included in the overall score.',
+      '',
+      '| Aspect | Reason |',
+      '|---|---|',
+      ...skipped.map(
+        (aspect) =>
+          `| ${this.escapeTableCell(aspect.aspectName)} | ${this.escapeTableCell(aspect.reason)} |`,
+      ),
+      '',
+    );
+  },
+
+  escapeTableCell(value: string): string {
+    return value.replaceAll('|', String.raw`\|`).replaceAll(/\r\n|\n|\r/gu, ' ');
   },
 
   addFilesScannedSection(lines: Array<string>, result: AuditResult): void {

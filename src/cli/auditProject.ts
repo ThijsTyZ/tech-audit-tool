@@ -46,7 +46,7 @@ import { computeQualityDebt } from '../core/QualityDebt';
 import { type ScoreComparison } from '../core/ScoreHistory';
 import { estimateTechDebt } from '../core/TechDebt';
 import { type AiService } from '../services/AiService';
-import { type AspectId, type AuditCategory, type AuditConfig } from '../types';
+import { type AspectId, type AuditCategory, type AuditConfig, type SkippedAspect } from '../types';
 import { filterResultsByLevel } from '../utils/levelFilter';
 import { resolveCacheFilePath, ResultCache } from '../utils/resultCache';
 
@@ -153,33 +153,66 @@ async function buildAuditContext(
   return { context };
 }
 
-export async function assertDockerIsRunning(
+export interface DockerAspectSelection {
+  /** The selected aspects that can run. */
+  readonly runnableAspectIds: ReadonlyArray<AspectId>;
+  /** Docker-based aspects left out because Docker is unavailable, with the reason. */
+  readonly skippedAspects: ReadonlyArray<SkippedAspect>;
+}
+
+/**
+ * Splits off the selected aspects that need Docker when Docker is not installed or not
+ * running, so the audit still completes (with a warning) instead of failing. The skipped
+ * aspects are reported with the reason and left out of the score.
+ */
+/**
+ * Throws when Docker was unavailable for every selected aspect: nothing would be audited, so
+ * an (empty) report would only hide the problem.
+ */
+export function assertSomeAspectCanRun(selection: DockerAspectSelection): void {
+  const [firstSkipped] = selection.skippedAspects;
+  if (selection.runnableAspectIds.length === 0 && firstSkipped !== undefined) {
+    throw new Error(
+      `${firstSkipped.reason}, and every selected aspect needs Docker. ` +
+        'Start Docker, or select aspects that do not need it.',
+    );
+  }
+}
+
+export async function skipUnavailableDockerAspects(
   filteredAspectIds: ReadonlyArray<AspectId>,
   availableAspects: ReadonlyArray<AspectMetadata>,
-): Promise<void> {
-  const dockerAspectNames = filteredAspectIds
-    .map((id) => availableAspects.find((a) => a.id === id))
-    .filter((aspect): aspect is AspectMetadata => aspect?.isDockerRequired === true)
-    .map((aspect) => aspect.name);
-
-  if (dockerAspectNames.length > 0) {
-    const { isDockerAvailable, isDockerRunning } = await import('../utils/docker');
-    const aspectList = dockerAspectNames.join(', ');
-
-    if (!isDockerAvailable()) {
-      throw new Error(
-        `Docker is required but not installed. The following selected aspects need Docker: ${aspectList}. ` +
-          'Please install Docker from https://www.docker.com/get-started, or deselect these aspects.',
-      );
-    }
-
-    if (!isDockerRunning()) {
-      throw new Error(
-        `Docker is required but not running. The following selected aspects need Docker: ${aspectList}. ` +
-          'Please start Docker and try again, or deselect these aspects.',
-      );
-    }
+): Promise<DockerAspectSelection> {
+  const dockerAspects = filteredAspectIds
+    .map((id) => availableAspects.find((aspect) => aspect.id === id))
+    .filter((aspect): aspect is AspectMetadata => aspect?.isDockerRequired === true);
+  if (dockerAspects.length === 0) {
+    return { runnableAspectIds: filteredAspectIds, skippedAspects: [] };
   }
+
+  const { getDockerUnavailableReason } = await import('../utils/docker');
+  const unavailableReason = getDockerUnavailableReason();
+  if (unavailableReason === undefined) {
+    return { runnableAspectIds: filteredAspectIds, skippedAspects: [] };
+  }
+
+  const skippedIds = new Set(dockerAspects.map((aspect) => aspect.id));
+  const runnableAspectIds = filteredAspectIds.filter((id) => !skippedIds.has(id));
+  console.warn(
+    chalk.yellow(
+      `Warning: ${unavailableReason}. Skipping the aspects that need Docker: ` +
+        `${dockerAspects.map((aspect) => aspect.name).join(', ')}. ` +
+        'They are listed as skipped in the report and do not affect the score.',
+    ),
+  );
+  return {
+    runnableAspectIds,
+    skippedAspects: dockerAspects.map((aspect) => ({
+      aspectId: aspect.id,
+      aspectName: aspect.name,
+      reason: unavailableReason,
+    })),
+  };
 }
 
 export async function auditProject(
@@ -226,9 +259,12 @@ export async function auditProject(
       ? { ...config, bundleBudget: { ...config.bundleBudget, shouldUpdateBaseline: true } }
       : config;
 
-  const filteredAspectIds = filterAspectsByConfig(selectedAspectIds, config);
-
-  await assertDockerIsRunning(filteredAspectIds, availableAspects);
+  const dockerSelection = await skipUnavailableDockerAspects(
+    filterAspectsByConfig(selectedAspectIds, config),
+    availableAspects,
+  );
+  assertSomeAspectCanRun(dockerSelection);
+  const { runnableAspectIds: filteredAspectIds, skippedAspects } = dockerSelection;
 
   const runner = new AuditRunner();
   for (const id of filteredAspectIds) {
@@ -250,7 +286,11 @@ export async function auditProject(
     resultCache === undefined ? undefined : { cache: resultCache },
   );
   await resultCache?.save();
-  const baseResult = { ...initialResult, projectName: project.name };
+  const baseResult = {
+    ...initialResult,
+    projectName: project.name,
+    ...(skippedAspects.length > 0 ? { skippedAspects } : {}),
+  };
 
   const baselinePath = options.baseline ?? config.baseline?.path;
 
