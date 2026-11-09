@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.6.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.5.0...v1.6.0) (2026-11-09)
+
+
+### Features
+
+* add --profile-timings with per-aspect duration, AI time and peak heap ([#272](https://github.com/ThijsTyZ/tech-audit-tool/issues/272)) ([1109e12](https://github.com/ThijsTyZ/tech-audit-tool/commit/1109e12e6b233e45a22568365d2ab9ef841435d9))
+* add --profile-timings with per-aspect duration, AI time and peak heap ([#325](https://github.com/ThijsTyZ/tech-audit-tool/issues/325)) ([f416563](https://github.com/ThijsTyZ/tech-audit-tool/commit/f416563ba4bb4d804d4cce8d963d59285a31d64b))
+* skip Docker-based aspects instead of failing when Docker is unavailable ([d369fdd](https://github.com/ThijsTyZ/tech-audit-tool/commit/d369fdd858b692533f95f78333f0b87df018d436)), closes [#271](https://github.com/ThijsTyZ/tech-audit-tool/issues/271)
+* skip Docker-based aspects instead of failing when Docker is unavailable ([#323](https://github.com/ThijsTyZ/tech-audit-tool/issues/323)) ([0e60e50](https://github.com/ThijsTyZ/tech-audit-tool/commit/0e60e50e3eb2cdd732f43be5afc7043f8b32d6f9))
+
+
+### Bug Fixes
+
+* address Copilot review feedback by announcing skipped aspects on inline PR comments ([608740e](https://github.com/ThijsTyZ/tech-audit-tool/commit/608740eba1c5fac28718306cc74c424c71fedf99))
+* address Copilot review feedback by counting in-flight AI time on timeout ([5d21248](https://github.com/ThijsTyZ/tech-audit-tool/commit/5d212486d09736154f630d6cbee08c6026cd4a09))
+* address second round of Copilot review feedback on skipped aspects ([cb662f5](https://github.com/ThijsTyZ/tech-audit-tool/commit/cb662f5c86d57acac48da08ce5ecb8b35b4568e6))
+
 ## [1.5.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.4.0...v1.5.0) (2026-11-03)
 
 
