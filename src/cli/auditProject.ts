@@ -30,6 +30,7 @@ import {
   writeBadgeFile,
   writeScorecardFile,
 } from '../cli/outputs';
+import { printTimingsTable } from '../cli/profileTimings';
 import { runFixSuggestions, shouldRunFixSuggestions } from '../cli/remediation';
 import {
   generateReport,
@@ -281,11 +282,15 @@ export async function auditProject(
       )
     : undefined;
 
-  const initialResult = await runner.run(
-    context,
-    resultCache === undefined ? undefined : { cache: resultCache },
-  );
+  const shouldProfileTimings = options.profileTimings === true;
+  const initialResult = await runner.run(context, {
+    ...(resultCache === undefined ? {} : { cache: resultCache }),
+    ...(shouldProfileTimings ? { shouldProfileTimings } : {}),
+  });
   await resultCache?.save();
+  if (initialResult.aspectTimings !== undefined) {
+    printTimingsTable(initialResult.aspectTimings, config.concurrency !== 1);
+  }
   const baseResult = {
     ...initialResult,
     projectName: project.name,

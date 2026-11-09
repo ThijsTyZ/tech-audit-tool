@@ -234,6 +234,10 @@ program
     'Only output issues; omit scores, summaries, roadmap and passing info (markdown & html)',
   )
   .option(
+    '--profile-timings',
+    'Print per-aspect duration, AI time and peak heap, and add them to the JSON report',
+  )
+  .option(
     '--set-commit-status',
     'Post a real commit/PR status check for the audit result (usable as a required check)',
   )
