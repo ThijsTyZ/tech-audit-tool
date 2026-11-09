@@ -263,6 +263,10 @@ program
     'Path to the aspect result cache file (overrides config cache.path)',
   )
   .option(
+    '--profile-timings',
+    'Print per-aspect duration, AI time and peak heap, and add them to the JSON report',
+  )
+  .option(
     '--hourly-rate <amount>',
     'Engineering hourly rate for the tech-debt cost estimate (overrides config techDebt.hourlyRate)',
   )

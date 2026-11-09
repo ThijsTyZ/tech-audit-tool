@@ -911,3 +911,82 @@ describe('AuditRunner', () => {
     vi.restoreAllMocks();
   });
 });
+
+describe('AuditRunner timing profile', () => {
+  it('leaves timings out unless profiling is requested', async () => {
+    const runner = new AuditRunner();
+    runner.registerAspect(makeAspect('quality-1', 80), 'quality');
+
+    const result = await runner.run(makeContext());
+
+    expect(result.aspectTimings).toBeUndefined();
+  });
+
+  it('records a timing per aspect in run order, including failed aspects', async () => {
+    const runner = new AuditRunner();
+    runner.registerAspect(makeAspect('quality-1', 80), 'quality');
+    runner.registerAspect(
+      {
+        id: makeAspectId('broken'),
+        name: 'broken',
+        run: vi.fn().mockRejectedValue(new Error('run broke')),
+      },
+      'quality',
+    );
+
+    const result = await runner.run(makeContext(), { shouldProfileTimings: true });
+
+    expect(result.aspectTimings?.map((timing) => timing.aspectId)).toEqual(['quality-1', 'broken']);
+    expect(result.aspectTimings?.every((timing) => !timing.isCached)).toBe(true);
+  });
+
+  it('times the AI calls an aspect makes through its context', async () => {
+    const generate = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          setTimeout(() => {
+            resolve('response');
+          }, 30);
+        }),
+    );
+    const context: AuditContext = {
+      ...makeContext(),
+      aiService: {
+        generate,
+        setModel: vi.fn(),
+        setEffort: vi.fn(),
+        getAvailableModels: vi.fn().mockResolvedValue([]),
+      },
+    };
+    const runner = new AuditRunner();
+    runner.registerAspect({
+      id: makeAspectId('ai-aspect'),
+      name: 'ai-aspect',
+      aiMode: 'required',
+      run: async (aspectContext: AuditContext): Promise<AspectResult> => {
+        await aspectContext.aiService?.generate('prompt');
+        return makeAspectResult('ai-aspect', 70);
+      },
+    });
+
+    const result = await runner.run(context, { shouldProfileTimings: true });
+
+    expect(generate).toHaveBeenCalledWith('prompt', undefined);
+    const [timing] = result.aspectTimings ?? [];
+    expect(timing?.aiDurationMs).toBeGreaterThan(0);
+    expect(timing?.aiDurationMs).toBeLessThanOrEqual(timing?.durationMs ?? 0);
+  });
+
+  it('marks an aspect served from the cache', async () => {
+    const runner = new AuditRunner();
+    runner.registerAspect(makeAspect('quality-1', 80), 'quality');
+    const context = makeContext({}, ['src/a.ts']);
+    (context.readFile as ReturnType<typeof vi.fn>).mockResolvedValue('content');
+    const cache = await ResultCache.load('/nonexistent/cache.json');
+
+    await runner.run(context, { cache });
+    const result = await runner.run(context, { cache, shouldProfileTimings: true });
+
+    expect(result.aspectTimings).toEqual([expect.objectContaining({ isCached: true })]);
+  });
+});
