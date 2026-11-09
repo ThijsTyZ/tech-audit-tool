@@ -69,6 +69,23 @@ export interface SkippedAspect {
   readonly reason: string;
 }
 
+/** How long one aspect took and how much memory it used, recorded with `--profile-timings`. */
+export interface AspectTiming {
+  readonly aspectId: AspectId;
+  readonly aspectName: string;
+  /** Wall-clock time of the aspect run, in milliseconds. */
+  readonly durationMs: number;
+  /** Part of `durationMs` with at least one AI call in flight, in milliseconds. */
+  readonly aiDurationMs: number;
+  /**
+   * Peak heap growth during the run, in bytes. The heap is shared by the whole process, so this
+   * is approximate when aspects run concurrently.
+   */
+  readonly peakHeapDeltaBytes: number;
+  /** Whether the result came from the result cache, so the aspect did not run. */
+  readonly isCached: boolean;
+}
+
 export interface ProductionReadiness {
   readonly level: number;
   readonly label: string;
@@ -139,6 +156,8 @@ export interface AuditResult {
    * therefore of `overallScore`, so a missing prerequisite does not lower the score.
    */
   readonly skippedAspects?: ReadonlyArray<SkippedAspect>;
+  /** Per-aspect duration and memory, in run order; only present when timings were profiled. */
+  readonly aspectTimings?: ReadonlyArray<AspectTiming>;
 }
 
 /** A single resolved import edge from one project file to another. */
