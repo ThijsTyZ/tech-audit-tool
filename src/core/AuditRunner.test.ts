@@ -977,6 +977,40 @@ describe('AuditRunner timing profile', () => {
     expect(timing?.aiDurationMs).toBeLessThanOrEqual(timing?.durationMs ?? 0);
   });
 
+  it('reports the AI wait of an aspect that times out during an AI call', async () => {
+    const context: AuditContext = {
+      ...makeContext({ aspectTimeouts: { 'stuck-ai': 50 } }),
+      aiService: {
+        generate: vi.fn(
+          () =>
+            new Promise<string>(() => {
+              // intentionally never resolves
+            }),
+        ),
+        setModel: vi.fn(),
+        setEffort: vi.fn(),
+        getAvailableModels: vi.fn().mockResolvedValue([]),
+      },
+    };
+    const runner = new AuditRunner();
+    runner.registerAspect({
+      id: makeAspectId('stuck-ai'),
+      name: 'stuck-ai',
+      aiMode: 'required',
+      run: async (aspectContext: AuditContext): Promise<AspectResult> => {
+        await aspectContext.aiService?.generate('prompt');
+        return makeAspectResult('stuck-ai', 70);
+      },
+    });
+
+    const result = await runner.run(context, { shouldProfileTimings: true });
+
+    expect(result.aspects[0]?.summary).toContain('timed out');
+    const [timing] = result.aspectTimings ?? [];
+    expect(timing?.aiDurationMs).toBeGreaterThanOrEqual(40);
+    expect(timing?.aiDurationMs).toBeLessThanOrEqual(timing?.durationMs ?? 0);
+  });
+
   it('marks an aspect served from the cache', async () => {
     const runner = new AuditRunner();
     runner.registerAspect(makeAspect('quality-1', 80), 'quality');

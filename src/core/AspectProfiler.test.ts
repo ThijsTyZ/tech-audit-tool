@@ -115,6 +115,19 @@ describe('startAspectProfile', () => {
     expect(profile.finish(aspect).aiDurationMs).toBe(300);
   });
 
+  it('counts an AI call still in flight up to the finish, and nothing after it', async () => {
+    const profile = startAspectProfile(makeContext(makeAiService(5000)));
+
+    const response = profile.context.aiService?.generate('prompt');
+    await vi.advanceTimersByTimeAsync(2000);
+    const timing = profile.finish(aspect);
+    await vi.advanceTimersByTimeAsync(3000);
+    await response;
+
+    expect(timing.aiDurationMs).toBe(2000);
+    expect(profile.finish(aspect).aiDurationMs).toBe(2000);
+  });
+
   it('forwards the other AI service methods', async () => {
     const aiService = makeAiService(0);
     const timedService = startAspectProfile(makeContext(aiService)).context.aiService;
