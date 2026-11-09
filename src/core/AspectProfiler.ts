@@ -11,18 +11,26 @@ export interface AspectProfile {
   readonly finish: (aspect: Pick<AuditAspect, 'id' | 'name'>) => AspectTiming;
 }
 
+interface TimedAiService {
+  readonly service: AiService;
+  /**
+   * Stops tracking and returns the busy time so far, including a call still in flight: an
+   * aspect that timed out while waiting on AI must not report its wait as zero.
+   */
+  readonly stop: () => number;
+}
+
 /**
  * Wraps an AI service so the time with at least one call in flight is tracked. Overlapping
  * calls count once, so the AI time never exceeds the aspect's wall-clock time.
  */
-function createTimedAiService(
-  aiService: AiService,
-  onBusyTime: (durationMs: number) => void,
-): AiService {
+function createTimedAiService(aiService: AiService): TimedAiService {
   let activeCallCount = 0;
   let busySince = 0;
+  let busyDurationMs = 0;
+  let isStopped = false;
 
-  return {
+  const service: AiService = {
     async generate(prompt, systemPrompt): Promise<string> {
       if (activeCallCount === 0) busySince = performance.now();
       activeCallCount += 1;
@@ -30,7 +38,7 @@ function createTimedAiService(
         return await aiService.generate(prompt, systemPrompt);
       } finally {
         activeCallCount -= 1;
-        if (activeCallCount === 0) onBusyTime(performance.now() - busySince);
+        if (activeCallCount === 0 && !isStopped) busyDurationMs += performance.now() - busySince;
       }
     },
     setModel(model): void {
@@ -41,6 +49,15 @@ function createTimedAiService(
     },
     getAvailableModels(): Promise<ReadonlyArray<string>> {
       return aiService.getAvailableModels();
+    },
+  };
+
+  return {
+    service,
+    stop(): number {
+      if (!isStopped && activeCallCount > 0) busyDurationMs += performance.now() - busySince;
+      isStopped = true;
+      return busyDurationMs;
     },
   };
 }
@@ -63,7 +80,6 @@ export function startAspectProfile(context: AuditContext): AspectProfile {
   const startTime = performance.now();
   const startHeapBytes = process.memoryUsage().heapUsed;
   let peakHeapBytes = startHeapBytes;
-  let aiDurationMs = 0;
 
   const sampleHeap = (): void => {
     peakHeapBytes = Math.max(peakHeapBytes, process.memoryUsage().heapUsed);
@@ -71,22 +87,16 @@ export function startAspectProfile(context: AuditContext): AspectProfile {
   const sampler = setInterval(sampleHeap, heapSampleIntervalMs);
   sampler.unref();
 
-  const aiService = context.aiService;
-  const profiledContext =
-    aiService === undefined
-      ? context
-      : withAiService(
-          context,
-          createTimedAiService(aiService, (durationMs) => {
-            aiDurationMs += durationMs;
-          }),
-        );
+  const timedAiService =
+    context.aiService === undefined ? undefined : createTimedAiService(context.aiService);
 
   return {
-    context: profiledContext,
+    context:
+      timedAiService === undefined ? context : withAiService(context, timedAiService.service),
     finish(aspect): AspectTiming {
       clearInterval(sampler);
       sampleHeap();
+      const aiDurationMs = timedAiService?.stop() ?? 0;
       return {
         aspectId: aspect.id,
         aspectName: aspect.name,
