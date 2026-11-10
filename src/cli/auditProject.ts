@@ -118,6 +118,24 @@ export function applyDiffAwareToConfig(
   return rawConfig;
 }
 
+/**
+ * Applies `--concurrency`, which overrides the config's `concurrency`. An invalid value is
+ * reported and ignored, so a typo never silently serialises (or floods) a run.
+ */
+export function applyConcurrencyOption(config: AuditConfig, options: CliOptions): AuditConfig {
+  if (options.concurrency === undefined) return config;
+  const concurrency = Number(options.concurrency);
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    console.warn(
+      chalk.yellow(
+        `Warning: invalid --concurrency value "${options.concurrency}"; expected a positive integer. Ignoring it.`,
+      ),
+    );
+    return config;
+  }
+  return { ...config, concurrency };
+}
+
 async function buildAuditContext(
   project: ProjectInfo,
   allProjects: ReadonlyArray<ProjectInfo>,
@@ -231,7 +249,7 @@ export async function auditProject(
   const { promptReporter } = await import('../reporters/PromptReporter');
   const { sarifReporter } = await import('../reporters/SarifReporter');
   const { pdfReporter } = await import('../reporters/PdfReporter');
-  const { AuditRunner } = await import('../core/AuditRunner');
+  const { AuditRunner, defaultAspectConcurrency } = await import('../core/AuditRunner');
   const { addProjectToHistory } = await import('../utils/projectHistory');
 
   console.log(
@@ -241,7 +259,10 @@ export async function auditProject(
   );
 
   const rawConfig = await loadConfig(project.path);
-  const config = applyDiffAwareToConfig(rawConfig, options, Boolean(options.pullRequestBase));
+  const config = applyConcurrencyOption(
+    applyDiffAwareToConfig(rawConfig, options, Boolean(options.pullRequestBase)),
+    options,
+  );
 
   const configIgnorePatterns = config.ignore ?? [];
   const files = await collectProjectFiles(project, allProjects, configIgnorePatterns);
@@ -271,7 +292,9 @@ export async function auditProject(
   for (const id of filteredAspectIds) {
     const aspect = availableAspects.find((a) => a.id === id);
     if (aspect) {
-      runner.registerAspect(aspect.create(), aspect.category);
+      runner.registerAspect(aspect.create(), aspect.category, {
+        isDockerRequired: aspect.isDockerRequired,
+      });
     }
   }
 
@@ -289,7 +312,10 @@ export async function auditProject(
   });
   await resultCache?.save();
   if (initialResult.aspectTimings !== undefined) {
-    printTimingsTable(initialResult.aspectTimings, config.concurrency !== 1);
+    printTimingsTable(
+      initialResult.aspectTimings,
+      (config.concurrency ?? defaultAspectConcurrency()) !== 1,
+    );
   }
   const baseResult = {
     ...initialResult,

@@ -263,6 +263,10 @@ program
     'Path to the aspect result cache file (overrides config cache.path)',
   )
   .option(
+    '--concurrency <count>',
+    'Number of aspects to run at once (overrides config concurrency; default: CPU count, 2-16)',
+  )
+  .option(
     '--profile-timings',
     'Print per-aspect duration, AI time and peak heap, and add them to the JSON report',
   )
