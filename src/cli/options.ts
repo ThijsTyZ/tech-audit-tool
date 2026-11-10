@@ -98,6 +98,7 @@ export interface CliOptions {
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --no-cache flag
   cache?: boolean;
   cachePath?: string;
+  concurrency?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --profile-timings flag
   profileTimings?: boolean;
   slackWebhook?: string;

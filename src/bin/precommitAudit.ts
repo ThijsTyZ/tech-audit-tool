@@ -206,7 +206,9 @@ export async function runPrecommitAudit(options: PrecommitOptions): Promise<void
   for (const id of selectedAspectIds) {
     const aspect = availableAspects.find((candidate) => candidate.id === id);
     if (aspect) {
-      runner.registerAspect(aspect.create(), aspect.category);
+      runner.registerAspect(aspect.create(), aspect.category, {
+        isDockerRequired: aspect.isDockerRequired,
+      });
     }
   }
 
