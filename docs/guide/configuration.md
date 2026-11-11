@@ -47,6 +47,8 @@ the config file win over the profile.
 | `aspectTimeoutMs`                | Timeout for regular aspects (default 180000)                                     |
 | `aiAspectTimeoutMs`              | Timeout for AI-assisted aspects (default 300000)                                 |
 | `aspectTimeouts`                 | Timeout per aspect id                                                            |
+| `aiCost.budgetUsd`               | Stop AI calls once their estimated cost reaches this many USD (`--ai-budget`)    |
+| `aiCost.pricing`                 | USD per million tokens per model id; extends the built-in Claude prices          |
 | `licenses.allowed` / `.highRisk` | Extra allowed and high-risk SPDX licenses for `license-check`                    |
 | `baseline.path`                  | Baseline file of suppressed issues (default `.techauditrc.baseline.json`)        |
 | `falsePositives.path`            | Recorded false positives (default `.techauditrc.falsepositives.json`)            |

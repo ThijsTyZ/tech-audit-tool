@@ -574,3 +574,97 @@ describe('reportGenerator', () => {
     });
   });
 });
+
+describe('reportGenerator AI usage section', () => {
+  const totals = {
+    callCount: 3,
+    inputTokens: 45_210,
+    outputTokens: 3100,
+    cacheReadInputTokens: 1000,
+    cacheWriteInputTokens: 0,
+    estimatedCostUsd: 0.31,
+    unpricedCallCount: 0,
+  };
+
+  it('lists tokens and estimated cost per aspect with a total', () => {
+    const markdown = reportGenerator.generateMarkdown(
+      makeResult({
+        aiUsage: {
+          aspects: [
+            {
+              ...totals,
+              aspectId: makeAspectId('architecture'),
+              aspectName: 'Architecture',
+              models: ['claude-opus-5-5'],
+              isLimitedByBudget: false,
+            },
+          ],
+          total: totals,
+          budget: { limitUsd: 1, spentUsd: 0.31, isExhausted: false, blockedCallCount: 0 },
+        },
+      }),
+    );
+
+    expect(markdown).toContain('## 🤖 AI Usage');
+    expect(markdown).toContain('| Architecture | 3 | 45,210 | 3,100 | 1,000 | $0.31 |');
+    expect(markdown).toContain('| **Total** | 3 | 45,210 | 3,100 | 1,000 | $0.31 |');
+    expect(markdown).toContain('**AI budget:** $0.31 of $1.00 used.');
+  });
+
+  it('flags limited aspects, the used-up budget and calls without a price', () => {
+    const markdown = reportGenerator.generateMarkdown(
+      makeResult({
+        aiUsage: {
+          aspects: [
+            {
+              ...totals,
+              callCount: 0,
+              aspectId: makeAspectId('naming'),
+              aspectName: 'Naming',
+              models: [],
+              isLimitedByBudget: true,
+            },
+          ],
+          total: { ...totals, unpricedCallCount: 2 },
+          budget: { limitUsd: 0.25, spentUsd: 0.31, isExhausted: true, blockedCallCount: 4 },
+        },
+      }),
+    );
+
+    expect(markdown).toContain('| Naming ⚠️ | 0 |');
+    expect(markdown).toContain(
+      '⚠️ **AI budget used up:** $0.31 of $0.25 used. 4 AI calls were refused. Aspects marked ⚠️',
+    );
+    expect(markdown).toContain('2 calls are not in the estimated cost');
+  });
+
+  it('leaves the refused-calls note out when no call was refused', () => {
+    const markdown = reportGenerator.generateMarkdown(
+      makeResult({
+        aiUsage: {
+          aspects: [],
+          total: totals,
+          budget: { limitUsd: 0.2, spentUsd: 0.31, isExhausted: true, blockedCallCount: 0 },
+        },
+      }),
+    );
+
+    expect(markdown).toContain(
+      '⚠️ **AI budget used up:** $0.31 of $0.20 used. Aspects marked ⚠️ ran without AI or were skipped.',
+    );
+  });
+
+  it('says so when no aspect made AI calls, and has no section without AI usage', () => {
+    const empty = {
+      ...totals,
+      callCount: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadInputTokens: 0,
+    };
+    expect(
+      reportGenerator.generateMarkdown(makeResult({ aiUsage: { aspects: [], total: empty } })),
+    ).toContain('No aspect made AI calls.');
+    expect(reportGenerator.generateMarkdown(makeResult())).not.toContain('AI Usage');
+  });
+});

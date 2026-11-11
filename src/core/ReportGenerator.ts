@@ -1,4 +1,6 @@
 import {
+  type AiUsageReport,
+  type AiUsageTotals,
   type AuditConfig,
   type AuditResult,
   type Confidence,
@@ -9,8 +11,14 @@ import {
   type AuditCategory,
   type TechDebtEstimate,
 } from '../types';
+import { formatCount, formatUsd } from './AiUsageTracker';
 import { type AspectDelta, type ScoreComparison } from './ScoreHistory';
 import { formatCost } from './TechDebt';
+
+/** One table row of the AI usage section: calls, tokens and estimated cost. */
+function formatAiUsageRow(label: string, usage: AiUsageTotals, suffix = ''): string {
+  return `| ${label}${suffix} | ${formatCount(usage.callCount)} | ${formatCount(usage.inputTokens)} | ${formatCount(usage.outputTokens)} | ${formatCount(usage.cacheReadInputTokens + usage.cacheWriteInputTokens)} | ${formatUsd(usage.estimatedCostUsd)} |`;
+}
 
 export const reportGenerator = {
   generateMarkdown(
@@ -65,6 +73,11 @@ export const reportGenerator = {
     // Tech debt in time / money
     if (result.techDebt !== undefined) {
       this.addTechDebtSection(lines, result.techDebt, scoreComparison);
+    }
+
+    // AI tokens and estimated cost per aspect
+    if (result.aiUsage !== undefined) {
+      this.addAiUsageSection(lines, result.aiUsage);
     }
 
     // Anonymous peer benchmark
@@ -559,6 +572,51 @@ export const reportGenerator = {
 
     if (issue.recommendation) {
       lines.push(`  - Recommendation: ${issue.recommendation}`);
+    }
+  },
+
+  addAiUsageSection(lines: Array<string>, aiUsage: AiUsageReport): void {
+    lines.push('## 🤖 AI Usage', '');
+    if (aiUsage.aspects.length > 0) {
+      lines.push(
+        '| Aspect | Calls | Input tokens | Output tokens | Cached input tokens | Estimated cost |',
+        '|---|---|---|---|---|---|',
+        ...aiUsage.aspects.map((aspect) =>
+          formatAiUsageRow(
+            this.escapeTableCell(aspect.aspectName),
+            aspect,
+            aspect.isLimitedByBudget ? ' ⚠️' : '',
+          ),
+        ),
+        formatAiUsageRow('**Total**', aiUsage.total),
+        '',
+      );
+    } else {
+      lines.push('No aspect made AI calls.', '');
+    }
+
+    const { budget } = aiUsage;
+    if (budget !== undefined) {
+      const spent = `${formatUsd(budget.spentUsd)} of ${formatUsd(budget.limitUsd)} used`;
+      if (budget.isExhausted) {
+        const blocked = budget.blockedCallCount;
+        const callWord = blocked === 1 ? 'call was' : 'calls were';
+        const refused = blocked === 0 ? '' : ` ${formatCount(blocked)} AI ${callWord} refused.`;
+        lines.push(
+          `⚠️ **AI budget used up:** ${spent}.${refused} Aspects marked ⚠️ ran without AI or were skipped.`,
+          '',
+        );
+      } else {
+        lines.push(`**AI budget:** ${spent}.`, '');
+      }
+    }
+
+    const unpriced = aiUsage.total.unpricedCallCount;
+    if (unpriced > 0) {
+      lines.push(
+        `_${formatCount(unpriced)} call${unpriced === 1 ? ' is' : 's are'} not in the estimated cost: the model has no known price (add it under \`aiCost.pricing\`) or the AI service did not report tokens._`,
+        '',
+      );
     }
   },
 

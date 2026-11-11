@@ -63,10 +63,13 @@ function createTimedAiService(aiService: AiService): TimedAiService {
 }
 
 /**
- * A view of the context with a different AI service. A proxy rather than a copy, so the
- * context's methods, getters and caches keep working on the shared instance.
+ * A view of the context with a different AI service, or none. A proxy rather than a copy, so
+ * the context's methods, getters and caches keep working on the shared instance.
  */
-function withAiService(context: AuditContext, aiService: AiService): AuditContext {
+export function withAiService(
+  context: AuditContext,
+  aiService: AiService | undefined,
+): AuditContext {
   return new Proxy(context, {
     get(target, property): unknown {
       if (property === 'aiService') return aiService;

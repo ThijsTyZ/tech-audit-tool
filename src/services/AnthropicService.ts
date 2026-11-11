@@ -2,7 +2,8 @@ import Anthropic from '@anthropic-ai/sdk';
 
 import { defaultEffort, getEffortSettings } from './aiEffort';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
-import { type AiEffort, type AiService } from './AiService';
+import { type AiEffort, type AiGeneration, type AiService } from './AiService';
+import { optionalUsage, usageFromAnthropicMessage } from './aiUsage';
 
 type ThinkingMode = 'adaptive' | 'enabled' | 'disabled';
 
@@ -47,6 +48,11 @@ export class AnthropicService implements AiService {
   }
 
   public async generate(prompt: string, systemPrompt?: string): Promise<string> {
+    const { text } = await this.generateWithUsage(prompt, systemPrompt);
+    return text;
+  }
+
+  public async generateWithUsage(prompt: string, systemPrompt?: string): Promise<AiGeneration> {
     // Fall back to the floating model-family aliases (not dated snapshots) so
     // this list doesn't silently go stale as older dated snapshots reach
     // end-of-life and start 404ing.
@@ -101,7 +107,7 @@ export class AnthropicService implements AiService {
     model: string,
     prompt: string,
     systemPrompt: string | undefined,
-  ): Promise<string> {
+  ): Promise<AiGeneration> {
     const { maxTokens, thinkingBudgetTokens } = getEffortSettings(this.effort);
     let thinkingMode: ThinkingMode = 'disabled';
     if (thinkingBudgetTokens !== undefined) {
@@ -129,7 +135,10 @@ export class AnthropicService implements AiService {
         )) as Anthropic.Message;
 
         const textContent = message.content.find((block) => block.type === 'text');
-        return textContent ? textContent.text : '';
+        return {
+          text: textContent ? textContent.text : '',
+          ...optionalUsage(usageFromAnthropicMessage(message)),
+        };
       } catch (error: unknown) {
         const caughtError = error as { message?: string; status?: number; headers?: Headers };
         const errorMessage = caughtError.message ?? '';

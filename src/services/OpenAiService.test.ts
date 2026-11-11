@@ -262,3 +262,30 @@ describe('OpenAiService', () => {
     });
   });
 });
+
+describe('OpenAiService generateWithUsage', () => {
+  it('returns the reported tokens with cached input split off', async () => {
+    vi.clearAllMocks();
+    mockCreate.mockResolvedValue({
+      model: 'gpt-4o-2024-08-06',
+      choices: [{ message: { content: 'answer' } }],
+      usage: {
+        prompt_tokens: 100,
+        completion_tokens: 20,
+        prompt_tokens_details: { cached_tokens: 40 },
+      },
+    });
+
+    const generation = await new OpenAiService('key').generateWithUsage('prompt');
+
+    expect(generation).toEqual({
+      text: 'answer',
+      usage: {
+        model: 'gpt-4o-2024-08-06',
+        inputTokens: 60,
+        outputTokens: 20,
+        cacheReadInputTokens: 40,
+      },
+    });
+  });
+});

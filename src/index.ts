@@ -39,7 +39,12 @@ export {
 } from './core/LiveDiagnostics';
 export { type PluginAspectDefinition, type TechAuditPlugin } from './core/PluginLoader';
 export { detectProjectProfile, type ProjectProfile } from './core/ProjectProfileDetector';
-export { type AiEffort, type AiService } from './services/AiService';
+export {
+  type AiEffort,
+  type AiGeneration,
+  type AiService,
+  type AiTokenUsage,
+} from './services/AiService';
 export { AnthropicService } from './services/AnthropicService';
 export { AzureOpenAiService } from './services/AzureOpenAiService';
 export { GeminiService } from './services/GeminiService';
@@ -50,6 +55,12 @@ export { OpenAiService } from './services/OpenAiService';
 export {
   type AspectId,
   type AspectResult,
+  type AiAspectUsage,
+  type AiBudgetStatus,
+  type AiCostConfig,
+  type AiModelPrice,
+  type AiUsageReport,
+  type AiUsageTotals,
   type AspectTiming,
   type AuditAspect,
   type AuditCategory,

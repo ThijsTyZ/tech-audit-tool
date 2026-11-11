@@ -2,7 +2,8 @@ import OpenAI from 'openai';
 
 import { defaultEffort, getEffortSettings } from './aiEffort';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
-import { type AiEffort, type AiService } from './AiService';
+import { type AiEffort, type AiGeneration, type AiService } from './AiService';
+import { optionalUsage, usageFromChatCompletion } from './aiUsage';
 
 // Reasoning effort is only accepted by reasoning-capable models (o-series, gpt-5).
 function isReasoningModel(model: string): boolean {
@@ -49,6 +50,11 @@ export class OpenAiService implements AiService {
   }
 
   public async generate(prompt: string, systemPrompt?: string): Promise<string> {
+    const { text } = await this.generateWithUsage(prompt, systemPrompt);
+    return text;
+  }
+
+  public async generateWithUsage(prompt: string, systemPrompt?: string): Promise<AiGeneration> {
     const { maxTokens, reasoningEffort } = getEffortSettings(this.effort);
 
     for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
@@ -63,7 +69,10 @@ export class OpenAiService implements AiService {
           ...(isReasoningModel(this.model) ? { reasoning_effort: reasoningEffort } : {}),
         });
 
-        return response.choices[0]?.message.content ?? '';
+        return {
+          text: response.choices[0]?.message.content ?? '',
+          ...optionalUsage(usageFromChatCompletion(response)),
+        };
       } catch (error: unknown) {
         const caughtError = error as { message?: string; status?: number; headers?: Headers };
 

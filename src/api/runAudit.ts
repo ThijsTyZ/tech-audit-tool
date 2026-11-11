@@ -13,7 +13,7 @@ import { resolveMinConfidence, resolveTechDebtOptions } from '../cli/gating';
 import { type ProjectInfo } from '../cli/options';
 import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
-import { AuditRunner } from '../core/AuditRunner';
+import { AuditRunner, mergeSkippedAspects } from '../core/AuditRunner';
 import { applyBaselineSuppression, loadBaselineFingerprints } from '../core/Baseline';
 import { loadConfig } from '../core/ConfigLoader';
 import { applyFalsePositiveSuppression, loadFalsePositives } from '../core/FalsePositives';
@@ -222,7 +222,7 @@ export async function runAudit(options: RunAuditOptions): Promise<AuditResult> {
   );
   await resultCache?.save();
   if (skippedAspects.length > 0) {
-    result = { ...result, skippedAspects };
+    result = { ...result, ...mergeSkippedAspects(result.skippedAspects, skippedAspects) };
   }
 
   if (options.shouldApplySuppressions !== false) {

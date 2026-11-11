@@ -329,3 +329,32 @@ describe('AnthropicService', () => {
     });
   });
 });
+
+describe('AnthropicService generateWithUsage', () => {
+  it('returns the tokens of the model that answered', async () => {
+    vi.clearAllMocks();
+    mockCreate.mockResolvedValue({
+      model: 'claude-opus-5-5',
+      content: [{ type: 'text', text: 'answer' }],
+      usage: {
+        input_tokens: 120,
+        output_tokens: 30,
+        cache_read_input_tokens: null,
+        cache_creation_input_tokens: 5,
+      },
+    });
+
+    const generation = await new AnthropicService('key').generateWithUsage('prompt');
+
+    expect(generation).toEqual({
+      text: 'answer',
+      usage: {
+        model: 'claude-opus-5-5',
+        inputTokens: 120,
+        outputTokens: 30,
+        cacheReadInputTokens: 0,
+        cacheWriteInputTokens: 5,
+      },
+    });
+  });
+});
