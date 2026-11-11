@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.7.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.6.0...v1.7.0) (2026-11-11)
+
+
+### Features
+
+* run aspects concurrently per CPU with a shared parse cache ([c244071](https://github.com/ThijsTyZ/tech-audit-tool/commit/c244071601e4af307099463e1cb74582b1490289)), closes [#273](https://github.com/ThijsTyZ/tech-audit-tool/issues/273)
+* run aspects concurrently per CPU with a shared parse cache ([#326](https://github.com/ThijsTyZ/tech-audit-tool/issues/326)) ([260cf68](https://github.com/ThijsTyZ/tech-audit-tool/commit/260cf6891cd4aba7793fb3593fa6cb675d5bb33a))
+
+
+### Bug Fixes
+
+* address Copilot review feedback by holding slots of timed-out aspects ([187e192](https://github.com/ThijsTyZ/tech-audit-tool/commit/187e1926ad3bf9bef1c0d5789712b8cdb3fdedff))
+* export RegisterAspectOptions from the public API ([d9810ab](https://github.com/ThijsTyZ/tech-audit-tool/commit/d9810abd4d7083e9c3433e4044c6b6aadbf13617))
+
 ## [1.6.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.5.0...v1.6.0) (2026-11-09)
 
 
