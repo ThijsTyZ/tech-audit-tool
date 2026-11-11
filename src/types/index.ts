@@ -86,6 +86,68 @@ export interface AspectTiming {
   readonly isCached: boolean;
 }
 
+/** Price of an AI model in USD per million tokens (`aiCost.pricing`). */
+export interface AiModelPrice {
+  readonly inputPerMillionUsd: number;
+  readonly outputPerMillionUsd: number;
+  /** Defaults to a tenth of the input price. */
+  readonly cacheReadPerMillionUsd?: number;
+  /** Defaults to 1.25 times the input price. */
+  readonly cacheWritePerMillionUsd?: number;
+}
+
+/** Cost tracking and the spending limit for AI calls made by aspects. */
+export interface AiCostConfig {
+  /** Stop issuing AI calls once the estimated cost reaches this many USD (`--ai-budget`). */
+  readonly budgetUsd?: number;
+  /** Prices per model id; override or extend the built-in Anthropic prices. */
+  readonly pricing?: Readonly<Record<string, AiModelPrice>>;
+}
+
+/** Token counts and estimated cost of a set of AI calls. */
+export interface AiUsageTotals {
+  readonly callCount: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadInputTokens: number;
+  readonly cacheWriteInputTokens: number;
+  /** Estimated cost in USD of the calls whose cost is known. */
+  readonly estimatedCostUsd: number;
+  /**
+   * Calls left out of `estimatedCostUsd`: their model has no known price, or the AI service
+   * did not report tokens.
+   */
+  readonly unpricedCallCount: number;
+}
+
+/** AI usage of one aspect. */
+export interface AiAspectUsage extends AiUsageTotals {
+  readonly aspectId: AspectId;
+  readonly aspectName: string;
+  /** Models that answered this aspect's calls. */
+  readonly models: ReadonlyArray<string>;
+  /** The AI budget ran out before or while this aspect ran, so it did (part of) its work without AI. */
+  readonly isLimitedByBudget: boolean;
+}
+
+/** State of the AI budget at the end of the run. */
+export interface AiBudgetStatus {
+  readonly limitUsd: number;
+  /** Estimated spend counted against the budget; calls in flight when it ran out can exceed it. */
+  readonly spentUsd: number;
+  readonly isExhausted: boolean;
+  /** AI calls that were not made because the budget had run out. */
+  readonly blockedCallCount: number;
+}
+
+/** AI tokens and estimated cost of the aspects of one audit run. */
+export interface AiUsageReport {
+  /** Aspects that made AI calls or were limited by the budget, in run order. */
+  readonly aspects: ReadonlyArray<AiAspectUsage>;
+  readonly total: AiUsageTotals;
+  readonly budget?: AiBudgetStatus;
+}
+
 export interface ProductionReadiness {
   readonly level: number;
   readonly label: string;
@@ -158,6 +220,8 @@ export interface AuditResult {
   readonly skippedAspects?: ReadonlyArray<SkippedAspect>;
   /** Per-aspect duration and memory, in run order; only present when timings were profiled. */
   readonly aspectTimings?: ReadonlyArray<AspectTiming>;
+  /** AI tokens and estimated cost per aspect; present when an AI service was configured. */
+  readonly aiUsage?: AiUsageReport;
 }
 
 /** A single resolved import edge from one project file to another. */
@@ -307,6 +371,7 @@ export interface AuditConfig {
   readonly aspectTimeoutMs?: number;
   readonly aiAspectTimeoutMs?: number;
   readonly aspectTimeouts?: Readonly<Record<string, number>>;
+  readonly aiCost?: AiCostConfig;
   readonly securityScoreCap?: number;
   readonly prSize?: PrSizeConfig;
   readonly baseline?: BaselineConfig;

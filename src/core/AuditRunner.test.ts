@@ -3,9 +3,15 @@ import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { type AiService } from '../services/AiService';
 import { type AspectId, type AuditAspect, type AuditContext, type AspectResult } from '../types';
 import { FileSystemAuditContext } from './AuditContext';
-import { AuditRunner, defaultAspectConcurrency, defaultCategoryWeights } from './AuditRunner';
+import {
+  AuditRunner,
+  defaultAspectConcurrency,
+  defaultCategoryWeights,
+  mergeSkippedAspects,
+} from './AuditRunner';
 import { getAvailableAspects } from '../config/aspects';
 import { parseSourceFile } from '../utils/astParser';
 import { ResultCache } from '../utils/resultCache';
@@ -1250,4 +1256,138 @@ describe('AuditRunner concurrent results', () => {
     expect(sequentialResults).toEqual(isolatedResults);
     expect(concurrentResults).toEqual(isolatedResults);
   }, 120_000);
+});
+
+describe('AuditRunner AI usage and budget', () => {
+  /** Each call answers on claude-opus-5-5 with 100k input and 10k output tokens: $0.60. */
+  function makeAiService(): AiService {
+    return {
+      generate: vi.fn().mockResolvedValue('{}'),
+      generateWithUsage: vi.fn().mockResolvedValue({
+        text: '{}',
+        usage: { model: 'claude-opus-5-5', inputTokens: 100_000, outputTokens: 10_000 },
+      }),
+      setModel: vi.fn(),
+      setEffort: vi.fn(),
+      getAvailableModels: vi.fn().mockResolvedValue([]),
+    };
+  }
+
+  /** An aspect that makes `callCount` AI calls when it gets an AI service. */
+  function makeSpendingAiAspect(
+    id: string,
+    aiMode: 'optional' | 'required',
+    callCount = 1,
+  ): AuditAspect & { readonly sawAiService: Array<boolean> } {
+    const sawAiService: Array<boolean> = [];
+    return {
+      id: makeAspectId(id),
+      name: id,
+      aiMode,
+      sawAiService,
+      run: vi.fn().mockImplementation(async (context: AuditContext) => {
+        sawAiService.push(context.aiService !== undefined);
+        for (let call = 0; call < callCount; call += 1) {
+          await context.aiService?.generate('prompt');
+        }
+        return makeAspectResult(id, context.aiService === undefined ? 50 : 90);
+      }),
+    };
+  }
+
+  it('reports tokens and estimated cost per aspect', async () => {
+    const runner = new AuditRunner();
+    runner.registerAspect(makeSpendingAiAspect('architecture', 'required', 2), 'architecture');
+    runner.registerAspect(makeAspect('static', 80), 'quality');
+
+    const result = await runner.run({
+      ...makeContext({ concurrency: 1 }),
+      aiService: makeAiService(),
+    });
+
+    expect(result.aiUsage?.aspects).toEqual([
+      expect.objectContaining({ aspectId: 'architecture', callCount: 2, inputTokens: 200_000 }),
+    ]);
+    expect(result.aiUsage?.total.estimatedCostUsd).toBeCloseTo(1.2);
+    expect(result.aiUsage?.budget).toBeUndefined();
+  });
+
+  it('has no AI usage report without an AI service', async () => {
+    const runner = new AuditRunner();
+    runner.registerAspect(makeAspect('static', 80), 'quality');
+
+    const result = await runner.run(makeContext());
+
+    expect(result.aiUsage).toBeUndefined();
+  });
+
+  it('runs optional-AI aspects without AI and skips required-AI aspects once the budget is used up', async () => {
+    const runner = new AuditRunner();
+    const spender = makeSpendingAiAspect('spender', 'required', 2);
+    const optional = makeSpendingAiAspect('optional', 'optional');
+    const required = makeSpendingAiAspect('required', 'required');
+    runner.registerAspect(spender, 'architecture');
+    runner.registerAspect(optional, 'quality');
+    runner.registerAspect(required, 'quality');
+    runner.registerAspect(makeAspect('static', 80), 'quality');
+
+    const result = await runner.run({
+      ...makeContext({ concurrency: 1, aiCost: { budgetUsd: 1 } }),
+      aiService: makeAiService(),
+    });
+
+    expect(optional.sawAiService).toEqual([false]);
+    expect(required.run).not.toHaveBeenCalled();
+    expect(result.aspects.map((aspect) => aspect.aspectId)).toEqual([
+      'spender',
+      'optional',
+      'static',
+    ]);
+    expect(result.skippedAspects).toEqual([
+      {
+        aspectId: 'required',
+        aspectName: 'required',
+        reason: 'AI budget of $1.00 was used up before this aspect ran',
+      },
+    ]);
+    expect(result.aiUsage?.budget).toMatchObject({ limitUsd: 1, isExhausted: true });
+    expect(
+      result.aiUsage?.aspects
+        .filter((aspect) => aspect.isLimitedByBudget)
+        .map((aspect) => aspect.aspectId),
+    ).toEqual(['optional', 'required']);
+  });
+
+  it('does not cache a result the AI budget limited', async () => {
+    const runner = new AuditRunner();
+    runner.registerAspect(makeSpendingAiAspect('spender', 'required', 2), 'architecture');
+    const optional = makeSpendingAiAspect('optional', 'optional');
+    runner.registerAspect(optional, 'quality');
+    const cache = await ResultCache.load('/nonexistent/cache.json');
+    const context = {
+      ...makeContext({ concurrency: 1, aiCost: { budgetUsd: 1 } }),
+      aiService: makeAiService(),
+    };
+
+    await runner.run(context, { cache });
+    await runner.run({ ...context, config: { concurrency: 1 } }, { cache });
+
+    // The second run has no budget: the limited result was not cached, so it runs again with AI.
+    expect(optional.sawAiService).toEqual([false, true]);
+  });
+});
+
+describe('mergeSkippedAspects', () => {
+  const skipped = (id: string): { aspectId: AspectId; aspectName: string; reason: string } => ({
+    aspectId: makeAspectId(id),
+    aspectName: id,
+    reason: 'reason',
+  });
+
+  it('combines aspects skipped before and during the run, and leaves the field out when empty', () => {
+    expect(mergeSkippedAspects(undefined, [])).toEqual({});
+    expect(mergeSkippedAspects([skipped('run')], [skipped('docker')])).toEqual({
+      skippedAspects: [skipped('docker'), skipped('run')],
+    });
+  });
 });

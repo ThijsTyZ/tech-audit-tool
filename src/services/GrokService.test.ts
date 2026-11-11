@@ -248,3 +248,21 @@ describe('GrokService', () => {
     });
   });
 });
+
+describe('GrokService generateWithUsage', () => {
+  it('returns the reported tokens of a Responses API call', async () => {
+    vi.clearAllMocks();
+    mockCreate.mockResolvedValue({
+      model: 'grok-4.7',
+      output_text: 'answer',
+      usage: { input_tokens: 70, output_tokens: 9, input_tokens_details: { cached_tokens: 20 } },
+    });
+
+    const generation = await new GrokService('key').generateWithUsage('prompt');
+
+    expect(generation).toEqual({
+      text: 'answer',
+      usage: { model: 'grok-4.7', inputTokens: 50, outputTokens: 9, cacheReadInputTokens: 20 },
+    });
+  });
+});

@@ -2,7 +2,8 @@ import { GoogleGenAI } from '@google/genai';
 
 import { defaultEffort, getEffortSettings } from './aiEffort';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
-import { type AiEffort, type AiService } from './AiService';
+import { type AiEffort, type AiGeneration, type AiService } from './AiService';
+import { optionalUsage, usageFromGemini } from './aiUsage';
 
 const staticGeminiModels: ReadonlyArray<string> = ['gemini-2.5-pro', 'gemini-2.5-flash'];
 
@@ -32,6 +33,11 @@ export class GeminiService implements AiService {
   }
 
   public async generate(prompt: string, systemPrompt?: string): Promise<string> {
+    const { text } = await this.generateWithUsage(prompt, systemPrompt);
+    return text;
+  }
+
+  public async generateWithUsage(prompt: string, systemPrompt?: string): Promise<AiGeneration> {
     const { maxTokens } = getEffortSettings(this.effort);
 
     for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
@@ -44,7 +50,10 @@ export class GeminiService implements AiService {
             maxOutputTokens: maxTokens,
           },
         });
-        return response.text ?? '';
+        return {
+          text: response.text ?? '',
+          ...optionalUsage(usageFromGemini(response, this.model)),
+        };
       } catch (error: unknown) {
         const caughtError = error as { message?: string; status?: number; headers?: Headers };
 

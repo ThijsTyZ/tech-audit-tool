@@ -3,7 +3,8 @@ import OpenAI from 'openai';
 import { defaultEffort, getEffortSettings } from './aiEffort';
 import { firstNonBlank } from './aiProviderCredentials';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
-import { type AiEffort, type AiService } from './AiService';
+import { type AiEffort, type AiGeneration, type AiService } from './AiService';
+import { optionalUsage, usageFromChatCompletion } from './aiUsage';
 
 const defaultAzureDeployment = 'gpt-4o';
 
@@ -35,6 +36,11 @@ export class AzureOpenAiService implements AiService {
   }
 
   public async generate(prompt: string, systemPrompt?: string): Promise<string> {
+    const { text } = await this.generateWithUsage(prompt, systemPrompt);
+    return text;
+  }
+
+  public async generateWithUsage(prompt: string, systemPrompt?: string): Promise<AiGeneration> {
     const { maxTokens } = getEffortSettings(this.effort);
 
     for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
@@ -48,7 +54,10 @@ export class AzureOpenAiService implements AiService {
           ],
         });
 
-        return response.choices[0]?.message.content ?? '';
+        return {
+          text: response.choices[0]?.message.content ?? '',
+          ...optionalUsage(usageFromChatCompletion(response)),
+        };
       } catch (error: unknown) {
         const caughtError = error as { message?: string; status?: number; headers?: Headers };
 
