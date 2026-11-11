@@ -1,7 +1,13 @@
+import fastGlob from 'fast-glob';
+import { availableParallelism } from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { type AspectId, type AuditAspect, type AuditContext, type AspectResult } from '../types';
-import { AuditRunner, defaultCategoryWeights } from './AuditRunner';
+import { FileSystemAuditContext } from './AuditContext';
+import { AuditRunner, defaultAspectConcurrency, defaultCategoryWeights } from './AuditRunner';
+import { getAvailableAspects } from '../config/aspects';
+import { parseSourceFile } from '../utils/astParser';
 import { ResultCache } from '../utils/resultCache';
 
 function makeAspectId(value: string): AspectId {
@@ -1023,4 +1029,225 @@ describe('AuditRunner timing profile', () => {
 
     expect(result.aspectTimings).toEqual([expect.objectContaining({ isCached: true })]);
   });
+});
+
+describe('defaultAspectConcurrency', () => {
+  it('runs one aspect per CPU, between 2 and 16', () => {
+    const expected = Math.min(Math.max(availableParallelism(), 2), 16);
+
+    expect(defaultAspectConcurrency()).toBe(expected);
+  });
+});
+
+describe('AuditRunner scheduling', () => {
+  /** Aspects that record how many of them run at the same time. */
+  function makeTrackedAspects(
+    prefix: string,
+    count: number,
+    tracker: { active: number; peak: number },
+    extra: Partial<AuditAspect> = {},
+    durationMs = 10,
+  ): Array<AuditAspect> {
+    return Array.from({ length: count }, (_, index) => {
+      const id = `${prefix}-${index.toString()}`;
+      return {
+        id: makeAspectId(id),
+        name: id,
+        ...extra,
+        run: vi.fn().mockImplementation(async () => {
+          tracker.active += 1;
+          tracker.peak = Math.max(tracker.peak, tracker.active);
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, durationMs);
+          });
+          tracker.active -= 1;
+          return makeAspectResult(id, 90);
+        }),
+      };
+    });
+  }
+
+  it('runs at most 3 Docker-based aspects at once, whatever the concurrency', async () => {
+    const runner = new AuditRunner();
+    const docker = { active: 0, peak: 0 };
+    for (const aspect of makeTrackedAspects('docker', 6, docker)) {
+      runner.registerAspect(aspect, 'eslint', { isDockerRequired: true });
+    }
+
+    const result = await runner.run(makeContext({ concurrency: 10 }));
+
+    expect(result.aspects).toHaveLength(6);
+    expect(docker.peak).toBe(3);
+  });
+
+  it('runs at most 4 AI aspects at once', async () => {
+    const runner = new AuditRunner();
+    const ai = { active: 0, peak: 0 };
+    for (const aspect of makeTrackedAspects('ai', 8, ai, { aiMode: 'required' })) {
+      runner.registerAspect(aspect, 'quality');
+    }
+
+    await runner.run(makeContext({ concurrency: 10 }));
+
+    expect(ai.peak).toBe(4);
+  });
+
+  it('keeps the slot of a timed-out aspect taken while its work still runs', async () => {
+    const runner = new AuditRunner();
+    const docker = { active: 0, peak: 0 };
+    // Each run outlives its 30ms timeout but ends before the 30ms grace period after it.
+    for (const aspect of makeTrackedAspects('docker', 6, docker, {}, 45)) {
+      runner.registerAspect(aspect, 'eslint', { isDockerRequired: true });
+    }
+
+    const result = await runner.run(makeContext({ concurrency: 10, aspectTimeoutMs: 30 }));
+
+    expect(result.aspects.map((aspect) => aspect.summary)).toEqual(
+      Array.from({ length: 6 }, () => 'Aspect timed out after 0.03s'),
+    );
+    expect(docker.peak).toBe(3);
+  });
+
+  it('frees the slot of a timed-out aspect that never ends after one more timeout', async () => {
+    const runner = new AuditRunner();
+    for (let index = 0; index < 4; index += 1) {
+      const id = `hung-${index.toString()}`;
+      runner.registerAspect(
+        {
+          id: makeAspectId(id),
+          name: id,
+          run: vi.fn().mockReturnValue(
+            new Promise<never>(() => {
+              // Never settles, like a hung request.
+            }),
+          ),
+        },
+        'eslint',
+        { isDockerRequired: true },
+      );
+    }
+
+    const result = await runner.run(makeContext({ concurrency: 10, aspectTimeoutMs: 20 }));
+
+    expect(result.aspects).toHaveLength(4);
+  });
+
+  it('does not limit optional-AI aspects when no AI service is configured', async () => {
+    const runner = new AuditRunner();
+    const optional = { active: 0, peak: 0 };
+    for (const aspect of makeTrackedAspects('optional', 6, optional, { aiMode: 'optional' })) {
+      runner.registerAspect(aspect, 'quality');
+    }
+
+    await runner.run(makeContext({ concurrency: 10 }));
+
+    expect(optional.peak).toBe(6);
+  });
+
+  it('keeps running other aspects while Docker-based aspects wait for a slot', async () => {
+    const runner = new AuditRunner();
+    const docker = { active: 0, peak: 0 };
+    const regular = { active: 0, peak: 0 };
+    for (const aspect of makeTrackedAspects('docker', 5, docker)) {
+      runner.registerAspect(aspect, 'eslint', { isDockerRequired: true });
+    }
+    for (const aspect of makeTrackedAspects('regular', 3, regular)) {
+      runner.registerAspect(aspect, 'quality');
+    }
+
+    const result = await runner.run(makeContext({ concurrency: 6 }));
+
+    expect(docker.peak).toBe(3);
+    expect(regular.peak).toBe(3);
+    expect(result.aspects.map((aspect) => aspect.aspectId)).toEqual([
+      'docker-0',
+      'docker-1',
+      'docker-2',
+      'docker-3',
+      'docker-4',
+      'regular-0',
+      'regular-1',
+      'regular-2',
+    ]);
+  });
+
+  it('shares one parsed file between aspects of the same run', async () => {
+    const runner = new AuditRunner();
+    const parsed: Array<ReturnType<typeof parseSourceFile>> = [];
+    for (const id of ['first', 'second']) {
+      runner.registerAspect(
+        {
+          id: makeAspectId(id),
+          name: id,
+          run: vi.fn().mockImplementation(async () => {
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, 1);
+            });
+            parsed.push(parseSourceFile('src/shared.ts', 'export const shared = 1;'));
+            return makeAspectResult(id, 100);
+          }),
+        },
+        'quality',
+      );
+    }
+
+    await runner.run(makeContext({ concurrency: 2 }));
+
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0]).toBeDefined();
+    expect(parsed[1]).toBe(parsed[0]);
+    expect(parseSourceFile('src/shared.ts', 'export const shared = 1;')).not.toBe(parsed[0]);
+  });
+});
+
+describe('AuditRunner concurrent results', () => {
+  // Real AST-based aspects over real project code: the shared parse cache and concurrent
+  // scheduling must give exactly the results of running each aspect on its own.
+  const projectRoot = path.resolve(__dirname, '../..');
+  const aspectIds = new Set([
+    'async-patterns',
+    'component-api-design-quality',
+    'error-handling',
+    'magic-values',
+    'onboarding-readiness',
+    'structured-logging-quality',
+    'test-quality',
+    'todo-comments',
+  ]);
+  const selectedAspects = getAvailableAspects().filter((aspect) => aspectIds.has(aspect.id));
+
+  async function makeProjectContext(): Promise<FileSystemAuditContext> {
+    const files = await fastGlob(['src/core/*.ts', 'src/utils/*.ts'], { cwd: projectRoot });
+    return new FileSystemAuditContext(
+      projectRoot,
+      files.toSorted((first, second) => first.localeCompare(second, 'en')),
+    );
+  }
+
+  async function runWithConcurrency(concurrency: number): Promise<ReadonlyArray<AspectResult>> {
+    const runner = new AuditRunner();
+    for (const aspect of selectedAspects) {
+      runner.registerAspect(aspect.create(), aspect.category);
+    }
+    const context = await makeProjectContext();
+    context.config = { concurrency };
+    const result = await runner.run(context);
+    return result.aspects;
+  }
+
+  it('matches running every aspect on its own, sequentially and without the runner', async () => {
+    expect(selectedAspects).toHaveLength(aspectIds.size);
+    const context = await makeProjectContext();
+    const isolatedResults: Array<AspectResult> = [];
+    for (const aspect of selectedAspects) {
+      isolatedResults.push(await aspect.create().run(context));
+    }
+
+    const sequentialResults = await runWithConcurrency(1);
+    const concurrentResults = await runWithConcurrency(8);
+
+    expect(isolatedResults.some((result) => result.issues.length > 0)).toBe(true);
+    expect(sequentialResults).toEqual(isolatedResults);
+    expect(concurrentResults).toEqual(isolatedResults);
+  }, 120_000);
 });

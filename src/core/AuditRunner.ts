@@ -1,4 +1,6 @@
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   type AuditAspect,
@@ -14,6 +16,7 @@ import { cachedAspectTiming, startAspectProfile } from './AspectProfiler';
 import { applyDiffAwareness } from './DiffAwareness';
 import { computeProductionReadiness } from './ProductionReadinessCalculator';
 import { computeQualityDebt } from './QualityDebt';
+import { runWithSharedParseCache } from '../utils/astParser';
 import { computeConfigHash, computeFileSetHash, type ResultCache } from '../utils/resultCache';
 
 interface CacheContext {
@@ -38,6 +41,54 @@ export interface AuditRunnerOptions {
   readonly shouldProfileTimings?: boolean;
 }
 
+export interface RegisterAspectOptions {
+  /**
+   * The aspect runs its tool in a Docker container. Containers are heavy, so these aspects
+   * get a lower concurrency limit of their own.
+   */
+  readonly isDockerRequired?: boolean | undefined;
+}
+
+/**
+ * What an aspect mostly waits on. Docker and AI aspects are rate-limited apart from the
+ * overall concurrency: containers are heavy on memory, and AI providers rate-limit calls.
+ */
+type ResourceClass = 'ai' | 'default' | 'docker';
+
+interface SingleAspectOutcome {
+  readonly result: AspectResult;
+  /**
+   * Set when the aspect timed out: settles once its abandoned work ends, or one more timeout
+   * has passed, whichever comes first.
+   */
+  readonly abandonedRunEnd?: Promise<void>;
+}
+
+/**
+ * Settles when `operation` settles or `waitMs` has passed, whichever comes first. The wait is
+ * tracked in `pendingWaits`, so the caller can abort it once nothing depends on it any more.
+ */
+async function settledOrElapsed(
+  operation: Promise<unknown>,
+  waitMs: number,
+  pendingWaits: Set<AbortController>,
+): Promise<void> {
+  const controller = new AbortController();
+  pendingWaits.add(controller);
+  try {
+    await Promise.race([
+      operation.then(
+        () => undefined,
+        () => undefined,
+      ),
+      delay(waitMs, undefined, { signal: controller.signal }).catch(() => undefined),
+    ]);
+  } finally {
+    controller.abort();
+    pendingWaits.delete(controller);
+  }
+}
+
 /** Per-aspect timings collected during one run, indexed like the registered aspects. */
 type TimingSlots = Array<AspectTiming | undefined>;
 
@@ -60,24 +111,48 @@ export const defaultCategoryWeights: Readonly<Record<AuditCategory, number>> = {
   vibecheck: 1.5,
 };
 
-const defaultConcurrency = 5;
+/** Fewest and most aspects that run at once by default, whatever the CPU count. */
+const minimumDefaultConcurrency = 2;
+const maximumDefaultConcurrency = 16;
+/** Most Docker-based and AI aspects that run at once, within the overall concurrency. */
+const resourceClassLimits: Readonly<Record<Exclude<ResourceClass, 'default'>, number>> = {
+  ai: 4,
+  docker: 3,
+};
+
+/** The concurrency used when the config does not set one: one aspect per CPU, bounded. */
+export function defaultAspectConcurrency(): number {
+  return Math.min(
+    Math.max(availableParallelism(), minimumDefaultConcurrency),
+    maximumDefaultConcurrency,
+  );
+}
+
 const defaultAspectTimeoutMs = 180_000;
 const defaultAiAspectTimeoutMs = 300_000;
 
 export class AuditRunner {
   private readonly aspects: Array<AuditAspect> = [];
   private readonly aspectCategories = new Map<AspectId, AuditCategory>();
+  private readonly dockerAspects = new Set<AuditAspect>();
 
-  public registerAspect(aspect: AuditAspect, category?: AuditCategory): void {
+  public registerAspect(
+    aspect: AuditAspect,
+    category?: AuditCategory,
+    options?: RegisterAspectOptions,
+  ): void {
     this.aspects.push(aspect);
     if (category !== undefined) {
       this.aspectCategories.set(aspect.id, category);
+    }
+    if (options?.isDockerRequired === true) {
+      this.dockerAspects.add(aspect);
     }
   }
 
   public async run(context: AuditContext, options?: AuditRunnerOptions): Promise<AuditResult> {
     const total = this.aspects.length;
-    const concurrency = context.config.concurrency ?? defaultConcurrency;
+    const concurrency = context.config.concurrency ?? defaultAspectConcurrency();
     const regularTimeoutS = (
       (context.config.aspectTimeoutMs ?? defaultAspectTimeoutMs) / 1000
     ).toString();
@@ -98,11 +173,9 @@ export class AuditRunner {
       options?.shouldProfileTimings === true
         ? Array.from<AspectTiming | undefined>({ length: total })
         : undefined;
-    const rawResults = await this.runAspectsParallel(
-      context,
-      concurrency,
-      cacheContext,
-      timingSlots,
+    // Aspects that parse the same files share one AST per file for the length of the run.
+    const { result: rawResults } = await runWithSharedParseCache(() =>
+      this.runAspectsParallel(context, concurrency, cacheContext, timingSlots),
     );
     // The security score cap must see original severities: diff-aware demotion is a
     // PR-mode reporting concern and must not let a critical security issue escape the
@@ -199,29 +272,89 @@ export class AuditRunner {
     }
 
     const resultSlots = Array.from<AspectResult | undefined>({ length: total });
-    let nextIndex = 0;
+    const pendingIndexes = Array.from({ length: total }, (_, index) => index);
+    const runningCounts = new Map<ResourceClass, number>();
+    let notifySlotFreed: Array<() => void> = [];
 
+    const hasCapacity = (resourceClass: ResourceClass): boolean =>
+      resourceClass === 'default' ||
+      (runningCounts.get(resourceClass) ?? 0) < resourceClassLimits[resourceClass];
+
+    const waitForFreedSlot = (): Promise<void> =>
+      new Promise((resolve) => {
+        notifySlotFreed.push(resolve);
+      });
+
+    const releaseSlot = (resourceClass: ResourceClass): void => {
+      runningCounts.set(resourceClass, (runningCounts.get(resourceClass) ?? 1) - 1);
+      const waiting = notifySlotFreed;
+      notifySlotFreed = [];
+      for (const notify of waiting) notify();
+    };
+
+    // Waits that keep the slot of a timed-out aspect taken until its abandoned work ends.
+    const abandonedRunWaits = new Set<AbortController>();
+    const pendingSlotReleases: Array<Promise<void>> = [];
+
+    // A worker picks the first pending aspect with a free slot in its resource class:
+    // aspects queued for Docker or AI never block the rest of the queue.
     const runWorker = async (): Promise<void> => {
-      while (nextIndex < total) {
-        const index = nextIndex++;
-        const aspect = this.aspects[index];
-        if (aspect === undefined) {
+      while (pendingIndexes.length > 0) {
+        const pendingPosition = pendingIndexes.findIndex((index) =>
+          hasCapacity(this.resourceClassOf(this.aspects[index], context)),
+        );
+        if (pendingPosition === -1) {
+          // Every pending aspect waits on a full class, so one of its aspects is running
+          // and will free a slot.
+          await waitForFreedSlot();
           continue;
         }
-        resultSlots[index] = await this.runSingleAspect(
-          aspect,
-          context,
-          index,
-          total,
-          cacheContext,
-          timingSlots,
-        );
+
+        const [index] = pendingIndexes.splice(pendingPosition, 1);
+        const aspect = index === undefined ? undefined : this.aspects[index];
+        if (index === undefined || aspect === undefined) continue;
+
+        const resourceClass = this.resourceClassOf(aspect, context);
+        runningCounts.set(resourceClass, (runningCounts.get(resourceClass) ?? 0) + 1);
+        let abandonedRunEnd: Promise<void> | undefined;
+        try {
+          const outcome = await this.runSingleAspect(
+            aspect,
+            context,
+            index,
+            total,
+            cacheContext,
+            timingSlots,
+            abandonedRunWaits,
+          );
+          resultSlots[index] = outcome.result;
+          abandonedRunEnd = outcome.abandonedRunEnd;
+        } finally {
+          // A timed-out aspect cannot be cancelled and keeps running, so its slot stays taken
+          // until that work ends (for at most one more timeout, so a hung aspect never stalls
+          // the queue for good). The worker itself moves on right away.
+          if (abandonedRunEnd === undefined) {
+            releaseSlot(resourceClass);
+          } else {
+            pendingSlotReleases.push(
+              abandonedRunEnd.then(() => {
+                releaseSlot(resourceClass);
+              }),
+            );
+          }
+        }
       }
     };
 
     const workerCount = Math.max(1, Math.min(concurrency, total));
     const workers = Array.from({ length: workerCount }, () => runWorker());
-    await Promise.all(workers);
+    try {
+      await Promise.all(workers);
+    } finally {
+      // Nothing waits for a slot any more: don't keep the process alive for abandoned runs.
+      for (const wait of abandonedRunWaits) wait.abort();
+      await Promise.all(pendingSlotReleases);
+    }
 
     return resultSlots.filter((result): result is AspectResult => result !== undefined);
   }
@@ -233,7 +366,35 @@ export class AuditRunner {
     total: number,
     cacheContext: CacheContext | undefined,
     timingSlots: TimingSlots | undefined,
-  ): Promise<AspectResult> {
+    abandonedRunWaits: Set<AbortController>,
+  ): Promise<SingleAspectOutcome> {
+    const outcome = await this.runSingleAspectWithTimeout(
+      aspect,
+      context,
+      index,
+      total,
+      cacheContext,
+      timingSlots,
+    );
+    if (outcome.abandonedRun === undefined) return { result: outcome.result };
+    return {
+      result: outcome.result,
+      abandonedRunEnd: settledOrElapsed(
+        outcome.abandonedRun,
+        this.resolveTimeout(aspect, context.config),
+        abandonedRunWaits,
+      ),
+    };
+  }
+
+  private async runSingleAspectWithTimeout(
+    aspect: AuditAspect,
+    context: AuditContext,
+    index: number,
+    total: number,
+    cacheContext: CacheContext | undefined,
+    timingSlots: TimingSlots | undefined,
+  ): Promise<{ readonly result: AspectResult; readonly abandonedRun?: Promise<AspectResult> }> {
     const position = `${(index + 1).toString()}/${total.toString()}`;
 
     const isCacheable = aspect.isResultCacheable !== false;
@@ -243,7 +404,7 @@ export class AuditRunner {
     if (cached !== undefined) {
       console.log(`Using cached result for aspect ${position}: ${aspect.name}`);
       if (timingSlots !== undefined) timingSlots[index] = cachedAspectTiming(aspect);
-      return cached;
+      return { result: cached };
     }
 
     const timeoutMs = this.resolveTimeout(aspect, context.config);
@@ -259,8 +420,10 @@ export class AuditRunner {
       timeoutHandle.unref();
     });
 
+    let run: Promise<AspectResult> | undefined;
     try {
-      const result = await Promise.race([aspect.run(profile?.context ?? context), timeoutPromise]);
+      run = aspect.run(profile?.context ?? context);
+      const result = await Promise.race([run, timeoutPromise]);
       console.log(
         `Completed aspect ${position}: ${aspect.name} (score: ${result.score.toString()})`,
       );
@@ -272,7 +435,7 @@ export class AuditRunner {
           result,
         );
       }
-      return result;
+      return { result };
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       const isTimeout = error instanceof AspectTimeoutError;
@@ -283,7 +446,7 @@ export class AuditRunner {
         console.error(`Error running aspect ${position}: ${aspect.name}:`, error);
       }
 
-      return {
+      const result: AspectResult = {
         aspectId: aspect.id,
         aspectName: aspect.name,
         score: 0,
@@ -299,12 +462,24 @@ export class AuditRunner {
           },
         ],
       };
+      // Only a timeout leaves the aspect's own work running.
+      return isTimeout && run !== undefined ? { result, abandonedRun: run } : { result };
     } finally {
       clearTimeout(timeoutHandle);
       if (profile !== undefined && timingSlots !== undefined) {
         timingSlots[index] = profile.finish(aspect);
       }
     }
+  }
+
+  private resourceClassOf(aspect: AuditAspect | undefined, context: AuditContext): ResourceClass {
+    if (aspect === undefined) return 'default';
+    if (this.dockerAspects.has(aspect)) return 'docker';
+    // An optional-AI aspect only waits on AI when an AI service is configured.
+    const isAiUsed =
+      aspect.aiMode === 'required' ||
+      (aspect.aiMode === 'optional' && context.aiService !== undefined);
+    return isAiUsed ? 'ai' : 'default';
   }
 
   private resolveTimeout(aspect: AuditAspect, config: AuditConfig): number {

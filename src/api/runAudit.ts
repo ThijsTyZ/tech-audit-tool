@@ -206,7 +206,9 @@ export async function runAudit(options: RunAuditOptions): Promise<AuditResult> {
   const runner = new AuditRunner();
   const aspectCategories = new Map<AspectId, AuditCategory>();
   for (const aspect of selectedAspects) {
-    runner.registerAspect(aspect.create(), aspect.category);
+    runner.registerAspect(aspect.create(), aspect.category, {
+      isDockerRequired: aspect.isDockerRequired,
+    });
     aspectCategories.set(aspect.id, aspect.category);
   }
 

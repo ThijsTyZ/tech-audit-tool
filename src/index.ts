@@ -20,7 +20,11 @@ export { runAudit, type RunAuditOptions } from './api/runAudit';
 export { getAvailableAspects, type AspectMetadata } from './config/aspects';
 export { isFastModeEligible } from './config/fastAspects';
 export { FileSystemAuditContext } from './core/AuditContext';
-export { AuditRunner, type AuditRunnerOptions } from './core/AuditRunner';
+export {
+  AuditRunner,
+  type AuditRunnerOptions,
+  type RegisterAspectOptions,
+} from './core/AuditRunner';
 export { loadConfig } from './core/ConfigLoader';
 export {
   runLiveDiagnostics,

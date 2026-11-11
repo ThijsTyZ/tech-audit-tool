@@ -222,7 +222,9 @@ export async function runLiveDiagnostics(
 
   const runner = new AuditRunner();
   for (const aspect of selectedAspects) {
-    runner.registerAspect(aspect.create(), aspect.category);
+    runner.registerAspect(aspect.create(), aspect.category, {
+      isDockerRequired: aspect.isDockerRequired,
+    });
   }
 
   const result = await runner.run(context);
