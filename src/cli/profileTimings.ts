@@ -78,7 +78,8 @@ export function printTimingsTable(
     console.log(
       chalk.dim(
         'Aspects ran concurrently: durations include waiting for shared CPU and the peak heap ' +
-          'is process-wide. Set "concurrency": 1 in .techauditrc.json for per-aspect numbers.',
+          'is process-wide. Pass --concurrency 1 (or set "concurrency": 1 in .techauditrc.json) ' +
+          'for per-aspect numbers.',
       ),
     );
   }

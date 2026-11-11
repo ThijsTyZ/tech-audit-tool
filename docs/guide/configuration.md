@@ -43,7 +43,7 @@ the config file win over the profile.
 | `weights`                        | Weight per category in the overall score — see [Scoring](./scoring)              |
 | `aspectWeights`                  | Weight per aspect id; overrides the category weight                              |
 | `securityScoreCap`               | Cap the overall score when a security aspect reports a `critical` issue          |
-| `concurrency`                    | Number of aspects run in parallel (default 5)                                    |
+| `concurrency`                    | Number of aspects run in parallel (default: CPU count, 2–16; `--concurrency`)    |
 | `aspectTimeoutMs`                | Timeout for regular aspects (default 180000)                                     |
 | `aiAspectTimeoutMs`              | Timeout for AI-assisted aspects (default 300000)                                 |
 | `aspectTimeouts`                 | Timeout per aspect id                                                            |

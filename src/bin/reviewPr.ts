@@ -234,6 +234,10 @@ program
     'Only output issues; omit scores, summaries, roadmap and passing info (markdown & html)',
   )
   .option(
+    '--concurrency <count>',
+    'Number of aspects to run at once (overrides config concurrency; default: CPU count, 2-16)',
+  )
+  .option(
     '--profile-timings',
     'Print per-aspect duration, AI time and peak heap, and add them to the JSON report',
   )

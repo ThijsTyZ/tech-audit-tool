@@ -1416,9 +1416,34 @@ report:
 ```
 
 AI time counts overlapping calls once, so it never exceeds the duration. Aspects run
-concurrently by default (`concurrency`, default 5), so durations include waiting for shared CPU
-and the heap is shared by the whole process. Set `"concurrency": 1` in `.techauditrc.json` for
-accurate per-aspect numbers.
+[concurrently](#concurrent-execution) by default, so durations include waiting for shared CPU
+and the heap is shared by the whole process. Pass `--concurrency 1` (or set `"concurrency": 1`
+in `.techauditrc.json`) for accurate per-aspect numbers.
+
+### Concurrent Execution
+
+Aspects run concurrently, one per CPU by default (at least 2, at most 16). Override it with
+`--concurrency <count>` or `"concurrency"` in `.techauditrc.json`; the flag wins.
+
+```bash
+npm run audit -- --concurrency 4
+```
+
+Two kinds of aspects get a lower limit of their own, within that overall concurrency:
+
+- **Docker-based aspects** (`isDockerRequired`): at most 3 at once, because every container
+  runs its own linter and takes a lot of memory;
+- **AI aspects** (`aiMode: 'required'`, or `'optional'` when an AI service is configured): at
+  most 4 at once, to stay below provider rate limits.
+
+An aspect waiting for one of those slots never holds up the aspects queued behind it. An aspect
+that times out cannot be cancelled, so it keeps its slot until its work ends, for at most one
+more timeout.
+
+Aspects that analyse the same file share its parsed syntax tree for the length of a run, so
+each file is parsed once instead of once per aspect. The cache holds up to 32 MB of source
+text; files beyond that are parsed per aspect as before. Results are identical to a sequential
+run.
 
 ### SBOM Generation
 
