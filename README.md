@@ -1436,7 +1436,9 @@ Two kinds of aspects get a lower limit of their own, within that overall concurr
 - **AI aspects** (`aiMode: 'required'`, or `'optional'` when an AI service is configured): at
   most 4 at once, to stay below provider rate limits.
 
-An aspect waiting for one of those slots never holds up the aspects queued behind it.
+An aspect waiting for one of those slots never holds up the aspects queued behind it. An aspect
+that times out cannot be cancelled, so it keeps its slot until its work ends, for at most one
+more timeout.
 
 Aspects that analyse the same file share its parsed syntax tree for the length of a run, so
 each file is parsed once instead of once per aspect. The cache holds up to 32 MB of source
