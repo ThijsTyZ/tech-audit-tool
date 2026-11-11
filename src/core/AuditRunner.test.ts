@@ -1046,6 +1046,7 @@ describe('AuditRunner scheduling', () => {
     count: number,
     tracker: { active: number; peak: number },
     extra: Partial<AuditAspect> = {},
+    durationMs = 10,
   ): Array<AuditAspect> {
     return Array.from({ length: count }, (_, index) => {
       const id = `${prefix}-${index.toString()}`;
@@ -1057,7 +1058,7 @@ describe('AuditRunner scheduling', () => {
           tracker.active += 1;
           tracker.peak = Math.max(tracker.peak, tracker.active);
           await new Promise<void>((resolve) => {
-            setTimeout(resolve, 10);
+            setTimeout(resolve, durationMs);
           });
           tracker.active -= 1;
           return makeAspectResult(id, 90);
@@ -1089,6 +1090,46 @@ describe('AuditRunner scheduling', () => {
     await runner.run(makeContext({ concurrency: 10 }));
 
     expect(ai.peak).toBe(4);
+  });
+
+  it('keeps the slot of a timed-out aspect taken while its work still runs', async () => {
+    const runner = new AuditRunner();
+    const docker = { active: 0, peak: 0 };
+    // Each run outlives its 30ms timeout but ends before the 30ms grace period after it.
+    for (const aspect of makeTrackedAspects('docker', 6, docker, {}, 45)) {
+      runner.registerAspect(aspect, 'eslint', { isDockerRequired: true });
+    }
+
+    const result = await runner.run(makeContext({ concurrency: 10, aspectTimeoutMs: 30 }));
+
+    expect(result.aspects.map((aspect) => aspect.summary)).toEqual(
+      Array.from({ length: 6 }, () => 'Aspect timed out after 0.03s'),
+    );
+    expect(docker.peak).toBe(3);
+  });
+
+  it('frees the slot of a timed-out aspect that never ends after one more timeout', async () => {
+    const runner = new AuditRunner();
+    for (let index = 0; index < 4; index += 1) {
+      const id = `hung-${index.toString()}`;
+      runner.registerAspect(
+        {
+          id: makeAspectId(id),
+          name: id,
+          run: vi.fn().mockReturnValue(
+            new Promise<never>(() => {
+              // Never settles, like a hung request.
+            }),
+          ),
+        },
+        'eslint',
+        { isDockerRequired: true },
+      );
+    }
+
+    const result = await runner.run(makeContext({ concurrency: 10, aspectTimeoutMs: 20 }));
+
+    expect(result.aspects).toHaveLength(4);
   });
 
   it('does not limit optional-AI aspects when no AI service is configured', async () => {
