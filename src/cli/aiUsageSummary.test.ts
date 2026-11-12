@@ -58,4 +58,15 @@ describe('printAiUsageSummary', () => {
       expect.stringContaining('1 aspect(s) ran without AI or were skipped, 3 AI call(s) refused'),
     );
   });
+
+  it('warns when calls of timed-out aspects are missing from the usage', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    printAiUsageSummary({ aspects: [], total, pendingCallCount: 2 });
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('AI usage is incomplete: 2 AI call(s)'),
+    );
+  });
 });

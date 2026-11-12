@@ -69,6 +69,7 @@ export class AiUsageTracker {
   private readonly entries = new Map<AspectId, AspectEntry>();
   private readonly total = emptyTotals();
   private blockedCallCount = 0;
+  private pendingCallCount = 0;
   private readonly unpricedModelWarnings = new Set<string>();
 
   public constructor(private readonly config: AiCostConfig = {}) {}
@@ -100,12 +101,19 @@ export class AiUsageTracker {
         this.markLimited(aspect);
         throw new AiBudgetExceededError(budgetUsd);
       }
-      const generation =
-        aiService.generateWithUsage === undefined
-          ? { text: await aiService.generate(prompt, systemPrompt) }
-          : await aiService.generateWithUsage(prompt, systemPrompt);
-      this.record(aspect, generation.usage);
-      return generation;
+      // A call that outlives its timed-out aspect is still billed: until it answers, the
+      // report says that it is missing.
+      this.pendingCallCount += 1;
+      try {
+        const generation =
+          aiService.generateWithUsage === undefined
+            ? { text: await aiService.generate(prompt, systemPrompt) }
+            : await aiService.generateWithUsage(prompt, systemPrompt);
+        this.record(aspect, generation.usage);
+        return generation;
+      } finally {
+        this.pendingCallCount -= 1;
+      }
     };
 
     return {
@@ -126,10 +134,16 @@ export class AiUsageTracker {
     };
   }
 
-  /** The usage so far, or undefined when no aspect used AI and no budget is set. */
+  /**
+   * The usage so far, or undefined when no aspect used AI and no budget is set. Calls still
+   * in flight are not in the totals; `pendingCallCount` says how many there are.
+   */
   public report(): AiUsageReport | undefined {
     const { budgetUsd } = this.config;
-    if (this.entries.size === 0 && budgetUsd === undefined) return undefined;
+    const pendingCallCount = this.pendingCallCount;
+    if (this.entries.size === 0 && budgetUsd === undefined && pendingCallCount === 0) {
+      return undefined;
+    }
 
     const aspects: Array<AiAspectUsage> = [...this.entries].map(([aspectId, entry]) => ({
       aspectId,
@@ -152,6 +166,7 @@ export class AiUsageTracker {
               blockedCallCount: this.blockedCallCount,
             },
           }),
+      ...(pendingCallCount === 0 ? {} : { pendingCallCount }),
     };
   }
 

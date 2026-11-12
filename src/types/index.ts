@@ -146,6 +146,11 @@ export interface AiUsageReport {
   readonly aspects: ReadonlyArray<AiAspectUsage>;
   readonly total: AiUsageTotals;
   readonly budget?: AiBudgetStatus;
+  /**
+   * AI calls that had not answered yet when the report was made, because their aspect timed
+   * out first. Their tokens and cost are missing from the totals. Absent when there are none.
+   */
+  readonly pendingCallCount?: number;
 }
 
 export interface ProductionReadiness {

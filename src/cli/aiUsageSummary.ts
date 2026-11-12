@@ -15,6 +15,15 @@ export function printAiUsageSummary(aiUsage: AiUsageReport): void {
       `${formatCount(total.inputTokens + total.cacheReadInputTokens + total.cacheWriteInputTokens)} input and ` +
       `${formatCount(total.outputTokens)} output tokens, estimated ${formatUsd(total.estimatedCostUsd)}${unpricedNote}`,
   );
+  const pending = aiUsage.pendingCallCount ?? 0;
+  if (pending > 0) {
+    console.warn(
+      chalk.yellow(
+        `AI usage is incomplete: ${formatCount(pending)} AI call(s) of timed-out aspects had not ` +
+          'answered yet, so their tokens and cost are not counted.',
+      ),
+    );
+  }
   if (budget === undefined) return;
 
   const spent = `${formatUsd(budget.spentUsd)} of ${formatUsd(budget.limitUsd)}`;

@@ -128,6 +128,35 @@ describe('startAspectProfile', () => {
     expect(profile.finish(aspect).aiDurationMs).toBe(2000);
   });
 
+  it('forwards and times generateWithUsage when the service has it', async () => {
+    const generation = { text: 'answer', usage: { model: 'm', inputTokens: 1, outputTokens: 2 } };
+    const aiService: AiService = {
+      ...makeAiService(0),
+      generateWithUsage: vi.fn(
+        () =>
+          new Promise<typeof generation>((resolve) => {
+            setTimeout(() => {
+              resolve(generation);
+            }, 3000);
+          }),
+      ),
+    };
+    const profile = startAspectProfile(makeContext(aiService));
+
+    const response = profile.context.aiService?.generateWithUsage?.('prompt', 'system');
+    await vi.advanceTimersByTimeAsync(3000);
+
+    await expect(response).resolves.toEqual(generation);
+    expect(aiService.generateWithUsage).toHaveBeenCalledWith('prompt', 'system');
+    expect(profile.finish(aspect).aiDurationMs).toBe(3000);
+  });
+
+  it('offers no generateWithUsage when the service has none', () => {
+    const timedService = startAspectProfile(makeContext(makeAiService(0))).context.aiService;
+
+    expect(timedService?.generateWithUsage).toBeUndefined();
+  });
+
   it('forwards the other AI service methods', async () => {
     const aiService = makeAiService(0);
     const timedService = startAspectProfile(makeContext(aiService)).context.aiService;
