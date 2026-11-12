@@ -146,6 +146,44 @@ describe('AiUsageTracker', () => {
     ]);
   });
 
+  it('reports calls still in flight as pending until they answer', async () => {
+    let answer: (generation: AiGeneration) => void = (_generation) => undefined;
+    const service: AiService = {
+      ...makeService(sixtyCentCall),
+      generateWithUsage: vi.fn(
+        () =>
+          new Promise<AiGeneration>((resolve) => {
+            answer = resolve;
+          }),
+      ),
+    };
+    const tracker = new AiUsageTracker();
+    const call = tracker.serviceFor(makeAspect('naming'), service).generate('prompt');
+
+    expect(tracker.report()).toEqual(expect.objectContaining({ pendingCallCount: 1, aspects: [] }));
+
+    answer({ text: 'late', usage: sixtyCentCall });
+    await call;
+
+    const report = tracker.report();
+    expect(report?.pendingCallCount).toBeUndefined();
+    expect(report?.total.estimatedCostUsd).toBeCloseTo(0.6);
+  });
+
+  it('stops counting a call as pending when it fails', async () => {
+    const service: AiService = {
+      ...makeService(sixtyCentCall),
+      generateWithUsage: vi.fn().mockRejectedValue(new Error('provider down')),
+    };
+    const tracker = new AiUsageTracker({ budgetUsd: 1 });
+
+    await expect(
+      tracker.serviceFor(makeAspect('naming'), service).generate('prompt'),
+    ).rejects.toThrow('provider down');
+
+    expect(tracker.report()?.pendingCallCount).toBeUndefined();
+  });
+
   it('passes model, effort and model listing through to the wrapped service', async () => {
     const service = makeService(undefined, {
       getAvailableModels: vi.fn().mockResolvedValue(['m1']),

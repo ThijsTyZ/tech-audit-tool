@@ -611,6 +611,14 @@ export const reportGenerator = {
       }
     }
 
+    const pending = aiUsage.pendingCallCount ?? 0;
+    if (pending > 0) {
+      lines.push(
+        `⚠️ _Incomplete: ${formatCount(pending)} AI call${pending === 1 ? ' was' : 's were'} still in flight when this report was made (the aspect timed out first). The provider still bills ${pending === 1 ? 'it' : 'them'}, but the tokens and cost are not in the numbers above._`,
+        '',
+      );
+    }
+
     const unpriced = aiUsage.total.unpricedCallCount;
     if (unpriced > 0) {
       lines.push(

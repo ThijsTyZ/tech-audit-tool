@@ -638,6 +638,14 @@ describe('reportGenerator AI usage section', () => {
     expect(markdown).toContain('2 calls are not in the estimated cost');
   });
 
+  it('marks the usage as incomplete when AI calls were still in flight', () => {
+    const markdown = reportGenerator.generateMarkdown(
+      makeResult({ aiUsage: { aspects: [], total: totals, pendingCallCount: 2 } }),
+    );
+
+    expect(markdown).toContain('Incomplete: 2 AI calls were still in flight');
+  });
+
   it('leaves the refused-calls note out when no call was refused', () => {
     const markdown = reportGenerator.generateMarkdown(
       makeResult({

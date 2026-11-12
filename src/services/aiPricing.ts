@@ -65,19 +65,21 @@ const builtInPrices: Readonly<Record<string, BuiltInModelPrice>> = {
 
 /**
  * The model id without provider prefixes (`anthropic.`, `anthropic/`) and snapshot dates
- * (`-20260101`, `@20260101`), lowercased, so dated and routed ids find the base price.
+ * (`-20260101`, `@20260101`, `-2026-01-01`), lowercased, so dated and routed ids find the
+ * base price.
  */
 export function normalizeModelId(model: string): string {
   return model
     .trim()
     .toLowerCase()
     .replace(/^anthropic[./]/u, '')
-    .replace(/[@-]\d{8}$/u, '');
+    .replace(/(?:[@-]\d{8}|-\d{4}-\d{2}-\d{2})$/u, '');
 }
 
 /**
- * The price of `model`: a configured price (by exact or normalised id) wins over the
- * built-in table. Undefined when neither knows the model.
+ * The price of `model`: a configured price wins over the built-in table. Among configured
+ * prices the exact id wins, then the base id, then any id with the same base, so the result
+ * never depends on the order of the configured keys. Undefined when no table knows the model.
  */
 export function findModelPrice(
   model: string,
@@ -85,9 +87,11 @@ export function findModelPrice(
 ): BuiltInModelPrice | undefined {
   const normalized = normalizeModelId(model);
   if (configuredPrices !== undefined) {
+    for (const candidate of [model, normalized]) {
+      if (Object.hasOwn(configuredPrices, candidate)) return configuredPrices[candidate];
+    }
     const configured = Object.entries(configuredPrices).find(
-      ([configuredModel]) =>
-        configuredModel === model || normalizeModelId(configuredModel) === normalized,
+      ([configuredModel]) => normalizeModelId(configuredModel) === normalized,
     );
     if (configured !== undefined) return configured[1];
   }

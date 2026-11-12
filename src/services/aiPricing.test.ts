@@ -37,6 +37,26 @@ describe('findModelPrice', () => {
       findModelPrice('gpt-4o', { 'gpt-4o': { inputPerMillionUsd: 2.5, outputPerMillionUsd: 10 } }),
     ).toEqual({ inputPerMillionUsd: 2.5, outputPerMillionUsd: 10 });
   });
+
+  it('finds the configured base price for an OpenAI snapshot id', () => {
+    const pricing = { 'gpt-4o': { inputPerMillionUsd: 2.5, outputPerMillionUsd: 10 } };
+
+    expect(normalizeModelId('gpt-4o-2024-08-06')).toBe('gpt-4o');
+    expect(findModelPrice('gpt-4o-2024-08-06', pricing)).toEqual(pricing['gpt-4o']);
+  });
+
+  it('picks the exact configured id, then the base id, whatever the key order', () => {
+    const base = { inputPerMillionUsd: 1, outputPerMillionUsd: 2 };
+    const dated = { inputPerMillionUsd: 3, outputPerMillionUsd: 4 };
+    const baseFirst = { 'claude-opus-5-5': base, 'claude-opus-5-5-20260901': dated };
+    const datedFirst = { 'claude-opus-5-5-20260901': dated, 'claude-opus-5-5': base };
+
+    for (const pricing of [baseFirst, datedFirst]) {
+      expect(findModelPrice('claude-opus-5-5-20260901', pricing)).toEqual(dated);
+      expect(findModelPrice('claude-opus-5-5', pricing)).toEqual(base);
+      expect(findModelPrice('claude-opus-5-5-20270101', pricing)).toEqual(base);
+    }
+  });
 });
 
 describe('estimateCallCostUsd', () => {
