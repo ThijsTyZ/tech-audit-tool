@@ -124,6 +124,23 @@ describe('AiUsageTracker', () => {
     expect(report?.aspects[0]?.isLimitedByBudget).toBe(true);
   });
 
+  it('treats the budget as reached despite floating-point rounding of the spend', async () => {
+    // Three $0.60 calls sum to 1.7999999999999998, a hair below the $1.80 budget.
+    const tracker = new AiUsageTracker({ budgetUsd: 1.8 });
+    const service = makeService(sixtyCentCall);
+    const tracked = tracker.serviceFor(makeAspect('architecture'), service);
+
+    await tracked.generate('first');
+    await tracked.generate('second');
+    expect(tracker.isBudgetExhausted()).toBe(false);
+    await tracked.generate('third');
+
+    expect(tracker.isBudgetExhausted()).toBe(true);
+    await expect(tracked.generate('fourth')).rejects.toBeInstanceOf(AiBudgetExceededError);
+    expect(service.generateWithUsage).toHaveBeenCalledTimes(3);
+    expect(tracker.report()?.budget).toMatchObject({ isExhausted: true, blockedCallCount: 1 });
+  });
+
   it('reports a budget even when no aspect used AI, and nothing without one', () => {
     expect(new AiUsageTracker().report()).toBeUndefined();
     const report = new AiUsageTracker({ budgetUsd: 2 }).report();

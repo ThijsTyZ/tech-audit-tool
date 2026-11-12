@@ -27,6 +27,13 @@ export class AiBudgetExceededError extends Error {
   }
 }
 
+/**
+ * A billionth of a dollar. Summing call costs as floating-point numbers can land a hair
+ * below the real total (three $0.60 calls give 1.7999999999999998), which must not buy
+ * another call once the budget is reached.
+ */
+const budgetToleranceUsd = 1e-9;
+
 interface MutableTotals {
   callCount: number;
   inputTokens: number;
@@ -76,7 +83,7 @@ export class AiUsageTracker {
 
   public isBudgetExhausted(): boolean {
     const { budgetUsd } = this.config;
-    return budgetUsd !== undefined && this.total.estimatedCostUsd >= budgetUsd;
+    return budgetUsd !== undefined && this.total.estimatedCostUsd >= budgetUsd - budgetToleranceUsd;
   }
 
   /** Whether the budget limited this aspect: it ran without AI or had calls refused. */
