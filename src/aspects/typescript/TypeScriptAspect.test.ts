@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest';
 
 import { TypeScriptAspect } from './TypeScriptAspect';
+import {
+  createFakeAuditContext,
+  exited,
+  failedToRun,
+  type FakeCommandOutcome,
+} from '../../testUtils/fakeAuditContext';
 import { type AuditContext } from '../../types';
 
 describe('TypeScriptAspect', () => {
@@ -9,15 +15,8 @@ describe('TypeScriptAspect', () => {
   const mockContext = (
     files: Array<string>,
     fileContentMap: Record<string, string>,
-    commandOutputMap: Record<string, string> = {},
-  ): AuditContext =>
-    ({
-      projectRoot: '/test',
-      files,
-      readFile: async (path: string) => fileContentMap[path] ?? '',
-      fileExists: async (path: string) => Boolean(fileContentMap[path]),
-      execCommand: async (cmd: string) => commandOutputMap[cmd] ?? '',
-    }) as unknown as AuditContext;
+    commands: Record<string, FakeCommandOutcome> = {},
+  ): AuditContext => createFakeAuditContext({ files, fileContents: fileContentMap, commands });
 
   it('should return 0 score if tsconfig.json is missing', async () => {
     const context = mockContext([], {});
@@ -150,8 +149,11 @@ describe('TypeScriptAspect', () => {
       ['tsconfig.json'],
       { 'tsconfig.json': JSON.stringify(tsconfig) },
       {
-        'npx tsc --noEmit':
+        // tsc exits with 2 when it finds errors.
+        'npx tsc --noEmit': exited(
+          2,
           'src/main.ts(1,1): error TS2322: Type "string" is not assignable to type "number".',
+        ),
       },
     );
 
@@ -160,5 +162,19 @@ describe('TypeScriptAspect', () => {
     const issue = result.issues.find((index) => index.message === 'TypeScript compilation errors');
     expect(issue).toBeDefined();
     expect(issue?.details).toContain('error TS2322');
+  });
+
+  it('should report a compiler that cannot start instead of assuming no errors', async () => {
+    const context = mockContext(
+      ['tsconfig.json'],
+      { 'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true } }) },
+      { 'npx tsc --noEmit': failedToRun('spawn npx ENOENT') },
+    );
+
+    const result = await aspect.run(context);
+    const issue = result.issues.find(
+      (index) => index.message === 'Could not run the TypeScript compiler',
+    );
+    expect(issue?.details).toBe('spawn npx ENOENT');
   });
 });

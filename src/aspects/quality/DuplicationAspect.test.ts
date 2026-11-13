@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { DuplicationAspect } from './DuplicationAspect';
-import { type AuditContext } from '../../types';
+import { createFakeAuditContext, exited, failedToRun } from '../../testUtils/fakeAuditContext';
+import { type AuditContext, type CommandResult } from '../../types';
 
 interface CloneFixture {
   readonly firstFile: string;
@@ -45,22 +46,27 @@ describe('DuplicationAspect', () => {
     });
 
   /**
-   * Builds a context whose execCommand plays the role of jscpd: it writes the
-   * given report to the `--output` directory and then rejects like jscpd does
-   * when it finds duplicates. Pass `undefined` to simulate jscpd writing nothing.
+   * Builds a context whose runCommand plays the role of jscpd: it writes the given report
+   * to the `--output` directory and then exits with 1, like jscpd does when it finds
+   * duplicates. Pass `undefined` to simulate jscpd writing nothing.
    */
-  const createContext = async (report: string | undefined): Promise<AuditContext> => {
+  const createContext = async (
+    report: string | undefined,
+    outcome: CommandResult = exited(1),
+  ): Promise<AuditContext> => {
     const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'duplication-aspect-'));
     temporaryDirectories.push(projectRoot);
-    const execCommand = vi.fn(async (command: string): Promise<string> => {
-      const outputDirectory = /--output "([^"]+)"/.exec(command)?.[1];
-      if (outputDirectory && report !== undefined) {
-        await fs.mkdir(outputDirectory, { recursive: true });
-        await fs.writeFile(path.join(outputDirectory, 'jscpd-report.json'), report);
-      }
-      throw new Error('jscpd exited with code 1');
+    return createFakeAuditContext({
+      projectRoot,
+      commands: async (_command, commandArguments) => {
+        const outputDirectory = commandArguments[commandArguments.indexOf('--output') + 1];
+        if (outputDirectory !== undefined && report !== undefined) {
+          await fs.mkdir(outputDirectory, { recursive: true });
+          await fs.writeFile(path.join(outputDirectory, 'jscpd-report.json'), report);
+        }
+        return outcome;
+      },
     });
-    return { projectRoot, files: [], execCommand } as unknown as AuditContext;
   };
 
   it('reports each detected clone and removes the jscpd output directory', async () => {
@@ -114,5 +120,14 @@ describe('DuplicationAspect', () => {
     expect(result.score).toBe(0);
     expect(result.issues[0]?.severity).toBe('critical');
     expect(result.details).toContain('Failed to read/parse jscpd report');
+  });
+
+  it('returns a failed result that says why when jscpd cannot start', async () => {
+    const context = await createContext(undefined, failedToRun('spawn npx ENOENT'));
+
+    const result = await aspect.run(context);
+
+    expect(result.score).toBe(0);
+    expect(result.details).toBe('Could not run jscpd: spawn npx ENOENT');
   });
 });
