@@ -44,6 +44,7 @@ function makeContext(fileContentMap: Record<string, string>): AuditContext {
     getDiff: async () => '',
     execCommand: async () => '',
     execCommandWithArgs: async () => '',
+    runCommand: async () => ({ stdout: '', stderr: '', exitCode: 0 }),
     getProjectGraph: async () => ({ modules: new Map(), circularDependencies: [] }),
   };
 }

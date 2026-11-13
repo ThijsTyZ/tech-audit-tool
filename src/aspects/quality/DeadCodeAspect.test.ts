@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { DeadCodeAspect } from './DeadCodeAspect';
-import { type AuditContext } from '../../types';
+import { type AuditContext, type CommandResult } from '../../types';
 import { buildProjectGraph } from '../../utils/projectGraph';
 
 describe('DeadCodeAspect', () => {
@@ -518,6 +518,11 @@ describe('DeadCodeAspect', () => {
       // eslint-disable-next-line class-methods-use-this -- interface stub, unused in this test
       public async execCommandWithArgs(): Promise<string> {
         return '';
+      }
+
+      // eslint-disable-next-line class-methods-use-this -- interface stub, unused in this test
+      public async runCommand(): Promise<CommandResult> {
+        return { stdout: '', stderr: '', exitCode: 0 };
       }
 
       // eslint-disable-next-line class-methods-use-this -- interface stub, unused in this test

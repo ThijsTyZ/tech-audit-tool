@@ -539,4 +539,50 @@ describe('FileSystemAuditContext', () => {
       expect(execGitCommandSpy).toHaveBeenCalledWith(['show', ':src/index.ts']);
     });
   });
+
+  describe('runCommand', () => {
+    const context = new FileSystemAuditContext(process.cwd(), []);
+
+    it('returns the output and exit code of a command that succeeds', async () => {
+      const result = await context.runCommand(process.execPath, ['-e', 'console.log("ok")']);
+
+      expect(result).toEqual({ stdout: 'ok\n', stderr: '', exitCode: 0 });
+    });
+
+    it('returns the output and exit code of a command that exits with an error', async () => {
+      const result = await context.runCommand(process.execPath, [
+        '-e',
+        'console.log("found"); console.error("bad"); process.exit(3)',
+      ]);
+
+      expect(result).toEqual({ stdout: 'found\n', stderr: 'bad\n', exitCode: 3 });
+    });
+
+    it('reports a command that cannot start as a failure without an exit code', async () => {
+      const result = await context.runCommand('tech-audit-no-such-binary', []);
+
+      expect(result.exitCode).toBeUndefined();
+      expect(result.failure).toContain('ENOENT');
+      expect(result.stdout).toBe('');
+    });
+
+    it('reports a command that runs past the aspect timeout as a failure', async () => {
+      const slowContext = new FileSystemAuditContext(
+        process.cwd(),
+        [],
+        undefined,
+        undefined,
+        undefined,
+        { aspectTimeoutMs: 200 },
+      );
+
+      const result = await slowContext.runCommand(process.execPath, [
+        '-e',
+        'setTimeout(() => undefined, 60000)',
+      ]);
+
+      expect(result.exitCode).toBeUndefined();
+      expect(result.failure).toBeDefined();
+    });
+  });
 });

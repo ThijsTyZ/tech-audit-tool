@@ -82,12 +82,24 @@ export class DuplicationAspect implements AuditAspect {
   private async runJscpd(context: AuditContext): Promise<JscpdJsonOutput> {
     const outputDirectory = path.join(context.projectRoot, '.jscpd-output');
     const reportFile = path.join(outputDirectory, 'jscpd-report.json');
-    const command = `npx jscpd src --ignore "**/node_modules/**,**/dist/**,**/coverage/**,**/*.test.ts,**/*.spec.ts" --min-lines 20 --reporters json --output "${outputDirectory}" --silent --format "typescript,javascript"`;
-
-    try {
-      await context.execCommand(command);
-    } catch {
-      // jscpd exits with non-zero if duplicates are found. We ignore error here and check file.
+    // jscpd exits with a non-zero code when it finds duplicates; the report file tells.
+    const result = await context.runCommand('npx', [
+      'jscpd',
+      'src',
+      '--ignore',
+      '**/node_modules/**,**/dist/**,**/coverage/**,**/*.test.ts,**/*.spec.ts',
+      '--min-lines',
+      '20',
+      '--reporters',
+      'json',
+      '--output',
+      outputDirectory,
+      '--silent',
+      '--format',
+      'typescript,javascript',
+    ]);
+    if (result.failure !== undefined) {
+      throw new Error(`Could not run jscpd: ${result.failure}`);
     }
 
     try {

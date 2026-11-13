@@ -4,7 +4,12 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { type AiService } from '../services/AiService';
-import { type AuditConfig, type AuditContext, type ProjectGraph } from '../types';
+import {
+  type AuditConfig,
+  type AuditContext,
+  type CommandResult,
+  type ProjectGraph,
+} from '../types';
 import { buildProjectGraph } from '../utils/projectGraph';
 
 /**
@@ -168,6 +173,41 @@ export class FileSystemAuditContext implements AuditContext {
     } catch (error: unknown) {
       const caughtError = error as { stdout?: string; message?: string };
       return caughtError.stdout ?? caughtError.message ?? '';
+    }
+  }
+
+  public async runCommand(
+    command: string,
+    commandArguments: ReadonlyArray<string>,
+  ): Promise<CommandResult> {
+    const execFileAsync = promisify(execFile);
+    try {
+      const { stdout, stderr } = await execFileAsync(command, commandArguments, {
+        cwd: this.projectRoot,
+        timeout: this.config.aspectTimeoutMs,
+        maxBuffer: childProcessMaxBuffer,
+      });
+      return { stdout, stderr, exitCode: 0 };
+    } catch (error: unknown) {
+      const caughtError = error as {
+        readonly stdout?: string;
+        readonly stderr?: string;
+        readonly code?: number | string | null;
+        readonly message?: string;
+      };
+      const stdout = caughtError.stdout ?? '';
+      const stderr = caughtError.stderr ?? '';
+      // A numeric code is the exit code of a process that ran. Anything else means that it
+      // did not exit by itself: a missing binary, a timeout, a kill signal, too much output.
+      if (typeof caughtError.code === 'number') {
+        return { stdout, stderr, exitCode: caughtError.code };
+      }
+      return {
+        stdout,
+        stderr,
+        exitCode: undefined,
+        failure: caughtError.message ?? `Could not run ${command}`,
+      };
     }
   }
 
