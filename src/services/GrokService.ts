@@ -2,7 +2,8 @@ import OpenAI from 'openai';
 
 import { defaultEffort, getEffortSettings } from './aiEffort';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
-import { type AiEffort, type AiService } from './AiService';
+import { type AiEffort, type AiGeneration, type AiService } from './AiService';
+import { optionalUsage, usageFromResponse } from './aiUsage';
 
 const xAiBaseUrl = 'https://api.x.ai/v1';
 
@@ -59,6 +60,11 @@ export class GrokService implements AiService {
   }
 
   public async generate(prompt: string, systemPrompt?: string): Promise<string> {
+    const { text } = await this.generateWithUsage(prompt, systemPrompt);
+    return text;
+  }
+
+  public async generateWithUsage(prompt: string, systemPrompt?: string): Promise<AiGeneration> {
     const { maxTokens, reasoningEffort } = getEffortSettings(this.effort);
     const input: Array<{ role: 'system' | 'user'; content: string }> = [
       { role: 'system', content: systemPrompt ?? 'You are a helpful assistant.' },
@@ -74,10 +80,10 @@ export class GrokService implements AiService {
           ...(isGrokReasoningCapable(this.model) ? { reasoning: { effort: reasoningEffort } } : {}),
         });
 
-        if (typeof response.output_text !== 'string') {
-          return '';
-        }
-        return response.output_text;
+        return {
+          text: typeof response.output_text === 'string' ? response.output_text : '',
+          ...optionalUsage(usageFromResponse(response)),
+        };
       } catch (error: unknown) {
         const caughtError = error as { message?: string; status?: number; headers?: Headers };
 

@@ -3,6 +3,8 @@ import path from 'node:path';
 
 import { mergeConfigWithProfile } from '../config/profiles';
 import {
+  type AiCostConfig,
+  type AiModelPrice,
   type AuditCategory,
   type AuditConfig,
   type AuditProfile,
@@ -934,6 +936,91 @@ function validateTechDebtHoursBySeverity(
   return Object.keys(sanitized).length === 0 ? undefined : sanitized;
 }
 
+function isPlainObject(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validateAiModelPrice(
+  model: string,
+  rawPrice: unknown,
+  configPath: string,
+): AiModelPrice | undefined {
+  const fieldPrefix = `aiCost.pricing.${model}`;
+  if (!isPlainObject(rawPrice)) {
+    console.warn(
+      `Warning: Invalid value for "${fieldPrefix}" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+  const inputPerMillionUsd = validateNonNegativeNumber(
+    rawPrice['inputPerMillionUsd'],
+    `${fieldPrefix}.inputPerMillionUsd`,
+    configPath,
+  );
+  const outputPerMillionUsd = validateNonNegativeNumber(
+    rawPrice['outputPerMillionUsd'],
+    `${fieldPrefix}.outputPerMillionUsd`,
+    configPath,
+  );
+  if (inputPerMillionUsd === undefined || outputPerMillionUsd === undefined) {
+    console.warn(
+      `Warning: "${fieldPrefix}" in ${configPath} needs both "inputPerMillionUsd" and "outputPerMillionUsd". Ignoring.`,
+    );
+    return undefined;
+  }
+  const cacheReadPerMillionUsd = validateNonNegativeNumber(
+    rawPrice['cacheReadPerMillionUsd'],
+    `${fieldPrefix}.cacheReadPerMillionUsd`,
+    configPath,
+  );
+  const cacheWritePerMillionUsd = validateNonNegativeNumber(
+    rawPrice['cacheWritePerMillionUsd'],
+    `${fieldPrefix}.cacheWritePerMillionUsd`,
+    configPath,
+  );
+  return {
+    inputPerMillionUsd,
+    outputPerMillionUsd,
+    ...(cacheReadPerMillionUsd === undefined ? {} : { cacheReadPerMillionUsd }),
+    ...(cacheWritePerMillionUsd === undefined ? {} : { cacheWritePerMillionUsd }),
+  };
+}
+
+function validateAiCostConfig(config: AuditConfig, configPath: string): AiCostConfig | undefined {
+  const rawAiCost: unknown = config.aiCost;
+  if (rawAiCost === undefined) {
+    return undefined;
+  }
+  if (!isPlainObject(rawAiCost)) {
+    console.warn(
+      `Warning: Invalid value for "aiCost" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  const budgetUsd = validatePositiveNumber(rawAiCost['budgetUsd'], 'aiCost.budgetUsd', configPath);
+
+  let pricing: Record<string, AiModelPrice> | undefined;
+  const rawPricing = rawAiCost['pricing'];
+  if (rawPricing !== undefined && !isPlainObject(rawPricing)) {
+    console.warn(
+      `Warning: Invalid value for "aiCost.pricing" in ${configPath}. Expected an object. Ignoring.`,
+    );
+  } else if (rawPricing !== undefined) {
+    pricing = {};
+    for (const [model, rawPrice] of Object.entries(rawPricing)) {
+      const price = validateAiModelPrice(model, rawPrice, configPath);
+      if (price !== undefined) pricing[model] = price;
+    }
+  }
+
+  const sanitized: AiCostConfig = {
+    ...(budgetUsd === undefined ? {} : { budgetUsd }),
+    ...(pricing === undefined || Object.keys(pricing).length === 0 ? {} : { pricing }),
+  };
+  return Object.keys(sanitized).length === 0 ? undefined : sanitized;
+}
+
 function validateTechDebtConfig(
   config: AuditConfig,
   configPath: string,
@@ -1125,6 +1212,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedSbom = validateSbomConfig(config, configPath);
   const sanitizedBundleBudget = validateBundleBudgetConfig(config, configPath);
   const sanitizedTechDebt = validateTechDebtConfig(config, configPath);
+  const sanitizedAiCost = validateAiCostConfig(config, configPath);
   const sanitizedRemediation = validateRemediationConfig(config, configPath);
   const sanitizedPlugins = validateOptionalStringArray(config.plugins, 'plugins', configPath);
   const sanitizedCustomRules = validateCustomRules(config.customRules, configPath);
@@ -1149,6 +1237,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     sanitizedSbom !== config.sbom ||
     sanitizedBundleBudget !== config.bundleBudget ||
     sanitizedTechDebt !== config.techDebt ||
+    sanitizedAiCost !== config.aiCost ||
     sanitizedRemediation !== config.remediation ||
     sanitizedPlugins !== config.plugins ||
     sanitizedCustomRules !== config.customRules;
@@ -1179,6 +1268,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedSbom === undefined ? {} : { sbom: sanitizedSbom }),
     ...(sanitizedBundleBudget === undefined ? {} : { bundleBudget: sanitizedBundleBudget }),
     ...(sanitizedTechDebt === undefined ? {} : { techDebt: sanitizedTechDebt }),
+    ...(sanitizedAiCost === undefined ? {} : { aiCost: sanitizedAiCost }),
     ...(sanitizedRemediation === undefined ? {} : { remediation: sanitizedRemediation }),
     ...definedOnly({ plugins: sanitizedPlugins, customRules: sanitizedCustomRules }),
   };

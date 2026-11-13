@@ -3,7 +3,8 @@ import OpenAI from 'openai';
 import { defaultEffort, getEffortSettings } from './aiEffort';
 import { firstNonBlank } from './aiProviderCredentials';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
-import { type AiEffort, type AiService } from './AiService';
+import { type AiEffort, type AiGeneration, type AiService } from './AiService';
+import { optionalUsage, usageFromChatCompletion } from './aiUsage';
 
 const openRouterDefaultModel = 'openai/gpt-4o';
 
@@ -60,6 +61,11 @@ export class OpenAiCompatibleService implements AiService {
   }
 
   public async generate(prompt: string, systemPrompt?: string): Promise<string> {
+    const { text } = await this.generateWithUsage(prompt, systemPrompt);
+    return text;
+  }
+
+  public async generateWithUsage(prompt: string, systemPrompt?: string): Promise<AiGeneration> {
     const model = this.model;
     if (model === undefined) {
       throw new Error(
@@ -81,7 +87,10 @@ export class OpenAiCompatibleService implements AiService {
           ],
         });
 
-        return response.choices[0]?.message.content ?? '';
+        return {
+          text: response.choices[0]?.message.content ?? '',
+          ...optionalUsage(usageFromChatCompletion(response)),
+        };
       } catch (error: unknown) {
         const caughtError = error as { message?: string; status?: number; headers?: Headers };
 

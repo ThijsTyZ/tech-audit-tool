@@ -68,3 +68,24 @@ describe('GeminiService', () => {
     expect(result).toBe('');
   });
 });
+
+describe('GeminiService generateWithUsage', () => {
+  it('returns the reported tokens, thinking counted as output', async () => {
+    vi.clearAllMocks();
+    delete process.env['GEMINI_MODEL'];
+    mockGenerateContent.mockResolvedValue({
+      text: 'answer',
+      modelVersion: 'gemini-2.5-flash',
+      usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 10, thoughtsTokenCount: 5 },
+    });
+
+    const generation = await new GeminiService('key').generateWithUsage('prompt');
+
+    expect(generation.usage).toEqual({
+      model: 'gemini-2.5-flash',
+      inputTokens: 50,
+      outputTokens: 15,
+      cacheReadInputTokens: 0,
+    });
+  });
+});

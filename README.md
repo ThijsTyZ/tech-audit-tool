@@ -1445,6 +1445,42 @@ each file is parsed once instead of once per aspect. The cache holds up to 32 MB
 text; files beyond that are parsed per aspect as before. Results are identical to a sequential
 run.
 
+### AI Cost Tracking and Budget
+
+When an AI provider is configured, every audit counts the tokens each aspect uses and estimates
+their cost. The console prints a one-line total, and the Markdown and JSON reports (`aiUsage`)
+show calls, input, output and cached tokens and the estimated cost per aspect.
+
+Set a budget to cap the spend of one audit:
+
+```bash
+npm run audit -- --ai-budget 0.50
+```
+
+```json
+{
+  "aiCost": {
+    "budgetUsd": 0.5,
+    "pricing": {
+      "gpt-4o": { "inputPerMillionUsd": 2.5, "outputPerMillionUsd": 10 }
+    }
+  }
+}
+```
+
+Once the estimated cost reaches the budget, no further AI calls are made. Aspects that can work
+without AI fall back to their static analysis, and aspects that need AI are listed as skipped,
+so they do not lower the score. The report marks the aspects the budget limited. Calls already in
+flight when the budget runs out still finish, so the final spend can be slightly over the budget.
+A result the budget limited is not cached, so a later run with budget left re-runs it with AI.
+
+Prices for Anthropic's Claude models are built in. For other providers, add each model under
+`aiCost.pricing` (USD per million tokens; optional `cacheReadPerMillionUsd` and
+`cacheWritePerMillionUsd`). A configured price also overrides a built-in one. Calls to a model
+without a price are counted but left out of the cost and the budget, with a warning. Ollama runs
+locally, so its calls cost nothing. The cost covers the audit aspects; the AI report review
+(`--review`) is not included.
+
 ### SBOM Generation
 
 The `sbom` aspect writes a [CycloneDX](https://cyclonedx.org/) 1.5 SBOM describing every

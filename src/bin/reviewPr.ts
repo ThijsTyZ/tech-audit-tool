@@ -238,6 +238,10 @@ program
     'Number of aspects to run at once (overrides config concurrency; default: CPU count, 2-16)',
   )
   .option(
+    '--ai-budget <usd>',
+    'Stop making AI calls once their estimated cost reaches this many USD (overrides config aiCost.budgetUsd)',
+  )
+  .option(
     '--profile-timings',
     'Print per-aspect duration, AI time and peak heap, and add them to the JSON report',
   )
