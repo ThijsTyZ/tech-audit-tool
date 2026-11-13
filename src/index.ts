@@ -79,6 +79,7 @@ export {
   type CategoryWeights,
   type CodeContext,
   type CodeContextLine,
+  type CommandResult,
   type Confidence,
   type CustomRule,
   type CustomRuleBase,

@@ -4,8 +4,14 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { type AiService } from '../services/AiService';
-import { type AuditConfig, type AuditContext, type ProjectGraph } from '../types';
+import {
+  type AuditConfig,
+  type AuditContext,
+  type CommandResult,
+  type ProjectGraph,
+} from '../types';
 import { buildProjectGraph } from '../utils/projectGraph';
+import { toWindowsShellInvocation } from '../utils/windowsCommand';
 
 /**
  * Buffer cap for child-process stdout. Node's default is ~1MB, which a large
@@ -168,6 +174,57 @@ export class FileSystemAuditContext implements AuditContext {
     } catch (error: unknown) {
       const caughtError = error as { stdout?: string; message?: string };
       return caughtError.stdout ?? caughtError.message ?? '';
+    }
+  }
+
+  public async runCommand(
+    command: string,
+    commandArguments: ReadonlyArray<string>,
+  ): Promise<CommandResult> {
+    const execFileAsync = promisify(execFile);
+    const options = {
+      cwd: this.projectRoot,
+      timeout: this.config.aspectTimeoutMs,
+      maxBuffer: childProcessMaxBuffer,
+    };
+    try {
+      if (process.platform === 'win32') {
+        // Windows starts the npm.cmd / npx.cmd shims only through a shell. A command that
+        // does not exist then ends as a non-zero exit of that shell, not as a failure.
+        const invocation = toWindowsShellInvocation(
+          command,
+          commandArguments,
+          process.env['ComSpec'],
+        );
+        const { stdout, stderr } = await execFileAsync(
+          invocation.file,
+          invocation.commandArguments,
+          { ...options, windowsVerbatimArguments: true },
+        );
+        return { stdout, stderr, exitCode: 0 };
+      }
+      const { stdout, stderr } = await execFileAsync(command, commandArguments, options);
+      return { stdout, stderr, exitCode: 0 };
+    } catch (error: unknown) {
+      const caughtError = error as {
+        readonly stdout?: string;
+        readonly stderr?: string;
+        readonly code?: number | string | null;
+        readonly message?: string;
+      };
+      const stdout = caughtError.stdout ?? '';
+      const stderr = caughtError.stderr ?? '';
+      // A numeric code is the exit code of a process that ran. Anything else means that it
+      // did not exit by itself: a missing binary, a timeout, a kill signal, too much output.
+      if (typeof caughtError.code === 'number') {
+        return { stdout, stderr, exitCode: caughtError.code };
+      }
+      return {
+        stdout,
+        stderr,
+        exitCode: undefined,
+        failure: caughtError.message ?? `Could not run ${command}`,
+      };
     }
   }
 

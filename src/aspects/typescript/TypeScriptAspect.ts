@@ -180,22 +180,37 @@ export class TypeScriptAspect implements AuditAspect {
   }
 
   private async checkTscErrors(context: AuditContext, issues: Array<AuditIssue>): Promise<number> {
-    try {
-      const output = await context.execCommand('npx tsc --noEmit');
-      if (output.includes('error TS')) {
-        const count = (output.match(/error TS/g) || []).length;
-        issues.push({
-          severity: 'high',
-          message: 'TypeScript compilation errors',
-          details: `Found ${count} errors.\n${output.slice(0, 300)}...`,
-          recommendation: 'Fix the TypeScript errors.',
-        });
-        return Math.min(30, count * 5);
-      }
-    } catch {
-      /* ignore */
+    // tsc exits with a non-zero code when it finds errors, and prints them to stdout.
+    const result = await context.runCommand('npx', ['tsc', '--noEmit']);
+    const output = result.stdout;
+    if (result.failure === undefined && output.includes('error TS')) {
+      const count = (output.match(/error TS/g) || []).length;
+      issues.push({
+        severity: 'high',
+        message: 'TypeScript compilation errors',
+        details: `Found ${count} errors.\n${output.slice(0, 300)}...`,
+        recommendation: 'Fix the TypeScript errors.',
+      });
+      return Math.min(30, count * 5);
     }
-    return 0;
+    if (result.exitCode === 0) return 0;
+
+    // The compiler did not run, or npx could not find it: without diagnostics a non-zero
+    // exit says nothing about the code.
+    const reason =
+      result.failure ??
+      (result.stderr.trim() ||
+        output.trim() ||
+        `Exited with code ${String(result.exitCode)} without compiler diagnostics.`);
+    issues.push({
+      severity: 'medium',
+      message: 'Could not run the TypeScript compiler',
+      details: reason.slice(0, 500),
+      recommendation:
+        'Make sure `npx tsc --noEmit` works in this project, then run the audit again.',
+      isExecutionFailure: true,
+    });
+    return 10;
   }
 
   private missingConfigResult(): AspectResult {

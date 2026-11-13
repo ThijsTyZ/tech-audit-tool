@@ -200,17 +200,18 @@ export class CommitMessageQualityAspect implements AuditAspect {
       return context.getPullRequestCommits();
     }
 
-    try {
-      const output = await context.execCommand(
-        `git log -n ${recentCommitLimit.toString()} --pretty=format:%s`,
-      );
-      return output
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0);
-    } catch {
-      return [];
-    }
+    const result = await context.runCommand('git', [
+      'log',
+      '-n',
+      recentCommitLimit.toString(),
+      '--pretty=format:%s',
+    ]);
+    // Without a git history (no repository, no git) there is nothing to evaluate.
+    if (result.exitCode !== 0) return [];
+    return result.stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
   }
 
   // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion

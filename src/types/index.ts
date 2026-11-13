@@ -278,6 +278,22 @@ export interface ProjectGraph {
   readonly circularDependencies: ReadonlyArray<ReadonlyArray<string>>;
 }
 
+/** How a command run through `AuditContext.runCommand` ended. */
+export interface CommandResult {
+  readonly stdout: string;
+  readonly stderr: string;
+  /**
+   * The exit code of the process, also when it is non-zero (many tools exit with 1 to say
+   * "findings"). Undefined when the process did not exit by itself; see `failure`.
+   */
+  readonly exitCode: number | undefined;
+  /**
+   * Why the command did not run to completion: it could not start (binary missing), timed
+   * out, was killed, or produced too much output. Undefined when it exited by itself.
+   */
+  readonly failure?: string;
+}
+
 export interface AuditContext {
   readonly projectRoot: string;
   readonly monorepoRoot?: string | undefined; // Root directory of the monorepo (if applicable)
@@ -302,11 +318,25 @@ export interface AuditContext {
   readonly readFile: (path: string) => Promise<string>;
   readonly fileExists: (path: string) => Promise<boolean>;
   readonly getFileSize: (path: string) => Promise<number>;
+  /**
+   * Runs a shell command and returns its stdout. Never rejects: a command that fails, or
+   * cannot start, also resolves (with whatever it wrote to stdout), so the caller cannot
+   * tell success from failure. Prefer `runCommand` when that difference matters.
+   */
   readonly execCommand: (command: string) => Promise<string>;
+  /** Like `execCommand`, without a shell: the arguments are passed as they are. Never rejects. */
   readonly execCommandWithArgs: (
     command: string,
     commandArguments: ReadonlyArray<string>,
   ) => Promise<string>;
+  /**
+   * Runs a command without a shell and reports how it ended: its output, its exit code, and
+   * whether it ran at all. Never rejects.
+   */
+  readonly runCommand: (
+    command: string,
+    commandArguments: ReadonlyArray<string>,
+  ) => Promise<CommandResult>;
 
   /**
    * Builds (or returns the memoized) shared import/export graph for the

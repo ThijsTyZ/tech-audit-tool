@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 import { CommitMessageQualityAspect } from './CommitMessageQualityAspect';
 import { type AiService } from '../../services/AiService';
+import { exited } from '../../testUtils/fakeAuditContext';
 import { type AuditContext } from '../../types';
 
 interface ContextOptions {
@@ -25,10 +26,11 @@ function mockContext(options: ContextOptions): AuditContext {
     getChangedFiles: async () => [],
     getDiff: async () => options.diff ?? '',
     getPullRequestCommits: async () => options.commits ?? ['feat: add widget'],
-    execCommand: async () => {
-      if (options.shouldFailExecCommand === true) throw new Error('not a git repository');
-      return options.execCommandResult ?? (options.commits ?? []).join('\n');
-    },
+    // `git log` like the real context runs it: a failure is an exit code, never a rejection.
+    runCommand: async () =>
+      options.shouldFailExecCommand === true
+        ? exited(128, '', 'fatal: not a git repository')
+        : exited(0, options.execCommandResult ?? (options.commits ?? []).join('\n')),
     readFile: async () => '',
     fileExists: async () => false,
   } as unknown as AuditContext;
