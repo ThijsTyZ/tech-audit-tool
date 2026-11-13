@@ -5,6 +5,7 @@ import {
   type AspectResult,
   type AuditIssue,
   type AspectId,
+  type CommandResult,
 } from '../../types';
 
 interface PackageJson {
@@ -31,6 +32,23 @@ function normalizeLevel(value: unknown): string {
     return 'error';
   }
   return 'off';
+}
+
+interface EslintFileResult {
+  messages: Array<{ ruleId: string; severity: number; message: string }>;
+  errorCount: number;
+  warningCount: number;
+}
+
+/** The per-file results ESLint printed, or undefined when it did not run or printed something else. */
+function parseEslintResults(result: CommandResult): Array<EslintFileResult> | undefined {
+  if (result.failure !== undefined) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(result.stdout);
+    return Array.isArray(parsed) ? (parsed as Array<EslintFileResult>) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export class EslintAspect implements AuditAspect {
@@ -143,47 +161,40 @@ export class EslintAspect implements AuditAspect {
         eslintTargetArguments = ['.'];
       }
 
-      // Pass file paths as separate arguments to avoid shell injection via file names
-      const output = await context.execCommandWithArgs('npx', [
+      // Pass file paths as separate arguments to avoid shell injection via file names.
+      // ESLint exits with 1 when it finds errors, and prints the JSON either way.
+      const result = await context.runCommand('npx', [
         'eslint',
         ...eslintTargetArguments,
         '-f',
         'json',
       ]);
-      const results = JSON.parse(output) as Array<{
-        messages: Array<{ ruleId: string; severity: number; message: string }>;
-        errorCount: number;
-        warningCount: number;
-      }>;
+      const results = parseEslintResults(result);
+      if (results === undefined) {
+        issues.push({
+          severity: 'medium',
+          message: 'Could not run ESLint',
+          details: (
+            result.failure ??
+            (result.stderr.trim() || `Unexpected output (exit code ${String(result.exitCode)}).`)
+          ).slice(0, 500),
+          recommendation:
+            'Make sure `npx eslint .` works in this project, then run the audit again.',
+          isExecutionFailure: true,
+        });
+        return Math.max(0, score - 10);
+      }
 
       score = this.processEslintResults(results, score, issues);
-    } catch (error: unknown) {
-      // If eslint fails (exit code 1 usually means errors), we check the output
-      const caughtError = error as { stdout?: string; message?: string };
-      const output = caughtError.stdout ?? caughtError.message ?? '';
-
-      try {
-        const results = JSON.parse(output) as Array<{
-          messages: Array<{ ruleId: string; severity: number; message: string }>;
-          errorCount: number;
-          warningCount: number;
-        }>;
-
-        score = this.processEslintResults(results, score, issues);
-      } catch {
-        // Fallback or ignore if JSON parsing fails
-      }
+    } catch {
+      // Listing the changed files failed; nothing to lint.
     }
     return score;
   }
 
   // eslint-disable-next-line class-methods-use-this
   private processEslintResults(
-    results: Array<{
-      messages: Array<{ ruleId: string; severity: number; message: string }>;
-      errorCount: number;
-      warningCount: number;
-    }>,
+    results: ReadonlyArray<EslintFileResult>,
     currentScore: number,
     issues: Array<AuditIssue>,
   ): number {
@@ -255,12 +266,12 @@ export class EslintAspect implements AuditAspect {
         return;
       }
 
-      const configOutput = await context.execCommandWithArgs('npx', [
+      const configResult = await context.runCommand('npx', [
         'eslint',
         '--print-config',
         targetFile,
       ]);
-      const config = JSON.parse(configOutput) as { rules?: Record<string, unknown> };
+      const config = JSON.parse(configResult.stdout) as { rules?: Record<string, unknown> };
       const effectiveRules = config.rules ?? {};
 
       const dependencies = {
