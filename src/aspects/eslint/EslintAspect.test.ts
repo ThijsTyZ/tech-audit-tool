@@ -82,6 +82,7 @@ describe('EslintAspect', () => {
     expect(result.issues[0]).toMatchObject({
       message: 'Could not run ESLint',
       details: 'spawn npx ENOENT',
+      isExecutionFailure: true,
     });
   });
 

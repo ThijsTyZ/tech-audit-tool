@@ -177,4 +177,24 @@ describe('TypeScriptAspect', () => {
     );
     expect(issue?.details).toBe('spawn npx ENOENT');
   });
+
+  it('should report a non-zero exit without compiler diagnostics as an execution problem', async () => {
+    const context = mockContext(
+      ['tsconfig.json'],
+      { 'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true } }) },
+      { 'npx tsc --noEmit': exited(1, '', 'npm error could not determine executable to run') },
+    );
+
+    const result = await aspect.run(context);
+    const issue = result.issues.find(
+      (index) => index.message === 'Could not run the TypeScript compiler',
+    );
+    expect(issue).toMatchObject({
+      details: 'npm error could not determine executable to run',
+      isExecutionFailure: true,
+    });
+    expect(result.issues.some((index) => index.message === 'TypeScript compilation errors')).toBe(
+      false,
+    );
+  });
 });

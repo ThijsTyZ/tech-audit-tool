@@ -180,6 +180,7 @@ export class EslintAspect implements AuditAspect {
           ).slice(0, 500),
           recommendation:
             'Make sure `npx eslint .` works in this project, then run the audit again.',
+          isExecutionFailure: true,
         });
         return Math.max(0, score - 10);
       }

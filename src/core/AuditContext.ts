@@ -11,6 +11,7 @@ import {
   type ProjectGraph,
 } from '../types';
 import { buildProjectGraph } from '../utils/projectGraph';
+import { toWindowsShellInvocation } from '../utils/windowsCommand';
 
 /**
  * Buffer cap for child-process stdout. Node's default is ~1MB, which a large
@@ -181,12 +182,28 @@ export class FileSystemAuditContext implements AuditContext {
     commandArguments: ReadonlyArray<string>,
   ): Promise<CommandResult> {
     const execFileAsync = promisify(execFile);
+    const options = {
+      cwd: this.projectRoot,
+      timeout: this.config.aspectTimeoutMs,
+      maxBuffer: childProcessMaxBuffer,
+    };
     try {
-      const { stdout, stderr } = await execFileAsync(command, commandArguments, {
-        cwd: this.projectRoot,
-        timeout: this.config.aspectTimeoutMs,
-        maxBuffer: childProcessMaxBuffer,
-      });
+      if (process.platform === 'win32') {
+        // Windows starts the npm.cmd / npx.cmd shims only through a shell. A command that
+        // does not exist then ends as a non-zero exit of that shell, not as a failure.
+        const invocation = toWindowsShellInvocation(
+          command,
+          commandArguments,
+          process.env['ComSpec'],
+        );
+        const { stdout, stderr } = await execFileAsync(
+          invocation.file,
+          invocation.commandArguments,
+          { ...options, windowsVerbatimArguments: true },
+        );
+        return { stdout, stderr, exitCode: 0 };
+      }
+      const { stdout, stderr } = await execFileAsync(command, commandArguments, options);
       return { stdout, stderr, exitCode: 0 };
     } catch (error: unknown) {
       const caughtError = error as {
