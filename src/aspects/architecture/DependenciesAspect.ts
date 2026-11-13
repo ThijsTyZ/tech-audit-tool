@@ -79,6 +79,7 @@ function reportToolProblem(
     message: `Could not run \`${tool}\``,
     details: reason.slice(0, 500),
     recommendation: `Make sure \`${tool}\` works in this project, then run the audit again.`,
+    isExecutionFailure: true,
   });
   return toolProblemPenalty;
 }

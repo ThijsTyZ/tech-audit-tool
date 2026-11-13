@@ -162,7 +162,10 @@ describe('DependenciesAspect', () => {
       'Could not run `npm audit`',
       'Could not run `npm outdated`',
     ]);
-    expect(result.issues[0]?.details).toBe('spawn npm ENOENT');
+    expect(result.issues[0]).toMatchObject({
+      details: 'spawn npm ENOENT',
+      isExecutionFailure: true,
+    });
   });
 
   it('should report an error npm prints as JSON, and output that is not JSON', async () => {
