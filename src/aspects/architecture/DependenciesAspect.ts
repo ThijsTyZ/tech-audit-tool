@@ -41,12 +41,17 @@ interface PackageInfo {
 /** Score penalty for a check that could not run: its findings are unknown, not absent. */
 const toolProblemPenalty = 10;
 
-/** The JSON object a tool printed, or undefined when it did not run or printed something else. */
+/**
+ * The JSON object a tool printed, or undefined when it did not run or printed something else
+ * (npm audit and npm outdated both print an object, never an array).
+ */
 function parseToolJson(result: CommandResult): object | undefined {
   if (result.failure !== undefined) return undefined;
   try {
     const parsed: unknown = JSON.parse(result.stdout);
-    return typeof parsed === 'object' && parsed !== null ? parsed : undefined;
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? parsed
+      : undefined;
   } catch {
     return undefined;
   }
@@ -170,8 +175,12 @@ export class DependenciesAspect implements AuditAspect {
       return reportToolProblem('npm audit', result, auditError, issues);
     }
 
+    // Only an explicit count says anything: a response without one is unusable, not clean.
     const vulns = auditOutput.metadata?.vulnerabilities;
-    if (vulns === undefined || vulns.total === 0) return 0;
+    if (typeof vulns?.total !== 'number') {
+      return reportToolProblem('npm audit', result, undefined, issues);
+    }
+    if (vulns.total === 0) return 0;
 
     issues.push({
       severity: highestSeverity(vulns),
@@ -269,7 +278,13 @@ export class DependenciesAspect implements AuditAspect {
     }
 
     const outdatedCount = Object.keys(outdated).length;
-    if (outdatedCount === 0) return 0;
+    if (outdatedCount === 0) {
+      // npm outdated exits with 0 when nothing is outdated; an empty list with another
+      // exit code is not an answer.
+      return result.exitCode === 0
+        ? 0
+        : reportToolProblem('npm outdated', result, undefined, issues);
+    }
 
     const list = Object.entries(outdated)
       .slice(0, 20)

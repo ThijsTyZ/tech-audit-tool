@@ -185,6 +185,36 @@ describe('DependenciesAspect', () => {
     expect(result.issues[1]?.details).toBe('request failed');
   });
 
+  it('should not read a response without vulnerability counts as a clean check', async () => {
+    const scoreFor = async (auditOutput: string): Promise<number> => {
+      const result = await aspect.run(
+        installedProject({ 'npm audit --json': exited(1, auditOutput) }),
+      );
+      expect(result.issues[0]).toMatchObject({
+        message: 'Could not run `npm audit`',
+        details: 'Unexpected output (exit code 1).',
+        isExecutionFailure: true,
+      });
+      return result.score;
+    };
+
+    expect(await scoreFor('{}')).toBe(90);
+    expect(await scoreFor('[]')).toBe(90);
+    expect(await scoreFor(JSON.stringify({ metadata: { vulnerabilities: {} } }))).toBe(90);
+  });
+
+  it('should not read an empty outdated list with a failing exit code as up to date', async () => {
+    const result = await aspect.run(
+      installedProject({
+        'npm audit --json': cleanAudit,
+        'npm outdated --json': exited(1, '{}'),
+      }),
+    );
+
+    expect(result.score).toBe(90);
+    expect(result.issues[0]?.message).toBe('Could not run `npm outdated`');
+  });
+
   it('should skip a pull request without dependency changes', async () => {
     const context = createFakeAuditContext({
       fileContents: { 'package.json': '{}' },
