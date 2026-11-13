@@ -28,13 +28,14 @@ The order is grouped into steps:
 | 6    | Foundation & maintainability          | Phase 5 — Foundation, reach & platform |
 | 7    | Distribution & adoption               | Phase 5 — Foundation, reach & platform |
 | 8    | Extensibility                         | Phase 5 — Foundation, reach & platform |
-| 9    | AI quality, cost & performance        | Phase 5 — Foundation, reach & platform |
-| 10   | New aspects                           | Phase 5 — Foundation, reach & platform |
-| 11   | Reach: more languages & platforms     | Phase 5 — Foundation, reach & platform |
-| 12   | Insight & reporting                   | Phase 5 — Foundation, reach & platform |
+| 9    | Review findings: correctness & gate   | Phase 5 — Foundation, reach & platform |
+| 10   | AI quality, cost & performance        | Phase 5 — Foundation, reach & platform |
+| 11   | New aspects                           | Phase 5 — Foundation, reach & platform |
+| 12   | Reach: more languages & platforms     | Phase 5 — Foundation, reach & platform |
+| 13   | Insight & reporting                   | Phase 5 — Foundation, reach & platform |
 
 Milestones follow the phases, but where they differ the execution order in #136 is
-leading. Steps 1–5 are done; Phase 5 (Steps 6–12) is the current roadmap.
+leading. Steps 1–5 are done; Phase 5 (Steps 6–13) is the current roadmap.
 
 Items marked **🙋** in #136 (label `needs-decision`) need an owner decision or a
 secret/account (license choice, npm token, GHCR, Marketplace publisher) before they can
