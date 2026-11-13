@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.7.0...v1.8.0) (2026-11-13)
+
+
+### Features
+
+* track AI tokens and cost per aspect with a budget limit ([#328](https://github.com/ThijsTyZ/tech-audit-tool/issues/328)) ([7000830](https://github.com/ThijsTyZ/tech-audit-tool/commit/70008304933382117ea30a1c0532bd87e1c4b427))
+
 ## [1.7.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.6.0...v1.7.0) (2026-11-11)
 
 
