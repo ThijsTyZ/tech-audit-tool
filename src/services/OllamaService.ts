@@ -1,12 +1,17 @@
 import { defaultEffort, getEffortSettings } from './aiEffort';
-import { type AiEffort, type AiService } from './AiService';
+import { type AiEffort, type AiGeneration, type AiService } from './AiService';
 
 const defaultBaseUrl = 'http://localhost:11434';
 const defaultModel = 'llama3';
 const availabilityCheckTimeoutMs = 1000;
 
 interface OllamaChatResponse {
+  readonly model?: string;
   readonly message?: { readonly content?: string };
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Ollama API field
+  readonly prompt_eval_count?: number;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Ollama API field
+  readonly eval_count?: number;
 }
 
 interface OllamaTagsResponse {
@@ -76,6 +81,12 @@ export class OllamaService implements AiService {
   }
 
   public async generate(prompt: string, systemPrompt?: string): Promise<string> {
+    const { text } = await this.generateWithUsage(prompt, systemPrompt);
+    return text;
+  }
+
+  /** Ollama runs locally, so its calls are reported with tokens but no cost. */
+  public async generateWithUsage(prompt: string, systemPrompt?: string): Promise<AiGeneration> {
     const { maxTokens } = getEffortSettings(this.effort);
 
     let response: Response;
@@ -107,6 +118,14 @@ export class OllamaService implements AiService {
     }
 
     const data = (await response.json()) as OllamaChatResponse;
-    return data.message?.content ?? '';
+    return {
+      text: data.message?.content ?? '',
+      usage: {
+        model: data.model ?? this.model,
+        inputTokens: data.prompt_eval_count ?? 0,
+        outputTokens: data.eval_count ?? 0,
+        isLocalModel: true,
+      },
+    };
   }
 }

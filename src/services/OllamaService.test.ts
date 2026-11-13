@@ -240,3 +240,33 @@ describe('OllamaService', () => {
     });
   });
 });
+
+describe('OllamaService generateWithUsage', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('reports the tokens of a local model, which cost nothing', async () => {
+    delete process.env['OLLAMA_MODEL'];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: (): Promise<unknown> =>
+          Promise.resolve({
+            model: 'llama3:8b',
+            message: { content: 'answer' },
+            prompt_eval_count: 26,
+            eval_count: 290,
+          }),
+      }),
+    );
+
+    const generation = await new OllamaService().generateWithUsage('prompt');
+
+    expect(generation).toEqual({
+      text: 'answer',
+      usage: { model: 'llama3:8b', inputTokens: 26, outputTokens: 290, isLocalModel: true },
+    });
+  });
+});

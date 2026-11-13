@@ -99,6 +99,7 @@ export interface CliOptions {
   cache?: boolean;
   cachePath?: string;
   concurrency?: string;
+  aiBudget?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --profile-timings flag
   profileTimings?: boolean;
   slackWebhook?: string;

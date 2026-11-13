@@ -3,6 +3,7 @@ import fastGlob from 'fast-glob';
 import ignore from 'ignore';
 import path from 'node:path';
 
+import { printAiUsageSummary } from '../cli/aiUsageSummary';
 import { filterAspectsByConfig } from '../cli/aspectSelection';
 import { postToAzureDevOps } from '../cli/azureDevOpsPullRequest';
 import { postToBitbucket } from '../cli/bitbucketPullRequest';
@@ -136,6 +137,24 @@ export function applyConcurrencyOption(config: AuditConfig, options: CliOptions)
   return { ...config, concurrency };
 }
 
+/**
+ * Applies `--ai-budget`, which overrides the config's `aiCost.budgetUsd`. An invalid value is
+ * reported and ignored rather than silently running without a limit the user asked for.
+ */
+export function applyAiBudgetOption(config: AuditConfig, options: CliOptions): AuditConfig {
+  if (options.aiBudget === undefined) return config;
+  const budgetUsd = Number(options.aiBudget);
+  if (!Number.isFinite(budgetUsd) || budgetUsd <= 0) {
+    console.warn(
+      chalk.yellow(
+        `Warning: invalid --ai-budget value "${options.aiBudget}"; expected a positive amount in USD. Ignoring it.`,
+      ),
+    );
+    return config;
+  }
+  return { ...config, aiCost: { ...config.aiCost, budgetUsd } };
+}
+
 async function buildAuditContext(
   project: ProjectInfo,
   allProjects: ReadonlyArray<ProjectInfo>,
@@ -249,7 +268,8 @@ export async function auditProject(
   const { promptReporter } = await import('../reporters/PromptReporter');
   const { sarifReporter } = await import('../reporters/SarifReporter');
   const { pdfReporter } = await import('../reporters/PdfReporter');
-  const { AuditRunner, defaultAspectConcurrency } = await import('../core/AuditRunner');
+  const { AuditRunner, defaultAspectConcurrency, mergeSkippedAspects } =
+    await import('../core/AuditRunner');
   const { addProjectToHistory } = await import('../utils/projectHistory');
 
   console.log(
@@ -259,8 +279,11 @@ export async function auditProject(
   );
 
   const rawConfig = await loadConfig(project.path);
-  const config = applyConcurrencyOption(
-    applyDiffAwareToConfig(rawConfig, options, Boolean(options.pullRequestBase)),
+  const config = applyAiBudgetOption(
+    applyConcurrencyOption(
+      applyDiffAwareToConfig(rawConfig, options, Boolean(options.pullRequestBase)),
+      options,
+    ),
     options,
   );
 
@@ -311,6 +334,9 @@ export async function auditProject(
     ...(shouldProfileTimings ? { shouldProfileTimings } : {}),
   });
   await resultCache?.save();
+  if (initialResult.aiUsage !== undefined) {
+    printAiUsageSummary(initialResult.aiUsage);
+  }
   if (initialResult.aspectTimings !== undefined) {
     printTimingsTable(
       initialResult.aspectTimings,
@@ -320,7 +346,7 @@ export async function auditProject(
   const baseResult = {
     ...initialResult,
     projectName: project.name,
-    ...(skippedAspects.length > 0 ? { skippedAspects } : {}),
+    ...mergeSkippedAspects(initialResult.skippedAspects, skippedAspects),
   };
 
   const baselinePath = options.baseline ?? config.baseline?.path;

@@ -1,4 +1,4 @@
-import { type AiService } from '../services/AiService';
+import { type AiGeneration, type AiService } from '../services/AiService';
 import { type AspectTiming, type AuditAspect, type AuditContext } from '../types';
 
 /** How often the heap is sampled while an aspect runs, to catch its peak. */
@@ -30,17 +30,31 @@ function createTimedAiService(aiService: AiService): TimedAiService {
   let busyDurationMs = 0;
   let isStopped = false;
 
+  const timed = async <T>(call: () => Promise<T>): Promise<T> => {
+    if (activeCallCount === 0) busySince = performance.now();
+    activeCallCount += 1;
+    try {
+      return await call();
+    } finally {
+      activeCallCount -= 1;
+      if (activeCallCount === 0 && !isStopped) busyDurationMs += performance.now() - busySince;
+    }
+  };
+
+  // Bound once: the wrapper offers `generateWithUsage` exactly when the wrapped service does.
+  const generateWithUsage = aiService.generateWithUsage?.bind(aiService);
+
   const service: AiService = {
-    async generate(prompt, systemPrompt): Promise<string> {
-      if (activeCallCount === 0) busySince = performance.now();
-      activeCallCount += 1;
-      try {
-        return await aiService.generate(prompt, systemPrompt);
-      } finally {
-        activeCallCount -= 1;
-        if (activeCallCount === 0 && !isStopped) busyDurationMs += performance.now() - busySince;
-      }
+    generate(prompt, systemPrompt): Promise<string> {
+      return timed(() => aiService.generate(prompt, systemPrompt));
     },
+    ...(generateWithUsage === undefined
+      ? {}
+      : {
+          generateWithUsage(prompt: string, systemPrompt?: string): Promise<AiGeneration> {
+            return timed(() => generateWithUsage(prompt, systemPrompt));
+          },
+        }),
     setModel(model): void {
       aiService.setModel(model);
     },
@@ -63,10 +77,13 @@ function createTimedAiService(aiService: AiService): TimedAiService {
 }
 
 /**
- * A view of the context with a different AI service. A proxy rather than a copy, so the
- * context's methods, getters and caches keep working on the shared instance.
+ * A view of the context with a different AI service, or none. A proxy rather than a copy, so
+ * the context's methods, getters and caches keep working on the shared instance.
  */
-function withAiService(context: AuditContext, aiService: AiService): AuditContext {
+export function withAiService(
+  context: AuditContext,
+  aiService: AiService | undefined,
+): AuditContext {
   return new Proxy(context, {
     get(target, property): unknown {
       if (property === 'aiService') return aiService;

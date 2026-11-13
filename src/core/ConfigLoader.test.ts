@@ -758,6 +758,66 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('aiCost validation', () => {
+    it('accepts a budget and model prices', async () => {
+      const configData = {
+        aiCost: {
+          budgetUsd: 2.5,
+          pricing: {
+            'gpt-4o': {
+              inputPerMillionUsd: 2.5,
+              outputPerMillionUsd: 10,
+              cacheReadPerMillionUsd: 1.25,
+            },
+          },
+        },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+
+      expect(config.aiCost).toEqual(configData.aiCost);
+    });
+
+    it('drops an invalid budget and incomplete prices, keeping the valid ones', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const configData = {
+        aiCost: {
+          budgetUsd: 0,
+          pricing: {
+            'gpt-4o': { inputPerMillionUsd: 2.5, outputPerMillionUsd: 10 },
+            broken: { inputPerMillionUsd: 1 },
+            negative: { inputPerMillionUsd: -1, outputPerMillionUsd: 1 },
+            notAnObject: 3,
+          },
+        },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+
+      expect(config.aiCost).toEqual({
+        pricing: { 'gpt-4o': { inputPerMillionUsd: 2.5, outputPerMillionUsd: 10 } },
+      });
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('aiCost.budgetUsd'));
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('aiCost.pricing.broken'));
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('aiCost.pricing.notAnObject'));
+    });
+
+    it('ignores an aiCost value that is not an object', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify({ aiCost: [1] })));
+
+      const config = await loadConfig('/project');
+
+      expect(config.aiCost).toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"aiCost"'));
+    });
+  });
+
   describe('techDebt validation', () => {
     it('accepts a valid techDebt config', async () => {
       const configData = {

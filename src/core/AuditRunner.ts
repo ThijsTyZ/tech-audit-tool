@@ -11,8 +11,10 @@ import {
   type AuditCategory,
   type AspectId,
   type AspectTiming,
+  type SkippedAspect,
 } from '../types';
-import { cachedAspectTiming, startAspectProfile } from './AspectProfiler';
+import { AiUsageTracker, formatUsd } from './AiUsageTracker';
+import { cachedAspectTiming, startAspectProfile, withAiService } from './AspectProfiler';
 import { applyDiffAwareness } from './DiffAwareness';
 import { computeProductionReadiness } from './ProductionReadinessCalculator';
 import { computeQualityDebt } from './QualityDebt';
@@ -55,13 +57,25 @@ export interface RegisterAspectOptions {
  */
 type ResourceClass = 'ai' | 'default' | 'docker';
 
-interface SingleAspectOutcome {
-  readonly result: AspectResult;
-  /**
-   * Set when the aspect timed out: settles once its abandoned work ends, or one more timeout
-   * has passed, whichever comes first.
-   */
-  readonly abandonedRunEnd?: Promise<void>;
+type SingleAspectOutcome =
+  | {
+      readonly result: AspectResult;
+      /**
+       * Set when the aspect timed out: settles once its abandoned work ends, or one more
+       * timeout has passed, whichever comes first.
+       */
+      readonly abandonedRunEnd?: Promise<void>;
+    }
+  /** The aspect did not run, e.g. it needs AI and the AI budget was used up. */
+  | { readonly skipped: SkippedAspect };
+
+type AspectRunOutcome =
+  | { readonly result: AspectResult; readonly abandonedRun?: Promise<AspectResult> }
+  | { readonly skipped: SkippedAspect };
+
+interface ParallelRunOutcome {
+  readonly results: ReadonlyArray<AspectResult>;
+  readonly skipped: ReadonlyArray<SkippedAspect>;
 }
 
 /**
@@ -173,10 +187,16 @@ export class AuditRunner {
       options?.shouldProfileTimings === true
         ? Array.from<AspectTiming | undefined>({ length: total })
         : undefined;
+    // Counts AI tokens and cost per aspect, and enforces the AI budget.
+    const aiUsageTracker =
+      context.aiService === undefined ? undefined : new AiUsageTracker(context.config.aiCost);
     // Aspects that parse the same files share one AST per file for the length of the run.
-    const { result: rawResults } = await runWithSharedParseCache(() =>
-      this.runAspectsParallel(context, concurrency, cacheContext, timingSlots),
+    const {
+      result: { results: rawResults, skipped: skippedAspects },
+    } = await runWithSharedParseCache(() =>
+      this.runAspectsParallel(context, concurrency, cacheContext, timingSlots, aiUsageTracker),
     );
+    const aiUsage = aiUsageTracker?.report();
     // The security score cap must see original severities: diff-aware demotion is a
     // PR-mode reporting concern and must not let a critical security issue escape the
     // cap just because it sits outside the diff.
@@ -222,6 +242,8 @@ export class AuditRunner {
       productionReadiness,
       filesScanned,
       ...(qualityDebt === undefined ? {} : { qualityDebt }),
+      ...(skippedAspects.length === 0 ? {} : { skippedAspects }),
+      ...(aiUsage === undefined ? {} : { aiUsage }),
       ...(timingSlots === undefined
         ? {}
         : {
@@ -265,13 +287,15 @@ export class AuditRunner {
     concurrency: number,
     cacheContext: CacheContext | undefined,
     timingSlots: TimingSlots | undefined,
-  ): Promise<ReadonlyArray<AspectResult>> {
+    aiUsageTracker: AiUsageTracker | undefined,
+  ): Promise<ParallelRunOutcome> {
     const total = this.aspects.length;
     if (total === 0) {
-      return [];
+      return { results: [], skipped: [] };
     }
 
     const resultSlots = Array.from<AspectResult | undefined>({ length: total });
+    const skippedSlots = Array.from<SkippedAspect | undefined>({ length: total });
     const pendingIndexes = Array.from({ length: total }, (_, index) => index);
     const runningCounts = new Map<ResourceClass, number>();
     let notifySlotFreed: Array<() => void> = [];
@@ -326,9 +350,14 @@ export class AuditRunner {
             cacheContext,
             timingSlots,
             abandonedRunWaits,
+            aiUsageTracker,
           );
-          resultSlots[index] = outcome.result;
-          abandonedRunEnd = outcome.abandonedRunEnd;
+          if ('skipped' in outcome) {
+            skippedSlots[index] = outcome.skipped;
+          } else {
+            resultSlots[index] = outcome.result;
+            abandonedRunEnd = outcome.abandonedRunEnd;
+          }
         } finally {
           // A timed-out aspect cannot be cancelled and keeps running, so its slot stays taken
           // until that work ends (for at most one more timeout, so a hung aspect never stalls
@@ -356,7 +385,10 @@ export class AuditRunner {
       await Promise.all(pendingSlotReleases);
     }
 
-    return resultSlots.filter((result): result is AspectResult => result !== undefined);
+    return {
+      results: resultSlots.filter((result): result is AspectResult => result !== undefined),
+      skipped: skippedSlots.filter((skipped): skipped is SkippedAspect => skipped !== undefined),
+    };
   }
 
   private async runSingleAspect(
@@ -367,6 +399,7 @@ export class AuditRunner {
     cacheContext: CacheContext | undefined,
     timingSlots: TimingSlots | undefined,
     abandonedRunWaits: Set<AbortController>,
+    aiUsageTracker: AiUsageTracker | undefined,
   ): Promise<SingleAspectOutcome> {
     const outcome = await this.runSingleAspectWithTimeout(
       aspect,
@@ -375,7 +408,9 @@ export class AuditRunner {
       total,
       cacheContext,
       timingSlots,
+      aiUsageTracker,
     );
+    if ('skipped' in outcome) return outcome;
     if (outcome.abandonedRun === undefined) return { result: outcome.result };
     return {
       result: outcome.result,
@@ -394,7 +429,8 @@ export class AuditRunner {
     total: number,
     cacheContext: CacheContext | undefined,
     timingSlots: TimingSlots | undefined,
-  ): Promise<{ readonly result: AspectResult; readonly abandonedRun?: Promise<AspectResult> }> {
+    aiUsageTracker: AiUsageTracker | undefined,
+  ): Promise<AspectRunOutcome> {
     const position = `${(index + 1).toString()}/${total.toString()}`;
 
     const isCacheable = aspect.isResultCacheable !== false;
@@ -407,9 +443,16 @@ export class AuditRunner {
       return { result: cached };
     }
 
+    const aiSetup = this.aspectContextFor(aspect, context, aiUsageTracker);
+    if ('skipped' in aiSetup) {
+      console.log(`Skipping aspect ${position}: ${aspect.name} (${aiSetup.skipped.reason})`);
+      return aiSetup;
+    }
+    const aspectContext = aiSetup.context;
+
     const timeoutMs = this.resolveTimeout(aspect, context.config);
     console.log(`Starting aspect ${position}: ${aspect.name}`);
-    const profile = timingSlots === undefined ? undefined : startAspectProfile(context);
+    const profile = timingSlots === undefined ? undefined : startAspectProfile(aspectContext);
 
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
 
@@ -422,12 +465,13 @@ export class AuditRunner {
 
     let run: Promise<AspectResult> | undefined;
     try {
-      run = aspect.run(profile?.context ?? context);
+      run = aspect.run(profile?.context ?? aspectContext);
       const result = await Promise.race([run, timeoutPromise]);
       console.log(
         `Completed aspect ${position}: ${aspect.name} (score: ${result.score.toString()})`,
       );
-      if (isCacheable) {
+      // A result the AI budget cut short must not be reused by a run that has budget left.
+      if (isCacheable && aiUsageTracker?.isLimited(aspect.id) !== true) {
         cacheContext?.cache.set(
           aspect.id,
           cacheContext.fileSetHash,
@@ -470,6 +514,37 @@ export class AuditRunner {
         timingSlots[index] = profile.finish(aspect);
       }
     }
+  }
+
+  /**
+   * The context an aspect runs with: its AI calls are tracked, and once the AI budget is used
+   * up, it gets no AI service, so it falls back to static analysis. An aspect that cannot work
+   * without AI is skipped instead, so it does not lower the score with a zero.
+   */
+  private aspectContextFor(
+    aspect: AuditAspect,
+    context: AuditContext,
+    aiUsageTracker: AiUsageTracker | undefined,
+  ): { readonly context: AuditContext } | { readonly skipped: SkippedAspect } {
+    if (aiUsageTracker === undefined || context.aiService === undefined) return { context };
+    if (!aiUsageTracker.isBudgetExhausted()) {
+      return {
+        context: withAiService(context, aiUsageTracker.serviceFor(aspect, context.aiService)),
+      };
+    }
+
+    if (aspect.aiMode !== undefined) aiUsageTracker.markLimited(aspect);
+    if (aspect.aiMode === 'required') {
+      const limitUsd = context.config.aiCost?.budgetUsd ?? 0;
+      return {
+        skipped: {
+          aspectId: aspect.id,
+          aspectName: aspect.name,
+          reason: `AI budget of ${formatUsd(limitUsd)} was used up before this aspect ran`,
+        },
+      };
+    }
+    return { context: withAiService(context, undefined) };
   }
 
   private resourceClassOf(aspect: AuditAspect | undefined, context: AuditContext): ResourceClass {
@@ -570,4 +645,16 @@ export class AuditRunner {
 
     return 1;
   }
+}
+
+/**
+ * Aspects skipped while running (e.g. the AI budget was used up) together with the ones
+ * left out before the run (e.g. Docker unavailable), as an `AuditResult` fragment.
+ */
+export function mergeSkippedAspects(
+  runSkipped: ReadonlyArray<SkippedAspect> | undefined,
+  selectionSkipped: ReadonlyArray<SkippedAspect>,
+): { readonly skippedAspects?: ReadonlyArray<SkippedAspect> } {
+  const skippedAspects = [...selectionSkipped, ...(runSkipped ?? [])];
+  return skippedAspects.length === 0 ? {} : { skippedAspects };
 }
