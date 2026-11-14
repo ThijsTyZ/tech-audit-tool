@@ -41,6 +41,18 @@ function resolveGitAuthHeader(token: string): string {
   return `Bearer ${trimmed}`;
 }
 
+const redactedCredentials = '[REDACTED]';
+
+/** Removes the token and the Authorization header value built from it from `text`. */
+function redactCredentials(text: string, token: string): string {
+  const secrets = [resolveGitAuthHeader(token), token.trim()].filter((secret) => secret.length > 0);
+  let redacted = text;
+  for (const secret of secrets) {
+    redacted = redacted.replaceAll(secret, redactedCredentials);
+  }
+  return redacted;
+}
+
 async function execGit(
   gitArguments: ReadonlyArray<string>,
   cwd: string,
@@ -50,11 +62,19 @@ async function execGit(
     token === undefined
       ? []
       : ['-c', `http.extraHeader=Authorization: ${resolveGitAuthHeader(token)}`];
-  const { stdout } = await execFileAsync('git', [...authArguments, ...gitArguments], {
-    cwd,
-    timeout: 120_000,
-  });
-  return stdout;
+  try {
+    const { stdout } = await execFileAsync('git', [...authArguments, ...gitArguments], {
+      cwd,
+      timeout: 120_000,
+    });
+    return stdout;
+  } catch (error) {
+    if (token === undefined) throw error;
+    // Node puts the full command line, including the Authorization header, in the message
+    // of a failed command. Rethrow without it so the credentials never reach a log.
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(redactCredentials(message, token));
+  }
 }
 
 /**
@@ -83,6 +103,38 @@ async function hasMergeBase(directory: string, baseRef: string): Promise<boolean
   }
 }
 
+/** The commits at which the shallow clone cuts off history; empty for a complete clone. */
+async function readShallowBoundary(directory: string): Promise<ReadonlySet<string>> {
+  try {
+    const gitPath = await execGit(['rev-parse', '--git-path', 'shallow'], directory);
+    const content = await fs.readFile(path.resolve(directory, gitPath.trim()), 'utf8');
+    return new Set(content.split('\n').filter((line) => line.length > 0));
+  } catch {
+    // No shallow file: the history is complete.
+    return new Set();
+  }
+}
+
+/**
+ * Whether the clone holds everything the review needs of the PR: a merge-base, and every
+ * commit between the base and the head. A merge-base alone is not enough. When a long-lived
+ * branch merged its base recently, the merge-base is only a few commits deep while older
+ * commits of the PR are still cut off behind the shallow boundary.
+ */
+async function isPullRequestHistoryComplete(directory: string, baseRef: string): Promise<boolean> {
+  if (!(await hasMergeBase(directory, baseRef))) return false;
+
+  const shallowBoundary = await readShallowBoundary(directory);
+  if (shallowBoundary.size === 0) return true;
+
+  try {
+    const output = await execGit(['rev-list', `${baseRef}..HEAD`], directory);
+    return !output.split('\n').some((commit) => shallowBoundary.has(commit.trim()));
+  } catch {
+    return false;
+  }
+}
+
 async function isShallowRepository(directory: string): Promise<boolean> {
   try {
     const output = await execGit(['rev-parse', '--is-shallow-repository'], directory);
@@ -93,9 +145,10 @@ async function isShallowRepository(directory: string): Promise<boolean> {
 }
 
 /**
- * Deepens the shallow clone until the base and the checked-out head share a commit. Without
- * that merge-base the review cannot tell the PR's own changes from what landed on the base
- * since it branched off, and `git log base..head` cannot list all commits of the PR.
+ * Deepens the shallow clone until the base and the checked-out head share a commit and all
+ * commits of the PR are present. Without the merge-base the review cannot tell the PR's own
+ * changes from what landed on the base since it branched off, and without the full range
+ * `git log base..head` cannot list all commits of the PR.
  * Best-effort: when no merge-base turns up, the review falls back to the tip of the base
  * and says so in the report.
  */
@@ -117,16 +170,17 @@ async function fetchHistoryUntilMergeBase(
 
   try {
     for (const step of deepenSteps) {
-      if (await hasMergeBase(directory, baseRef)) return;
+      if (await isPullRequestHistoryComplete(directory, baseRef)) return;
       if (!(await isShallowRepository(directory))) return;
       await fetchSources(`--deepen=${step.toString()}`);
     }
 
-    if (await hasMergeBase(directory, baseRef)) return;
+    if (await isPullRequestHistoryComplete(directory, baseRef)) return;
     if (await isShallowRepository(directory)) {
       await fetchSources('--unshallow');
     }
   } catch (error) {
+    // `execGit` already strips the credentials from the message of a failed command.
     const reason = error instanceof Error ? error.message : String(error);
     console.warn(`Could not fetch more history to find the merge-base of the PR: ${reason}`);
   }

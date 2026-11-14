@@ -115,6 +115,42 @@ describe(
       });
     });
 
+    it('yields every commit of a long-lived PR that merged its base', async () => {
+      const featureCommitCount = 150;
+      const origin = createRepository();
+      origin.commitFile('base.ts', 'export const base = 0;\n', 'chore: initial commit');
+      origin.git('checkout', '--quiet', '-b', 'feature');
+      for (let index = 1; index <= featureCommitCount; index++) {
+        origin.git(
+          'commit',
+          '--quiet',
+          '--allow-empty',
+          '-m',
+          `feat: feature commit ${index.toString()}`,
+        );
+      }
+      origin.git('checkout', '--quiet', 'main');
+      origin.commitFile('base.ts', 'export const base = 1;\n', 'chore: base moves on');
+      origin.git('checkout', '--quiet', 'feature');
+      // The base tip is now a parent of the head, so a merge-base shows up long before the
+      // older commits of the PR are fetched.
+      origin.git('merge', '--quiet', '--no-ff', '-m', 'chore: merge main into feature', 'main');
+
+      const clone = await clonePullRequest({
+        number: 4,
+        title: 'Long-lived feature',
+        baseBranch: 'main',
+        headBranch: 'feature',
+        cloneUrl: origin.url,
+        isFromFork: false,
+      });
+
+      const commits = await createContext(clone).getPullRequestCommits();
+
+      expect(commits).toHaveLength(featureCommitCount + 1);
+      expect(commits).toContain('feat: feature commit 1');
+    });
+
     it('finds the merge-base of a PR from a fork', async () => {
       const origin = createRepository();
       origin.commitFile('base.ts', 'export const base = 0;\n', 'chore: initial commit');
