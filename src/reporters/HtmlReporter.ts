@@ -9,6 +9,7 @@ import {
   type AuditResult,
   type AspectResult,
 } from '../types';
+import { describePullRequestDiffBase } from '../utils/pullRequestDiffBase';
 
 export const htmlReporter = {
   generateHtml(
@@ -453,6 +454,7 @@ export const htmlReporter = {
     <header>
       <h1>${this.escapeHtml(result.projectName)} ${result.isPullRequestMode ? '<span class="tag info" style="font-size: 0.5em; vertical-align: middle;">PR Mode</span>' : ''}</h1>
       <div class="meta">Audit Date: ${dateDisplay}</div>
+      ${this.renderPullRequestDiffBase(result)}
     </header>
 
     ${
@@ -835,6 +837,16 @@ export const htmlReporter = {
         ${topIssuesHtml}
       </div>
     `;
+  },
+
+  renderPullRequestDiffBase(result: AuditResult): string {
+    if (result.pullRequestDiffBase === undefined) {
+      return '';
+    }
+
+    const { summary, warning } = describePullRequestDiffBase(result.pullRequestDiffBase);
+    const warningHtml = warning === undefined ? '' : `<br>⚠️ ${this.escapeHtml(warning)}`;
+    return `<div class="meta">Diff base: ${this.escapeHtml(summary)}${warningHtml}</div>`;
   },
 
   renderSkippedAspects(result: AuditResult): string {

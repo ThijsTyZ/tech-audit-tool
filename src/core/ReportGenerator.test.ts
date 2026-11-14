@@ -36,6 +36,51 @@ function makeResult(overrides?: Partial<AuditResult>): AuditResult {
 }
 
 describe('reportGenerator', () => {
+  describe('generateMarkdown with a pull request diff base', () => {
+    const commit = '0123456789abcdef0123456789abcdef01234567';
+
+    it('states which base commit the diff was computed against', () => {
+      const result = makeResult({
+        isPullRequestMode: true,
+        pullRequestDiffBase: { baseRef: 'origin/main', headRef: 'HEAD', commit, isMergeBase: true },
+      });
+
+      const markdown = reportGenerator.generateMarkdown(result);
+
+      expect(markdown).toContain('**Diff base:** 0123456789 (merge-base of origin/main and HEAD)');
+      expect(markdown).not.toContain('No merge-base');
+    });
+
+    it('warns when no merge-base was found, also in issues-only mode', () => {
+      const result = makeResult({
+        isPullRequestMode: true,
+        pullRequestDiffBase: {
+          baseRef: 'origin/main',
+          headRef: 'HEAD',
+          commit,
+          isMergeBase: false,
+        },
+      });
+
+      const markdown = reportGenerator.generateMarkdown(result);
+      const issuesOnly = reportGenerator.generateMarkdown(
+        result,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+
+      expect(markdown).toContain('**Diff base:** 0123456789 (tip of origin/main)');
+      expect(markdown).toContain('> ⚠️ No merge-base of origin/main and HEAD was found');
+      expect(issuesOnly).toContain('> ⚠️ No merge-base of origin/main and HEAD was found');
+    });
+
+    it('does not mention a diff base outside PR mode', () => {
+      expect(reportGenerator.generateMarkdown(makeResult())).not.toContain('Diff base');
+    });
+  });
+
   describe('generateMarkdown without thresholds', () => {
     it('does not include threshold warnings when no config is provided', () => {
       const result = makeResult();

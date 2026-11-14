@@ -34,6 +34,10 @@ jobs:
           badge-output: 'tech-audit-badge.json'
 ```
 
+A pull request is diffed against the merge-base of its base and head. When the checkout is too
+shallow to contain that commit, the report shows a warning and the diff is taken against the tip
+of the base branch instead; set `fetch-depth: 0` on `actions/checkout` to avoid that.
+
 Add `tech-audit` to the required status checks of your branch protection rule so pull requests
 below the `fail-under` threshold cannot be merged. The full list of inputs is in the
 [README](https://github.com/ThijsTyZ/tech-audit-tool#github-action).
