@@ -272,8 +272,7 @@ Some text after`;
   });
 
   describe('error handling', () => {
-    it('should handle AI service failure gracefully', async () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    it('should let an AI service failure reach the runner', async () => {
       (mockAiService.generate as Mock).mockRejectedValue(new Error('AI Failed'));
 
       const context = mockContext(
@@ -282,16 +281,10 @@ Some text after`;
         mockAiService,
       );
 
-      const result = await aspect.run(context);
-      expect(result.score).toBe(0);
-      expect(result.summary).toBe('AI Analysis Failed');
-      expect(result.details).toContain('AI Failed');
-
-      consoleSpy.mockRestore();
+      await expect(aspect.run(context)).rejects.toThrow('AI Failed');
     });
 
-    it('should handle invalid JSON gracefully', async () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    it('should let an unparsable AI response reach the runner', async () => {
       const aiResponse = 'This is not valid JSON at all';
 
       (mockAiService.generate as Mock).mockResolvedValue(aiResponse);
@@ -302,12 +295,7 @@ Some text after`;
         mockAiService,
       );
 
-      const result = await aspect.run(context);
-      expect(result.score).toBe(0);
-      expect(result.summary).toBe('AI Analysis Failed');
-      expect(result.details).toContain('No JSON found in AI response');
-
-      consoleSpy.mockRestore();
+      await expect(aspect.run(context)).rejects.toThrow('No JSON found in AI response');
     });
   });
 

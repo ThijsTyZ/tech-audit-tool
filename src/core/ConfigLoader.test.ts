@@ -411,6 +411,50 @@ describe('loadConfig', () => {
       expect(config.gate?.minConfidence).toBeUndefined();
     });
 
+    it('keeps gate.onAspectFailure next to a budget and a minimum confidence', async () => {
+      const configData = {
+        gate: {
+          onAspectFailure: 'ignore',
+          minConfidence: 'high',
+          budget: { overall: 20, categories: { security: 5, unknown: 3 } },
+        },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(config.gate).toEqual({
+        onAspectFailure: 'ignore',
+        minConfidence: 'high',
+        budget: { overall: 20, categories: { security: 5 } },
+      });
+    });
+
+    it('keeps gate.onAspectFailure when gate.minConfidence is invalid', async () => {
+      const configData = { gate: { onAspectFailure: 'fail', minConfidence: 'super-high' } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(config.gate).toEqual({ onAspectFailure: 'fail' });
+    });
+
+    it('drops an invalid gate.onAspectFailure value with a warning', async () => {
+      const configData = { gate: { onAspectFailure: 'explode', minConfidence: 'high' } };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('gate.onAspectFailure'));
+      expect(config.gate).toEqual({ minConfidence: 'high' });
+    });
+
     it('ignores a non-object gate value with a warning', async () => {
       const configData = { gate: 'high' };
       mockFs.access.mockResolvedValue(undefined);

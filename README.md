@@ -1342,6 +1342,11 @@ to the score history, badge or benchmark. Instead it is listed with the reason:
 An AI aspect that fails with an error is retried once (within the same timeout) before it counts
 as failed.
 
+When aspects failed and **none** produced a result, the run has no score at all: `--fail-under` is
+not applied, badge, scorecard, benchmark, notifications and score history are left untouched, and
+the run always fails with exit code 3, whatever `gate.onAspectFailure` says. `tech-audit-precommit`
+applies the same policy, so a check that failed can block a commit even though the score is fine.
+
 Because a failed aspect no longer lowers the score, `gate.onAspectFailure` decides whether it
 fails the run:
 

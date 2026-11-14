@@ -81,48 +81,36 @@ export class ArchitectureAspect implements AuditAspect {
     const configContent = await this.gatherConfigContents(context);
     const diffChunks = await this.gatherDiffChunks(context);
 
-    try {
-      const prompts =
-        diffChunks.length > 0
-          ? diffChunks.map((diffChunk, index) =>
-              this.constructPrompt(
-                fileTree,
-                configContent,
-                context,
-                diffChunk,
-                index,
-                diffChunks.length,
-              ),
-            )
-          : [this.constructPrompt(fileTree, configContent, context)];
+    // An AI call or response that fails is not caught here: the runner retries the aspect
+    // once and then lists it under failedAspects, instead of scoring the code 0 for it.
+    const prompts =
+      diffChunks.length > 0
+        ? diffChunks.map((diffChunk, index) =>
+            this.constructPrompt(
+              fileTree,
+              configContent,
+              context,
+              diffChunk,
+              index,
+              diffChunks.length,
+            ),
+          )
+        : [this.constructPrompt(fileTree, configContent, context)];
 
-      const chunkResults = await runChunkedAiAnalysis<ArchitectureAnalysisResult>(
-        context.aiService,
-        systemPrompt,
-        prompts,
-        (response) => parseAiResponse<ArchitectureAnalysisResult>(response),
-      );
+    const chunkResults = await runChunkedAiAnalysis<ArchitectureAnalysisResult>(
+      context.aiService,
+      systemPrompt,
+      prompts,
+      (response) => parseAiResponse<ArchitectureAnalysisResult>(response),
+    );
 
-      return this.mergeResults(
-        chunkResults,
-        new Set(filesToAnalyze),
-        filesToAnalyze,
-        codeFilesCount,
-        totalFilesCount,
-      );
-    } catch (error) {
-      console.error('AI Analysis failed:', error);
-      return {
-        aspectId: this.id,
-        aspectName: this.name,
-        score: 0,
-        summary: 'AI Analysis Failed',
-        details: `Error: ${error instanceof Error ? error.message : String(error)}`,
-        issues: [
-          { severity: 'medium', message: 'AI Analysis failed', recommendation: 'Check API keys.' },
-        ],
-      };
-    }
+    return this.mergeResults(
+      chunkResults,
+      new Set(filesToAnalyze),
+      filesToAnalyze,
+      codeFilesCount,
+      totalFilesCount,
+    );
   }
 
   private async gatherFiles(context: AuditContext): Promise<{

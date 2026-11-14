@@ -688,7 +688,7 @@ export function createPrReporter<TokenType>(
       fixes,
       fingerprints,
     ): Promise<BatchPostResult> {
-      const skippedAspects = result.skippedAspects ?? [];
+      const skippedAspects = toUnrunAspects(result);
       if (issuesToPost.length === 0 && skippedAspects.length === 0) {
         return { postedInline: 0, postedFileLevel: 0, postedSummary: 0, skippedAlreadyPosted: 0 };
       }

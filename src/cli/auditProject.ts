@@ -14,6 +14,7 @@ import {
   applyBudgetGate,
   applyFailUnderThreshold,
   evaluateAspectFailures,
+  hasNoAuditResult,
   findBudgetOverruns,
   logTechDebtSummary,
   resolveMinConfidence,
@@ -475,14 +476,25 @@ export async function auditProject(
     budgetOverruns,
     aspectFailures.blocking,
   );
-  await writeBadgeFile(result, project, allProjects.length, options);
-  await writeScorecardFile(result, project, allProjects.length, options);
-  result = await applyPeerBenchmark(result, project, options);
-  await sendWebhookNotifications(result, options);
+  // A run in which no aspect produced a result has no score: publishing or recording its
+  // placeholder 0 would replace a valid badge and show up as a regression in the history.
+  const hasScore = !hasNoAuditResult(result);
+  if (hasScore) {
+    await writeBadgeFile(result, project, allProjects.length, options);
+    await writeScorecardFile(result, project, allProjects.length, options);
+    result = await applyPeerBenchmark(result, project, options);
+    await sendWebhookNotifications(result, options);
+  } else {
+    console.warn(
+      chalk.yellow(
+        'No aspect produced a result, so there is no score: badge, scorecard, benchmark, notifications and score history are left untouched.',
+      ),
+    );
+  }
 
   // Score history: record and compare with previous run (skip in PR mode)
   let scoreComparison: ScoreComparison | undefined;
-  if (options.history !== false && !result.isPullRequestMode) {
+  if (hasScore && options.history !== false && !result.isPullRequestMode) {
     try {
       const { recordAndCompare } = await import('../core/ScoreHistory');
       const historyDirectory = getReportsDirectory(project);

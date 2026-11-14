@@ -6,6 +6,7 @@ import {
   type AiCostConfig,
   type AiModelPrice,
   type AuditCategory,
+  type AspectFailureMode,
   type AuditConfig,
   type AuditProfile,
   type BundleBudgetConfig,
@@ -640,6 +641,8 @@ function validateBudgetConfig(
   };
 }
 
+const validAspectFailureModes = new Set<AspectFailureMode>(['fail', 'warn', 'ignore']);
+
 function validateGateConfig(config: AuditConfig, configPath: string): AuditConfig['gate'] {
   if (config.gate === undefined) {
     return undefined;
@@ -656,22 +659,33 @@ function validateGateConfig(config: AuditConfig, configPath: string): AuditConfi
 
   const sanitizedBudget = validateBudgetConfig(config.gate, configPath);
 
-  const { minConfidence } = config.gate;
-  if (minConfidence !== undefined && !validConfidenceLevels.has(minConfidence)) {
+  const { minConfidence, onAspectFailure } = config.gate;
+  const isMinConfidenceValid =
+    minConfidence === undefined || validConfidenceLevels.has(minConfidence);
+  if (!isMinConfidenceValid) {
     console.warn(
       `Warning: Invalid value for "gate.minConfidence" in ${configPath}. ` +
         `Expected one of low, medium, high. Ignoring.`,
     );
-    return sanitizedBudget === undefined ? {} : { budget: sanitizedBudget };
+  }
+  const isOnAspectFailureValid =
+    onAspectFailure === undefined || validAspectFailureModes.has(onAspectFailure);
+  if (!isOnAspectFailureValid) {
+    console.warn(
+      `Warning: Invalid value for "gate.onAspectFailure" in ${configPath}. ` +
+        `Expected one of fail, warn, ignore. Ignoring.`,
+    );
   }
 
-  if (sanitizedBudget === config.gate.budget) {
+  if (isMinConfidenceValid && isOnAspectFailureValid && sanitizedBudget === config.gate.budget) {
     return config.gate;
   }
 
+  // Rebuild with every valid field: dropping one here silently changes the gate.
   return {
-    ...(minConfidence === undefined ? {} : { minConfidence }),
+    ...(minConfidence === undefined || !isMinConfidenceValid ? {} : { minConfidence }),
     ...(sanitizedBudget === undefined ? {} : { budget: sanitizedBudget }),
+    ...(onAspectFailure === undefined || !isOnAspectFailureValid ? {} : { onAspectFailure }),
   };
 }
 
