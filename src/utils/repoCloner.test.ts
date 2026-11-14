@@ -124,7 +124,7 @@ describe('repoCloner', () => {
           'fetch',
           '--depth=50',
           'origin',
-          'main',
+          '+refs/heads/main:refs/remotes/origin/main',
         ],
         expect.objectContaining({ cwd: mockTemporaryDirectory }),
       );

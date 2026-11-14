@@ -14,6 +14,7 @@ import {
 import { formatCount, formatUsd } from './AiUsageTracker';
 import { type AspectDelta, type ScoreComparison } from './ScoreHistory';
 import { formatCost } from './TechDebt';
+import { describePullRequestDiffBase } from '../utils/pullRequestDiffBase';
 
 /** One table row of the AI usage section: calls, tokens and estimated cost. */
 function formatAiUsageRow(label: string, usage: AiUsageTotals, suffix = ''): string {
@@ -34,6 +35,7 @@ export const reportGenerator = {
     // Issues-only mode: skip all non-issue sections and render just the issues, but still say
     // which aspects did not run: without them, "No issues found." would hide a partial audit.
     if (issuesOnly) {
+      this.addPullRequestDiffBase(lines, result);
       this.addSkippedAspectsSection(lines, result);
       this.addIssuesOnlySection(lines, result);
       return lines.join('\n');
@@ -49,8 +51,9 @@ export const reportGenerator = {
     lines.push(
       `**Date:** ${dateDisplay}`,
       `**Overall Score:** ${result.overallScore.toString()}/100`,
-      '',
     );
+    this.addPullRequestDiffBase(lines, result);
+    lines.push('');
 
     // Aspects that did not run (e.g. Docker unavailable); they are not part of the score
     this.addSkippedAspectsSection(lines, result);
@@ -625,6 +628,19 @@ export const reportGenerator = {
         `_${formatCount(unpriced)} call${unpriced === 1 ? ' is' : 's are'} not in the estimated cost: the model has no known price (add it under \`aiCost.pricing\`) or the AI service did not report tokens._`,
         '',
       );
+    }
+  },
+
+  /** States which base commit the PR diff was computed against, with a warning on fallback. */
+  addPullRequestDiffBase(lines: Array<string>, result: AuditResult): void {
+    if (result.pullRequestDiffBase === undefined) {
+      return;
+    }
+
+    const { summary, warning } = describePullRequestDiffBase(result.pullRequestDiffBase);
+    lines.push(`**Diff base:** ${summary}`);
+    if (warning !== undefined) {
+      lines.push('', `> ⚠️ ${warning}`);
     }
   },
 

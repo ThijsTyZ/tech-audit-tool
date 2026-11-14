@@ -207,12 +207,33 @@ export interface BenchmarkComparison {
   readonly aspectPercentiles: Readonly<Record<string, number>>;
 }
 
+/** The commit a PR review computed its changed files and diff against. */
+export interface PullRequestDiffBase {
+  /** The base ref as it was given (`main`, `origin/main`, ...). */
+  readonly baseRef: string;
+  /** The head ref that was compared with the base (`HEAD` by default). */
+  readonly headRef: string;
+  /**
+   * The commit the head was diffed against: the merge-base of base and head, or the tip of
+   * the base when no merge-base could be found. Undefined when the base ref did not resolve.
+   */
+  readonly commit?: string;
+  /**
+   * False when no merge-base could be found (shallow clone, unrelated histories). The diff
+   * is then taken against the tip of the base, so changes that landed on the base after the
+   * PR branched off are counted as changes of the PR.
+   */
+  readonly isMergeBase: boolean;
+}
+
 export interface AuditResult {
   readonly projectName: string;
   readonly timestamp: string;
   readonly aspects: ReadonlyArray<AspectResult>;
   readonly overallScore: number;
   readonly isPullRequestMode?: boolean;
+  /** Which base commit the PR diff was computed against; only present in PR review mode. */
+  readonly pullRequestDiffBase?: PullRequestDiffBase;
   readonly productionReadiness?: ProductionReadiness;
   readonly filesScanned?: ReadonlyArray<string>;
   readonly qualityDebt?: QualityDebt;
@@ -313,6 +334,12 @@ export interface AuditContext {
    * Empty outside PR mode, or when the commit range cannot be resolved.
    */
   readonly getPullRequestCommits: () => Promise<ReadonlyArray<string>>;
+  /**
+   * The commit `getChangedFiles` and `getDiff` compare the head against: the merge-base of
+   * the PR's base and head. Undefined outside PR mode and for staged changes. Optional so
+   * that contexts written before it existed keep satisfying the interface.
+   */
+  readonly getPullRequestDiffBase?: () => Promise<PullRequestDiffBase | undefined>;
 
   // Helper methods can be added here
   readonly readFile: (path: string) => Promise<string>;
