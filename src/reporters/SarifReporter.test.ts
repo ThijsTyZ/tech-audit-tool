@@ -89,6 +89,49 @@ const mockAuditResult: AuditResult = {
 };
 
 describe('sarifReporter', () => {
+  describe('generateSarif with failed aspects', () => {
+    it('reports failed aspects as tool execution notifications, not as results', () => {
+      const output = JSON.parse(
+        sarifReporter.generateSarif({
+          ...mockAuditResult,
+          failedAspects: [
+            {
+              aspectId: 'secrets' as AspectId,
+              aspectName: 'Secrets',
+              reason: 'Timed out after 180s',
+              isTimeout: true,
+            },
+          ],
+        }),
+      ) as {
+        runs: Array<{ invocations?: Array<unknown>; results: Array<{ ruleId: string }> }>;
+      };
+      const [run] = output.runs;
+
+      expect(run?.invocations).toEqual([
+        {
+          executionSuccessful: true,
+          toolExecutionNotifications: [
+            {
+              level: 'error',
+              message: { text: 'Aspect "Secrets" did not run: Timed out after 180s' },
+              descriptor: { id: 'secrets' },
+            },
+          ],
+        },
+      ]);
+      expect(run?.results.some((result) => result.ruleId === 'secrets')).toBe(false);
+    });
+
+    it('has no invocations when every aspect ran', () => {
+      const output = JSON.parse(sarifReporter.generateSarif(mockAuditResult)) as {
+        runs: Array<Record<string, unknown>>;
+      };
+
+      expect(output.runs[0]).not.toHaveProperty('invocations');
+    });
+  });
+
   describe('generateSarif', () => {
     it('should produce valid JSON output', () => {
       const output = sarifReporter.generateSarif(mockAuditResult);

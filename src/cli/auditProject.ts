@@ -10,8 +10,10 @@ import { postToBitbucket } from '../cli/bitbucketPullRequest';
 import { setPullRequestCommitStatus } from '../cli/commitStatus';
 import { ingestFalsePositiveMarksFromPr } from '../cli/falsePositiveMarks';
 import {
+  applyAspectFailureGate,
   applyBudgetGate,
   applyFailUnderThreshold,
+  evaluateAspectFailures,
   findBudgetOverruns,
   logTechDebtSummary,
   resolveMinConfidence,
@@ -460,9 +462,19 @@ export async function auditProject(
 
   const budgetOverruns = findBudgetOverruns(result, config);
 
+  const aspectFailures = evaluateAspectFailures(result, config, aspectCategoryMap);
+
   applyFailUnderThreshold(result, options);
   applyBudgetGate(budgetOverruns);
-  await setPullRequestCommitStatus(result, project, allProjects.length, options, budgetOverruns);
+  applyAspectFailureGate(aspectFailures);
+  await setPullRequestCommitStatus(
+    result,
+    project,
+    allProjects.length,
+    options,
+    budgetOverruns,
+    aspectFailures.blocking,
+  );
   await writeBadgeFile(result, project, allProjects.length, options);
   await writeScorecardFile(result, project, allProjects.length, options);
   result = await applyPeerBenchmark(result, project, options);

@@ -54,6 +54,7 @@ the config file win over the profile.
 | `falsePositives.path`            | Recorded false positives (default `.techauditrc.falsepositives.json`)            |
 | `gate.minConfidence`             | Hide issues below `low`, `medium` or `high` confidence                           |
 | `gate.budget`                    | Quality-debt budget for PR mode, `overall` and per `categories`                  |
+| `gate.onAspectFailure`           | `fail`, `warn` or `ignore` when an aspect threw or timed out (see Scoring)       |
 | `diffAware.mode`                 | PR mode handling of pre-existing issues: `suppress` (default), `demote` or `off` |
 | `cache.enabled` / `cache.path`   | Result cache between runs (default `.techaudit-cache.json`)                      |
 | `prSize`                         | Thresholds for the `pr-size` aspect                                              |

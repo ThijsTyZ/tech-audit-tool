@@ -122,10 +122,10 @@ function buildDiagnostic(
 }
 
 /**
- * Collects the aspects that failed to run. `AuditRunner` reports a timeout or a
- * thrown error as a critical issue without a file path, which the diagnostic
- * filter would otherwise drop — leaving the editor showing nothing at all for a
- * run that never really happened.
+ * Collects the aspects that failed to run: the ones `AuditRunner` lists in `failedAspects`
+ * (a timeout or a thrown error) and the ones that report a problem with their own tooling
+ * as an issue without a file path. The diagnostic filter would otherwise drop both — leaving
+ * the editor showing nothing at all for a run that never really happened.
  */
 export function toExecutionFailures(result: AuditResult): ReadonlyArray<LiveExecutionFailure> {
   const failures: Array<LiveExecutionFailure> = [];
@@ -138,6 +138,16 @@ export function toExecutionFailures(result: AuditResult): ReadonlyArray<LiveExec
         message: issue.message,
       });
     }
+  }
+  // An aspect that threw or timed out has no result at all; it is listed on its own.
+  for (const failed of result.failedAspects ?? []) {
+    failures.push({
+      aspectId: failed.aspectId,
+      aspectName: failed.aspectName,
+      message: failed.isTimeout
+        ? `Aspect execution timed out: ${failed.reason}`
+        : `Aspect execution failed: ${failed.reason}`,
+    });
   }
   return failures;
 }

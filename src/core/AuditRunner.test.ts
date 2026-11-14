@@ -12,6 +12,7 @@ import {
   defaultCategoryWeights,
   mergeSkippedAspects,
 } from './AuditRunner';
+import { createHistoryEntry } from './ScoreHistory';
 import { getAvailableAspects } from '../config/aspects';
 import { parseSourceFile } from '../utils/astParser';
 import { ResultCache } from '../utils/resultCache';
@@ -98,6 +99,17 @@ function makeContext(
     execCommandWithArgs: vi.fn().mockResolvedValue(''),
     runCommand: vi.fn().mockResolvedValue({ stdout: '', stderr: '', exitCode: 0 }),
     getProjectGraph: vi.fn().mockResolvedValue({ modules: new Map(), circularDependencies: [] }),
+  };
+}
+
+/** An AI service whose calls succeed; enough to make an aspect count as using AI. */
+function makeIdleAiService(): AiService {
+  return {
+    generate: vi.fn().mockResolvedValue('{}'),
+    generateWithUsage: vi.fn().mockResolvedValue({ text: '{}' }),
+    setModel: vi.fn(),
+    setEffort: vi.fn(),
+    getAvailableModels: vi.fn().mockResolvedValue([]),
   };
 }
 
@@ -258,24 +270,30 @@ describe('AuditRunner', () => {
   });
 
   describe('run error handling', () => {
-    it('assigns score 0 when an aspect throws an error', async () => {
+    it('reports an aspect that throws as failed instead of as a result with score 0', async () => {
       const runner = new AuditRunner();
       const failingAspect: AuditAspect = {
         id: makeAspectId('failing-aspect'),
         name: 'Failing Aspect',
-        run: vi.fn().mockRejectedValue(new Error('Aspect failed')),
+        run: vi.fn().mockRejectedValue(new Error('Aspect failed\n    at stack frame')),
       };
       runner.registerAspect(failingAspect, 'quality');
 
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
       const result = await runner.run(makeContext());
 
-      expect(result.overallScore).toBe(0);
-      expect(result.aspects[0]?.score).toBe(0);
-      expect(result.aspects[0]?.summary).toBe('Error executing aspect');
+      expect(result.aspects).toHaveLength(0);
+      expect(result.failedAspects).toEqual([
+        {
+          aspectId: 'failing-aspect',
+          aspectName: 'Failing Aspect',
+          reason: 'Aspect failed',
+          isTimeout: false,
+        },
+      ]);
     });
 
-    it('uses weighted score of 0 for error aspects in overall calculation', async () => {
+    it('leaves a failed aspect out of the overall score', async () => {
       const runner = new AuditRunner();
       const failingAspect: AuditAspect = {
         id: makeAspectId('failing-security'),
@@ -283,13 +301,138 @@ describe('AuditRunner', () => {
         run: vi.fn().mockRejectedValue(new Error('failed')),
       };
       runner.registerAspect(failingAspect, 'security');
-      runner.registerAspect(makeAspect('prettier', 100), 'quality');
+      runner.registerAspect(makeAspect('prettier', 80), 'quality');
 
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
       const result = await runner.run(makeContext());
 
-      // (0*2 + 100*1) / (2+1) = 100/3 ≈ 33
-      expect(result.overallScore).toBe(33);
+      expect(result.overallScore).toBe(80);
+    });
+
+    it('does not let a failed security aspect trigger the security score cap', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(
+        {
+          id: makeAspectId('failing-security'),
+          name: 'Failing Security',
+          run: vi.fn().mockRejectedValue(new Error('failed')),
+        },
+        'security',
+      );
+      runner.registerAspect(makeAspect('prettier', 90), 'quality');
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const result = await runner.run(makeContext({ securityScoreCap: 50 }));
+
+      expect(result.overallScore).toBe(90);
+    });
+
+    it('does not cap the score for a critical issue about the tooling of a security aspect', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(
+        {
+          id: makeAspectId('security-check'),
+          name: 'Security Check',
+          run: vi.fn().mockResolvedValue({
+            ...makeAspectResult('security-check', 90),
+            issues: [
+              { severity: 'critical', message: 'npm audit did not run', isExecutionFailure: true },
+            ],
+          }),
+        },
+        'security',
+      );
+
+      const result = await runner.run(makeContext({ securityScoreCap: 50 }));
+
+      expect(result.overallScore).toBe(90);
+    });
+
+    it('keeps a failed aspect out of the score history entry', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(
+        {
+          id: makeAspectId('failing-aspect'),
+          name: 'Failing Aspect',
+          run: vi.fn().mockRejectedValue(new Error('failed')),
+        },
+        'quality',
+      );
+      runner.registerAspect(makeAspect('prettier', 80), 'quality');
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const entry = createHistoryEntry(await runner.run(makeContext()));
+
+      expect(entry.overallScore).toBe(80);
+      expect(entry.aspects.map((aspect) => aspect.aspectId)).toEqual(['prettier']);
+    });
+
+    it('omits failedAspects when every aspect produced a result', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAspect('prettier', 80), 'quality');
+
+      const result = await runner.run(makeContext());
+
+      expect(result).not.toHaveProperty('failedAspects');
+    });
+
+    it('retries an AI aspect once after an error before it counts as failed', async () => {
+      const runner = new AuditRunner();
+      const run = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('overloaded'))
+        .mockResolvedValueOnce(makeAspectResult('ai-aspect', 70));
+      runner.registerAspect(
+        { id: makeAspectId('ai-aspect'), name: 'AI Aspect', aiMode: 'required', run },
+        'quality',
+      );
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const result = await runner.run({ ...makeContext(), aiService: makeIdleAiService() });
+
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(result.aspects[0]?.score).toBe(70);
+      expect(result).not.toHaveProperty('failedAspects');
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('after an error: overloaded'));
+    });
+
+    it('reports an AI aspect as failed when the retry fails too', async () => {
+      const runner = new AuditRunner();
+      const run = vi.fn().mockRejectedValue(new Error('overloaded'));
+      runner.registerAspect(
+        { id: makeAspectId('ai-aspect'), name: 'AI Aspect', aiMode: 'optional', run },
+        'quality',
+      );
+
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const result = await runner.run({ ...makeContext(), aiService: makeIdleAiService() });
+
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(result.failedAspects?.[0]?.reason).toBe('overloaded');
+    });
+
+    it('does not retry an aspect that is not using AI', async () => {
+      const runner = new AuditRunner();
+      const run = vi.fn().mockRejectedValue(new Error('broken'));
+      const optionalRun = vi.fn().mockRejectedValue(new Error('broken'));
+      runner.registerAspect({ id: makeAspectId('static'), name: 'Static', run }, 'quality');
+      runner.registerAspect(
+        {
+          id: makeAspectId('optional-ai'),
+          name: 'Optional AI',
+          aiMode: 'optional',
+          run: optionalRun,
+        },
+        'quality',
+      );
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const result = await runner.run(makeContext());
+
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(optionalRun).toHaveBeenCalledTimes(1);
+      expect(result.failedAspects).toHaveLength(2);
     });
   });
 
@@ -434,7 +577,7 @@ describe('AuditRunner', () => {
   });
 
   describe('timeout handling', () => {
-    it('returns score 0 with timeout summary when aspect exceeds timeout', async () => {
+    it('reports an aspect that exceeds its timeout as failed instead of as a result', async () => {
       vi.useFakeTimers();
 
       const runner = new AuditRunner();
@@ -460,9 +603,15 @@ describe('AuditRunner', () => {
 
       const result = await runPromise;
 
-      expect(result.aspects[0]?.score).toBe(0);
-      expect(result.aspects[0]?.summary).toContain('timed out after');
-      expect(result.aspects[0]?.issues[0]?.message).toBe('Aspect execution timed out');
+      expect(result.aspects).toHaveLength(0);
+      expect(result.failedAspects).toEqual([
+        {
+          aspectId: 'hanging-aspect',
+          aspectName: 'Hanging Aspect',
+          reason: 'Timed out after 5s',
+          isTimeout: true,
+        },
+      ]);
 
       vi.useRealTimers();
     });
@@ -492,7 +641,7 @@ describe('AuditRunner', () => {
       await vi.advanceTimersByTimeAsync(timeoutMs + 100);
       const result = await runPromise;
 
-      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 10s');
+      expect(result.failedAspects?.[0]?.reason).toBe('Timed out after 10s');
 
       vi.useRealTimers();
     });
@@ -523,12 +672,10 @@ describe('AuditRunner', () => {
       await vi.advanceTimersByTimeAsync(timeoutMs + 100);
       const result = await runPromise;
 
-      expect(result.aspects).toHaveLength(2);
-      const fastResult = result.aspects.find((a) => a.aspectId === 'fast-aspect');
-      const hangingResult = result.aspects.find((a) => a.aspectId === 'hanging-aspect');
-      expect(fastResult?.score).toBe(90);
-      expect(hangingResult?.score).toBe(0);
-      expect(hangingResult?.summary).toContain('timed out after');
+      expect(result.aspects.map((aspect) => aspect.aspectId)).toEqual(['fast-aspect']);
+      expect(result.aspects[0]?.score).toBe(90);
+      expect(result.overallScore).toBe(90);
+      expect(result.failedAspects?.map((aspect) => aspect.aspectId)).toEqual(['hanging-aspect']);
     });
   });
 
@@ -555,8 +702,8 @@ describe('AuditRunner', () => {
 
       const result = await runPromise;
 
-      expect(result.aspects[0]?.score).toBe(0);
-      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 300s');
+      expect(result.aspects).toHaveLength(0);
+      expect(result.failedAspects?.[0]?.reason).toBe('Timed out after 300s');
     });
 
     it('uses global default timeout for non-AI aspects', async () => {
@@ -573,8 +720,8 @@ describe('AuditRunner', () => {
 
       const result = await runPromise;
 
-      expect(result.aspects[0]?.score).toBe(0);
-      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 180s');
+      expect(result.aspects).toHaveLength(0);
+      expect(result.failedAspects?.[0]?.reason).toBe('Timed out after 180s');
     });
 
     it('uses aiAspectTimeoutMs config for AI aspects when provided', async () => {
@@ -591,8 +738,8 @@ describe('AuditRunner', () => {
 
       const result = await runPromise;
 
-      expect(result.aspects[0]?.score).toBe(0);
-      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 120s');
+      expect(result.aspects).toHaveLength(0);
+      expect(result.failedAspects?.[0]?.reason).toBe('Timed out after 120s');
     });
 
     it('uses per-aspect timeout override over AI default', async () => {
@@ -614,8 +761,8 @@ describe('AuditRunner', () => {
 
       const result = await runPromise;
 
-      expect(result.aspects[0]?.score).toBe(0);
-      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 30s');
+      expect(result.aspects).toHaveLength(0);
+      expect(result.failedAspects?.[0]?.reason).toBe('Timed out after 30s');
     });
 
     it('uses per-aspect timeout override for non-AI aspects', async () => {
@@ -637,8 +784,8 @@ describe('AuditRunner', () => {
 
       const result = await runPromise;
 
-      expect(result.aspects[0]?.score).toBe(0);
-      expect(result.aspects[0]?.summary).toBe('Aspect timed out after 90s');
+      expect(result.aspects).toHaveLength(0);
+      expect(result.failedAspects?.[0]?.reason).toBe('Timed out after 90s');
     });
 
     it('allows AI and non-AI aspects to have different timeouts in same run', async () => {
@@ -660,11 +807,11 @@ describe('AuditRunner', () => {
 
       const result = await runPromise;
 
-      const regularResult = result.aspects.find((a) => a.aspectId === 'regular-aspect');
-      const aiResult = result.aspects.find((a) => a.aspectId === 'ai-aspect');
+      const regularResult = result.failedAspects?.find((a) => a.aspectId === 'regular-aspect');
+      const aiResult = result.failedAspects?.find((a) => a.aspectId === 'ai-aspect');
 
-      expect(regularResult?.summary).toBe('Aspect timed out after 180s');
-      expect(aiResult?.summary).toBe('Aspect timed out after 300s');
+      expect(regularResult?.reason).toBe('Timed out after 180s');
+      expect(aiResult?.reason).toBe('Timed out after 300s');
     });
 
     it('completes AI aspect normally when it finishes before timeout', async () => {
@@ -1039,7 +1186,7 @@ describe('AuditRunner timing profile', () => {
 
     const result = await runner.run(context, { shouldProfileTimings: true });
 
-    expect(result.aspects[0]?.summary).toContain('timed out');
+    expect(result.failedAspects?.[0]?.isTimeout).toBe(true);
     const [timing] = result.aspectTimings ?? [];
     expect(timing?.aiDurationMs).toBeGreaterThanOrEqual(40);
     expect(timing?.aiDurationMs).toBeLessThanOrEqual(timing?.durationMs ?? 0);
@@ -1130,8 +1277,8 @@ describe('AuditRunner scheduling', () => {
 
     const result = await runner.run(makeContext({ concurrency: 10, aspectTimeoutMs: 30 }));
 
-    expect(result.aspects.map((aspect) => aspect.summary)).toEqual(
-      Array.from({ length: 6 }, () => 'Aspect timed out after 0.03s'),
+    expect(result.failedAspects?.map((aspect) => aspect.reason)).toEqual(
+      Array.from({ length: 6 }, () => 'Timed out after 0.03s'),
     );
     expect(docker.peak).toBe(3);
   });
@@ -1157,7 +1304,7 @@ describe('AuditRunner scheduling', () => {
 
     const result = await runner.run(makeContext({ concurrency: 10, aspectTimeoutMs: 20 }));
 
-    expect(result.aspects).toHaveLength(4);
+    expect(result.failedAspects).toHaveLength(4);
   });
 
   it('does not limit optional-AI aspects when no AI service is configured', async () => {

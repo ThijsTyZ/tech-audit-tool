@@ -459,7 +459,7 @@ export const htmlReporter = {
 
     ${
       issuesOnly
-        ? this.renderSkippedAspects(result)
+        ? `${this.renderFailedAspects(result)}${this.renderSkippedAspects(result)}`
         : `<div class="score-card">
       <div>
         <h2>Overall Score</h2>
@@ -468,6 +468,7 @@ export const htmlReporter = {
       <div class="overall-score">${result.overallScore}</div>
     </div>
 
+    ${this.renderFailedAspects(result)}
     ${this.renderSkippedAspects(result)}
 
     ${this.renderExecutiveSummary(result)}
@@ -847,6 +848,27 @@ export const htmlReporter = {
     const { summary, warning } = describePullRequestDiffBase(result.pullRequestDiffBase);
     const warningHtml = warning === undefined ? '' : `<br>⚠️ ${this.escapeHtml(warning)}`;
     return `<div class="meta">Diff base: ${this.escapeHtml(summary)}${warningHtml}</div>`;
+  },
+
+  renderFailedAspects(result: AuditResult): string {
+    const failed = result.failedAspects;
+    if (failed === undefined || failed.length === 0) {
+      return '';
+    }
+
+    const rowsHtml = failed
+      .map(
+        (aspect) =>
+          `<tr><td>${this.escapeHtml(aspect.aspectName)}</td><td>${this.escapeHtml(aspect.reason)}</td></tr>`,
+      )
+      .join('');
+    return `
+      <div class="score-card failed-aspects" style="flex-direction: column; align-items: stretch;">
+        <h2 style="margin-top: 0;">❌ Failed Aspects</h2>
+        <div class="meta">These aspects threw an error or timed out, so this audit is incomplete. They are not included in the overall score.</div>
+        <table><thead><tr><th>Aspect</th><th>Reason</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+      </div>
+    `;
   },
 
   renderSkippedAspects(result: AuditResult): string {

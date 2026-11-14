@@ -38,7 +38,8 @@ Unlike the CLI, `runAudit` writes no report or SBOM (unless `config` sets `sbom.
 history and does not set `process.exitCode`: gate on the returned score yourself.
 Docker-based aspects passed in `aspectIds` are skipped when Docker is unavailable; they are
 listed in the result's `skippedAspects` with the reason and do not count towards
-`overallScore`. Progress is
+`overallScore`. The same goes for aspects that threw or timed out: they are listed in
+`failedAspects` and `gate.onAspectFailure` is not applied for you. Progress is
 logged to the console while aspects run.
 
 ## With AI

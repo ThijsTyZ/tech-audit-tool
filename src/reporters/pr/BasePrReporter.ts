@@ -118,6 +118,23 @@ function buildSkippedAspectsMarker(skippedAspects: ReadonlyArray<SkippedAspect>)
   return `<!-- tech-audit:${hash} -->`;
 }
 
+/**
+ * Every selected aspect without a result, for the PR notice: the skipped ones and the ones
+ * that threw or timed out (`failedAspects`), whose reason is marked as a failure.
+ */
+export function toUnrunAspects(
+  result: Pick<AuditResult, 'failedAspects' | 'skippedAspects'>,
+): ReadonlyArray<SkippedAspect> {
+  return [
+    ...(result.failedAspects ?? []).map((aspect) => ({
+      aspectId: aspect.aspectId,
+      aspectName: aspect.aspectName,
+      reason: `failed — ${aspect.reason}`,
+    })),
+    ...(result.skippedAspects ?? []),
+  ];
+}
+
 /** Summary comment listing the aspects that were selected but did not run, with the reason. */
 export function formatSkippedAspectsCommentBody(
   skippedAspects: ReadonlyArray<SkippedAspect>,

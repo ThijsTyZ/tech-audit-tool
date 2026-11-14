@@ -11,7 +11,7 @@ import {
 } from '../cli/pullRequestPreview';
 import { generateFixesForIssues, shouldRunFixSuggestions } from '../cli/remediation';
 import { openPullRequestPage } from '../cli/reporting';
-import { type CommentPlacement } from '../reporters/pr/BasePrReporter';
+import { toUnrunAspects, type CommentPlacement } from '../reporters/pr/BasePrReporter';
 import { type AiService } from '../services/AiService';
 import { type AuditIssue, type AuditResult, type FixSuggestion, type Severity } from '../types';
 import { allSeverityLevels } from '../utils/levelFilter';
@@ -53,10 +53,12 @@ async function selectAndPostAzureIssues(
       );
     }
     if (options.dryRun === true) {
-      printDryRunPlan(poster.renderPlan(allIssues, ciFixes, fingerprints, result.skippedAspects));
+      printDryRunPlan(poster.renderPlan(allIssues, ciFixes, fingerprints, toUnrunAspects(result)));
       return;
     }
-    logBatchResult(await poster.postBatch(allIssues, ciFixes, fingerprints, result.skippedAspects));
+    logBatchResult(
+      await poster.postBatch(allIssues, ciFixes, fingerprints, toUnrunAspects(result)),
+    );
     return;
   }
 
@@ -141,12 +143,12 @@ async function selectAndPostAzureIssues(
   }
 
   if (options.dryRun === true) {
-    printDryRunPlan(poster.renderPlan(selectedIssues, fixes, fingerprints, result.skippedAspects));
+    printDryRunPlan(poster.renderPlan(selectedIssues, fixes, fingerprints, toUnrunAspects(result)));
     return;
   }
 
   logBatchResult(
-    await poster.postBatch(selectedIssues, fixes, fingerprints, result.skippedAspects),
+    await poster.postBatch(selectedIssues, fixes, fingerprints, toUnrunAspects(result)),
   );
 }
 
@@ -230,7 +232,7 @@ export async function postToAzureDevOps(
 
       if (options.dryRun === true) {
         printDryRunPlan(
-          poster.renderPlan(issuesToPost, fixes, fingerprints, result.skippedAspects),
+          poster.renderPlan(issuesToPost, fixes, fingerprints, toUnrunAspects(result)),
         );
         return;
       }

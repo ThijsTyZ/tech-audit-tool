@@ -2,7 +2,7 @@ import chalk from 'chalk';
 
 import { type BudgetOverrun } from '../cli/gating';
 import { type CliOptions, type ProjectInfo } from '../cli/options';
-import { type AuditResult } from '../types';
+import { type AuditResult, type FailedAspect } from '../types';
 
 async function resolveLocalHeadCommitSha(projectPath: string): Promise<string | undefined> {
   const { execFile } = await import('node:child_process');
@@ -60,6 +60,7 @@ export async function setPullRequestCommitStatus(
   totalProjects: number,
   options: CliOptions,
   budgetOverruns: ReadonlyArray<BudgetOverrun>,
+  blockingFailedAspects: ReadonlyArray<FailedAspect> = [],
 ): Promise<void> {
   if (options.setCommitStatus !== true) return;
 
@@ -68,6 +69,8 @@ export async function setPullRequestCommitStatus(
     rawThreshold !== undefined && !Number.isNaN(rawThreshold) ? rawThreshold : undefined;
   const isBelowThreshold = threshold !== undefined && result.overallScore < threshold;
   const isOverBudget = budgetOverruns.length > 0;
+  const hasBlockingFailedAspects = blockingFailedAspects.length > 0;
+  const isFailed = isBelowThreshold || isOverBudget || hasBlockingFailedAspects;
 
   const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
   const context = totalProjects > 1 ? `tech-audit/${safeProjectName}` : 'tech-audit';
@@ -79,6 +82,11 @@ export async function setPullRequestCommitStatus(
   if (isOverBudget) {
     failureReasons.push(
       `over budget: ${budgetOverruns.map((overrun) => overrun.label).join(', ')}`,
+    );
+  }
+  if (hasBlockingFailedAspects) {
+    failureReasons.push(
+      `did not run: ${blockingFailedAspects.map((aspect) => aspect.aspectName).join(', ')}`,
     );
   }
   const description =
@@ -124,7 +132,7 @@ export async function setPullRequestCommitStatus(
         repo: repoContext.repo,
         prNumber,
         token: azureToken,
-        state: isBelowThreshold || isOverBudget ? 'failed' : 'succeeded',
+        state: isFailed ? 'failed' : 'succeeded',
         description: description.slice(0, 140),
         contextName: context,
       });
@@ -193,7 +201,7 @@ export async function setPullRequestCommitStatus(
         projectPath: gitlabRepoContext.projectPath,
         sha,
         token: gitlabToken,
-        state: isBelowThreshold || isOverBudget ? 'failed' : 'success',
+        state: isFailed ? 'failed' : 'success',
         description: description.slice(0, 140),
         contextName: context,
       });
@@ -264,7 +272,7 @@ export async function setPullRequestCommitStatus(
         repoSlug: bitbucketRepoContext.repoSlug,
         sha,
         token: bitbucketToken,
-        state: isBelowThreshold || isOverBudget ? 'FAILED' : 'SUCCESSFUL',
+        state: isFailed ? 'FAILED' : 'SUCCESSFUL',
         description: description.slice(0, 140),
         name: context,
       });
@@ -315,7 +323,7 @@ export async function setPullRequestCommitStatus(
       repo,
       sha,
       token,
-      state: isBelowThreshold || isOverBudget ? 'failure' : 'success',
+      state: isFailed ? 'failure' : 'success',
       description: description.slice(0, 140),
       context,
     });

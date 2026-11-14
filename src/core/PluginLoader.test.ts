@@ -439,10 +439,10 @@ describe('plugins in runAudit', () => {
 
     const result = await runAudit({ projectPath, aspectIds: ['todo-comments', 'throwing-check'] });
 
-    const throwing = result.aspects.find((aspect) => aspect.aspectId === 'throwing-check');
-    expect(throwing?.score).toBe(0);
-    expect(throwing?.details).toContain('run broke');
-    expect(throwing?.issues[0]?.isExecutionFailure).toBe(true);
+    const throwing = result.failedAspects?.find((aspect) => aspect.aspectId === 'throwing-check');
+    expect(throwing?.reason).toContain('run broke');
+    expect(throwing?.isTimeout).toBe(false);
+    expect(result.aspects.find((aspect) => aspect.aspectId === 'throwing-check')).toBeUndefined();
     expect(result.aspects.find((aspect) => aspect.aspectId === 'todo-comments')).toBeDefined();
   });
 
