@@ -124,7 +124,7 @@ describe('repoCloner', () => {
           'fetch',
           '--depth=50',
           'origin',
-          'main',
+          '+refs/heads/main:refs/remotes/origin/main',
         ],
         expect.objectContaining({ cwd: mockTemporaryDirectory }),
       );
@@ -285,6 +285,45 @@ describe('repoCloner', () => {
         recursive: true,
         force: true,
       });
+    });
+
+    it('should keep the token out of the error of a failed authenticated git command', async () => {
+      mockExecFileAsync.mockImplementation(async (_command, commandArguments) => {
+        throw new Error(`Command failed: git ${commandArguments.join(' ')}`);
+      });
+
+      const failure = await cloneForPullRequestReview(mockPrInfo, 'secret-token').catch(
+        (error: unknown) => error,
+      );
+
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).message).toContain('Authorization: [REDACTED] clone');
+      expect((failure as Error).message).not.toContain('secret-token');
+    });
+
+    it('should keep Basic credentials out of the warning when deepening the history fails', async () => {
+      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {
+        // Keep the test output clean.
+      });
+      mockExecFileAsync.mockImplementation(async (_command, commandArguments) => {
+        if (commandArguments.includes('--is-shallow-repository')) {
+          return { stdout: 'true\n', stderr: '' };
+        }
+        if (commandArguments.some((argument) => argument.startsWith('--deepen='))) {
+          throw new Error(`Command failed: git ${commandArguments.join(' ')}`);
+        }
+        return { stdout: '', stderr: '' };
+      });
+
+      const result = await cloneForPullRequestReview(mockPrInfo, 'Basic dXNlcjpwYXNz');
+
+      expect(result.cloneDirectory).toBe(mockTemporaryDirectory);
+      expect(consoleWarnSpy).toHaveBeenCalledTimes(1);
+      const [warning] = consoleWarnSpy.mock.calls[0] as [string];
+      expect(warning).toContain('Could not fetch more history');
+      expect(warning).toContain('[REDACTED]');
+      expect(warning).not.toContain('dXNlcjpwYXNz');
+      consoleWarnSpy.mockRestore();
     });
   });
 });

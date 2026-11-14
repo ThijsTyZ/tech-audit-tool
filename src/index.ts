@@ -99,6 +99,7 @@ export {
   type ProjectGraphImportSite,
   type ProjectGraphImport,
   type ProjectGraphModule,
+  type PullRequestDiffBase,
   type QualityDebt,
   type RemediationConfig,
   type RequiredFileRule,

@@ -9,6 +9,7 @@ import {
   type AuditContext,
   type CommandResult,
   type ProjectGraph,
+  type PullRequestDiffBase,
 } from '../types';
 import { buildProjectGraph } from '../utils/projectGraph';
 import { toWindowsShellInvocation } from '../utils/windowsCommand';
@@ -21,6 +22,9 @@ import { toWindowsShellInvocation } from '../utils/windowsCommand';
  */
 const childProcessMaxBuffer = 100 * 1024 * 1024;
 
+/** A full object name as printed by `git merge-base` / `git rev-parse` (SHA-1 or SHA-256). */
+const commitHashPattern = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
+
 export class FileSystemAuditContext implements AuditContext {
   public pullRequestTitle?: string;
   public pullRequestDescription?: string;
@@ -29,6 +33,7 @@ export class FileSystemAuditContext implements AuditContext {
   private commitsCache: ReadonlyArray<string> | null = null;
   private readonly diffCache = new Map<string, string>();
   private projectGraphPromise: Promise<ProjectGraph> | null = null;
+  private diffBasePromise: Promise<PullRequestDiffBase> | null = null;
 
   public constructor(
     public projectRoot: string,
@@ -59,12 +64,8 @@ export class FileSystemAuditContext implements AuditContext {
       return [];
     }
 
-    return this.resolveChangedFiles([
-      'diff',
-      '--name-only',
-      this.pullRequestBase,
-      this.pullRequestHead,
-    ]);
+    const diffStart = await this.resolveDiffStart(this.pullRequestBase);
+    return this.resolveChangedFiles(['diff', '--name-only', diffStart, this.pullRequestHead]);
   }
 
   public async getDiff(filePath?: string): Promise<string> {
@@ -76,7 +77,17 @@ export class FileSystemAuditContext implements AuditContext {
       return '';
     }
 
-    return this.resolveDiff(filePath, ['diff', this.pullRequestBase, this.pullRequestHead]);
+    const diffStart = await this.resolveDiffStart(this.pullRequestBase);
+    return this.resolveDiff(filePath, ['diff', diffStart, this.pullRequestHead]);
+  }
+
+  public async getPullRequestDiffBase(): Promise<PullRequestDiffBase | undefined> {
+    if (this.useStagedChanges || !this.pullRequestBase) {
+      return undefined;
+    }
+
+    this.diffBasePromise ??= this.resolveDiffBase(this.pullRequestBase);
+    return this.diffBasePromise;
   }
 
   public async getPullRequestCommits(): Promise<ReadonlyArray<string>> {
@@ -240,6 +251,45 @@ export class FileSystemAuditContext implements AuditContext {
       maxBuffer: childProcessMaxBuffer,
     });
     return stdout;
+  }
+
+  /**
+   * The commit to diff the head against. A PR changes what it adds on top of the point where
+   * it branched off, so that is the merge-base of base and head and not the tip of the base:
+   * against the tip, everything that landed on the base since shows up as a reverse change
+   * "made by" the PR. Equivalent to the three-dot `git diff base...head`.
+   */
+  private async resolveDiffStart(baseRef: string): Promise<string> {
+    const diffBase = await this.getPullRequestDiffBase();
+    return diffBase?.commit ?? baseRef;
+  }
+
+  private async resolveDiffBase(baseRef: string): Promise<PullRequestDiffBase> {
+    const headRef = this.pullRequestHead;
+    const mergeBase = await this.resolveCommit(['merge-base', baseRef, headRef]);
+    if (mergeBase !== undefined) {
+      return { baseRef, headRef, commit: mergeBase, isMergeBase: true };
+    }
+
+    // No common ancestor in the available history (shallow clone, unrelated histories) or
+    // an unknown ref: fall back to the tip of the base, and say so in the report.
+    const baseTip = await this.resolveCommit(['rev-parse', '--verify', `${baseRef}^{commit}`]);
+    return {
+      baseRef,
+      headRef,
+      isMergeBase: false,
+      ...(baseTip === undefined ? {} : { commit: baseTip }),
+    };
+  }
+
+  private async resolveCommit(gitArguments: Array<string>): Promise<string | undefined> {
+    try {
+      const output = await this.execGitCommand(gitArguments);
+      const commit = output.trim();
+      return commitHashPattern.test(commit) ? commit : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   private async resolveChangedFiles(gitArguments: Array<string>): Promise<ReadonlyArray<string>> {

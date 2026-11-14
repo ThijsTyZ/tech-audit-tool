@@ -432,6 +432,8 @@ See [Configuration](#configuration) for the `--baseline` and `--min-confidence` 
 
 By default, PR reviews focus **strictly on the lines changed in the PR** (`diffAware: suppress`). Pre-existing issues on untouched lines in modified files (or unrelated parts of the repository) are automatically hidden to prevent alert fatigue.
 
+"What the PR changed" is computed against the **merge-base** of the base and the head (like `git diff base...head`), not against the tip of the base branch: commits that landed on the base after the PR branched off are not attributed to the PR. The report header states the commit that was used (`**Diff base:** <sha> (merge-base of origin/main and HEAD)`). When no merge-base can be found — a shallow checkout, or unrelated histories — the review falls back to the tip of the base and the report shows a warning; fetch the full history to fix that (for example `fetch-depth: 0` in `actions/checkout`).
+
 You can customize this scoping behavior using flags or config:
 
 ```bash
@@ -450,7 +452,7 @@ npm run review-pr -- --pr-base main --include-outside-diff
 
 #### Remote PR review (clone-based)
 
-For repos you don't have locally, use `--pr-url` or `--repo` with `--pr-number`. This clones the repository into a temporary directory:
+For repos you don't have locally, use `--pr-url` or `--repo` with `--pr-number`. This clones the repository into a temporary directory. The clone starts shallow and is deepened step by step until the merge-base of the PR is available, so all commits of the PR are reviewed without downloading the full history of a large repository:
 
 ```bash
 # GitHub remote PR review

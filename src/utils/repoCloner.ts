@@ -41,6 +41,18 @@ function resolveGitAuthHeader(token: string): string {
   return `Bearer ${trimmed}`;
 }
 
+const redactedCredentials = '[REDACTED]';
+
+/** Removes the token and the Authorization header value built from it from `text`. */
+function redactCredentials(text: string, token: string): string {
+  const secrets = [resolveGitAuthHeader(token), token.trim()].filter((secret) => secret.length > 0);
+  let redacted = text;
+  for (const secret of secrets) {
+    redacted = redacted.replaceAll(secret, redactedCredentials);
+  }
+  return redacted;
+}
+
 async function execGit(
   gitArguments: ReadonlyArray<string>,
   cwd: string,
@@ -50,11 +62,128 @@ async function execGit(
     token === undefined
       ? []
       : ['-c', `http.extraHeader=Authorization: ${resolveGitAuthHeader(token)}`];
-  const { stdout } = await execFileAsync('git', [...authArguments, ...gitArguments], {
-    cwd,
-    timeout: 120_000,
-  });
-  return stdout;
+  try {
+    const { stdout } = await execFileAsync('git', [...authArguments, ...gitArguments], {
+      cwd,
+      timeout: 120_000,
+    });
+    return stdout;
+  } catch (error) {
+    if (token === undefined) throw error;
+    // Node puts the full command line, including the Authorization header, in the message
+    // of a failed command. Rethrow without it so the credentials never reach a log.
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(redactCredentials(message, token));
+  }
+}
+
+/**
+ * How far the history is deepened per attempt while looking for the merge-base. The clone
+ * starts shallow because most PRs branch off close to the tip of their base; only when the
+ * histories do not meet yet is more fetched, and as a last resort everything.
+ */
+const deepenSteps: ReadonlyArray<number> = [50, 200, 1000];
+
+interface HistorySource {
+  readonly remote: string;
+  readonly branch: string;
+}
+
+/** Fetch refspec that also creates/updates the remote-tracking ref of a single branch. */
+function trackingRefspec(source: HistorySource): string {
+  return `+refs/heads/${source.branch}:refs/remotes/${source.remote}/${source.branch}`;
+}
+
+async function hasMergeBase(directory: string, baseRef: string): Promise<boolean> {
+  try {
+    const output = await execGit(['merge-base', baseRef, 'HEAD'], directory);
+    return output.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** The commits at which the shallow clone cuts off history; empty for a complete clone. */
+async function readShallowBoundary(directory: string): Promise<ReadonlySet<string>> {
+  try {
+    const gitPath = await execGit(['rev-parse', '--git-path', 'shallow'], directory);
+    const content = await fs.readFile(path.resolve(directory, gitPath.trim()), 'utf8');
+    return new Set(content.split('\n').filter((line) => line.length > 0));
+  } catch {
+    // No shallow file: the history is complete.
+    return new Set();
+  }
+}
+
+/**
+ * Whether the clone holds everything the review needs of the PR: a merge-base, and every
+ * commit between the base and the head. A merge-base alone is not enough. When a long-lived
+ * branch merged its base recently, the merge-base is only a few commits deep while older
+ * commits of the PR are still cut off behind the shallow boundary.
+ */
+async function isPullRequestHistoryComplete(directory: string, baseRef: string): Promise<boolean> {
+  if (!(await hasMergeBase(directory, baseRef))) return false;
+
+  const shallowBoundary = await readShallowBoundary(directory);
+  if (shallowBoundary.size === 0) return true;
+
+  try {
+    const output = await execGit(['rev-list', `${baseRef}..HEAD`], directory);
+    return !output.split('\n').some((commit) => shallowBoundary.has(commit.trim()));
+  } catch {
+    return false;
+  }
+}
+
+async function isShallowRepository(directory: string): Promise<boolean> {
+  try {
+    const output = await execGit(['rev-parse', '--is-shallow-repository'], directory);
+    return output.trim() === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Deepens the shallow clone until the base and the checked-out head share a commit and all
+ * commits of the PR are present. Without the merge-base the review cannot tell the PR's own
+ * changes from what landed on the base since it branched off, and without the full range
+ * `git log base..head` cannot list all commits of the PR.
+ * Best-effort: when no merge-base turns up, the review falls back to the tip of the base
+ * and says so in the report.
+ */
+async function fetchHistoryUntilMergeBase(
+  directory: string,
+  baseRef: string,
+  sources: ReadonlyArray<HistorySource>,
+  token: string,
+): Promise<void> {
+  const fetchSources = async (depthArgument: string): Promise<void> => {
+    for (const source of sources) {
+      await execGit(
+        ['fetch', depthArgument, source.remote, trackingRefspec(source)],
+        directory,
+        token,
+      );
+    }
+  };
+
+  try {
+    for (const step of deepenSteps) {
+      if (await isPullRequestHistoryComplete(directory, baseRef)) return;
+      if (!(await isShallowRepository(directory))) return;
+      await fetchSources(`--deepen=${step.toString()}`);
+    }
+
+    if (await isPullRequestHistoryComplete(directory, baseRef)) return;
+    if (await isShallowRepository(directory)) {
+      await fetchSources('--unshallow');
+    }
+  } catch (error) {
+    // `execGit` already strips the credentials from the message of a failed command.
+    const reason = error instanceof Error ? error.message : String(error);
+    console.warn(`Could not fetch more history to find the merge-base of the PR: ${reason}`);
+  }
 }
 
 async function execInstallCommand(
@@ -118,6 +247,9 @@ export async function cloneForPullRequestReview(
     }
   };
 
+  const baseSource: HistorySource = { remote: 'origin', branch: prInfo.baseBranch };
+  const baseBranchRef = `origin/${prInfo.baseBranch}`;
+
   try {
     if (prInfo.isFromFork && !prInfo.forkCloneUrl) {
       throw new Error(
@@ -148,8 +280,14 @@ export async function cloneForPullRequestReview(
         temporaryDirectory,
       );
       await execGit(
-        ['fetch', '--depth=50', 'origin', prInfo.baseBranch],
+        ['fetch', '--depth=50', 'origin', trackingRefspec(baseSource)],
         temporaryDirectory,
+        token,
+      );
+      await fetchHistoryUntilMergeBase(
+        temporaryDirectory,
+        baseBranchRef,
+        [{ remote: 'fork', branch: prInfo.headBranch }, baseSource],
         token,
       );
     } else {
@@ -168,9 +306,17 @@ export async function cloneForPullRequestReview(
         token,
       );
 
+      // The clone is single-branch, so a plain `fetch origin <base>` would only update
+      // FETCH_HEAD: the explicit refspec is what creates `origin/<base>`.
       await execGit(
-        ['fetch', '--depth=50', 'origin', prInfo.baseBranch],
+        ['fetch', '--depth=50', 'origin', trackingRefspec(baseSource)],
         temporaryDirectory,
+        token,
+      );
+      await fetchHistoryUntilMergeBase(
+        temporaryDirectory,
+        baseBranchRef,
+        [{ remote: 'origin', branch: prInfo.headBranch }, baseSource],
         token,
       );
     }
@@ -203,7 +349,7 @@ export async function cloneForPullRequestReview(
 
     return {
       cloneDirectory: temporaryDirectory,
-      baseBranchRef: `origin/${prInfo.baseBranch}`,
+      baseBranchRef,
       cleanup,
     };
   } catch (error) {

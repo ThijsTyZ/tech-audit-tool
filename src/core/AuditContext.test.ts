@@ -5,6 +5,11 @@ import { FileSystemAuditContext } from './AuditContext';
 
 vi.mock('node:fs/promises');
 
+/** Number of `git diff` invocations among the recorded `execGitCommand` calls. */
+function countDiffCalls(calls: ReadonlyArray<[Array<string>]>): number {
+  return calls.filter(([[command]]) => command === 'diff').length;
+}
+
 describe('FileSystemAuditContext', () => {
   const mockProjectRoot = '/test/project';
   const mockFiles = ['/test/project/src/index.ts', '/test/project/package.json'];
@@ -162,7 +167,11 @@ describe('FileSystemAuditContext', () => {
       const firstResult = await context.getChangedFiles();
       const secondResult = await context.getChangedFiles();
 
-      expect(execGitCommandSpy).toHaveBeenCalledTimes(1);
+      // The diff base (merge-base) is resolved once on top of the single diff itself.
+      expect(countDiffCalls(execGitCommandSpy.mock.calls)).toBe(1);
+      expect(
+        execGitCommandSpy.mock.calls.filter(([[command]]) => command === 'merge-base'),
+      ).toHaveLength(1);
       expect(firstResult).toBe(secondResult);
     });
   });
@@ -228,6 +237,43 @@ describe('FileSystemAuditContext', () => {
 
       expect(execGitCommandSpy).toHaveBeenCalledWith(['diff', 'main', 'feature-branch']);
       expect(diff).toBe('mock diff content');
+    });
+
+    it('diffs against the merge-base of base and head instead of the base tip', async () => {
+      const mergeBase = 'a'.repeat(40);
+      const context = new FileSystemAuditContext(
+        mockProjectRoot,
+        mockFiles,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        'main',
+        'feature-branch',
+      );
+
+      const execGitCommandSpy = vi
+        .spyOn(
+          context as unknown as {
+            execGitCommand: (gitArguments: Array<string>) => Promise<string>;
+          },
+          'execGitCommand',
+        )
+        .mockImplementation(async (gitArguments) =>
+          gitArguments[0] === 'merge-base' ? `${mergeBase}\n` : 'mock diff content',
+        );
+
+      await context.getDiff();
+      await context.getChangedFiles();
+
+      expect(execGitCommandSpy).toHaveBeenCalledWith(['merge-base', 'main', 'feature-branch']);
+      expect(execGitCommandSpy).toHaveBeenCalledWith(['diff', mergeBase, 'feature-branch']);
+      expect(execGitCommandSpy).toHaveBeenCalledWith([
+        'diff',
+        '--name-only',
+        mergeBase,
+        'feature-branch',
+      ]);
     });
 
     it('calls git diff with specific file path if provided', async () => {
@@ -371,7 +417,11 @@ describe('FileSystemAuditContext', () => {
       const firstResult = await context.getDiff('src/index.ts');
       const secondResult = await context.getDiff('src/index.ts');
 
-      expect(execGitCommandSpy).toHaveBeenCalledTimes(1);
+      // The diff base (merge-base) is resolved once on top of the single diff itself.
+      expect(countDiffCalls(execGitCommandSpy.mock.calls)).toBe(1);
+      expect(
+        execGitCommandSpy.mock.calls.filter(([[command]]) => command === 'merge-base'),
+      ).toHaveLength(1);
       expect(firstResult).toBe(secondResult);
     });
 
@@ -393,14 +443,16 @@ describe('FileSystemAuditContext', () => {
           },
           'execGitCommand',
         )
-        .mockResolvedValueOnce('diff for index.ts')
-        .mockResolvedValueOnce('diff for package.json');
+        .mockImplementation(async (gitArguments) => {
+          if (gitArguments[0] !== 'diff') return '';
+          return `diff for ${path.basename(gitArguments.at(-1) ?? '')}`;
+        });
 
       const indexDiff = await context.getDiff('src/index.ts');
       const packageDiff = await context.getDiff('package.json');
       const indexDiffAgain = await context.getDiff('src/index.ts');
 
-      expect(execGitCommandSpy).toHaveBeenCalledTimes(2);
+      expect(countDiffCalls(execGitCommandSpy.mock.calls)).toBe(2);
       expect(indexDiff).toBe('diff for index.ts');
       expect(packageDiff).toBe('diff for package.json');
       expect(indexDiffAgain).toBe('diff for index.ts');
