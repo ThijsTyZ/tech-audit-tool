@@ -69,6 +69,26 @@ export interface SkippedAspect {
   readonly reason: string;
 }
 
+/**
+ * An aspect that started but produced no result: it threw an error or ran into its timeout.
+ * That says something about the run (a slow AI provider, a crashed tool), not about the
+ * audited code, so the aspect is left out of `aspects` and of every score.
+ */
+export interface FailedAspect {
+  readonly aspectId: AspectId;
+  readonly aspectName: string;
+  /** Why the aspect produced no result, shown in the reports. */
+  readonly reason: string;
+  /** True when the aspect ran into its timeout, false when it threw an error. */
+  readonly isTimeout: boolean;
+}
+
+/**
+ * What the gate does when an aspect failed to run: `fail` the run with a distinct exit code,
+ * `warn` on the console, or `ignore` it. The reports list failed aspects in every mode.
+ */
+export type AspectFailureMode = 'fail' | 'warn' | 'ignore';
+
 /** How long one aspect took and how much memory it used, recorded with `--profile-timings`. */
 export interface AspectTiming {
   readonly aspectId: AspectId;
@@ -244,6 +264,12 @@ export interface AuditResult {
    * therefore of `overallScore`, so a missing prerequisite does not lower the score.
    */
   readonly skippedAspects?: ReadonlyArray<SkippedAspect>;
+  /**
+   * Selected aspects that threw or timed out, with the reason. Like skipped aspects they are
+   * left out of `aspects` and of `overallScore`: a failed run is not a finding about the code.
+   * See `gate.onAspectFailure` for how the gate treats them.
+   */
+  readonly failedAspects?: ReadonlyArray<FailedAspect>;
   /** Per-aspect duration and memory, in run order; only present when timings were profiled. */
   readonly aspectTimings?: ReadonlyArray<AspectTiming>;
   /** AI tokens and estimated cost per aspect; present when an AI service was configured. */
@@ -610,6 +636,14 @@ export interface GateConfig {
    * Only meaningful in PR mode, where `AuditResult.qualityDebt` is computed.
    */
   readonly budget?: BudgetConfig;
+  /**
+   * What to do when an aspect threw or timed out (`AuditResult.failedAspects`). A failed aspect
+   * never lowers the score, so this is the only way it can fail the run: `fail` exits with
+   * code 3 and names the aspects, `warn` only prints them, `ignore` stays silent. Defaults to
+   * `fail` for aspects in the security category, which must not pass unnoticed, and `warn`
+   * for all others.
+   */
+  readonly onAspectFailure?: AspectFailureMode;
 }
 
 export interface BaselineConfig {

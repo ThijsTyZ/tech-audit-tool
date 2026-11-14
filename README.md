@@ -1327,10 +1327,49 @@ overall and per category, and the `--set-commit-status` commit status fails (wit
 overrun categories noted) when the PR goes over budget. `qualityDebt` is only computed in
 PR mode, so this gate is a no-op for standalone `audit` runs.
 
+### Failed Aspects
+
+An aspect that throws an error or runs into its timeout says something about the run — a slow or
+rate-limited AI provider, a crashed tool — not about your code. Such an aspect therefore gets **no
+score**: it is left out of the overall score, cannot trigger `securityScoreCap`, and is not written
+to the score history, badge or benchmark. Instead it is listed with the reason:
+
+- Markdown and HTML reports: a "Failed Aspects" section at the top
+- JSON: `failedAspects` (`aspectId`, `aspectName`, `reason`, `isTimeout`)
+- SARIF: `runs[].invocations[].toolExecutionNotifications`
+- Inline PR comment formats: in the summary comment that lists the aspects that did not run
+
+An AI aspect that fails with an error is retried once (within the same timeout) before it counts
+as failed.
+
+Because a failed aspect no longer lowers the score, `gate.onAspectFailure` decides whether it
+fails the run:
+
+```json
+{
+  "gate": {
+    "onAspectFailure": "fail"
+  }
+}
+```
+
+| Value     | Behaviour                                                                 |
+| --------- | ------------------------------------------------------------------------- |
+| `fail`    | Print `✗ Aspect "<name>" did not run (<reason>)` and exit with code **3** |
+| `warn`    | Print a warning; the exit code is not affected                            |
+| `ignore`  | Say nothing on the console (the reports still list the aspect)            |
+| _(unset)_ | `fail` for aspects in the security category, `warn` for all others        |
+
+Exit codes: `0` — passed; `1` — the code is below the bar (`--fail-under`, the quality budget) or
+the command itself failed; `3` — the gates on the code passed, but one or more aspects did not run
+and `gate.onAspectFailure` says that must fail. With `--set-commit-status` the commit status fails
+as well and names the aspects that did not run. Rerun the audit, or raise the
+[timeouts](#aspect-timeouts), when you see exit code 3.
+
 ### Aspect Timeouts
 
-Each aspect runs under a timeout; when it is exceeded the audit stops waiting for that aspect, scores it `0`,
-and reports a `critical` "Aspect execution timed out" issue. On large codebases the
+Each aspect runs under a timeout; when it is exceeded the audit stops waiting for that aspect and lists it
+under "Failed Aspects" (see [Failed aspects](#failed-aspects)) instead of giving it a score. On large codebases the
 ESLint-based aspects (e.g. `strict-eslint`, `sonarjs`, `vue-eslint`), `mutation-testing`, or the
 AI aspects can exceed the defaults — raise the limits to give them more room.
 

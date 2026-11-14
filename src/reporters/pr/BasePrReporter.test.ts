@@ -5,6 +5,7 @@ import {
   createPrReporter,
   extractIssueMarkers,
   formatSkippedAspectsCommentBody,
+  toUnrunAspects,
   type PrPlatformAdapter,
   type RenderedComments,
 } from './BasePrReporter';
@@ -46,6 +47,34 @@ function createAdapter(
     },
   };
 }
+
+describe('toUnrunAspects', () => {
+  it('lists failed aspects before skipped ones and marks their reason as a failure', () => {
+    const unrun = toUnrunAspects({
+      failedAspects: [
+        {
+          aspectId: 'secrets' as AspectId,
+          aspectName: 'Secrets',
+          reason: 'Timed out after 180s',
+          isTimeout: true,
+        },
+      ],
+      skippedAspects,
+    });
+
+    expect(unrun).toEqual([
+      { aspectId: 'secrets', aspectName: 'Secrets', reason: 'failed — Timed out after 180s' },
+      ...skippedAspects,
+    ]);
+    expect(formatSkippedAspectsCommentBody(unrun)).toContain(
+      '- **Secrets**: failed — Timed out after 180s',
+    );
+  });
+
+  it('is empty when every aspect ran', () => {
+    expect(toUnrunAspects({})).toEqual([]);
+  });
+});
 
 describe('formatSkippedAspectsCommentBody', () => {
   it('lists every skipped aspect with its reason and a dedupe marker', () => {

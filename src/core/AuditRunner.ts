@@ -11,6 +11,7 @@ import {
   type AuditCategory,
   type AspectId,
   type AspectTiming,
+  type FailedAspect,
   type SkippedAspect,
 } from '../types';
 import { AiUsageTracker, formatUsd } from './AiUsageTracker';
@@ -66,16 +67,33 @@ type SingleAspectOutcome =
        */
       readonly abandonedRunEnd?: Promise<void>;
     }
+  /** The aspect threw or timed out; `abandonedRunEnd` as above, set after a timeout. */
+  | { readonly failed: FailedAspect; readonly abandonedRunEnd?: Promise<void> }
   /** The aspect did not run, e.g. it needs AI and the AI budget was used up. */
   | { readonly skipped: SkippedAspect };
 
 type AspectRunOutcome =
-  | { readonly result: AspectResult; readonly abandonedRun?: Promise<AspectResult> }
+  | { readonly result: AspectResult }
+  | { readonly failed: FailedAspect; readonly abandonedRun?: Promise<AspectResult> }
   | { readonly skipped: SkippedAspect };
 
 interface ParallelRunOutcome {
   readonly results: ReadonlyArray<AspectResult>;
   readonly skipped: ReadonlyArray<SkippedAspect>;
+  readonly failed: ReadonlyArray<FailedAspect>;
+}
+
+/** Longest failure reason kept for the reports; an error message can be a whole stack dump. */
+const maximumFailureReasonLength = 300;
+
+/** The first line of an error message, capped, as the reason an aspect failed. */
+function toFailureReason(errorMessage: string): string {
+  const [firstLine = ''] = errorMessage.trim().split('\n');
+  const reason = firstLine.trim();
+  if (reason.length === 0) return 'Failed with an error';
+  return reason.length > maximumFailureReasonLength
+    ? `${reason.slice(0, maximumFailureReasonLength)}…`
+    : reason;
 }
 
 /**
@@ -111,6 +129,33 @@ class AspectTimeoutError extends Error {
     super(`Aspect '${aspectName}' timed out after ${timeoutSeconds.toString()}s`);
     this.name = 'AspectTimeoutError';
   }
+}
+
+/**
+ * What is reported for an aspect that threw or timed out. Deliberately not a result with a
+ * score of 0: the failure says nothing about the audited code, so it must not lower the
+ * score, trip the security cap or end up in the score history.
+ */
+function toFailedAspect(aspect: AuditAspect, error: unknown, timeoutMs: number): FailedAspect {
+  const isTimeout = error instanceof AspectTimeoutError;
+  const errorMessage = error instanceof Error ? error.message : String(error);
+  return {
+    aspectId: aspect.id,
+    aspectName: aspect.name,
+    reason: isTimeout
+      ? `Timed out after ${(timeoutMs / 1000).toString()}s`
+      : toFailureReason(errorMessage),
+    isTimeout,
+  };
+}
+
+/**
+ * Whether a thrown error is worth one more attempt: only for an aspect that is using an AI
+ * service, and never after a timeout (the time is already spent).
+ */
+function isRetryableAiFailure(aspect: AuditAspect, context: AuditContext, error: unknown): boolean {
+  if (error instanceof AspectTimeoutError) return false;
+  return aspect.aiMode !== undefined && context.aiService !== undefined;
 }
 
 export const defaultCategoryWeights: Readonly<Record<AuditCategory, number>> = {
@@ -192,7 +237,7 @@ export class AuditRunner {
       context.aiService === undefined ? undefined : new AiUsageTracker(context.config.aiCost);
     // Aspects that parse the same files share one AST per file for the length of the run.
     const {
-      result: { results: rawResults, skipped: skippedAspects },
+      result: { results: rawResults, skipped: skippedAspects, failed: failedAspects },
     } = await runWithSharedParseCache(() =>
       this.runAspectsParallel(context, concurrency, cacheContext, timingSlots, aiUsageTracker),
     );
@@ -245,6 +290,7 @@ export class AuditRunner {
       filesScanned,
       ...(qualityDebt === undefined ? {} : { qualityDebt }),
       ...(skippedAspects.length === 0 ? {} : { skippedAspects }),
+      ...(failedAspects.length === 0 ? {} : { failedAspects }),
       ...(aiUsage === undefined ? {} : { aiUsage }),
       ...(timingSlots === undefined
         ? {}
@@ -293,11 +339,12 @@ export class AuditRunner {
   ): Promise<ParallelRunOutcome> {
     const total = this.aspects.length;
     if (total === 0) {
-      return { results: [], skipped: [] };
+      return { results: [], skipped: [], failed: [] };
     }
 
     const resultSlots = Array.from<AspectResult | undefined>({ length: total });
     const skippedSlots = Array.from<SkippedAspect | undefined>({ length: total });
+    const failedSlots = Array.from<FailedAspect | undefined>({ length: total });
     const pendingIndexes = Array.from({ length: total }, (_, index) => index);
     const runningCounts = new Map<ResourceClass, number>();
     let notifySlotFreed: Array<() => void> = [];
@@ -356,9 +403,11 @@ export class AuditRunner {
           );
           if ('skipped' in outcome) {
             skippedSlots[index] = outcome.skipped;
+          } else if ('failed' in outcome) {
+            failedSlots[index] = outcome.failed;
+            ({ abandonedRunEnd } = outcome);
           } else {
             resultSlots[index] = outcome.result;
-            abandonedRunEnd = outcome.abandonedRunEnd;
           }
         } finally {
           // A timed-out aspect cannot be cancelled and keeps running, so its slot stays taken
@@ -390,6 +439,7 @@ export class AuditRunner {
     return {
       results: resultSlots.filter((result): result is AspectResult => result !== undefined),
       skipped: skippedSlots.filter((skipped): skipped is SkippedAspect => skipped !== undefined),
+      failed: failedSlots.filter((failed): failed is FailedAspect => failed !== undefined),
     };
   }
 
@@ -412,10 +462,10 @@ export class AuditRunner {
       timingSlots,
       aiUsageTracker,
     );
-    if ('skipped' in outcome) return outcome;
-    if (outcome.abandonedRun === undefined) return { result: outcome.result };
+    if (!('failed' in outcome)) return outcome;
+    if (outcome.abandonedRun === undefined) return { failed: outcome.failed };
     return {
-      result: outcome.result,
+      failed: outcome.failed,
       abandonedRunEnd: settledOrElapsed(
         outcome.abandonedRun,
         this.resolveTimeout(aspect, context.config),
@@ -465,10 +515,22 @@ export class AuditRunner {
       timeoutHandle.unref();
     });
 
+    const runContext = profile?.context ?? aspectContext;
     let run: Promise<AspectResult> | undefined;
     try {
-      run = aspect.run(profile?.context ?? aspectContext);
-      const result = await Promise.race([run, timeoutPromise]);
+      run = aspect.run(runContext);
+      let result: AspectResult;
+      try {
+        result = await Promise.race([run, timeoutPromise]);
+      } catch (error: unknown) {
+        if (!isRetryableAiFailure(aspect, aspectContext, error)) throw error;
+        // AI providers fail transiently (overload, dropped connection). One more attempt,
+        // within the same timeout, before the aspect counts as failed.
+        const reason = error instanceof Error ? error.message : String(error);
+        console.warn(`Retrying aspect ${position}: ${aspect.name} after an error: ${reason}`);
+        run = aspect.run(runContext);
+        result = await Promise.race([run, timeoutPromise]);
+      }
       console.log(
         `Completed aspect ${position}: ${aspect.name} (score: ${result.score.toString()})`,
       );
@@ -483,7 +545,6 @@ export class AuditRunner {
       }
       return { result };
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
       const isTimeout = error instanceof AspectTimeoutError;
 
       if (isTimeout) {
@@ -492,24 +553,9 @@ export class AuditRunner {
         console.error(`Error running aspect ${position}: ${aspect.name}:`, error);
       }
 
-      const result: AspectResult = {
-        aspectId: aspect.id,
-        aspectName: aspect.name,
-        score: 0,
-        summary: isTimeout
-          ? `Aspect timed out after ${(timeoutMs / 1000).toString()}s`
-          : 'Error executing aspect',
-        details: errorMessage,
-        issues: [
-          {
-            severity: 'critical',
-            message: isTimeout ? 'Aspect execution timed out' : 'Aspect execution failed',
-            isExecutionFailure: true,
-          },
-        ],
-      };
+      const failed = toFailedAspect(aspect, error, timeoutMs);
       // Only a timeout leaves the aspect's own work running.
-      return isTimeout && run !== undefined ? { result, abandonedRun: run } : { result };
+      return isTimeout && run !== undefined ? { failed, abandonedRun: run } : { failed };
     } finally {
       clearTimeout(timeoutHandle);
       if (profile !== undefined && timingSlots !== undefined) {
@@ -616,7 +662,10 @@ export class AuditRunner {
     const hasCriticalSecurityIssues = results.some((result) => {
       const category = this.aspectCategories.get(result.aspectId);
       if (category !== 'security') return false;
-      return result.issues.some((issue) => issue.severity === 'critical');
+      // An issue about the aspect's own tooling is not a critical finding in the code.
+      return result.issues.some(
+        (issue) => issue.severity === 'critical' && issue.isExecutionFailure !== true,
+      );
     });
 
     if (hasCriticalSecurityIssues && score > cap) {

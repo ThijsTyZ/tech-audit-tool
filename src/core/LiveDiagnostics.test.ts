@@ -208,6 +208,39 @@ describe('toExecutionFailures', () => {
     ]);
   });
 
+  it('collects aspects that threw or timed out and have no result', () => {
+    const result = {
+      ...buildResult([]),
+      failedAspects: [
+        {
+          aspectId: 'secrets' as AspectId,
+          aspectName: 'Secrets',
+          reason: 'Timed out after 15s',
+          isTimeout: true,
+        },
+        {
+          aspectId: 'naming-analysis' as AspectId,
+          aspectName: 'Naming Analysis',
+          reason: 'boom',
+          isTimeout: false,
+        },
+      ],
+    };
+
+    expect(toExecutionFailures(result)).toEqual([
+      {
+        aspectId: 'secrets',
+        aspectName: 'Secrets',
+        message: 'Aspect execution timed out: Timed out after 15s',
+      },
+      {
+        aspectId: 'naming-analysis',
+        aspectName: 'Naming Analysis',
+        message: 'Aspect execution failed: boom',
+      },
+    ]);
+  });
+
   it('returns nothing when every aspect ran', () => {
     const result = buildResult([{ severity: 'low', message: 'A finding', filePath: 'src/app.ts' }]);
 

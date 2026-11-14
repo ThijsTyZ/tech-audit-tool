@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 
 import {
+  toUnrunAspects,
   type BatchPostResult,
   type CommentPlacement,
   type InlinePoster,
@@ -139,7 +140,7 @@ export async function postSkippedAspectsNotice(
   result: AuditResult,
   isDryRun: boolean,
 ): Promise<void> {
-  const skippedAspects = result.skippedAspects ?? [];
+  const skippedAspects = toUnrunAspects(result);
   if (skippedAspects.length === 0) return;
   if (isDryRun) {
     printDryRunPlan(poster.renderPlan([], undefined, undefined, skippedAspects));

@@ -1,6 +1,12 @@
 import path from 'node:path';
 
-import { type AuditResult, type AuditIssue, type AspectResult, type Severity } from '../types';
+import {
+  type AuditResult,
+  type FailedAspect,
+  type AuditIssue,
+  type AspectResult,
+  type Severity,
+} from '../types';
 import { toolVersion } from '../version';
 
 interface SarifArtifactLocation {
@@ -42,10 +48,25 @@ interface SarifToolDriver {
   readonly rules: ReadonlyArray<SarifReportingDescriptor>;
 }
 
+interface SarifNotification {
+  readonly level: 'error';
+  readonly message: { readonly text: string };
+  /** The aspect the notification is about. */
+  readonly descriptor: { readonly id: string };
+}
+
+interface SarifInvocation {
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- property name set by the SARIF 2.1.0 schema
+  readonly executionSuccessful: boolean;
+  readonly toolExecutionNotifications: ReadonlyArray<SarifNotification>;
+}
+
 interface SarifRun {
   readonly tool: {
     readonly driver: SarifToolDriver;
   };
+  /** Present when aspects failed to run: SARIF's place for problems of the tool itself. */
+  readonly invocations?: ReadonlyArray<SarifInvocation>;
   readonly results: ReadonlyArray<SarifResult>;
 }
 
@@ -97,6 +118,27 @@ function mapAspectToRule(aspect: AspectResult): SarifReportingDescriptor {
   };
 }
 
+/**
+ * Aspects that threw or timed out are not findings in the code, so they become tool execution
+ * notifications instead of results. The audit itself ran to completion, hence
+ * `executionSuccessful: true`; the notifications say which analyses are missing.
+ */
+function mapFailedAspectsToInvocations(
+  failedAspects: ReadonlyArray<FailedAspect> | undefined,
+): ReadonlyArray<SarifInvocation> | undefined {
+  if (failedAspects === undefined || failedAspects.length === 0) return undefined;
+  return [
+    {
+      executionSuccessful: true,
+      toolExecutionNotifications: failedAspects.map((aspect) => ({
+        level: 'error',
+        message: { text: `Aspect "${aspect.aspectName}" did not run: ${aspect.reason}` },
+        descriptor: { id: aspect.aspectId },
+      })),
+    },
+  ];
+}
+
 export const sarifReporter = {
   generateSarif(result: AuditResult): string {
     const rules = result.aspects.map((aspect) => mapAspectToRule(aspect));
@@ -104,6 +146,8 @@ export const sarifReporter = {
     const results = result.aspects.flatMap((aspect) =>
       aspect.issues.map((issue) => mapIssueToSarifResult(issue, aspect.aspectId)),
     );
+
+    const invocations = mapFailedAspectsToInvocations(result.failedAspects);
 
     const sarifLog: SarifLog = {
       $schema:
@@ -119,6 +163,7 @@ export const sarifReporter = {
               rules,
             },
           },
+          ...(invocations === undefined ? {} : { invocations }),
           results,
         },
       ],
