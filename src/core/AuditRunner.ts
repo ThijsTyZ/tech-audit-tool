@@ -213,6 +213,7 @@ export class AuditRunner {
       // introduced, so debt is computed from the diff-aware results.
       qualityDebt = computeQualityDebt(results, this.aspectCategories);
     }
+    const pullRequestDiffBase = await context.getPullRequestDiffBase?.();
 
     let projectName = 'Unknown Project';
     try {
@@ -239,6 +240,7 @@ export class AuditRunner {
       aspects: results,
       overallScore,
       isPullRequestMode: context.isPullRequestMode,
+      ...(pullRequestDiffBase === undefined ? {} : { pullRequestDiffBase }),
       productionReadiness,
       filesScanned,
       ...(qualityDebt === undefined ? {} : { qualityDebt }),

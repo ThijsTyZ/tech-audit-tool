@@ -323,6 +323,27 @@ describe('AuditRunner', () => {
       const result = await runner.run(context);
       expect(result.isPullRequestMode).toBe(false);
     });
+
+    it('records the diff base of a PR review in the result', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAspect('quality-check', 80), 'quality');
+      const pullRequestDiffBase = {
+        baseRef: 'main',
+        headRef: 'HEAD',
+        commit: 'a'.repeat(40),
+        isMergeBase: true,
+      };
+
+      const result = await runner.run({
+        ...makeContext(),
+        isPullRequestMode: true,
+        getPullRequestDiffBase: vi.fn().mockResolvedValue(pullRequestDiffBase),
+      });
+      const resultWithoutDiffBase = await runner.run(makeContext());
+
+      expect(result.pullRequestDiffBase).toEqual(pullRequestDiffBase);
+      expect(resultWithoutDiffBase).not.toHaveProperty('pullRequestDiffBase');
+    });
   });
 
   describe('parallel execution', () => {

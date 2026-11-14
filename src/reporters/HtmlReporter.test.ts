@@ -248,6 +248,30 @@ describe('htmlReporter', () => {
     });
   });
 
+  describe('generateHtml with a pull request diff base', () => {
+    it('states the diff base and escapes the fallback warning', () => {
+      const result: AuditResult = {
+        ...mockAuditResult,
+        isPullRequestMode: true,
+        pullRequestDiffBase: {
+          baseRef: 'origin/<main>',
+          headRef: 'HEAD',
+          commit: '0123456789abcdef0123456789abcdef01234567',
+          isMergeBase: false,
+        },
+      };
+
+      const output = htmlReporter.generateHtml(result);
+
+      expect(output).toContain('Diff base: 0123456789 (tip of origin/&lt;main&gt;)');
+      expect(output).toContain('⚠️ No merge-base of origin/&lt;main&gt; and HEAD was found');
+    });
+
+    it('omits the diff base outside PR mode', () => {
+      expect(htmlReporter.generateHtml(mockAuditResult)).not.toContain('Diff base');
+    });
+  });
+
   describe('generateHtml with skipped aspects', () => {
     it('renders the skipped aspects with an escaped reason', () => {
       const result: AuditResult = {

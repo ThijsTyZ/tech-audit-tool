@@ -57,6 +57,81 @@ async function execGit(
   return stdout;
 }
 
+/**
+ * How far the history is deepened per attempt while looking for the merge-base. The clone
+ * starts shallow because most PRs branch off close to the tip of their base; only when the
+ * histories do not meet yet is more fetched, and as a last resort everything.
+ */
+const deepenSteps: ReadonlyArray<number> = [50, 200, 1000];
+
+interface HistorySource {
+  readonly remote: string;
+  readonly branch: string;
+}
+
+/** Fetch refspec that also creates/updates the remote-tracking ref of a single branch. */
+function trackingRefspec(source: HistorySource): string {
+  return `+refs/heads/${source.branch}:refs/remotes/${source.remote}/${source.branch}`;
+}
+
+async function hasMergeBase(directory: string, baseRef: string): Promise<boolean> {
+  try {
+    const output = await execGit(['merge-base', baseRef, 'HEAD'], directory);
+    return output.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function isShallowRepository(directory: string): Promise<boolean> {
+  try {
+    const output = await execGit(['rev-parse', '--is-shallow-repository'], directory);
+    return output.trim() === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Deepens the shallow clone until the base and the checked-out head share a commit. Without
+ * that merge-base the review cannot tell the PR's own changes from what landed on the base
+ * since it branched off, and `git log base..head` cannot list all commits of the PR.
+ * Best-effort: when no merge-base turns up, the review falls back to the tip of the base
+ * and says so in the report.
+ */
+async function fetchHistoryUntilMergeBase(
+  directory: string,
+  baseRef: string,
+  sources: ReadonlyArray<HistorySource>,
+  token: string,
+): Promise<void> {
+  const fetchSources = async (depthArgument: string): Promise<void> => {
+    for (const source of sources) {
+      await execGit(
+        ['fetch', depthArgument, source.remote, trackingRefspec(source)],
+        directory,
+        token,
+      );
+    }
+  };
+
+  try {
+    for (const step of deepenSteps) {
+      if (await hasMergeBase(directory, baseRef)) return;
+      if (!(await isShallowRepository(directory))) return;
+      await fetchSources(`--deepen=${step.toString()}`);
+    }
+
+    if (await hasMergeBase(directory, baseRef)) return;
+    if (await isShallowRepository(directory)) {
+      await fetchSources('--unshallow');
+    }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.warn(`Could not fetch more history to find the merge-base of the PR: ${reason}`);
+  }
+}
+
 async function execInstallCommand(
   command: string,
   commandArguments: ReadonlyArray<string>,
@@ -118,6 +193,9 @@ export async function cloneForPullRequestReview(
     }
   };
 
+  const baseSource: HistorySource = { remote: 'origin', branch: prInfo.baseBranch };
+  const baseBranchRef = `origin/${prInfo.baseBranch}`;
+
   try {
     if (prInfo.isFromFork && !prInfo.forkCloneUrl) {
       throw new Error(
@@ -148,8 +226,14 @@ export async function cloneForPullRequestReview(
         temporaryDirectory,
       );
       await execGit(
-        ['fetch', '--depth=50', 'origin', prInfo.baseBranch],
+        ['fetch', '--depth=50', 'origin', trackingRefspec(baseSource)],
         temporaryDirectory,
+        token,
+      );
+      await fetchHistoryUntilMergeBase(
+        temporaryDirectory,
+        baseBranchRef,
+        [{ remote: 'fork', branch: prInfo.headBranch }, baseSource],
         token,
       );
     } else {
@@ -168,9 +252,17 @@ export async function cloneForPullRequestReview(
         token,
       );
 
+      // The clone is single-branch, so a plain `fetch origin <base>` would only update
+      // FETCH_HEAD: the explicit refspec is what creates `origin/<base>`.
       await execGit(
-        ['fetch', '--depth=50', 'origin', prInfo.baseBranch],
+        ['fetch', '--depth=50', 'origin', trackingRefspec(baseSource)],
         temporaryDirectory,
+        token,
+      );
+      await fetchHistoryUntilMergeBase(
+        temporaryDirectory,
+        baseBranchRef,
+        [{ remote: 'origin', branch: prInfo.headBranch }, baseSource],
         token,
       );
     }
@@ -203,7 +295,7 @@ export async function cloneForPullRequestReview(
 
     return {
       cloneDirectory: temporaryDirectory,
-      baseBranchRef: `origin/${prInfo.baseBranch}`,
+      baseBranchRef,
       cleanup,
     };
   } catch (error) {
