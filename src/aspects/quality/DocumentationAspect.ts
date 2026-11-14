@@ -101,44 +101,34 @@ README Content:
 ${truncatedContent}
 ${documentationDiffSection}`;
 
-    try {
-      const response = await context.aiService.generate(
-        prompt,
-        'Output only valid JSON. No markdown code blocks.',
-      );
+    // An AI call or response that fails is not caught here: the runner retries the aspect
+    // once and then lists it under failedAspects, instead of scoring the code 0 for it.
+    const response = await context.aiService.generate(
+      prompt,
+      'Output only valid JSON. No markdown code blocks.',
+    );
 
-      const result = parseAiResponse<DocumentationAnalysisResult>(response);
+    const result = parseAiResponse<DocumentationAnalysisResult>(response);
 
-      const aiIssues: Array<AuditIssue> = (result.recommendations || []).map((rec) => ({
-        severity: (rec.severity || 'medium') as Severity,
-        message: rec.title || 'Documentation recommendation',
-        recommendation: rec.description || 'No specific recommendation',
-      }));
+    const aiIssues: Array<AuditIssue> = (result.recommendations || []).map((rec) => ({
+      severity: (rec.severity || 'medium') as Severity,
+      message: rec.title || 'Documentation recommendation',
+      recommendation: rec.description || 'No specific recommendation',
+    }));
 
-      const allIssues = [...staticIssues, ...aiIssues];
-      const aiScore = result.score ?? 50;
-      const staticPenalty = staticIssues.length * 3;
-      const combinedScore = Math.max(0, aiScore - staticPenalty);
+    const allIssues = [...staticIssues, ...aiIssues];
+    const aiScore = result.score ?? 50;
+    const staticPenalty = staticIssues.length * 3;
+    const combinedScore = Math.max(0, aiScore - staticPenalty);
 
-      return {
-        aspectId: this.id,
-        aspectName: this.name,
-        score: combinedScore,
-        summary: result.summary || 'Documentation Analysis Complete',
-        details: `Key Findings:\n${(result.findings || []).join('\n')}`,
-        issues: allIssues,
-      };
-    } catch (error) {
-      console.error('AI Analysis failed:', error);
-      return {
-        aspectId: this.id,
-        aspectName: this.name,
-        score: 0,
-        summary: 'AI Analysis Failed',
-        details: `Error: ${error instanceof Error ? error.message : String(error)}`,
-        issues: [],
-      };
-    }
+    return {
+      aspectId: this.id,
+      aspectName: this.name,
+      score: combinedScore,
+      summary: result.summary || 'Documentation Analysis Complete',
+      details: `Key Findings:\n${(result.findings || []).join('\n')}`,
+      issues: allIssues,
+    };
   }
 
   /**

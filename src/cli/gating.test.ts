@@ -13,6 +13,7 @@ import {
   applyFailUnderThreshold,
   aspectFailureExitCode,
   evaluateAspectFailures,
+  hasNoAuditResult,
 } from './gating';
 
 const failedSecurityAspect: FailedAspect = {
@@ -34,12 +35,24 @@ const aspectCategories = new Map<AspectId, AuditCategory>([
   [failedQualityAspect.aspectId, 'quality'],
 ]);
 
-function makeResult(failedAspects?: ReadonlyArray<FailedAspect>): AuditResult {
+/** A result in which one aspect ran fine, unless `hasResult` is false. */
+function makeResult(failedAspects?: ReadonlyArray<FailedAspect>, hasResult = true): AuditResult {
   return {
     projectName: 'test-project',
     timestamp: '2026-11-14T12:00:00',
-    aspects: [],
-    overallScore: 90,
+    aspects: hasResult
+      ? [
+          {
+            aspectId: 'prettier' as AspectId,
+            aspectName: 'Prettier',
+            score: 90,
+            summary: '',
+            details: '',
+            issues: [],
+          },
+        ]
+      : [],
+    overallScore: hasResult ? 90 : 0,
     ...(failedAspects === undefined ? {} : { failedAspects }),
   };
 }
@@ -107,6 +120,16 @@ describe('aspect failure gate', () => {
       );
     });
 
+    it('fails in every mode when no aspect produced a result', () => {
+      const outcome = evaluateAspectFailures(
+        makeResult([failedQualityAspect], false),
+        makeConfig('ignore'),
+        aspectCategories,
+      );
+
+      expect(outcome).toEqual({ blocking: [failedQualityAspect], warned: [] });
+    });
+
     it('has nothing to report when no aspect failed', () => {
       const outcome = evaluateAspectFailures(makeResult(), makeConfig('fail'), aspectCategories);
 
@@ -140,6 +163,16 @@ describe('aspect failure gate', () => {
       expect(process.exitCode).toBeUndefined();
       expect(console.warn).not.toHaveBeenCalled();
       expect(console.error).not.toHaveBeenCalled();
+    });
+
+    it('does not hold the placeholder score of a run without results against --fail-under', () => {
+      const withoutResults = makeResult([failedQualityAspect], false);
+
+      applyFailUnderThreshold(withoutResults, { failUnder: '95' });
+
+      expect(hasNoAuditResult(withoutResults)).toBe(true);
+      expect(hasNoAuditResult(makeResult())).toBe(false);
+      expect(process.exitCode).toBeUndefined();
     });
 
     it('keeps exit code 1 of a run that already failed on its score', () => {

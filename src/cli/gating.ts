@@ -42,8 +42,20 @@ export function resolveMinConfidence(
   return raw === 'low' ? undefined : raw;
 }
 
+/**
+ * True when aspects failed and none produced a result. Such a run has no score at all: its
+ * `overallScore` of 0 is a placeholder, not a measurement, so it must not be gated on,
+ * published (badge, scorecard, benchmark, notifications) or written to the score history.
+ */
+export function hasNoAuditResult(result: AuditResult): boolean {
+  return result.aspects.length === 0 && (result.failedAspects?.length ?? 0) > 0;
+}
+
 export function applyFailUnderThreshold(result: AuditResult, options: CliOptions): void {
   if (options.failUnder === undefined) return;
+  // No aspect produced a result, so there is no score to hold against the threshold; the
+  // aspect failure gate fails this run with its own message and exit code.
+  if (hasNoAuditResult(result)) return;
 
   const threshold = Number(options.failUnder);
   if (Number.isNaN(threshold)) {
@@ -199,7 +211,8 @@ function resolveConfiguredAspectFailureMode(config: AuditConfig): AspectFailureM
  * Decides per failed aspect (`AuditResult.failedAspects`) whether it fails the run. A failed
  * aspect never lowers the score, so this gate is the only way it can stop a PR. Without
  * `gate.onAspectFailure`, a failed security aspect fails the run (a security check that did
- * not happen must not pass unnoticed) and any other failed aspect is a warning.
+ * not happen must not pass unnoticed) and any other failed aspect is a warning. When no
+ * aspect produced a result at all, every failed aspect fails the run in every mode.
  */
 export function evaluateAspectFailures(
   result: AuditResult,
@@ -208,6 +221,8 @@ export function evaluateAspectFailures(
 ): AspectFailureGateOutcome {
   const failedAspects = result.failedAspects ?? [];
   if (failedAspects.length === 0) return { blocking: [], warned: [] };
+  // Nothing was audited at all: that can never pass, whatever the configured mode.
+  if (hasNoAuditResult(result)) return { blocking: failedAspects, warned: [] };
 
   const configuredMode = resolveConfiguredAspectFailureMode(config);
   const blocking: Array<FailedAspect> = [];

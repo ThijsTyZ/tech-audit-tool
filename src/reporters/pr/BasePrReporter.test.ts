@@ -203,6 +203,33 @@ describe('createPrReporter.postInlineComments', () => {
     expect(adapter.published).toHaveLength(1);
   });
 
+  it('posts the notice for a run in which aspects failed and there are no issues', async () => {
+    const adapter = createAdapter();
+    const reporter = createReporter(adapter);
+
+    const result = await reporter.postInlineComments(
+      {
+        ...baseResult,
+        failedAspects: [
+          {
+            aspectId: 'secrets' as AspectId,
+            aspectName: 'Secrets',
+            reason: 'Timed out after 180s',
+            isTimeout: true,
+          },
+        ],
+      },
+      'token',
+      '1',
+      undefined,
+      [],
+    );
+
+    expect(result.hasPostedSkippedAspectsNotice).toBe(true);
+    expect(adapter.published).toHaveLength(1);
+    expect(JSON.stringify(adapter.published)).toContain('failed — Timed out after 180s');
+  });
+
   it('does not contact the platform when there is nothing to post', async () => {
     const reporter = createReporter(createAdapter());
 

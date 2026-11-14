@@ -80,9 +80,7 @@ describe('DocumentationAspect', () => {
       mockAiService,
     );
 
-    const result = await aspect.run(context);
-    expect(result.score).toBe(0);
-    expect(result.summary).toBe('AI Analysis Failed');
+    await expect(aspect.run(context)).rejects.toThrow();
     consoleSpy.mockRestore();
   });
 
