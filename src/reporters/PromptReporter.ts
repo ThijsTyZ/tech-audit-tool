@@ -1,5 +1,9 @@
 import { type AuditResult, type AuditIssue } from '../types';
 
+function hasFailedAspects(result: AuditResult): boolean {
+  return (result.failedAspects?.length ?? 0) > 0;
+}
+
 export const promptReporter = {
   generatePrompt(result: AuditResult): string {
     const criticalIssues = this.collectIssues(result, ['critical', 'high']);
@@ -21,22 +25,45 @@ You have been tasked with fixing the issues identified in a technical audit of t
 ## Summary
 - Overall Score: ${result.overallScore}/100
 - Total Issues: ${this.countIssues(result)}
-
+${this.formatFailedAspects(result)}
 ---
 
 ## 🚨 CRITICAL & HIGH PRIORITY ISSUES
-${criticalIssues.length > 0 ? criticalIssues.join('\n') : 'No critical or high issues found. Great job!'}
+${criticalIssues.length > 0 ? criticalIssues.join('\n') : this.describeNoIssues(result, 'No critical or high issues found. Great job!', 'critical or high')}
 
 ---
 
 ## ⚠️ MEDIUM & LOW PRIORITY ISSUES
-${otherIssues.length > 0 ? otherIssues.join('\n') : 'No medium or low issues found.'}
+${otherIssues.length > 0 ? otherIssues.join('\n') : this.describeNoIssues(result, 'No medium or low issues found.', 'medium or low')}
 
 ---
 
 ## End of Audit Report
 Please confirm when you are ready to start with the first issue.
 `;
+  },
+
+  /**
+   * Names the aspects that threw or timed out. They are tool failures, not findings about
+   * the code, so the prompt marks the audit as incomplete instead of listing them as issues.
+   */
+  formatFailedAspects(result: AuditResult): string {
+    const failed = result.failedAspects;
+    if (failed === undefined || failed.length === 0) return '';
+
+    return `- Audit incomplete: ${failed.length.toString()} aspect(s) failed to run
+
+## ❌ Aspects That Did Not Run
+These aspects threw an error or timed out, so this audit is incomplete and the issue lists below do not cover them. They are not included in the overall score. These are failures of the audit tool, not issues in the code: do not try to fix them by changing the code.
+
+${failed.map((aspect) => `- ${aspect.aspectName}: ${aspect.reason}`).join('\n')}
+`;
+  },
+
+  describeNoIssues(result: AuditResult, complete: string, severityLabel: string): string {
+    return hasFailedAspects(result)
+      ? `No ${severityLabel} issues found in the aspects that ran; the audit is incomplete.`
+      : complete;
   },
 
   collectIssues(result: AuditResult, severities: Array<string>): Array<string> {

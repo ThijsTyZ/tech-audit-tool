@@ -64,6 +64,7 @@ export const pdfReporter = {
     });
 
     this.renderHeader(document, result);
+    this.renderFailedAspects(document, result);
     this.renderProductionReadiness(document, result);
     this.renderAspectTable(document, result, aspectCategories);
     this.renderTopIssues(document, result);
@@ -96,6 +97,31 @@ export const pdfReporter = {
       .fillColor(getScoreColor(result.overallScore))
       .text(`${result.overallScore.toString()}/100`, { continued: false });
     document.fontSize(10).fillColor('#6B7280').text('Overall Score');
+    document.moveDown(1);
+  },
+
+  /**
+   * Names the aspects that threw or timed out and marks the audit as incomplete. They are
+   * not part of the score or the issue list, so without this a failed check would be invisible.
+   */
+  renderFailedAspects(document: PDFKit.PDFDocument, result: AuditResult): void {
+    const failed = result.failedAspects;
+    if (failed === undefined || failed.length === 0) return;
+
+    document
+      .fontSize(14)
+      .fillColor('#B91C1C')
+      .text('Incomplete Audit: Failed Aspects', { underline: true });
+    document.moveDown(0.3);
+    document
+      .fontSize(10)
+      .fillColor('#374151')
+      .text(
+        'These aspects threw an error or timed out. They are not included in the overall score or the issues below.',
+      );
+    for (const aspect of failed) {
+      document.fontSize(10).fillColor('#374151').text(`• ${aspect.aspectName}: ${aspect.reason}`);
+    }
     document.moveDown(1);
   },
 
@@ -158,7 +184,15 @@ export const pdfReporter = {
     document.moveDown(0.3);
 
     if (topIssues.length === 0) {
-      document.fontSize(11).fillColor('#374151').text('No issues found.');
+      const hasFailedAspects = (result.failedAspects?.length ?? 0) > 0;
+      document
+        .fontSize(11)
+        .fillColor('#374151')
+        .text(
+          hasFailedAspects
+            ? 'No issues found in the aspects that ran; the audit is incomplete.'
+            : 'No issues found.',
+        );
       return;
     }
 
