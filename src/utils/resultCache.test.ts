@@ -168,6 +168,25 @@ describe('ResultCache', () => {
     expect(cache.get(makeAspectId('quality'), 'hash-1', 'config-1')).toBeUndefined();
   });
 
+  it('ignores an entry written with an older schema version', async () => {
+    await fs.writeFile(
+      cacheFilePath,
+      JSON.stringify({
+        entries: {
+          quality: {
+            schemaVersion: 1,
+            fileSetHash: 'hash-1',
+            configHash: 'config-1',
+            result: makeResult('quality', 0),
+          },
+        },
+      }),
+      'utf8',
+    );
+    const cache = await ResultCache.load(cacheFilePath);
+    expect(cache.get(makeAspectId('quality'), 'hash-1', 'config-1')).toBeUndefined();
+  });
+
   it('skips an entry missing required fields', async () => {
     await fs.writeFile(
       cacheFilePath,

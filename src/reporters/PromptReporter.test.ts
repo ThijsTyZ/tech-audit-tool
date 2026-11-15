@@ -267,6 +267,40 @@ describe('promptReporter', () => {
     });
   });
 
+  describe('failed aspects', () => {
+    const incompleteResult: AuditResult = {
+      ...emptyAuditResult,
+      failedAspects: [
+        {
+          aspectId: 'secrets' as AspectId,
+          aspectName: 'Secrets',
+          reason: 'Timed out after 60s',
+          isTimeout: true,
+        },
+      ],
+    };
+
+    it('names the failed aspects and marks the audit as incomplete', () => {
+      const prompt = promptReporter.generatePrompt(incompleteResult);
+
+      expect(prompt).toContain('Audit incomplete: 1 aspect(s) failed to run');
+      expect(prompt).toContain('- Secrets: Timed out after 60s');
+      expect(prompt).toContain('No critical or high issues found in the aspects that ran');
+      expect(prompt).not.toContain('Great job!');
+    });
+
+    it('does not count failed aspects as issues', () => {
+      expect(promptReporter.countIssues(incompleteResult)).toBe(0);
+    });
+
+    it('leaves the prompt of a complete audit unchanged', () => {
+      const prompt = promptReporter.generatePrompt(emptyAuditResult);
+
+      expect(prompt).not.toContain('incomplete');
+      expect(prompt).toContain('No critical or high issues found. Great job!');
+    });
+  });
+
   describe('countIssues', () => {
     it('returns total number of issues across all aspects', () => {
       expect(promptReporter.countIssues(mockAuditResult)).toBe(4);

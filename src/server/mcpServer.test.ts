@@ -175,6 +175,62 @@ describe('MCP server', () => {
     expect(explained.line).toBe(2);
   });
 
+  it('reports failed aspects and flags the audit as incomplete', async () => {
+    const audit: McpServerOptions['audit'] = vi.fn(async () => ({
+      projectName: 'mcp-fixture',
+      timestamp: '2026-01-01T00:00:00',
+      overallScore: 100,
+      isPullRequestMode: false,
+      aspects: [
+        {
+          aspectId: 'todo-comments' as AspectId,
+          aspectName: 'TODO Comments',
+          score: 100,
+          summary: 'No markers',
+          details: '',
+          issues: [],
+        },
+      ],
+      failedAspects: [
+        {
+          aspectId: 'secrets' as AspectId,
+          aspectName: 'Secrets',
+          reason: 'Timed out after 60s',
+          isTimeout: true,
+        },
+      ],
+    }));
+    await connect({ audit });
+
+    const summary = parse<{
+      readonly isIncomplete: boolean;
+      readonly failedAspects: ReadonlyArray<Record<string, unknown>>;
+      readonly hint: string;
+    }>(await call('run_audit'));
+
+    expect(summary.isIncomplete).toBe(true);
+    expect(summary.failedAspects).toEqual([
+      {
+        aspectId: 'secrets',
+        aspectName: 'Secrets',
+        reason: 'Timed out after 60s',
+        isTimeout: true,
+      },
+    ]);
+    expect(summary.hint).toContain('The audit is incomplete');
+  });
+
+  it('marks an audit without failures as complete', async () => {
+    await connect();
+
+    const summary = parse<{ readonly isIncomplete: boolean; readonly failedAspects?: unknown }>(
+      await call('run_audit', { aspectIds: ['todo-comments'], shouldUseCache: false }),
+    );
+
+    expect(summary.isIncomplete).toBe(false);
+    expect(summary.failedAspects).toBeUndefined();
+  });
+
   it('rebuilds the codebase index on request and after an audit', async () => {
     const generate = vi
       .fn<AiService['generate']>()
