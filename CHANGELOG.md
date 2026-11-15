@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.8.1](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.8.0...v1.8.1) (2026-11-14)
+
+
+### Bug Fixes
+
+* address Copilot review feedback on the clone history ([6b02cba](https://github.com/ThijsTyZ/tech-audit-tool/commit/6b02cba1ab8890090db5b6a6d90336b9e6efa20f))
+* address Copilot review feedback on unusable npm responses ([742ed45](https://github.com/ThijsTyZ/tech-audit-tool/commit/742ed455f2fb51db8ea7cbc79e54a73128aa3db7))
+* diff pull requests against the merge-base instead of the base tip ([a045592](https://github.com/ThijsTyZ/tech-audit-tool/commit/a045592c288c823d66c848084c15592a4c30f123)), closes [#330](https://github.com/ThijsTyZ/tech-audit-tool/issues/330)
+* diff pull requests against the merge-base instead of the base tip ([#348](https://github.com/ThijsTyZ/tech-audit-tool/issues/348)) ([e5d8ffa](https://github.com/ThijsTyZ/tech-audit-tool/commit/e5d8ffa27bba7a2eb7755c158eabb42b7b14a75b))
+* report vulnerabilities and outdated packages in the dependencies aspect ([#346](https://github.com/ThijsTyZ/tech-audit-tool/issues/346)) ([41e0044](https://github.com/ThijsTyZ/tech-audit-tool/commit/41e00446bfaf4bf442cb2985b0073eb6210f5db4))
+
 ## [1.8.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.7.0...v1.8.0) (2026-11-13)
 
 
