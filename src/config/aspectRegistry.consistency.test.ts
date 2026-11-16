@@ -85,4 +85,53 @@ describe('aspect registry consistency', () => {
 
     expect(problems.join('\n'), 'Aspects without a co-located *.test.ts').toBe('');
   });
+
+  it('makes aspects that run commands or call the network declare their cache behaviour', () => {
+    // These run a tool over the scanned files only (in Docker or via npx), so the default cache
+    // key (files + config + tool version) already captures every input. An aspect that reads
+    // git history, the network, or files outside `context.files` declares `cacheInputs`,
+    // `cacheTtlMs` or `isResultCacheable: false` instead of being added here.
+    const fileOnlyCommandAspectIds = new Set([
+      'architecture-boundaries',
+      'axe-accessibility',
+      'bundle-size',
+      'code-complete',
+      'complexity',
+      'duplication',
+      'eslint',
+      'lodash-eslint',
+      'mutation-testing',
+      'react-eslint',
+      'sonarjs',
+      'strict-eslint',
+      'typescript',
+      'vue-eslint',
+    ]);
+    const externalCallPattern =
+      /\.(?:execCommand|execCommandWithArgs|runCommand)\(|(?<![.\w])fetch\((?!\))|from 'node:child_process'|from '\.\.\/\.\.\/utils\/docker'/;
+    const implementationFiles = findImplementationFiles();
+    const problems: Array<string> = [];
+
+    for (const aspect of registeredAspects) {
+      const instance = aspect.create();
+      const implementationFile = implementationFiles.get(instance.constructor.name);
+      if (implementationFile === undefined) continue;
+      const hasExternalCalls = externalCallPattern.test(
+        fs.readFileSync(implementationFile, 'utf8'),
+      );
+      const declaresCacheBehaviour =
+        instance.isResultCacheable === false ||
+        (instance.cacheInputs?.length ?? 0) > 0 ||
+        instance.cacheTtlMs !== undefined ||
+        fileOnlyCommandAspectIds.has(aspect.id);
+      if (hasExternalCalls && !declaresCacheBehaviour) {
+        problems.push(aspect.id);
+      }
+    }
+
+    expect(
+      problems.join(', '),
+      'Aspects that run commands or call the network without declaring cacheInputs, cacheTtlMs or isResultCacheable — or add them to fileOnlyCommandAspectIds when only the scanned files matter',
+    ).toBe('');
+  });
 });

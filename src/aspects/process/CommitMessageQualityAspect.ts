@@ -1,4 +1,5 @@
 import {
+  type AspectCacheInput,
   type AspectId,
   type AspectResult,
   type AuditAspect,
@@ -150,6 +151,7 @@ export class CommitMessageQualityAspect implements AuditAspect {
   public readonly id = 'commit-message-quality' as AspectId;
   public readonly name = 'Commit Message Quality';
   public readonly aiMode = 'optional' as const;
+  public readonly cacheInputs: ReadonlyArray<AspectCacheInput> = ['git-head'];
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const commits = await this.collectCommits(context);

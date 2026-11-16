@@ -314,6 +314,21 @@ describe('AnthropicService', () => {
     });
   });
 
+  describe('describeConfiguration', () => {
+    it('names the provider, the model and the effort', () => {
+      service.setModel('claude-opus-5');
+      service.setEffort('high');
+
+      expect(service.describeConfiguration()).toBe('anthropic:claude-opus-5:high');
+    });
+
+    it('falls back to ANTHROPIC_MODEL when no model was set', () => {
+      process.env['ANTHROPIC_MODEL'] = 'claude-env-model';
+
+      expect(service.describeConfiguration()).toMatch(/^anthropic:claude-env-model:/);
+    });
+  });
+
   describe('setModel', () => {
     it('stores the model and uses it in subsequent generate calls', async () => {
       mockCreate.mockResolvedValue({

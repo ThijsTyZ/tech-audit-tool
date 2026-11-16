@@ -38,6 +38,10 @@ export class GrokService implements AiService {
     this.model = process.env['XAI_MODEL'] ?? 'grok-4.7';
   }
 
+  public describeConfiguration(): string {
+    return `grok:${this.model}:${this.effort}`;
+  }
+
   public setModel(model: string): void {
     this.model = model;
   }

@@ -1,7 +1,7 @@
 import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
 import { defaultCategoryWeights } from '../core/AuditRunner';
 import { type ProjectProfile } from '../core/ProjectProfileDetector';
-import { type AuditCategory } from '../types';
+import { type AspectCacheInput, type AuditCategory } from '../types';
 
 /** One aspect as rendered on the documentation site. */
 export interface DocumentedAspect {
@@ -10,6 +10,10 @@ export interface DocumentedAspect {
   readonly isAiOnly: boolean;
   readonly aiMode: 'required' | 'optional' | undefined;
   readonly isResultCacheable: boolean;
+  /** Extra inputs a cached result depends on; empty when only files and config matter. */
+  readonly cacheInputs: ReadonlyArray<AspectCacheInput>;
+  /** How long a cached result stays valid, in milliseconds; undefined for no expiry. */
+  readonly cacheTtlMs: number | undefined;
   /** Hand-written Markdown appended to the generated page, if any. */
   readonly extension: string | undefined;
 }
@@ -115,9 +119,30 @@ export function documentRegisteredAspects(
       isAiOnly: !nonAiAspectIds.has(metadata.id),
       aiMode: instance.aiMode,
       isResultCacheable: instance.isResultCacheable !== false,
+      cacheInputs: instance.cacheInputs ?? [],
+      cacheTtlMs: instance.cacheTtlMs,
       extension: extensions.get(metadata.id),
     };
   });
+}
+
+const cacheInputLabels: Readonly<Record<AspectCacheInput, string>> = {
+  'ai-model': 'a change of AI provider, model or effort',
+  'git-head': 'a new commit (`HEAD` moved)',
+};
+
+/** How the result cache treats the aspect, for the "Result caching" row. */
+export function describeCaching(aspect: DocumentedAspect): string {
+  if (!aspect.isResultCacheable) return 'Always re-runs';
+  const inputs = new Set(aspect.cacheInputs);
+  if (aspect.aiMode !== undefined) inputs.add('ai-model');
+  const triggers = [...inputs].map((input) => cacheInputLabels[input]);
+  const invalidation = triggers.length === 0 ? '' : `; re-runs after ${triggers.join(' or ')}`;
+  const expiry =
+    aspect.cacheTtlMs === undefined
+      ? ''
+      : `; expires after ${Math.round(aspect.cacheTtlMs / 3_600_000).toString()} hours`;
+  return `Cached between runs${invalidation}${expiry}`;
 }
 
 const yesNo = (value: boolean | undefined): string => (value === true ? 'Yes' : 'No');
@@ -153,7 +178,7 @@ export function renderAspectPage(aspect: DocumentedAspect): string {
     `| AI | ${describeAi(aspect)} |`,
     `| Requires Docker | ${yesNo(metadata.isDockerRequired)} |`,
     `| Requires local tooling | ${yesNo(metadata.isLocalToolingRequired)} |`,
-    `| Result caching | ${aspect.isResultCacheable ? 'Cached between runs' : 'Always re-runs'} |`,
+    `| Result caching | ${describeCaching(aspect)} |`,
     `| Default weight | ${defaultCategoryWeights[metadata.category].toString()} (${categoryLabels[metadata.category]} category weight) |`,
     '',
     '## Scoring',

@@ -249,6 +249,16 @@ describe('OpenAiService', () => {
     });
   });
 
+  describe('describeConfiguration', () => {
+    it('changes when the model changes', () => {
+      const before = service.describeConfiguration();
+      service.setModel('gpt-5');
+
+      expect(service.describeConfiguration()).not.toBe(before);
+      expect(service.describeConfiguration()).toMatch(/^openai:gpt-5:/);
+    });
+  });
+
   describe('setModel', () => {
     it('stores the model and uses it in subsequent generate calls', async () => {
       mockCreate.mockResolvedValue({

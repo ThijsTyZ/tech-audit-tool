@@ -1,4 +1,5 @@
 import {
+  type AspectCacheInput,
   type AuditAspect,
   type AuditContext,
   type AspectResult,
@@ -287,6 +288,7 @@ function scanFileContentForSecrets(content: string, file: string): ReadonlyArray
 export class SecretsAspect implements AuditAspect {
   public readonly id = 'secrets' as AspectId;
   public readonly name = 'Secrets & Security';
+  public readonly cacheInputs: ReadonlyArray<AspectCacheInput> = ['git-head'];
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

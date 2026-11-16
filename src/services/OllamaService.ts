@@ -53,6 +53,11 @@ export class OllamaService implements AiService {
     this.model = process.env['OLLAMA_MODEL'] ?? defaultModel;
   }
 
+  public describeConfiguration(): string {
+    // Each Ollama server has its own models behind a tag, so the URL is part of the identity.
+    return `ollama(${this.baseUrl}):${this.model}:${this.effort}`;
+  }
+
   public setModel(model: string): void {
     this.model = model;
   }
