@@ -432,6 +432,34 @@ describe('reportGenerator', () => {
     });
   });
 
+  describe('cached aspects section', () => {
+    it('lists aspects reused from the cache with their age', () => {
+      const result = makeResult({
+        cachedAspects: [
+          {
+            aspectId: makeAspectId('npm-audit'),
+            aspectName: 'NPM/Yarn Security Audit',
+            cachedAt: '2026-11-16T10:00:00.000Z',
+          },
+        ],
+      });
+      const lines: Array<string> = [];
+      reportGenerator.addCachedAspectsSection(
+        lines,
+        result,
+        Date.parse('2026-11-16T13:00:00.000Z'),
+      );
+
+      expect(lines).toContain('## ♻️ Cached Aspects');
+      expect(lines).toContain('| NPM/Yarn Security Audit | 3h ago (2026-11-16T10:00:00.000Z) |');
+      expect(reportGenerator.generateMarkdown(result)).toContain('## ♻️ Cached Aspects');
+    });
+
+    it('omits the section when nothing came from the cache', () => {
+      expect(reportGenerator.generateMarkdown(makeResult({}))).not.toContain('Cached Aspects');
+    });
+  });
+
   describe('skipped aspects section', () => {
     it('lists skipped aspects with their reason and notes they are not scored', () => {
       const result = makeResult({

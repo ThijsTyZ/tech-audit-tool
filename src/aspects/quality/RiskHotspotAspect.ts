@@ -1,6 +1,7 @@
 import { SyntaxKind, type SourceFile } from 'ts-morph';
 
 import {
+  type AspectCacheInput,
   type AspectId,
   type AspectResult,
   type AuditAspect,
@@ -11,6 +12,7 @@ import {
 import { calculateDensityScore } from '../../utils/aspectScoring';
 import { disposeSourceFile, parseSourceFile } from '../../utils/astParser';
 import { createGitignoreFilter, fileFilters, toRelativePosixPath } from '../../utils/fileFilters';
+import { timeDependentCacheTtlMs } from '../../utils/resultCache';
 
 const sourceExtensions: ReadonlyArray<string> = ['.ts', '.tsx', '.js', '.jsx'];
 const churnLookbackDays = 180;
@@ -225,6 +227,8 @@ function buildDetails(
 export class RiskHotspotAspect implements AuditAspect {
   public readonly id = 'risk-hotspot-map' as AspectId;
   public readonly name = 'Risk Hotspot Map';
+  public readonly cacheInputs: ReadonlyArray<AspectCacheInput> = ['git-head'];
+  public readonly cacheTtlMs = timeDependentCacheTtlMs;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const sourceFiles = await getProjectSourceFiles(context);

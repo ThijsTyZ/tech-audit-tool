@@ -270,6 +270,11 @@ export interface AuditResult {
    * See `gate.onAspectFailure` for how the gate treats them.
    */
   readonly failedAspects?: ReadonlyArray<FailedAspect>;
+  /**
+   * Aspects whose result was reused from the result cache instead of being re-run, with the
+   * time the result was computed. Their results are in `aspects` like any other.
+   */
+  readonly cachedAspects?: ReadonlyArray<CachedAspect>;
   /** Per-aspect duration and memory, in run order; only present when timings were profiled. */
   readonly aspectTimings?: ReadonlyArray<AspectTiming>;
   /** AI tokens and estimated cost per aspect; present when an AI service was configured. */
@@ -410,7 +415,34 @@ export interface AuditAspect {
    * writing an artifact — for those, a cache hit would silently skip real work.
    */
   readonly isResultCacheable?: boolean;
+  /**
+   * Inputs besides the scanned files and the resolved config that a cached result depends on.
+   * A change in any of them makes the runner re-run the aspect. Aspects with an `aiMode` always
+   * depend on `ai-model`, whether they list it or not.
+   */
+  readonly cacheInputs?: ReadonlyArray<AspectCacheInput>;
+  /**
+   * How long a cached result stays valid, in milliseconds, for aspects that read data that
+   * changes over time without a file changing (vulnerability advisories, registry metadata, a
+   * "last N days" window of git history). Unset means no expiry.
+   */
+  readonly cacheTtlMs?: number;
   readonly run: (context: AuditContext) => Promise<AspectResult>;
+}
+
+/**
+ * An input a cached aspect result depends on besides the scanned files and the config:
+ * `git-head` is the commit `HEAD` points at (history-based aspects), `ai-model` the AI
+ * provider, model and effort.
+ */
+export type AspectCacheInput = 'ai-model' | 'git-head';
+
+/** An aspect whose result came from the result cache, so it did not run in this audit. */
+export interface CachedAspect {
+  readonly aspectId: AspectId;
+  readonly aspectName: string;
+  /** When the cached result was computed, as an ISO 8601 timestamp. */
+  readonly cachedAt: string;
 }
 
 export type AuditCategory =

@@ -53,6 +53,10 @@ export class OllamaService implements AiService {
     this.model = process.env['OLLAMA_MODEL'] ?? defaultModel;
   }
 
+  public describeConfiguration(): string {
+    return `ollama:${this.model}:${this.effort}`;
+  }
+
   public setModel(model: string): void {
     this.model = model;
   }

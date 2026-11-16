@@ -7,6 +7,7 @@ import {
   type CommandResult,
 } from '../../types';
 import { findLineOfJsonKey } from '../../utils/lineFinder';
+import { timeDependentCacheTtlMs } from '../../utils/resultCache';
 
 interface VulnerabilitySummary {
   total: number;
@@ -98,6 +99,7 @@ function highestSeverity(vulns: VulnerabilitySummary): AuditIssue['severity'] {
 export class DependenciesAspect implements AuditAspect {
   public readonly id = 'dependencies' as AspectId;
   public readonly name = 'Dependencies & Security';
+  public readonly cacheTtlMs = timeDependentCacheTtlMs;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     if (context.isPullRequestMode) {

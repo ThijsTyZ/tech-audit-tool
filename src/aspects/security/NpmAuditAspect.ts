@@ -11,6 +11,7 @@ import {
   type AuditIssue,
   type Severity,
 } from '../../types';
+import { timeDependentCacheTtlMs } from '../../utils/resultCache';
 
 const execAsync = promisify(exec);
 
@@ -130,6 +131,7 @@ function isYarnBerryAdvisory(object: unknown): object is YarnBerryAuditAdvisory 
 export class NpmAuditAspect implements AuditAspect {
   public readonly id = 'npm-audit' as AspectId;
   public readonly name = 'NPM/Yarn Security Audit';
+  public readonly cacheTtlMs = timeDependentCacheTtlMs;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     if (context.isPullRequestMode) {
