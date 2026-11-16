@@ -5,13 +5,21 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { filterAspectsByConfig, skipUnavailableDockerAspects } from './shared';
+import { applyAspectFailureGate, evaluateAspectFailures, hasNoAuditResult } from '../cli/gating';
 import { getAvailableAspects } from '../config/aspects';
 import { isFastModeEligible } from '../config/fastAspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { AuditRunner } from '../core/AuditRunner';
 import { loadConfig } from '../core/ConfigLoader';
 import { detectProjectProfile } from '../core/ProjectProfileDetector';
-import { type AuditIssue, type Severity } from '../types';
+import {
+  type AspectId,
+  type AuditCategory,
+  type AuditConfig,
+  type AuditIssue,
+  type AuditResult,
+  type Severity,
+} from '../types';
 import { allSeverityLevels, isSeverityAtLeast } from '../utils/levelFilter';
 
 const execFileAsync = promisify(execFile);
@@ -155,6 +163,28 @@ export function applyFailureGates(
   }
 }
 
+/**
+ * Every gate of the pre-commit audit. A check that threw or timed out has no result and so
+ * no issues and no score: without the aspect failure gate (`gate.onAspectFailure`) a
+ * timed-out security check would let the commit through.
+ */
+export function applyResultGates(
+  result: AuditResult,
+  config: AuditConfig,
+  aspectCategories: ReadonlyMap<AspectId, AuditCategory>,
+  options: PrecommitOptions,
+): void {
+  applyAspectFailureGate(evaluateAspectFailures(result, config, aspectCategories));
+
+  // Without a single result there is no score or issue list to gate on.
+  if (hasNoAuditResult(result)) return;
+  applyFailureGates(
+    result.overallScore,
+    result.aspects.flatMap((aspect) => aspect.issues),
+    options,
+  );
+}
+
 export async function runPrecommitAudit(options: PrecommitOptions): Promise<void> {
   const projectRoot = process.cwd();
 
@@ -234,9 +264,8 @@ export async function runPrecommitAudit(options: PrecommitOptions): Promise<void
     }
   }
 
-  applyFailureGates(
-    result.overallScore,
-    result.aspects.flatMap((aspect) => aspect.issues),
-    options,
+  const aspectCategories = new Map(
+    availableAspects.map((aspect) => [aspect.id, aspect.category] as const),
   );
+  applyResultGates(result, config, aspectCategories, options);
 }

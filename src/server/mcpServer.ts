@@ -75,6 +75,11 @@ function identifyIssues(result: AuditResult): ReadonlyArray<IdentifiedIssue> {
   );
 }
 
+const issuesHint =
+  'Use list_issues to inspect issues and explain_issue / suggest_fix with an issue id.';
+const incompleteHint =
+  'The audit is incomplete: the aspects in failedAspects threw or timed out, so they are not part of the score or the issues.';
+
 function summarizeIssue(identified: IdentifiedIssue): Record<string, unknown> {
   const { issue } = identified;
   return {
@@ -87,7 +92,13 @@ function summarizeIssue(identified: IdentifiedIssue): Record<string, unknown> {
   };
 }
 
+/**
+ * Failed aspects are not part of `aspects` or the score, so the summary names them and flags
+ * the run as incomplete: a clean score next to a check that never ran must not read as clean.
+ */
 function summarizeAudit(state: ProjectState): Record<string, unknown> {
+  const failedAspects = state.result.failedAspects ?? [];
+  const isIncomplete = failedAspects.length > 0;
   const severityCounts = Object.fromEntries(
     severities.map((severity) => [
       severity,
@@ -106,7 +117,18 @@ function summarizeAudit(state: ProjectState): Record<string, unknown> {
       issueCount: aspect.issues.length,
       summary: aspect.summary,
     })),
-    hint: 'Use list_issues to inspect issues and explain_issue / suggest_fix with an issue id.',
+    isIncomplete,
+    ...(isIncomplete
+      ? {
+          failedAspects: failedAspects.map((aspect) => ({
+            aspectId: aspect.aspectId,
+            aspectName: aspect.aspectName,
+            reason: aspect.reason,
+            isTimeout: aspect.isTimeout,
+          })),
+        }
+      : {}),
+    hint: isIncomplete ? `${incompleteHint} ${issuesHint}` : issuesHint,
   };
 }
 

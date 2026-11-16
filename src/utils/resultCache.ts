@@ -10,8 +10,12 @@ const defaultCacheFileName = '.techaudit-cache.json';
  * Bumped whenever the cache entry shape or hashing inputs change, so stale
  * entries from an older version of this tool are ignored rather than
  * misinterpreted.
+ *
+ * Version 2: AI aspects no longer turn a provider failure into a score-0 result (the runner
+ * lists it under `failedAspects` instead), so entries that may still hold such a result are
+ * dropped and the aspect runs again.
  */
-const cacheSchemaVersion = 1;
+const cacheSchemaVersion = 2;
 
 interface CacheEntry {
   readonly schemaVersion: number;

@@ -183,6 +183,39 @@ describe('pdfReporter', () => {
     });
   });
 
+  describe('renderFailedAspects', () => {
+    const failedAspects = [
+      {
+        aspectId: 'secrets' as AspectId,
+        aspectName: 'Secrets',
+        reason: 'Timed out after 60s',
+        isTimeout: true,
+      },
+    ];
+
+    it('names each failed aspect with its reason and marks the audit as incomplete', () => {
+      const { doc, state } = createRecordingDocument();
+      pdfReporter.renderFailedAspects(doc, makeResult({ failedAspects }));
+      expect(state.texts).toContain('Incomplete Audit: Failed Aspects');
+      expect(state.texts).toContain('• Secrets: Timed out after 60s');
+    });
+
+    it('writes nothing when no aspect failed', () => {
+      const { doc, state } = createRecordingDocument();
+      pdfReporter.renderFailedAspects(doc, makeResult());
+      expect(state.texts).toHaveLength(0);
+    });
+
+    it('does not report a clean result when aspects failed', () => {
+      const { doc, state } = createRecordingDocument();
+      pdfReporter.renderTopIssues(doc, makeResult({ aspects: [], failedAspects }));
+      expect(state.texts).not.toContain('No issues found.');
+      expect(state.texts).toContain(
+        'No issues found in the aspects that ran; the audit is incomplete.',
+      );
+    });
+  });
+
   describe('renderProductionReadiness', () => {
     it('writes the readiness level, label, must-fix/should-improve counts, and blockers', () => {
       const { doc, state } = createRecordingDocument();

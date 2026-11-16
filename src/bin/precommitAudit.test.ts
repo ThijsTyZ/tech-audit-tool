@@ -7,12 +7,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   applyFailureGates,
+  applyResultGates,
   formatIssueLocation,
   getSeverityColor,
   getStagedFiles,
   installHook,
 } from './precommitAudit';
-import { type AuditIssue } from '../types';
+import {
+  type AspectId,
+  type AuditCategory,
+  type AuditIssue,
+  type AuditResult,
+  type FailedAspect,
+} from '../types';
 
 const execFileAsync = promisify(execFile);
 
@@ -97,6 +104,106 @@ describe('applyFailureGates', () => {
     applyFailureGates(100, issues, { failOn: 'not-a-severity' });
     expect(process.exitCode).toBeUndefined();
     expect(console.warn).toHaveBeenCalled();
+  });
+});
+
+describe('applyResultGates', () => {
+  const failedSecurityCheck: FailedAspect = {
+    aspectId: 'secrets' as AspectId,
+    aspectName: 'Secrets',
+    reason: 'Timed out after 180s',
+    isTimeout: true,
+  };
+  const failedQualityCheck: FailedAspect = {
+    aspectId: 'todo-comments' as AspectId,
+    aspectName: 'TODO Comments',
+    reason: 'boom',
+    isTimeout: false,
+  };
+  const aspectCategories = new Map<AspectId, AuditCategory>([
+    [failedSecurityCheck.aspectId, 'security'],
+    [failedQualityCheck.aspectId, 'quality'],
+  ]);
+
+  function makeResult(failedAspects: ReadonlyArray<FailedAspect>, hasResult = true): AuditResult {
+    return {
+      projectName: 'test-project',
+      timestamp: '2026-11-14T12:00:00',
+      overallScore: hasResult ? 100 : 0,
+      aspects: hasResult
+        ? [
+            {
+              aspectId: 'prettier' as AspectId,
+              aspectName: 'Prettier',
+              score: 100,
+              summary: '',
+              details: '',
+              issues: [],
+            },
+          ]
+        : [],
+      failedAspects,
+    };
+  }
+
+  beforeEach(() => {
+    process.exitCode = undefined;
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    process.exitCode = undefined;
+    vi.restoreAllMocks();
+  });
+
+  it('blocks the commit when a security check failed although the score is perfect', () => {
+    applyResultGates(makeResult([failedSecurityCheck]), {}, aspectCategories, { failOn: 'high' });
+
+    expect(process.exitCode).toBe(3);
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining('Aspect "Secrets" did not run'),
+    );
+  });
+
+  it('only warns about a failed non-security check by default', () => {
+    applyResultGates(makeResult([failedQualityCheck]), {}, aspectCategories, { failOn: 'high' });
+
+    expect(process.exitCode).toBeUndefined();
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Aspect "TODO Comments" did not run'),
+    );
+  });
+
+  it('honours an explicit gate.onAspectFailure', () => {
+    applyResultGates(
+      makeResult([failedQualityCheck]),
+      { gate: { onAspectFailure: 'fail' } },
+      aspectCategories,
+      {},
+    );
+    expect(process.exitCode).toBe(3);
+
+    process.exitCode = undefined;
+    applyResultGates(
+      makeResult([failedSecurityCheck]),
+      { gate: { onAspectFailure: 'ignore' } },
+      aspectCategories,
+      {},
+    );
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it('blocks with the aspect failure code, not a score failure, when no check produced a result', () => {
+    applyResultGates(
+      makeResult([failedQualityCheck], false),
+      { gate: { onAspectFailure: 'ignore' } },
+      aspectCategories,
+      { failUnder: '80' },
+    );
+
+    expect(process.exitCode).toBe(3);
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('--fail-under'));
   });
 });
 

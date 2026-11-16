@@ -36,6 +36,7 @@ export const reportGenerator = {
     // which aspects did not run: without them, "No issues found." would hide a partial audit.
     if (issuesOnly) {
       this.addPullRequestDiffBase(lines, result);
+      this.addFailedAspectsSection(lines, result);
       this.addSkippedAspectsSection(lines, result);
       this.addIssuesOnlySection(lines, result);
       return lines.join('\n');
@@ -55,7 +56,9 @@ export const reportGenerator = {
     this.addPullRequestDiffBase(lines, result);
     lines.push('');
 
-    // Aspects that did not run (e.g. Docker unavailable); they are not part of the score
+    // Aspects that threw or timed out, and aspects that did not run (e.g. Docker
+    // unavailable); neither is part of the score
+    this.addFailedAspectsSection(lines, result);
     this.addSkippedAspectsSection(lines, result);
 
     // Trend comparison
@@ -642,6 +645,27 @@ export const reportGenerator = {
     if (warning !== undefined) {
       lines.push('', `> ⚠️ ${warning}`);
     }
+  },
+
+  addFailedAspectsSection(lines: Array<string>, result: AuditResult): void {
+    const failed = result.failedAspects;
+    if (failed === undefined || failed.length === 0) {
+      return;
+    }
+
+    lines.push(
+      '## ❌ Failed Aspects',
+      '',
+      'These aspects threw an error or timed out, so this audit is incomplete. They are not included in the overall score.',
+      '',
+      '| Aspect | Reason |',
+      '|---|---|',
+      ...failed.map(
+        (aspect) =>
+          `| ${this.escapeTableCell(aspect.aspectName)} | ${this.escapeTableCell(aspect.reason)} |`,
+      ),
+      '',
+    );
   },
 
   addSkippedAspectsSection(lines: Array<string>, result: AuditResult): void {

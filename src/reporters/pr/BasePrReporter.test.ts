@@ -5,6 +5,7 @@ import {
   createPrReporter,
   extractIssueMarkers,
   formatSkippedAspectsCommentBody,
+  toUnrunAspects,
   type PrPlatformAdapter,
   type RenderedComments,
 } from './BasePrReporter';
@@ -46,6 +47,34 @@ function createAdapter(
     },
   };
 }
+
+describe('toUnrunAspects', () => {
+  it('lists failed aspects before skipped ones and marks their reason as a failure', () => {
+    const unrun = toUnrunAspects({
+      failedAspects: [
+        {
+          aspectId: 'secrets' as AspectId,
+          aspectName: 'Secrets',
+          reason: 'Timed out after 180s',
+          isTimeout: true,
+        },
+      ],
+      skippedAspects,
+    });
+
+    expect(unrun).toEqual([
+      { aspectId: 'secrets', aspectName: 'Secrets', reason: 'failed — Timed out after 180s' },
+      ...skippedAspects,
+    ]);
+    expect(formatSkippedAspectsCommentBody(unrun)).toContain(
+      '- **Secrets**: failed — Timed out after 180s',
+    );
+  });
+
+  it('is empty when every aspect ran', () => {
+    expect(toUnrunAspects({})).toEqual([]);
+  });
+});
 
 describe('formatSkippedAspectsCommentBody', () => {
   it('lists every skipped aspect with its reason and a dedupe marker', () => {
@@ -172,6 +201,33 @@ describe('createPrReporter.postInlineComments', () => {
 
     expect(result.hasPostedSkippedAspectsNotice).toBe(true);
     expect(adapter.published).toHaveLength(1);
+  });
+
+  it('posts the notice for a run in which aspects failed and there are no issues', async () => {
+    const adapter = createAdapter();
+    const reporter = createReporter(adapter);
+
+    const result = await reporter.postInlineComments(
+      {
+        ...baseResult,
+        failedAspects: [
+          {
+            aspectId: 'secrets' as AspectId,
+            aspectName: 'Secrets',
+            reason: 'Timed out after 180s',
+            isTimeout: true,
+          },
+        ],
+      },
+      'token',
+      '1',
+      undefined,
+      [],
+    );
+
+    expect(result.hasPostedSkippedAspectsNotice).toBe(true);
+    expect(adapter.published).toHaveLength(1);
+    expect(JSON.stringify(adapter.published)).toContain('failed — Timed out after 180s');
   });
 
   it('does not contact the platform when there is nothing to post', async () => {

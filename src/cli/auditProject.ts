@@ -10,8 +10,11 @@ import { postToBitbucket } from '../cli/bitbucketPullRequest';
 import { setPullRequestCommitStatus } from '../cli/commitStatus';
 import { ingestFalsePositiveMarksFromPr } from '../cli/falsePositiveMarks';
 import {
+  applyAspectFailureGate,
   applyBudgetGate,
   applyFailUnderThreshold,
+  evaluateAspectFailures,
+  hasNoAuditResult,
   findBudgetOverruns,
   logTechDebtSummary,
   resolveMinConfidence,
@@ -48,7 +51,13 @@ import { computeQualityDebt } from '../core/QualityDebt';
 import { type ScoreComparison } from '../core/ScoreHistory';
 import { estimateTechDebt } from '../core/TechDebt';
 import { type AiService } from '../services/AiService';
-import { type AspectId, type AuditCategory, type AuditConfig, type SkippedAspect } from '../types';
+import {
+  type AspectId,
+  type AuditCategory,
+  type AuditConfig,
+  type AuditResult,
+  type SkippedAspect,
+} from '../types';
 import { filterResultsByLevel } from '../utils/levelFilter';
 import { resolveCacheFilePath, ResultCache } from '../utils/resultCache';
 
@@ -253,6 +262,51 @@ export async function skipUnavailableDockerAspects(
   };
 }
 
+/**
+ * `--update-baseline`: records the currently reported issues as the baseline. A run in which
+ * no aspect produced a result leaves the existing baseline untouched, because writing its
+ * empty issue list would drop every baselined issue. Returns whether the file was written.
+ */
+export async function updateBaseline(
+  project: ProjectInfo,
+  projectCount: number,
+  result: AuditResult,
+  baselinePath: string | undefined,
+): Promise<boolean> {
+  if (hasNoAuditResult(result)) {
+    console.error(
+      chalk.red(
+        'Baseline not updated: no aspect produced a result, so the existing baseline is left untouched.',
+      ),
+    );
+    return false;
+  }
+
+  if (projectCount > 1 && baselinePath !== undefined && path.isAbsolute(baselinePath)) {
+    console.warn(
+      chalk.yellow(
+        `Warning: An absolute baseline path is shared across all ${projectCount.toString()} projects, so each project's baseline overwrites the previous one. Use a relative path (resolved per project) to keep separate baselines.`,
+      ),
+    );
+  }
+  const { writeBaseline } = await import('../core/Baseline');
+  const { filePath, count } = await writeBaseline(project.path, result, baselinePath);
+  console.log(
+    chalk.green(
+      `Baseline written to ${filePath} (${count.toString()} issue${count === 1 ? '' : 's'} recorded).`,
+    ),
+  );
+  const failedNames = (result.failedAspects ?? []).map((aspect) => aspect.aspectName);
+  if (failedNames.length > 0) {
+    console.warn(
+      chalk.yellow(
+        `Warning: the baseline does not contain the issues of the aspect(s) that failed to run (${failedNames.join(', ')}). Run --update-baseline again once they succeed.`,
+      ),
+    );
+  }
+  return true;
+}
+
 export async function auditProject(
   project: ProjectInfo,
   allProjects: ReadonlyArray<ProjectInfo>,
@@ -351,22 +405,16 @@ export async function auditProject(
 
   const baselinePath = options.baseline ?? config.baseline?.path;
 
+  const aspectCategoryMap = new Map<AspectId, AuditCategory>();
+  for (const aspect of availableAspects) {
+    aspectCategoryMap.set(aspect.id, aspect.category);
+  }
+
   if (options.updateBaseline === true) {
-    const { writeBaseline } = await import('../core/Baseline');
-    const isMultiProjectRun = allProjects.length > 1;
-    if (isMultiProjectRun && baselinePath !== undefined && path.isAbsolute(baselinePath)) {
-      console.warn(
-        chalk.yellow(
-          `Warning: An absolute baseline path is shared across all ${allProjects.length.toString()} projects, so each project's baseline overwrites the previous one. Use a relative path (resolved per project) to keep separate baselines.`,
-        ),
-      );
-    }
-    const { filePath, count } = await writeBaseline(project.path, baseResult, baselinePath);
-    console.log(
-      chalk.green(
-        `Baseline written to ${filePath} (${count.toString()} issue${count === 1 ? '' : 's'} recorded).`,
-      ),
-    );
+    await updateBaseline(project, allProjects.length, baseResult, baselinePath);
+    // The baseline-only run skips the reports, so the gate is the one place where a failed
+    // aspect still shows up (and fails the run when `gate.onAspectFailure` says so).
+    applyAspectFailureGate(evaluateAspectFailures(baseResult, config, aspectCategoryMap));
     return;
   }
 
@@ -432,11 +480,6 @@ export async function auditProject(
   console.log(chalk.green(`\nAudit Complete for ${project.name}!`));
   console.log(chalk.bold(`Overall Score: ${result.overallScore.toString()}/100`));
 
-  const aspectCategoryMap = new Map<AspectId, AuditCategory>();
-  for (const aspect of availableAspects) {
-    aspectCategoryMap.set(aspect.id, aspect.category);
-  }
-
   // Baseline suppression, the confidence gate, and level filtering all ran
   // after AuditRunner computed qualityDebt, so it must be recomputed here to
   // reflect only the issues the user still sees — otherwise the budget gate
@@ -460,17 +503,38 @@ export async function auditProject(
 
   const budgetOverruns = findBudgetOverruns(result, config);
 
+  const aspectFailures = evaluateAspectFailures(result, config, aspectCategoryMap);
+
   applyFailUnderThreshold(result, options);
   applyBudgetGate(budgetOverruns);
-  await setPullRequestCommitStatus(result, project, allProjects.length, options, budgetOverruns);
-  await writeBadgeFile(result, project, allProjects.length, options);
-  await writeScorecardFile(result, project, allProjects.length, options);
-  result = await applyPeerBenchmark(result, project, options);
-  await sendWebhookNotifications(result, options);
+  applyAspectFailureGate(aspectFailures);
+  await setPullRequestCommitStatus(
+    result,
+    project,
+    allProjects.length,
+    options,
+    budgetOverruns,
+    aspectFailures.blocking,
+  );
+  // A run in which no aspect produced a result has no score: publishing or recording its
+  // placeholder 0 would replace a valid badge and show up as a regression in the history.
+  const hasScore = !hasNoAuditResult(result);
+  if (hasScore) {
+    await writeBadgeFile(result, project, allProjects.length, options);
+    await writeScorecardFile(result, project, allProjects.length, options);
+    result = await applyPeerBenchmark(result, project, options);
+    await sendWebhookNotifications(result, options);
+  } else {
+    console.warn(
+      chalk.yellow(
+        'No aspect produced a result, so there is no score: badge, scorecard, benchmark, notifications and score history are left untouched.',
+      ),
+    );
+  }
 
   // Score history: record and compare with previous run (skip in PR mode)
   let scoreComparison: ScoreComparison | undefined;
-  if (options.history !== false && !result.isPullRequestMode) {
+  if (hasScore && options.history !== false && !result.isPullRequestMode) {
     try {
       const { recordAndCompare } = await import('../core/ScoreHistory');
       const historyDirectory = getReportsDirectory(project);

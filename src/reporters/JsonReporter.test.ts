@@ -81,6 +81,20 @@ describe('jsonReporter', () => {
       expect(parsed.isPullRequestMode).toBe(false);
     });
 
+    it('should include the failed aspects with their reason', () => {
+      const failedAspects = [
+        {
+          aspectId: 'secrets' as AspectId,
+          aspectName: 'Secrets',
+          reason: 'Timed out after 180s',
+          isTimeout: true,
+        },
+      ];
+      const output = jsonReporter.generateJson({ ...mockAuditResult, failedAspects });
+      const parsed = JSON.parse(output) as AuditResult;
+      expect(parsed.failedAspects).toEqual(failedAspects);
+    });
+
     it('should include all aspects', () => {
       const output = jsonReporter.generateJson(mockAuditResult);
       const parsed = JSON.parse(output) as AuditResult;

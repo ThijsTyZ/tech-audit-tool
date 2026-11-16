@@ -1,6 +1,110 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { applyAiBudgetOption, applyConcurrencyOption } from './auditProject';
+import { defaultBaselineFileName } from '../core/Baseline';
+import { type AspectId, type AuditResult, type FailedAspect } from '../types';
+import { applyAiBudgetOption, applyConcurrencyOption, updateBaseline } from './auditProject';
+
+const failedAspect: FailedAspect = {
+  aspectId: 'secrets' as AspectId,
+  aspectName: 'Secrets',
+  reason: 'Timed out after 60s',
+  isTimeout: true,
+};
+
+function makeResult(overrides: Partial<AuditResult> = {}): AuditResult {
+  return {
+    projectName: 'test-project',
+    timestamp: '2026-01-01T00:00:00.000Z',
+    overallScore: 90,
+    aspects: [
+      {
+        aspectId: 'todo-comments' as AspectId,
+        aspectName: 'TODO Comments',
+        score: 90,
+        summary: '1 marker',
+        details: '',
+        issues: [{ severity: 'low', message: 'TODO found', filePath: 'index.ts', line: 1 }],
+      },
+    ],
+    ...overrides,
+  };
+}
+
+describe('updateBaseline', () => {
+  let directory: string;
+  let baselineFile: string;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(path.join(tmpdir(), 'update-baseline-test-'));
+    baselineFile = path.join(directory, defaultBaselineFileName);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const project = (): { name: string; path: string; isRoot: boolean } => ({
+    name: 'test-project',
+    path: directory,
+    isRoot: true,
+  });
+
+  it('writes the baseline for a run without failures', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    expect(await updateBaseline(project(), 1, makeResult(), undefined)).toBe(true);
+
+    const written = JSON.parse(await readFile(baselineFile, 'utf8')) as {
+      readonly fingerprints: ReadonlyArray<string>;
+    };
+    expect(written.fingerprints).toHaveLength(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('leaves the existing baseline untouched when no aspect produced a result', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const existing = '{"version":1,"generatedAt":"2026-01-01","fingerprints":["kept"]}\n';
+    await writeFile(baselineFile, existing, 'utf8');
+
+    const isWritten = await updateBaseline(
+      project(),
+      1,
+      makeResult({ aspects: [], overallScore: 0, failedAspects: [failedAspect] }),
+      undefined,
+    );
+
+    expect(isWritten).toBe(false);
+    expect(await readFile(baselineFile, 'utf8')).toBe(existing);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Baseline not updated'));
+  });
+
+  it('writes the baseline but warns when some aspects failed', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const isWritten = await updateBaseline(
+      project(),
+      1,
+      makeResult({ failedAspects: [failedAspect] }),
+      undefined,
+    );
+
+    expect(isWritten).toBe(true);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Secrets'));
+  });
+
+  it('warns when several projects share one absolute baseline path', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    await updateBaseline(project(), 2, makeResult(), path.join(directory, 'shared.json'));
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('absolute baseline path'));
+  });
+});
 
 describe('applyConcurrencyOption', () => {
   afterEach(() => {
