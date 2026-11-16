@@ -1,22 +1,50 @@
-import { describe, it, expect } from 'vitest';
+import fs from 'node:fs/promises';
+import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 
 import { TypeScriptAspect } from './TypeScriptAspect';
+import { AspectSkippedError } from '../../core/AspectSkippedError';
 import {
   createFakeAuditContext,
   exited,
   failedToRun,
   type FakeCommandOutcome,
 } from '../../testUtils/fakeAuditContext';
+import { createTemporaryProject, installFakePackage } from '../../testUtils/fakeInstalledPackage';
 import { type AuditContext } from '../../types';
 
 describe('TypeScriptAspect', () => {
   const aspect = new TypeScriptAspect();
+  let projectRoot: string;
+  let tscBin: string;
 
+  beforeAll(async () => {
+    projectRoot = await createTemporaryProject();
+    tscBin = await installFakePackage(projectRoot, 'typescript', 'tsc');
+  });
+
+  afterAll(async () => {
+    await fs.rm(projectRoot, { recursive: true, force: true });
+  });
+
+  /**
+   * A project with TypeScript installed. `commands` is keyed by the tsc command line
+   * (`'tsc --noEmit'`); the aspect runs the project's own tsc script with Node.js.
+   */
   const mockContext = (
     files: Array<string>,
     fileContentMap: Record<string, string>,
     commands: Record<string, FakeCommandOutcome> = {},
-  ): AuditContext => createFakeAuditContext({ files, fileContents: fileContentMap, commands });
+  ): AuditContext =>
+    createFakeAuditContext({
+      projectRoot,
+      files,
+      fileContents: fileContentMap,
+      commands: (command, commandArguments) => {
+        const [script, ...rest] = commandArguments;
+        if (command !== process.execPath || script !== tscBin) return undefined;
+        return commands[['tsc', ...rest].join(' ')];
+      },
+    });
 
   it('should return 0 score if tsconfig.json is missing', async () => {
     const context = mockContext([], {});
@@ -150,7 +178,7 @@ describe('TypeScriptAspect', () => {
       { 'tsconfig.json': JSON.stringify(tsconfig) },
       {
         // tsc exits with 2 when it finds errors.
-        'npx tsc --noEmit': exited(
+        'tsc --noEmit': exited(
           2,
           'src/main.ts(1,1): error TS2322: Type "string" is not assignable to type "number".',
         ),
@@ -168,7 +196,7 @@ describe('TypeScriptAspect', () => {
     const context = mockContext(
       ['tsconfig.json'],
       { 'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true } }) },
-      { 'npx tsc --noEmit': failedToRun('spawn npx ENOENT') },
+      { 'tsc --noEmit': failedToRun('spawn npx ENOENT') },
     );
 
     const result = await aspect.run(context);
@@ -182,7 +210,7 @@ describe('TypeScriptAspect', () => {
     const context = mockContext(
       ['tsconfig.json'],
       { 'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true } }) },
-      { 'npx tsc --noEmit': exited(1, '', 'npm error could not determine executable to run') },
+      { 'tsc --noEmit': exited(1, '', 'npm error could not determine executable to run') },
     );
 
     const result = await aspect.run(context);
@@ -196,5 +224,26 @@ describe('TypeScriptAspect', () => {
     expect(result.issues.some((index) => index.message === 'TypeScript compilation errors')).toBe(
       false,
     );
+  });
+
+  it('skips the aspect, without running anything, when the project has no TypeScript installed', async () => {
+    const bareProject = await createTemporaryProject();
+    try {
+      const commandLines: Array<string> = [];
+      const context = createFakeAuditContext({
+        projectRoot: bareProject,
+        fileContents: { 'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true } }) },
+        commands: (command, commandArguments) => {
+          commandLines.push([command, ...commandArguments].join(' '));
+          return undefined;
+        },
+      });
+
+      await expect(aspect.run(context)).rejects.toThrow(AspectSkippedError);
+      await expect(aspect.run(context)).rejects.toThrow('TypeScript is not installed');
+      expect(commandLines).toEqual([]);
+    } finally {
+      await fs.rm(bareProject, { recursive: true, force: true });
+    }
   });
 });

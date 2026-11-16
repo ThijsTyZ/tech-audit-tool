@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 import {
@@ -8,6 +9,7 @@ import {
   type AuditContext,
   type AuditIssue,
 } from '../../types';
+import { bundledToolInvocation } from '../../utils/toolBinaries';
 
 interface JscpdJsonLocation {
   line: number;
@@ -40,13 +42,45 @@ interface JscpdJsonOutput {
   };
 }
 
+/** Extensions of the sources jscpd checks, and the jscpd formats they belong to. */
+const sourceFilePattern = /\.(?:[cm]?[jt]sx?)$/u;
+const jscpdFormats = 'typescript,javascript,tsx,jsx';
+const ignoredPatterns = '**/node_modules/**,**/dist/**,**/coverage/**,**/*.test.*,**/*.spec.*';
+
+/**
+ * The paths jscpd scans: the top-level directories that hold sources, plus sources at the
+ * project root. Derived from `context.files`, so any layout (`src/`, `app/`, `lib/`,
+ * `packages/*`) is scanned, and gitignored files are not.
+ */
+export function selectScanPaths(files: ReadonlyArray<string>): ReadonlyArray<string> {
+  const scanPaths = new Set<string>();
+  for (const file of files) {
+    if (!sourceFilePattern.test(file)) continue;
+    const [topLevel = file] = file.split(/[/\\]/u);
+    scanPaths.add(topLevel);
+  }
+  return [...scanPaths].toSorted((a, b) => a.localeCompare(b));
+}
+
 export class DuplicationAspect implements AuditAspect {
   public readonly id = 'duplication' as AspectId;
   public readonly name = 'Code Duplication Check';
 
   public async run(context: AuditContext): Promise<AspectResult> {
+    const scanPaths = selectScanPaths(context.files);
+    if (scanPaths.length === 0) {
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 100,
+        summary: 'No JavaScript or TypeScript sources to check for duplication.',
+        details: 'The project has no .js/.jsx/.ts/.tsx sources.',
+        issues: [],
+      };
+    }
+
     try {
-      const output = await this.runJscpd(context);
+      const output = await this.runJscpd(context, scanPaths);
       const detectedClones = output.duplicates ?? [];
       const { issues, score, summary } = this.processClones(detectedClones);
 
@@ -79,45 +113,49 @@ export class DuplicationAspect implements AuditAspect {
     }
   }
 
-  private async runJscpd(context: AuditContext): Promise<JscpdJsonOutput> {
-    const outputDirectory = path.join(context.projectRoot, '.jscpd-output');
+  // eslint-disable-next-line class-methods-use-this -- groups with run() for cohesion
+  private async runJscpd(
+    context: AuditContext,
+    scanPaths: ReadonlyArray<string>,
+  ): Promise<JscpdJsonOutput> {
+    // A fresh OS temp directory per run: nothing is written into the audited project, and
+    // concurrent runs do not share a report file.
+    const outputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'tech-audit-jscpd-'));
     const reportFile = path.join(outputDirectory, 'jscpd-report.json');
-    // jscpd exits with a non-zero code when it finds duplicates; the report file tells.
-    const result = await context.runCommand('npx', [
-      'jscpd',
-      'src',
-      '--ignore',
-      '**/node_modules/**,**/dist/**,**/coverage/**,**/*.test.ts,**/*.spec.ts',
-      '--min-lines',
-      '20',
-      '--reporters',
-      'json',
-      '--output',
-      outputDirectory,
-      '--silent',
-      '--format',
-      'typescript,javascript',
-    ]);
-    if (result.failure !== undefined) {
-      throw new Error(`Could not run jscpd: ${result.failure}`);
-    }
-
     try {
-      // eslint-disable-next-line unicorn/prefer-json-parse-buffer
-      const fileContent = await fs.readFile(reportFile, 'utf8');
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      const output: JscpdJsonOutput = JSON.parse(fileContent);
-      await fs.rm(outputDirectory, { recursive: true, force: true });
-      return output;
-    } catch (error) {
-      try {
-        await fs.rm(outputDirectory, { recursive: true, force: true });
-      } catch {
-        // Ignore cleanup errors
+      const { command, commandArguments } = bundledToolInvocation('jscpd', 'jscpd', [
+        ...scanPaths,
+        '--ignore',
+        ignoredPatterns,
+        '--min-lines',
+        '20',
+        '--reporters',
+        'json',
+        '--output',
+        outputDirectory,
+        '--silent',
+        '--format',
+        jscpdFormats,
+      ]);
+      // jscpd exits with a non-zero code when it finds duplicates; the report file tells.
+      const result = await context.runCommand(command, commandArguments);
+      if (result.failure !== undefined) {
+        throw new Error(`Could not run jscpd: ${result.failure}`);
       }
-      throw new Error(
-        `Failed to read/parse jscpd report from ${reportFile}: ${error instanceof Error ? error.message : String(error)}`,
-      );
+
+      try {
+        // eslint-disable-next-line unicorn/prefer-json-parse-buffer
+        const fileContent = await fs.readFile(reportFile, 'utf8');
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+        const output: JscpdJsonOutput = JSON.parse(fileContent);
+        return output;
+      } catch (error) {
+        throw new Error(
+          `Failed to read/parse jscpd report from ${reportFile}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    } finally {
+      await fs.rm(outputDirectory, { recursive: true, force: true });
     }
   }
 

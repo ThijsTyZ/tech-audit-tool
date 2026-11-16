@@ -1,5 +1,6 @@
 import JSON5 from 'json5';
 
+import { AspectSkippedError } from '../../core/AspectSkippedError';
 import {
   type AuditAspect,
   type AuditContext,
@@ -9,6 +10,7 @@ import {
   type AspectId,
 } from '../../types';
 import { findLineOfJsonKey } from '../../utils/lineFinder';
+import { projectToolInvocation, type ToolInvocation } from '../../utils/toolBinaries';
 
 const tsconfigPath = 'tsconfig.json';
 
@@ -103,6 +105,15 @@ export class TypeScriptAspect implements AuditAspect {
       return this.missingConfigResult();
     }
 
+    // The project's own compiler: its tsconfig is written for that version. Never `npx tsc`,
+    // which downloads the unrelated `tsc` package when TypeScript is not installed.
+    const compiler = projectToolInvocation(context.projectRoot, 'typescript', 'tsc', ['--noEmit']);
+    if (compiler === undefined) {
+      throw new AspectSkippedError(
+        'TypeScript is not installed in the project (no node_modules/typescript); install the dependencies to type-check it',
+      );
+    }
+
     try {
       const content = await context.readFile('tsconfig.json');
       const config: Config = JSON5.parse(content);
@@ -125,7 +136,7 @@ export class TypeScriptAspect implements AuditAspect {
       score -= this.checkFlags(options, strictFlags, issues, true, content);
       score -= this.checkFlags(options, extraFlags, issues, false, content);
 
-      const tscScoreDeduction = await this.checkTscErrors(context, issues);
+      const tscScoreDeduction = await this.checkTscErrors(context, compiler, issues);
       score -= tscScoreDeduction;
 
       return {
@@ -179,9 +190,14 @@ export class TypeScriptAspect implements AuditAspect {
     return line === undefined ? {} : { line };
   }
 
-  private async checkTscErrors(context: AuditContext, issues: Array<AuditIssue>): Promise<number> {
+  // eslint-disable-next-line class-methods-use-this -- groups with run() for cohesion
+  private async checkTscErrors(
+    context: AuditContext,
+    compiler: ToolInvocation,
+    issues: Array<AuditIssue>,
+  ): Promise<number> {
     // tsc exits with a non-zero code when it finds errors, and prints them to stdout.
-    const result = await context.runCommand('npx', ['tsc', '--noEmit']);
+    const result = await context.runCommand(compiler.command, compiler.commandArguments);
     const output = result.stdout;
     if (result.failure === undefined && output.includes('error TS')) {
       const count = (output.match(/error TS/g) || []).length;
@@ -195,7 +211,7 @@ export class TypeScriptAspect implements AuditAspect {
     }
     if (result.exitCode === 0) return 0;
 
-    // The compiler did not run, or npx could not find it: without diagnostics a non-zero
+    // The compiler did not run: without diagnostics a non-zero
     // exit says nothing about the code.
     const reason =
       result.failure ??
@@ -207,7 +223,7 @@ export class TypeScriptAspect implements AuditAspect {
       message: 'Could not run the TypeScript compiler',
       details: reason.slice(0, 500),
       recommendation:
-        'Make sure `npx tsc --noEmit` works in this project, then run the audit again.',
+        "Make sure the project's TypeScript compiler runs (`tsc --noEmit`), then run the audit again.",
       isExecutionFailure: true,
     });
     return 10;
