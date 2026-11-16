@@ -3,7 +3,15 @@ import chalk from 'chalk';
 import { type CliOptions } from '../cli/options';
 import { type ScoreComparison } from '../core/ScoreHistory';
 import { formatCost, type TechDebtOptions } from '../core/TechDebt';
-import { type AuditCategory, type AuditConfig, type AuditResult, type Confidence } from '../types';
+import {
+  type AspectFailureMode,
+  type AspectId,
+  type AuditCategory,
+  type AuditConfig,
+  type AuditResult,
+  type Confidence,
+  type FailedAspect,
+} from '../types';
 import { allConfidenceLevels } from '../utils/confidenceFilter';
 
 function isConfidence(value: string): value is Confidence {
@@ -34,8 +42,20 @@ export function resolveMinConfidence(
   return raw === 'low' ? undefined : raw;
 }
 
+/**
+ * True when aspects failed and none produced a result. Such a run has no score at all: its
+ * `overallScore` of 0 is a placeholder, not a measurement, so it must not be gated on,
+ * published (badge, scorecard, benchmark, notifications) or written to the score history.
+ */
+export function hasNoAuditResult(result: AuditResult): boolean {
+  return result.aspects.length === 0 && (result.failedAspects?.length ?? 0) > 0;
+}
+
 export function applyFailUnderThreshold(result: AuditResult, options: CliOptions): void {
   if (options.failUnder === undefined) return;
+  // No aspect produced a result, so there is no score to hold against the threshold; the
+  // aspect failure gate fails this run with its own message and exit code.
+  if (hasNoAuditResult(result)) return;
 
   const threshold = Number(options.failUnder);
   if (Number.isNaN(threshold)) {
@@ -155,5 +175,89 @@ export function applyBudgetGate(budgetOverruns: ReadonlyArray<BudgetOverrun>): v
         `✗ Quality debt for ${overrun.label} (${overrun.debt.toString()}) exceeds its budget of ${overrun.budget.toString()}`,
       ),
     );
+  }
+}
+
+/**
+ * Exit code of a run that failed only because aspects did not run (`gate.onAspectFailure`),
+ * so CI can tell "the audit is incomplete" from exit code 1, "the code is below the bar".
+ */
+export const aspectFailureExitCode = 3;
+
+const aspectFailureModes: ReadonlyArray<AspectFailureMode> = ['fail', 'warn', 'ignore'];
+
+export interface AspectFailureGateOutcome {
+  /** Failed aspects that fail the run. */
+  readonly blocking: ReadonlyArray<FailedAspect>;
+  /** Failed aspects that are only reported on the console. */
+  readonly warned: ReadonlyArray<FailedAspect>;
+}
+
+function resolveConfiguredAspectFailureMode(config: AuditConfig): AspectFailureMode | undefined {
+  const configured: unknown = config.gate?.onAspectFailure;
+  if (configured === undefined) return undefined;
+  const mode = aspectFailureModes.find((candidate) => candidate === configured);
+  if (mode === undefined) {
+    console.warn(
+      chalk.yellow(
+        `Warning: invalid gate.onAspectFailure value ${JSON.stringify(configured)}; expected one of ${aspectFailureModes.join(', ')}. Using the default.`,
+      ),
+    );
+  }
+  return mode;
+}
+
+/**
+ * Decides per failed aspect (`AuditResult.failedAspects`) whether it fails the run. A failed
+ * aspect never lowers the score, so this gate is the only way it can stop a PR. Without
+ * `gate.onAspectFailure`, a failed security aspect fails the run (a security check that did
+ * not happen must not pass unnoticed) and any other failed aspect is a warning. When no
+ * aspect produced a result at all, every failed aspect fails the run in every mode.
+ */
+export function evaluateAspectFailures(
+  result: AuditResult,
+  config: AuditConfig,
+  aspectCategories: ReadonlyMap<AspectId, AuditCategory>,
+): AspectFailureGateOutcome {
+  const failedAspects = result.failedAspects ?? [];
+  if (failedAspects.length === 0) return { blocking: [], warned: [] };
+  // Nothing was audited at all: that can never pass, whatever the configured mode.
+  if (hasNoAuditResult(result)) return { blocking: failedAspects, warned: [] };
+
+  const configuredMode = resolveConfiguredAspectFailureMode(config);
+  const blocking: Array<FailedAspect> = [];
+  const warned: Array<FailedAspect> = [];
+  for (const aspect of failedAspects) {
+    const defaultMode = aspectCategories.get(aspect.aspectId) === 'security' ? 'fail' : 'warn';
+    const mode = configuredMode ?? defaultMode;
+    if (mode === 'fail') blocking.push(aspect);
+    if (mode === 'warn') warned.push(aspect);
+  }
+  return { blocking, warned };
+}
+
+/**
+ * Applies the outcome of `evaluateAspectFailures`: names every aspect that did not run and
+ * sets the distinct exit code, unless the run already failed on the code itself (exit code 1
+ * of `--fail-under` or the quality budget takes precedence).
+ */
+export function applyAspectFailureGate(outcome: AspectFailureGateOutcome): void {
+  for (const aspect of outcome.warned) {
+    console.warn(
+      chalk.yellow(
+        `⚠ Aspect "${aspect.aspectName}" did not run (${aspect.reason}); it is not part of the score`,
+      ),
+    );
+  }
+
+  for (const aspect of outcome.blocking) {
+    console.error(
+      chalk.red(
+        `✗ Aspect "${aspect.aspectName}" did not run (${aspect.reason}); failing because of gate.onAspectFailure`,
+      ),
+    );
+  }
+  if (outcome.blocking.length > 0 && (process.exitCode === undefined || process.exitCode === 0)) {
+    process.exitCode = aspectFailureExitCode;
   }
 }

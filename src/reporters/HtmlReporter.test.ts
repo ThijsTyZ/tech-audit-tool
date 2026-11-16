@@ -272,6 +272,37 @@ describe('htmlReporter', () => {
     });
   });
 
+  describe('generateHtml with failed aspects', () => {
+    const result: AuditResult = {
+      ...mockAuditResult,
+      failedAspects: [
+        {
+          aspectId: 'secrets' as AspectId,
+          aspectName: 'Secrets',
+          reason: 'Timed out <after> 180s',
+          isTimeout: true,
+        },
+      ],
+    };
+
+    it('renders the failed aspects with an escaped reason', () => {
+      const output = htmlReporter.generateHtml(result);
+
+      expect(output).toContain('❌ Failed Aspects');
+      expect(output).toContain('<td>Secrets</td><td>Timed out &lt;after&gt; 180s</td>');
+    });
+
+    it('renders the failed aspects in issues-only mode as well', () => {
+      const output = htmlReporter.generateHtml(result, undefined, undefined, true);
+
+      expect(output).toContain('❌ Failed Aspects');
+    });
+
+    it('has no failed-aspects section when every aspect ran', () => {
+      expect(htmlReporter.generateHtml(mockAuditResult)).not.toContain('Failed Aspects');
+    });
+  });
+
   describe('generateHtml with skipped aspects', () => {
     it('renders the skipped aspects with an escaped reason', () => {
       const result: AuditResult = {

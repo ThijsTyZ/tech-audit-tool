@@ -36,6 +36,48 @@ function makeResult(overrides?: Partial<AuditResult>): AuditResult {
 }
 
 describe('reportGenerator', () => {
+  describe('generateMarkdown with failed aspects', () => {
+    const failedAspects = [
+      {
+        aspectId: makeAspectId('secrets'),
+        aspectName: 'Secrets',
+        reason: 'Timed out after 180s',
+        isTimeout: true,
+      },
+      {
+        aspectId: makeAspectId('naming-analysis'),
+        aspectName: 'Naming Analysis',
+        reason: 'provider | overloaded',
+        isTimeout: false,
+      },
+    ];
+
+    it('lists the failed aspects with their reason', () => {
+      const markdown = reportGenerator.generateMarkdown(makeResult({ failedAspects }));
+
+      expect(markdown).toContain('## ❌ Failed Aspects');
+      expect(markdown).toContain('They are not included in the overall score.');
+      expect(markdown).toContain('| Secrets | Timed out after 180s |');
+      expect(markdown).toContain(String.raw`| Naming Analysis | provider \| overloaded |`);
+    });
+
+    it('lists the failed aspects in issues-only mode as well', () => {
+      const markdown = reportGenerator.generateMarkdown(
+        makeResult({ failedAspects }),
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+
+      expect(markdown).toContain('## ❌ Failed Aspects');
+    });
+
+    it('has no failed-aspects section when every aspect ran', () => {
+      expect(reportGenerator.generateMarkdown(makeResult())).not.toContain('Failed Aspects');
+    });
+  });
+
   describe('generateMarkdown with a pull request diff base', () => {
     const commit = '0123456789abcdef0123456789abcdef01234567';
 

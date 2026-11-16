@@ -83,26 +83,16 @@ export class NamingAnalysisAspect implements AuditAspect {
       this.buildPrompt(prPromptContext, codeChunk, index, codeChunks.length),
     );
 
-    try {
-      const chunkResults = await runChunkedAiAnalysis<NamingAnalysisResult>(
-        context.aiService,
-        systemPrompt,
-        prompts,
-        (response) => parseAiResponse<NamingAnalysisResult>(response),
-      );
+    // An AI call or response that fails is not caught here: the runner retries the aspect
+    // once and then lists it under failedAspects, instead of scoring the code 0 for it.
+    const chunkResults = await runChunkedAiAnalysis<NamingAnalysisResult>(
+      context.aiService,
+      systemPrompt,
+      prompts,
+      (response) => parseAiResponse<NamingAnalysisResult>(response),
+    );
 
-      return this.mergeResults(chunkResults, knownFiles, fileCount);
-    } catch (error) {
-      console.error('Naming Analysis failed', error);
-      return {
-        aspectId: this.id,
-        aspectName: this.name,
-        score: 0,
-        summary: 'AI Analysis Failed',
-        details: `Error: ${error instanceof Error ? error.message : String(error)}`,
-        issues: [],
-      };
-    }
+    return this.mergeResults(chunkResults, knownFiles, fileCount);
   }
 
   // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion

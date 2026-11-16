@@ -31,12 +31,20 @@ same list as one summary comment, also when there are no issues to post (once pe
 so a rerun does not repeat it). They are not part of the overall score, so
 a missing prerequisite does not lower it.
 
+Aspects that threw an error or timed out are listed under "Failed Aspects" (`failedAspects` in the
+JSON result) and are left out of the overall score in the same way: a slow AI provider or a crashed
+tool is not a finding about the code. An AI aspect is retried once before it counts as failed.
+
 When `securityScoreCap` is set (the `production` and `enterprise` profiles do this), a
-`critical` issue from any security aspect caps the overall score at that value.
+`critical` issue from any security aspect caps the overall score at that value. A failed security
+aspect, or an issue about the tooling of an aspect, does not trigger the cap.
 
 ## Gates
 
 - `--fail-under <score>` and `thresholds.overall` fail below an overall score.
+- `gate.onAspectFailure` (`fail`, `warn` or `ignore`) decides what happens when an aspect threw or
+  timed out. `fail` exits with code 3 and names the aspect. Unset, a failed security aspect fails
+  the run and any other failed aspect is a warning.
 - `thresholds.critical` fails when a category score is below its threshold.
 - In PR mode, `gate.budget` fails when the new quality debt — a weighted sum of in-diff issues
   by severity and confidence — exceeds the budget.
