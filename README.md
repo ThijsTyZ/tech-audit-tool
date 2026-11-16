@@ -1402,9 +1402,10 @@ in milliseconds and must be positive integers (invalid values are ignored with a
 
 ### Result Caching
 
-Aspect results are cached between runs, keyed by aspect id, a hash of the inspected files'
-content, and a hash of the resolved config. When nothing relevant has changed since the last
-run, the cached result is reused and the aspect isn't re-run — useful for repeated local audits
+Aspect results are cached between runs, keyed by aspect id, the tool version, a hash of the
+inspected files' content, a hash of the resolved config, and any extra inputs the aspect depends
+on (see below). When nothing relevant has changed since the last run, the cached result is
+reused and the aspect isn't re-run — useful for repeated local audits
 or CI runs on a codebase that hasn't changed. The cache is skipped entirely in PR review mode,
 where the changed-file/diff context varies run to run.
 
@@ -1427,8 +1428,21 @@ Or via config:
 }
 ```
 
-A cache entry is invalidated automatically when the file content it was computed from changes,
-when the resolved config changes, or when the tool's cache format changes between versions.
+A cache entry is invalidated automatically when:
+
+- the file content it was computed from changes, or the resolved config changes;
+- the tool version changes — an upgrade re-runs every aspect with the new logic;
+- for history-based aspects (`secrets`, `commit-message-quality`, `risk-hotspot-map`,
+  `onboarding-readiness`), `HEAD` points at another commit;
+- for AI aspects, the AI provider, model or effort changes, also when it is chosen with
+  `--provider`, the interactive model prompt or an environment variable;
+- for aspects whose data changes without a file changing, the entry is older than 24 hours:
+  vulnerability and registry data (`npm-audit`, `transitive-vulnerability-depth`, `dependencies`,
+  `license-check`) and the "last N days" git windows of `risk-hotspot-map` and
+  `onboarding-readiness`.
+
+The report lists the aspects served from the cache in a **♻️ Cached Aspects** section with the
+age of each result, so it is visible what was not re-run. `--no-cache` re-runs everything.
 
 Aspects whose inputs live outside the scanned file set, or that write an artifact, opt out of
 caching and always re-run: `bundle-budget` (reads the build output, which is excluded from the

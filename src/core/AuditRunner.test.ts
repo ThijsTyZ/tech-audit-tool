@@ -1051,6 +1051,99 @@ describe('AuditRunner', () => {
       await runner.run(context, { cache });
       expect(failingAspect.run).toHaveBeenCalledTimes(2);
     });
+
+    it('lists aspects served from the cache with the time their result was computed', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAspect('quality-1', 80), 'quality');
+
+      const context = makeContext({}, ['src/a.ts']);
+      (context.readFile as ReturnType<typeof vi.fn>).mockResolvedValue('content');
+
+      const cache = await ResultCache.load('/nonexistent/cache.json');
+      const firstRun = await runner.run(context, { cache });
+      expect(firstRun.cachedAspects).toBeUndefined();
+
+      const secondRun = await runner.run(context, { cache });
+      expect(secondRun.cachedAspects).toHaveLength(1);
+      const cachedAspect = secondRun.cachedAspects?.[0];
+      expect(cachedAspect?.aspectId).toBe('quality-1');
+      expect(cachedAspect?.aspectName).toBe('quality-1');
+      expect(Number.isNaN(Date.parse(cachedAspect?.cachedAt ?? ''))).toBe(false);
+    });
+
+    it('re-runs an aspect with a TTL once its cached result is older than the TTL', async () => {
+      const runner = new AuditRunner();
+      const aspect: AuditAspect = { ...makeAspect('npm-audit', 90), cacheTtlMs: 60_000 };
+      runner.registerAspect(aspect, 'security');
+
+      const context = makeContext({}, ['package-lock.json']);
+      (context.readFile as ReturnType<typeof vi.fn>).mockResolvedValue('content');
+
+      const cache = await ResultCache.load('/nonexistent/cache.json');
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      await runner.run(context, { cache });
+      nowSpy.mockReturnValue(1_000_000 + 60_000);
+      await runner.run(context, { cache });
+      expect(aspect.run).toHaveBeenCalledTimes(1);
+
+      nowSpy.mockReturnValue(1_000_000 + 60_001);
+      await runner.run(context, { cache });
+      expect(aspect.run).toHaveBeenCalledTimes(2);
+    });
+
+    it('re-runs a history-based aspect when HEAD changes', async () => {
+      const runner = new AuditRunner();
+      const historyAspect: AuditAspect = {
+        ...makeAspect('secrets', 90),
+        cacheInputs: ['git-head'],
+      };
+      const fileAspect = makeAspect('quality-1', 80);
+      runner.registerAspect(historyAspect, 'security');
+      runner.registerAspect(fileAspect, 'quality');
+
+      const context = makeContext({}, ['src/a.ts']);
+      (context.readFile as ReturnType<typeof vi.fn>).mockResolvedValue('content');
+      const runCommandMock = context.runCommand as ReturnType<typeof vi.fn>;
+      runCommandMock.mockResolvedValue({ stdout: 'aaa111\n', stderr: '', exitCode: 0 });
+
+      const cache = await ResultCache.load('/nonexistent/cache.json');
+      await runner.run(context, { cache });
+      await runner.run(context, { cache });
+      expect(historyAspect.run).toHaveBeenCalledTimes(1);
+
+      runCommandMock.mockResolvedValue({ stdout: 'bbb222\n', stderr: '', exitCode: 0 });
+      await runner.run(context, { cache });
+      expect(historyAspect.run).toHaveBeenCalledTimes(2);
+      // An aspect that only reads files is not affected by a new commit.
+      expect(fileAspect.run).toHaveBeenCalledTimes(1);
+      expect(runCommandMock).toHaveBeenCalledWith('git', ['rev-parse', 'HEAD']);
+    });
+
+    it('re-runs an AI aspect when the AI model changes', async () => {
+      const runner = new AuditRunner();
+      const aspect = makeAiAspect('ai-quality', 70);
+      runner.registerAspect(aspect, 'quality');
+
+      let configuration = 'anthropic:claude-sonnet-5:medium';
+      const aiService: AiService = {
+        generate: vi.fn().mockResolvedValue('{}'),
+        describeConfiguration: () => configuration,
+        setModel: vi.fn(),
+        setEffort: vi.fn(),
+        getAvailableModels: vi.fn().mockResolvedValue([]),
+      };
+      const context: AuditContext = { ...makeContext({}, ['src/a.ts']), aiService };
+      (context.readFile as ReturnType<typeof vi.fn>).mockResolvedValue('content');
+
+      const cache = await ResultCache.load('/nonexistent/cache.json');
+      await runner.run(context, { cache });
+      await runner.run(context, { cache });
+      expect(aspect.run).toHaveBeenCalledTimes(1);
+
+      configuration = 'anthropic:claude-opus-5:medium';
+      await runner.run(context, { cache });
+      expect(aspect.run).toHaveBeenCalledTimes(2);
+    });
   });
 
   describe('quality debt', () => {

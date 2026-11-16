@@ -32,6 +32,13 @@ export interface AiService {
    * without tokens or cost.
    */
   generateWithUsage?: (prompt: string, systemPrompt?: string) => Promise<AiGeneration>;
+  /**
+   * Identifies the provider, model and effort this service currently uses, joined by colons.
+   * The result cache keys AI aspect results on it, so switching model re-runs them. Optional,
+   * so custom services keep working; without it the result cache falls back to the class
+   * name, which does not notice a model switch.
+   */
+  describeConfiguration?: () => string;
   setModel: (model: string) => void;
   setEffort: (effort: AiEffort) => void;
   getAvailableModels: () => Promise<ReadonlyArray<string>>;

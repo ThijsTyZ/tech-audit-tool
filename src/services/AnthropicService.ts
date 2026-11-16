@@ -18,6 +18,10 @@ export class AnthropicService implements AiService {
     });
   }
 
+  public describeConfiguration(): string {
+    return `anthropic:${this.model ?? process.env['ANTHROPIC_MODEL'] ?? 'default'}:${this.effort}`;
+  }
+
   public setModel(model: string): void {
     this.model = model;
   }

@@ -34,6 +34,10 @@ export class OpenAiCompatibleService implements AiService {
       firstNonBlank(process.env['OPENAI_COMPATIBLE_MODEL']) ?? getDefaultModelForBaseUrl(baseUrl);
   }
 
+  public describeConfiguration(): string {
+    return `openai-compatible:${this.model ?? 'default'}:${this.effort}`;
+  }
+
   public setModel(model: string): void {
     this.model = model;
   }

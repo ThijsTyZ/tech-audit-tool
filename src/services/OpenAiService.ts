@@ -25,6 +25,10 @@ export class OpenAiService implements AiService {
     this.model = process.env['OPENAI_MODEL'] ?? 'gpt-4o';
   }
 
+  public describeConfiguration(): string {
+    return `openai:${this.model}:${this.effort}`;
+  }
+
   public setModel(model: string): void {
     this.model = model;
   }
