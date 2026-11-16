@@ -19,6 +19,7 @@ export { runAudit, type RunAuditOptions } from './api/runAudit';
 
 export { getAvailableAspects, type AspectMetadata } from './config/aspects';
 export { isFastModeEligible } from './config/fastAspects';
+export { AspectSkippedError } from './core/AspectSkippedError';
 export { FileSystemAuditContext } from './core/AuditContext';
 export {
   AuditRunner,

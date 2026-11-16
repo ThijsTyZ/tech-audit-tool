@@ -3,7 +3,7 @@ import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { type AiService } from '../services/AiService';
+import { AspectSkippedError } from './AspectSkippedError';
 import { type AspectId, type AuditAspect, type AuditContext, type AspectResult } from '../types';
 import { FileSystemAuditContext } from './AuditContext';
 import {
@@ -14,6 +14,7 @@ import {
 } from './AuditRunner';
 import { createHistoryEntry } from './ScoreHistory';
 import { getAvailableAspects } from '../config/aspects';
+import { type AiService } from '../services/AiService';
 import { parseSourceFile } from '../utils/astParser';
 import { ResultCache } from '../utils/resultCache';
 
@@ -930,6 +931,34 @@ describe('AuditRunner', () => {
       // fired based on the original 'critical' severity.
       expect(result.overallScore).toBeLessThanOrEqual(50);
       expect(result.aspects[0]?.issues[0]?.severity).toBe('high');
+    });
+  });
+
+  describe('skipped by the aspect itself', () => {
+    it('lists an aspect that throws AspectSkippedError as skipped, not failed or scored', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAspect('quality-1', 80), 'quality');
+      runner.registerAspect(
+        {
+          id: makeAspectId('typescript'),
+          name: 'TypeScript Configuration',
+          run: vi.fn().mockRejectedValue(new AspectSkippedError('TypeScript is not installed')),
+        },
+        'typescript',
+      );
+
+      const result = await runner.run(makeContext());
+
+      expect(result.skippedAspects).toEqual([
+        {
+          aspectId: 'typescript',
+          aspectName: 'TypeScript Configuration',
+          reason: 'TypeScript is not installed',
+        },
+      ]);
+      expect(result.failedAspects).toBeUndefined();
+      expect(result.aspects.map((aspect) => aspect.aspectId)).toEqual(['quality-1']);
+      expect(result.overallScore).toBe(80);
     });
   });
 

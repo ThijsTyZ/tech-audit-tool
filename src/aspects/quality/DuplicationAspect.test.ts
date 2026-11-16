@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { DuplicationAspect } from './DuplicationAspect';
+import { DuplicationAspect, selectScanPaths } from './DuplicationAspect';
 import { createFakeAuditContext, exited, failedToRun } from '../../testUtils/fakeAuditContext';
 import { type AuditContext, type CommandResult } from '../../types';
 
@@ -58,6 +58,7 @@ describe('DuplicationAspect', () => {
     temporaryDirectories.push(projectRoot);
     return createFakeAuditContext({
       projectRoot,
+      files: ['src/a.ts', 'src/b.ts'],
       commands: async (_command, commandArguments) => {
         const outputDirectory = commandArguments[commandArguments.indexOf('--output') + 1];
         if (outputDirectory !== undefined && report !== undefined) {
@@ -69,7 +70,7 @@ describe('DuplicationAspect', () => {
     });
   };
 
-  it('reports each detected clone and removes the jscpd output directory', async () => {
+  it('reports each detected clone, writing the jscpd report outside the project', async () => {
     const context = await createContext(
       toJscpdReport([
         { firstFile: 'src/a.ts', secondFile: 'src/b.ts', lines: 25 },
@@ -87,7 +88,47 @@ describe('DuplicationAspect', () => {
     });
     expect(result.issues[0]?.details).toContain('src/b.ts:10-35');
     expect(result.score).toBe(96);
-    await expect(fs.access(path.join(context.projectRoot, '.jscpd-output'))).rejects.toThrow();
+    expect(await fs.readdir(context.projectRoot)).toEqual([]);
+  });
+
+  it('runs the jscpd bundled with tech-audit with Node.js, not npx, and removes its output', async () => {
+    let outputDirectory: string | undefined;
+    const context = createFakeAuditContext({
+      files: ['app/a.ts', 'lib/b.js', 'index.ts', 'README.md'],
+      commands: async (command, commandArguments) => {
+        expect(command).toBe(process.execPath);
+        expect(commandArguments[0]).toMatch(/[/\\]node_modules[/\\]jscpd[/\\]bin[/\\]jscpd$/u);
+        expect(commandArguments.slice(1, 4)).toEqual(['app', 'index.ts', 'lib']);
+        outputDirectory = commandArguments[commandArguments.indexOf('--output') + 1];
+        if (outputDirectory !== undefined) {
+          await fs.writeFile(path.join(outputDirectory, 'jscpd-report.json'), toJscpdReport([]));
+        }
+        return exited(0);
+      },
+    });
+
+    const result = await aspect.run(context);
+
+    expect(result.score).toBe(100);
+    expect(outputDirectory?.startsWith(os.tmpdir())).toBe(true);
+    await expect(fs.access(outputDirectory ?? '')).rejects.toThrow();
+  });
+
+  it('does not run jscpd when the project has no JavaScript or TypeScript sources', async () => {
+    let hasRun = false;
+    const context = createFakeAuditContext({
+      files: ['README.md', 'styles/main.css'],
+      commands: () => {
+        hasRun = true;
+        return undefined;
+      },
+    });
+
+    const result = await aspect.run(context);
+
+    expect(hasRun).toBe(false);
+    expect(result.score).toBe(100);
+    expect(result.issues).toEqual([]);
   });
 
   it('ignores clones that originate from node_modules', async () => {
@@ -129,5 +170,19 @@ describe('DuplicationAspect', () => {
 
     expect(result.score).toBe(0);
     expect(result.details).toBe('Could not run jscpd: spawn npx ENOENT');
+  });
+
+  describe('selectScanPaths', () => {
+    it('scans every top-level directory and root file that holds sources', () => {
+      expect(
+        selectScanPaths([
+          'packages/core/src/index.ts',
+          'packages/ui/Button.tsx',
+          'app/page.jsx',
+          'server.mjs',
+          'docs/guide.md',
+        ]),
+      ).toEqual(['app', 'packages', 'server.mjs']);
+    });
   });
 });
