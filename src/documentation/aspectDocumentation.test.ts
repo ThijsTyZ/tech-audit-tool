@@ -34,6 +34,8 @@ const documented = (
   isAiOnly: false,
   aiMode: undefined,
   isResultCacheable: true,
+  cacheInputs: [],
+  cacheTtlMs: undefined,
   extension: undefined,
   ...overrides,
 });
@@ -198,5 +200,22 @@ describe('page completeness checks', () => {
     for (const aspect of registry) {
       expect(categoryLabels[aspect.category]).toBeTruthy();
     }
+  });
+
+  it('describes what invalidates a cached result', () => {
+    const page = renderAspectPage(
+      documented(createAspect({}), {
+        aiMode: 'optional',
+        cacheInputs: ['git-head'],
+        cacheTtlMs: 24 * 60 * 60 * 1000,
+      }),
+    );
+
+    expect(page).toContain(
+      '| Result caching | Cached between runs; re-runs after a new commit (`HEAD` moved) or a change of AI provider, model or effort; expires after 24 hours |',
+    );
+    expect(renderAspectPage(documented(createAspect({})))).toContain(
+      '| Result caching | Cached between runs |',
+    );
   });
 });

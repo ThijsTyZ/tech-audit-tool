@@ -3,6 +3,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import {
+  type AspectCacheInput,
   type AuditAspect,
   type AuditConfig,
   type AuditResult,
@@ -11,6 +12,7 @@ import {
   type AuditCategory,
   type AspectId,
   type AspectTiming,
+  type CachedAspect,
   type FailedAspect,
   type SkippedAspect,
 } from '../types';
@@ -20,12 +22,58 @@ import { applyDiffAwareness } from './DiffAwareness';
 import { computeProductionReadiness } from './ProductionReadinessCalculator';
 import { computeQualityDebt } from './QualityDebt';
 import { runWithSharedParseCache } from '../utils/astParser';
-import { computeConfigHash, computeFileSetHash, type ResultCache } from '../utils/resultCache';
+import {
+  computeConfigHash,
+  computeFileSetHash,
+  computeInputsHash,
+  formatCacheAge,
+  type ResultCache,
+  type ResultCacheKey,
+} from '../utils/resultCache';
 
 interface CacheContext {
   readonly cache: ResultCache;
   readonly fileSetHash: string;
   readonly configHash: string;
+  /** Resolves an extra cache input (git `HEAD`, AI model) once per run. */
+  readonly resolveInput: (input: AspectCacheInput) => Promise<string>;
+  /** Cache hits of this run, by aspect index, for `AuditResult.cachedAspects`. */
+  readonly hitSlots: Array<CachedAspect | undefined>;
+}
+
+/** Stands in for a cache input that has no value, e.g. `HEAD` outside a git repository. */
+const absentCacheInput = 'none';
+
+async function resolveGitHead(context: AuditContext): Promise<string> {
+  const { stdout, exitCode } = await context.runCommand('git', ['rev-parse', 'HEAD']);
+  const head = stdout.trim();
+  return exitCode === 0 && head !== '' ? head : absentCacheInput;
+}
+
+function describeAiConfiguration(context: AuditContext): string {
+  const { aiService } = context;
+  if (aiService === undefined) return absentCacheInput;
+  return aiService.describeConfiguration?.() ?? `custom:${aiService.constructor.name}`;
+}
+
+/** The cache key of one aspect: the run-wide hashes plus the aspect's own extra inputs. */
+async function cacheKeyFor(
+  aspect: AuditAspect,
+  cacheContext: CacheContext,
+): Promise<ResultCacheKey> {
+  const inputs = new Set<AspectCacheInput>(aspect.cacheInputs);
+  // An AI aspect's result depends on the provider and model, whether it says so or not.
+  if (aspect.aiMode !== undefined) inputs.add('ai-model');
+
+  const values: Record<string, string> = {};
+  for (const input of inputs) {
+    values[input] = await cacheContext.resolveInput(input);
+  }
+  return {
+    fileSetHash: cacheContext.fileSetHash,
+    configHash: cacheContext.configHash,
+    inputsHash: computeInputsHash(values),
+  };
 }
 
 export interface AuditRunnerOptions {
@@ -242,6 +290,8 @@ export class AuditRunner {
       this.runAspectsParallel(context, concurrency, cacheContext, timingSlots, aiUsageTracker),
     );
     const aiUsage = aiUsageTracker?.report();
+    const cachedAspects =
+      cacheContext?.hitSlots.filter((hit): hit is CachedAspect => hit !== undefined) ?? [];
     // The security score cap must see original severities: diff-aware demotion is a
     // PR-mode reporting concern and must not let a critical security issue escape the
     // cap just because it sits outside the diff.
@@ -291,6 +341,7 @@ export class AuditRunner {
       ...(qualityDebt === undefined ? {} : { qualityDebt }),
       ...(skippedAspects.length === 0 ? {} : { skippedAspects }),
       ...(failedAspects.length === 0 ? {} : { failedAspects }),
+      ...(cachedAspects.length === 0 ? {} : { cachedAspects }),
       ...(aiUsage === undefined ? {} : { aiUsage }),
       ...(timingSlots === undefined
         ? {}
@@ -327,7 +378,20 @@ export class AuditRunner {
 
     const fileSetHash = await computeFileSetHash(context, context.files);
     const configHash = computeConfigHash(context.config);
-    return { cache, fileSetHash, configHash };
+    const resolvedInputs = new Map<AspectCacheInput, Promise<string>>();
+    const resolveInput = (input: AspectCacheInput): Promise<string> => {
+      let value = resolvedInputs.get(input);
+      if (value === undefined) {
+        value =
+          input === 'git-head'
+            ? resolveGitHead(context)
+            : Promise.resolve(describeAiConfiguration(context));
+        resolvedInputs.set(input, value);
+      }
+      return value;
+    };
+    const hitSlots = Array.from<CachedAspect | undefined>({ length: this.aspects.length });
+    return { cache, fileSetHash, configHash, resolveInput, hitSlots };
   }
 
   private async runAspectsParallel(
@@ -486,13 +550,24 @@ export class AuditRunner {
     const position = `${(index + 1).toString()}/${total.toString()}`;
 
     const isCacheable = aspect.isResultCacheable !== false;
-    const cached = isCacheable
-      ? cacheContext?.cache.get(aspect.id, cacheContext.fileSetHash, cacheContext.configHash)
-      : undefined;
-    if (cached !== undefined) {
-      console.log(`Using cached result for aspect ${position}: ${aspect.name}`);
+    const cacheKey =
+      isCacheable && cacheContext !== undefined
+        ? await cacheKeyFor(aspect, cacheContext)
+        : undefined;
+    const cached =
+      cacheKey === undefined
+        ? undefined
+        : cacheContext?.cache.get(aspect.id, cacheKey, aspect.cacheTtlMs);
+    if (cached !== undefined && cacheContext !== undefined) {
+      const age = formatCacheAge(cached.cachedAtMs, Date.now());
+      console.log(`Using cached result for aspect ${position}: ${aspect.name} (cached ${age} ago)`);
       if (timingSlots !== undefined) timingSlots[index] = cachedAspectTiming(aspect);
-      return { result: cached };
+      cacheContext.hitSlots[index] = {
+        aspectId: aspect.id,
+        aspectName: aspect.name,
+        cachedAt: new Date(cached.cachedAtMs).toISOString(),
+      };
+      return { result: cached.result };
     }
 
     const aiSetup = this.aspectContextFor(aspect, context, aiUsageTracker);
@@ -535,13 +610,8 @@ export class AuditRunner {
         `Completed aspect ${position}: ${aspect.name} (score: ${result.score.toString()})`,
       );
       // A result the AI budget cut short must not be reused by a run that has budget left.
-      if (isCacheable && aiUsageTracker?.isLimited(aspect.id) !== true) {
-        cacheContext?.cache.set(
-          aspect.id,
-          cacheContext.fileSetHash,
-          cacheContext.configHash,
-          result,
-        );
+      if (cacheKey !== undefined && aiUsageTracker?.isLimited(aspect.id) !== true) {
+        cacheContext?.cache.set(aspect.id, cacheKey, result);
       }
       return { result };
     } catch (error: unknown) {

@@ -17,6 +17,10 @@ export class GeminiService implements AiService {
     this.model = process.env['GEMINI_MODEL'] ?? 'gemini-2.5-flash';
   }
 
+  public describeConfiguration(): string {
+    return `gemini:${this.model}:${this.effort}`;
+  }
+
   public setModel(model: string): void {
     this.model = model;
   }

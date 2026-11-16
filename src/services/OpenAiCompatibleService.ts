@@ -25,13 +25,21 @@ export class OpenAiCompatibleService implements AiService {
   private model: string | undefined;
   private effort: AiEffort = defaultEffort;
 
-  public constructor(apiKey: string, baseUrl: string) {
+  public constructor(
+    apiKey: string,
+    private readonly baseUrl: string,
+  ) {
     this.client = new OpenAI({
       apiKey,
       baseURL: baseUrl,
     });
     this.model =
       firstNonBlank(process.env['OPENAI_COMPATIBLE_MODEL']) ?? getDefaultModelForBaseUrl(baseUrl);
+  }
+
+  public describeConfiguration(): string {
+    // Each server maps model ids to its own models, so the base URL is part of the identity.
+    return `openai-compatible(${this.baseUrl}):${this.model ?? 'default'}:${this.effort}`;
   }
 
   public setModel(model: string): void {

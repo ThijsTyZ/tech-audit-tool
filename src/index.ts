@@ -53,6 +53,7 @@ export { OllamaService } from './services/OllamaService';
 export { OpenAiCompatibleService } from './services/OpenAiCompatibleService';
 export { OpenAiService } from './services/OpenAiService';
 export {
+  type AspectCacheInput,
   type AspectId,
   type AspectResult,
   type AiAspectUsage,
@@ -77,6 +78,7 @@ export {
   type BundleBudgetConfig,
   type BundleBudgetEntry,
   type CacheConfig,
+  type CachedAspect,
   type CategoryWeights,
   type CodeContext,
   type CodeContextLine,

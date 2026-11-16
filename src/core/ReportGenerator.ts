@@ -15,6 +15,7 @@ import { formatCount, formatUsd } from './AiUsageTracker';
 import { type AspectDelta, type ScoreComparison } from './ScoreHistory';
 import { formatCost } from './TechDebt';
 import { describePullRequestDiffBase } from '../utils/pullRequestDiffBase';
+import { formatCacheAge } from '../utils/resultCache';
 
 /** One table row of the AI usage section: calls, tokens and estimated cost. */
 function formatAiUsageRow(label: string, usage: AiUsageTotals, suffix = ''): string {
@@ -60,6 +61,7 @@ export const reportGenerator = {
     // unavailable); neither is part of the score
     this.addFailedAspectsSection(lines, result);
     this.addSkippedAspectsSection(lines, result);
+    this.addCachedAspectsSection(lines, result);
 
     // Trend comparison
     if (scoreComparison !== undefined) {
@@ -685,6 +687,27 @@ export const reportGenerator = {
         (aspect) =>
           `| ${this.escapeTableCell(aspect.aspectName)} | ${this.escapeTableCell(aspect.reason)} |`,
       ),
+      '',
+    );
+  },
+
+  addCachedAspectsSection(lines: Array<string>, result: AuditResult, nowMs = Date.now()): void {
+    const cached = result.cachedAspects;
+    if (cached === undefined || cached.length === 0) {
+      return;
+    }
+
+    lines.push(
+      '## ♻️ Cached Aspects',
+      '',
+      'Nothing these aspects depend on changed since an earlier run, so their results were reused from the result cache instead of being re-run (`--no-cache` re-runs everything).',
+      '',
+      '| Aspect | Cached |',
+      '|---|---|',
+      ...cached.map((aspect) => {
+        const age = formatCacheAge(Date.parse(aspect.cachedAt), nowMs);
+        return `| ${this.escapeTableCell(aspect.aspectName)} | ${age} ago (${aspect.cachedAt}) |`;
+      }),
       '',
     );
   },

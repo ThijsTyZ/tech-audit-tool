@@ -1,6 +1,7 @@
 import { Node, SyntaxKind, type MethodDeclaration, type VariableDeclaration } from 'ts-morph';
 
 import {
+  type AspectCacheInput,
   type AspectId,
   type AspectResult,
   type AuditAspect,
@@ -16,6 +17,7 @@ import {
   filterSourceFiles,
   toRelativePosixPath,
 } from '../../utils/fileFilters';
+import { timeDependentCacheTtlMs } from '../../utils/resultCache';
 
 const sourceExtensions = ['.ts', '.tsx', '.js', '.jsx'];
 const adrDirectorySegments = new Set(['adr', 'adrs', 'decisions']);
@@ -668,6 +670,8 @@ export class OnboardingReadinessAspect implements AuditAspect {
   public readonly id = 'onboarding-readiness' as AspectId;
   public readonly name = 'Onboarding Readiness';
   public readonly aiMode = 'optional' as const;
+  public readonly cacheInputs: ReadonlyArray<AspectCacheInput> = ['git-head'];
+  public readonly cacheTtlMs = timeDependentCacheTtlMs;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

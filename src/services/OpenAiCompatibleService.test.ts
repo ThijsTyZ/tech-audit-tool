@@ -113,4 +113,16 @@ describe('OpenAiCompatibleService', () => {
 
     expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'local-model' }));
   });
+
+  describe('describeConfiguration', () => {
+    it('includes the endpoint, so the same model name on another endpoint is a different model', () => {
+      const first = new OpenAiCompatibleService('compatible-key', 'https://server-a.example/v1');
+      const second = new OpenAiCompatibleService('compatible-key', 'https://server-b.example/v1');
+      first.setModel('shared-name');
+      second.setModel('shared-name');
+
+      expect(first.describeConfiguration()).toContain('https://server-a.example/v1');
+      expect(first.describeConfiguration()).not.toBe(second.describeConfiguration());
+    });
+  });
 });

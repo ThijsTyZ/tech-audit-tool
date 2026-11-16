@@ -222,6 +222,16 @@ describe('OllamaService', () => {
     });
   });
 
+  describe('describeConfiguration', () => {
+    it('includes the server URL, so the same tag on another server is a different model', () => {
+      const first = new OllamaService('http://host-a:11434');
+      const second = new OllamaService('http://host-b:11434');
+
+      expect(first.describeConfiguration()).toContain('http://host-a:11434');
+      expect(first.describeConfiguration()).not.toBe(second.describeConfiguration());
+    });
+  });
+
   describe('setModel', () => {
     it('stores the model and uses it in subsequent generate calls', async () => {
       const fetchMock = vi.fn().mockResolvedValue({

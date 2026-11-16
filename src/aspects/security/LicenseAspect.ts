@@ -9,10 +9,12 @@ import {
   type AuditContext,
   type AuditIssue,
 } from '../../types';
+import { timeDependentCacheTtlMs } from '../../utils/resultCache';
 
 export class LicenseAspect implements AuditAspect {
   public readonly id = 'license-check' as AspectId;
   public readonly name = 'License Compliance Check';
+  public readonly cacheTtlMs = timeDependentCacheTtlMs;
 
   private readonly allowedLicenses = new Set([
     'MIT',
