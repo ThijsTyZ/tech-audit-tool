@@ -85,4 +85,24 @@ describe('AzureOpenAiService', () => {
     const result = await service.generate('Hello');
     expect(result).toBe('azure response');
   });
+
+  describe('describeConfiguration', () => {
+    it('includes the endpoint, so the same model name on another endpoint is a different model', () => {
+      const first = new AzureOpenAiService(
+        'azure-key',
+        'https://resource-a.openai.azure.com/openai/v1',
+      );
+      const second = new AzureOpenAiService(
+        'azure-key',
+        'https://resource-b.openai.azure.com/openai/v1',
+      );
+      first.setModel('shared-name');
+      second.setModel('shared-name');
+
+      expect(first.describeConfiguration()).toContain(
+        'https://resource-a.openai.azure.com/openai/v1',
+      );
+      expect(first.describeConfiguration()).not.toBe(second.describeConfiguration());
+    });
+  });
 });

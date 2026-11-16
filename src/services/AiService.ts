@@ -33,7 +33,8 @@ export interface AiService {
    */
   generateWithUsage?: (prompt: string, systemPrompt?: string) => Promise<AiGeneration>;
   /**
-   * Identifies the provider, model and effort this service currently uses, joined by colons.
+   * Identifies the provider, model and effort this service currently uses, joined by colons;
+   * self-hosted and resource-scoped providers include their endpoint, where model names are local.
    * The result cache keys AI aspect results on it, so switching model re-runs them. Optional,
    * so custom services keep working; without it the result cache falls back to the class
    * name, which does not notice a model switch.

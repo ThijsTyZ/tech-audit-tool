@@ -13,7 +13,10 @@ export class AzureOpenAiService implements AiService {
   private model: string;
   private effort: AiEffort = defaultEffort;
 
-  public constructor(apiKey: string, endpoint: string) {
+  public constructor(
+    apiKey: string,
+    private readonly endpoint: string,
+  ) {
     this.client = new OpenAI({
       apiKey,
       baseURL: endpoint,
@@ -22,7 +25,8 @@ export class AzureOpenAiService implements AiService {
   }
 
   public describeConfiguration(): string {
-    return `azure-openai:${this.model}:${this.effort}`;
+    // Deployment names are local to an Azure resource, so the endpoint is part of the identity.
+    return `azure-openai(${this.endpoint}):${this.model}:${this.effort}`;
   }
 
   public setModel(model: string): void {
