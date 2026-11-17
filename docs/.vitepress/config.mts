@@ -40,6 +40,7 @@ export default defineConfig({
             { text: 'Programmatic API', link: '/guide/programmatic-api' },
             { text: 'Custom rules', link: '/guide/custom-rules' },
             { text: 'Plugins', link: '/guide/plugins' },
+            { text: 'Trust model', link: '/guide/trust-model' },
           ],
         },
       ],

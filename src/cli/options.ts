@@ -37,6 +37,12 @@ export interface CliOptions {
   repo?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --install-deps flag
   installDeps?: boolean;
+  /** `--config-from-head`: gate a PR with its own configuration instead of the base's. */
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --config-from-head flag
+  configFromHead?: boolean;
+  /** `--allow-plugins`: load configured plugins in a PR review. */
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --allow-plugins flag
+  allowPlugins?: boolean;
   level?: string;
   levelFilter?: ReadonlyArray<Severity>;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --review flag

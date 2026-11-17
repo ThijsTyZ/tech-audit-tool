@@ -8,6 +8,7 @@ import { filterAspectsByConfig } from '../cli/aspectSelection';
 import { postToAzureDevOps } from '../cli/azureDevOpsPullRequest';
 import { postToBitbucket } from '../cli/bitbucketPullRequest';
 import { setPullRequestCommitStatus } from '../cli/commitStatus';
+import { resolveConfigFileReader } from '../cli/configSource';
 import { ingestFalsePositiveMarksFromPr } from '../cli/falsePositiveMarks';
 import {
   applyAspectFailureGate,
@@ -187,7 +188,11 @@ async function buildAuditContext(
     options.pullRequestHead,
   );
 
-  const rawConfig = await loadConfig(project.path);
+  const rawConfig = await loadConfig(
+    project.path,
+    undefined,
+    await resolveConfigFileReader(project.path, options),
+  );
   const loadedConfig = applyDiffAwareToConfig(rawConfig, options, context.isPullRequestMode);
 
   context.config = loadedConfig;
@@ -332,7 +337,9 @@ export async function auditProject(
     ),
   );
 
-  const rawConfig = await loadConfig(project.path);
+  // In a PR review: the base's configuration, baseline and false positives (see configSource).
+  const readConfigFile = await resolveConfigFileReader(project.path, options);
+  const rawConfig = await loadConfig(project.path, undefined, readConfigFile);
   const config = applyAiBudgetOption(
     applyConcurrencyOption(
       applyDiffAwareToConfig(rawConfig, options, Boolean(options.pullRequestBase)),
@@ -421,7 +428,11 @@ export async function auditProject(
   let result = baseResult;
 
   const { loadBaselineFingerprints, applyBaselineSuppression } = await import('../core/Baseline');
-  const baselinedFingerprints = await loadBaselineFingerprints(project.path, baselinePath);
+  const baselinedFingerprints = await loadBaselineFingerprints(
+    project.path,
+    baselinePath,
+    readConfigFile,
+  );
   if (baselinedFingerprints !== undefined && baselinedFingerprints.size > 0) {
     const suppression = applyBaselineSuppression(result, baselinedFingerprints);
     result = suppression.result;
@@ -433,13 +444,19 @@ export async function auditProject(
   }
 
   const falsePositivesPath = options.falsePositives ?? config.falsePositives?.path;
-  if (result.isPullRequestMode && options.pullRequestNumber !== undefined) {
-    await ingestFalsePositiveMarksFromPr(project, options, falsePositivesPath);
-  }
+  const ingestedEntries =
+    result.isPullRequestMode && options.pullRequestNumber !== undefined
+      ? await ingestFalsePositiveMarksFromPr(project, options, falsePositivesPath)
+      : [];
   const { loadFalsePositives, applyFalsePositiveSuppression } =
     await import('../core/FalsePositives');
-  const falsePositiveEntries = await loadFalsePositives(project.path, falsePositivesPath);
-  if (falsePositiveEntries !== undefined && falsePositiveEntries.length > 0) {
+  // The marks made on this PR are written to the working tree, which a PR gated by its base
+  // does not read; add them explicitly (a duplicate fingerprint suppresses nothing extra).
+  const falsePositiveEntries = [
+    ...((await loadFalsePositives(project.path, falsePositivesPath, readConfigFile)) ?? []),
+    ...ingestedEntries,
+  ];
+  if (falsePositiveEntries.length > 0) {
     const suppression = applyFalsePositiveSuppression(result, falsePositiveEntries);
     result = suppression.result;
     if (suppression.suppressedCount > 0) {

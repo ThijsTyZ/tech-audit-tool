@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { mergeConfigWithProfile } from '../config/profiles';
@@ -22,6 +21,11 @@ import {
 } from '../types';
 import { validateCustomRules } from './customRulesConfig';
 import { resolveLayeredConfig } from './policyResolver';
+import {
+  isFileNotFoundError,
+  type ProjectFileReader,
+  readFromWorkingTree,
+} from './projectFileReader';
 
 const defaultConfigFile = '.techauditrc.json';
 const configFiles = [defaultConfigFile];
@@ -1294,8 +1298,9 @@ async function resolveConfig(
   rawConfig: AuditConfig,
   configPath: string,
   projectRoot: string,
+  readFile: ProjectFileReader,
 ): Promise<AuditConfig> {
-  const layered = await resolveLayeredConfig(rawConfig, configPath, projectRoot);
+  const layered = await resolveLayeredConfig(rawConfig, configPath, projectRoot, readFile);
   const config = validateAndSanitizeConfig(layered, configPath);
 
   if (config.profile === undefined) {
@@ -1314,21 +1319,21 @@ async function resolveConfig(
 /**
  * Loads the project's `.techauditrc.json`. `overrides` are shallow-merged into the raw file
  * before `extends` and the profile are resolved, so an overridden `profile` or `extends` takes
- * full effect.
+ * full effect. `readFile` reads the config and its `extends` policies: the working tree by
+ * default, or a commit (see `createCommitFileReader`) for a PR gated by its base.
  */
 export async function loadConfig(
   projectRoot: string,
   overrides?: AuditConfig,
+  readFile: ProjectFileReader = readFromWorkingTree,
 ): Promise<AuditConfig> {
   for (const configFile of configFiles) {
     const configPath = path.join(projectRoot, configFile);
     try {
-      await fs.access(configPath);
-      const content = await fs.readFile(configPath);
-      const parsed = JSON.parse(content.toString()) as AuditConfig;
-      return await resolveConfig({ ...parsed, ...overrides }, configPath, projectRoot);
+      const parsed = JSON.parse(await readFile(configPath)) as AuditConfig;
+      return await resolveConfig({ ...parsed, ...overrides }, configPath, projectRoot, readFile);
     } catch (error) {
-      if ((error as { code?: string }).code !== 'ENOENT') {
+      if (!isFileNotFoundError(error)) {
         console.warn(`Warning: Failed to parse configuration file at ${configPath}:`, error);
       }
     }
@@ -1337,5 +1342,5 @@ export async function loadConfig(
   if (overrides === undefined) {
     return {};
   }
-  return resolveConfig(overrides, path.join(projectRoot, defaultConfigFile), projectRoot);
+  return resolveConfig(overrides, path.join(projectRoot, defaultConfigFile), projectRoot, readFile);
 }

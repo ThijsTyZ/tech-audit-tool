@@ -21,6 +21,7 @@ import { DataFlowAspect } from '../aspects/privacy/DataFlowAspect';
 import { PrivacyPatternsAspect } from '../aspects/privacy/PrivacyPatternsAspect';
 import { BranchHygieneAspect } from '../aspects/process/BranchHygieneAspect';
 import { CommitMessageQualityAspect } from '../aspects/process/CommitMessageQualityAspect';
+import { GateConfigChangesAspect } from '../aspects/process/GateConfigChangesAspect';
 import { GeneratedFileEditsAspect } from '../aspects/process/GeneratedFileEditsAspect';
 import { GitHooksAspect } from '../aspects/process/GitHooksAspect';
 import { PipelineAspect } from '../aspects/process/PipelineAspect';
@@ -381,6 +382,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'process',
     isPullRequestRelevant: true,
     create: () => new GeneratedFileEditsAspect(),
+  },
+  {
+    id: 'gate-config-changes' as AspectId,
+    name: 'Gate Configuration Changes',
+    description:
+      'Flags PRs that change .techauditrc.json, the baseline, the false-positive file or local plugins',
+    value: 'gate-config-changes',
+    category: 'process',
+    isPullRequestRelevant: true,
+    create: () => new GateConfigChangesAspect(),
   },
   {
     id: 'pr-size' as AspectId,

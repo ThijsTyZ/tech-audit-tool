@@ -1,6 +1,7 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { type ProjectFileReader, readFromWorkingTree } from './projectFileReader';
 import { type AspectResult, type AuditResult } from '../types';
 import { computeIssueFingerprint } from '../utils/issueFingerprint';
 
@@ -65,11 +66,12 @@ export async function writeBaseline(
 export async function loadBaselineFingerprints(
   projectRoot: string,
   baselinePath?: string,
+  readProjectFile: ProjectFileReader = readFromWorkingTree,
 ): Promise<ReadonlySet<string> | undefined> {
   const filePath = resolveBaselinePath(projectRoot, baselinePath);
   let content: string;
   try {
-    content = await readFile(filePath, 'utf8');
+    content = await readProjectFile(filePath);
   } catch {
     return undefined;
   }
