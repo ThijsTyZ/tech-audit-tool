@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.8.2](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.8.1...v1.8.2) (2026-11-17)
+
+
+### Bug Fixes
+
+* address Copilot review feedback on AI cache identity ([5572a98](https://github.com/ThijsTyZ/tech-audit-tool/commit/5572a9886a82088952808f87a51663fb35ab2023))
+* address Copilot review feedback on bundled tool runs ([139ab61](https://github.com/ThijsTyZ/tech-audit-tool/commit/139ab610bbec45cecd0a60428f06b0aed07aa01b))
+* address Copilot review feedback on commit status without a score ([8d2f4c1](https://github.com/ThijsTyZ/tech-audit-tool/commit/8d2f4c1c2b0912e07af9bde1b9eb13b88d43d556))
+* address Copilot review feedback on incomplete audits ([0cbeefe](https://github.com/ThijsTyZ/tech-audit-tool/commit/0cbeefe1266d8daad78e93572b4a504d4641ab31))
+* keep failed aspects out of the score and gate on them explicitly ([#349](https://github.com/ThijsTyZ/tech-audit-tool/issues/349)) ([afdd1e2](https://github.com/ThijsTyZ/tech-audit-tool/commit/afdd1e2bdd27d91776a6ba4dd502a4dd7e121ffd))
+* run bundled tools from the tool's own install instead of npx ([6b1ad01](https://github.com/ThijsTyZ/tech-audit-tool/commit/6b1ad017bc9d748f673ef945ab2a91cb11bdb881)), closes [#336](https://github.com/ThijsTyZ/tech-audit-tool/issues/336)
+* run bundled tools from the tool's own install instead of npx ([#352](https://github.com/ThijsTyZ/tech-audit-tool/issues/352)) ([b94f36b](https://github.com/ThijsTyZ/tech-audit-tool/commit/b94f36ba19b5d0c517141d7f44af23e7ddf5e27e))
+* stop the result cache from serving stale results ([270190d](https://github.com/ThijsTyZ/tech-audit-tool/commit/270190df5f24073d79c3580d89d93f8efa6b71db)), closes [#335](https://github.com/ThijsTyZ/tech-audit-tool/issues/335)
+* stop the result cache from serving stale results ([#351](https://github.com/ThijsTyZ/tech-audit-tool/issues/351)) ([fbf2caa](https://github.com/ThijsTyZ/tech-audit-tool/commit/fbf2caa88077375292c53e99554e475e69140734))
+
 ## [1.8.1](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.8.0...v1.8.1) (2026-11-14)
 
 
