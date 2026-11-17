@@ -150,8 +150,8 @@ nothing into the audited project, apart from the files `sbom` and `bundle-budget
 to produce: jscpd's report and the `.tsbuildinfo` of an incremental `tsc --noEmit` go to an OS
 temp directory. `duplication` only counts clones in files the audit includes, so `.gitignore`d
 and excluded files do not lower its score. A run in which every aspect was skipped or failed has
-no score: it is not held against `--fail-under` and leaves the badge, score history and baseline
-untouched.
+no score: it is not held against `--fail-under` (also not by `--set-commit-status`, which reports
+"No score" instead of 0) and leaves the badge, score history and baseline untouched.
 
 ## Usage
 
