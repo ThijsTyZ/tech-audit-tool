@@ -50,7 +50,8 @@ const ignoredPatterns = '**/node_modules/**,**/dist/**,**/coverage/**,**/*.test.
 /**
  * The paths jscpd scans: the top-level directories that hold sources, plus sources at the
  * project root. Derived from `context.files`, so any layout (`src/`, `app/`, `lib/`,
- * `packages/*`) is scanned, and gitignored files are not.
+ * `packages/*`) is scanned. A directory can also hold files the audit excludes; jscpd skips
+ * gitignored ones itself, and {@link countedSourceFiles} drops clones in the others.
  */
 export function selectScanPaths(files: ReadonlyArray<string>): ReadonlyArray<string> {
   const scanPaths = new Set<string>();
@@ -60,6 +61,24 @@ export function selectScanPaths(files: ReadonlyArray<string>): ReadonlyArray<str
     scanPaths.add(topLevel);
   }
   return [...scanPaths].toSorted((a, b) => a.localeCompare(b));
+}
+
+/**
+ * The audited sources a clone may be reported in: `context.files` (which honours `.gitignore`
+ * and the configured exclusions) narrowed to the sources jscpd checks, without tests.
+ */
+export function countedSourceFiles(files: ReadonlyArray<string>): ReadonlySet<string> {
+  return new Set(
+    files
+      .filter((file) => sourceFilePattern.test(file) && !/\.(?:test|spec)\./u.test(file))
+      .map((file) => file.replaceAll('\\', '/')),
+  );
+}
+
+/** A file name from the jscpd report as a project-relative path with forward slashes. */
+function toProjectPath(projectRoot: string, fileName: string): string {
+  const relativePath = path.isAbsolute(fileName) ? path.relative(projectRoot, fileName) : fileName;
+  return relativePath.replaceAll('\\', '/').replace(/^\.\//u, '');
 }
 
 export class DuplicationAspect implements AuditAspect {
@@ -81,7 +100,24 @@ export class DuplicationAspect implements AuditAspect {
 
     try {
       const output = await this.runJscpd(context, scanPaths);
-      const detectedClones = output.duplicates ?? [];
+      const countedFiles = countedSourceFiles(context.files);
+      // A scanned directory can hold files the audit excludes; their clones do not count.
+      const detectedClones = (output.duplicates ?? [])
+        .map((clone) => ({
+          ...clone,
+          firstFile: {
+            ...clone.firstFile,
+            name: toProjectPath(context.projectRoot, clone.firstFile.name),
+          },
+          secondFile: {
+            ...clone.secondFile,
+            name: toProjectPath(context.projectRoot, clone.secondFile.name),
+          },
+        }))
+        .filter(
+          (clone) =>
+            countedFiles.has(clone.firstFile.name) && countedFiles.has(clone.secondFile.name),
+        );
       const { issues, score, summary } = this.processClones(detectedClones);
 
       return {
@@ -127,6 +163,7 @@ export class DuplicationAspect implements AuditAspect {
         ...scanPaths,
         '--ignore',
         ignoredPatterns,
+        '--gitignore',
         '--min-lines',
         '20',
         '--reporters',
@@ -170,7 +207,6 @@ export class DuplicationAspect implements AuditAspect {
 
     const issues: Array<AuditIssue> = [];
     for (const clone of detectedClones) {
-      if (clone.firstFile.name.includes('node_modules')) continue;
       issues.push({
         severity: 'medium',
         message: `Found ${clone.lines} lines of duplicated code.`,
@@ -179,14 +215,6 @@ export class DuplicationAspect implements AuditAspect {
         recommendation:
           'Refactor the duplicated code into a shared function or component to reduce maintenance burden and improve consistency.',
       });
-    }
-
-    if (issues.length === 0) {
-      return {
-        issues: [],
-        score: 100,
-        summary: 'No significant code duplication found (filtered).',
-      };
     }
 
     return {

@@ -147,7 +147,11 @@ audited project — its TypeScript compiler (`typescript`) and its ESLint (`esli
 from the project's `node_modules` (or a parent's, for hoisted workspaces); when the project has not
 installed them, the aspect is listed under "Skipped Aspects" with the reason. Aspects write
 nothing into the audited project, apart from the files `sbom` and `bundle-budget` are configured
-to produce.
+to produce: jscpd's report and the `.tsbuildinfo` of an incremental `tsc --noEmit` go to an OS
+temp directory. `duplication` only counts clones in files the audit includes, so `.gitignore`d
+and excluded files do not lower its score. A run in which every aspect was skipped or failed has
+no score: it is not held against `--fail-under` and leaves the badge, score history and baseline
+untouched.
 
 ## Usage
 

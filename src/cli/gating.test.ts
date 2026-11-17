@@ -175,6 +175,24 @@ describe('aspect failure gate', () => {
       expect(process.exitCode).toBeUndefined();
     });
 
+    it('does not hold the placeholder score of a run whose aspects were all skipped against --fail-under', () => {
+      const allSkipped: AuditResult = {
+        ...makeResult(undefined, false),
+        skippedAspects: [
+          {
+            aspectId: 'eslint' as AspectId,
+            aspectName: 'ESLint Configuration',
+            reason: 'ESLint is not installed in the project',
+          },
+        ],
+      };
+
+      applyFailUnderThreshold(allSkipped, { failUnder: '95' });
+
+      expect(hasNoAuditResult(allSkipped)).toBe(true);
+      expect(process.exitCode).toBeUndefined();
+    });
+
     it('keeps exit code 1 of a run that already failed on its score', () => {
       applyFailUnderThreshold(makeResult(), { failUnder: '95' });
       applyAspectFailureGate({ blocking: [failedSecurityAspect], warned: [] });
