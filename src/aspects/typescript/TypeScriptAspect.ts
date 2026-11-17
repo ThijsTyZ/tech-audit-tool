@@ -1,4 +1,7 @@
 import JSON5 from 'json5';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
 import { AspectSkippedError } from '../../core/AspectSkippedError';
 import {
@@ -8,6 +11,7 @@ import {
   type AuditIssue,
   type Severity,
   type AspectId,
+  type CommandResult,
 } from '../../types';
 import { findLineOfJsonKey } from '../../utils/lineFinder';
 import { projectToolInvocation, type ToolInvocation } from '../../utils/toolBinaries';
@@ -196,8 +200,22 @@ export class TypeScriptAspect implements AuditAspect {
     compiler: ToolInvocation,
     issues: Array<AuditIssue>,
   ): Promise<number> {
-    // tsc exits with a non-zero code when it finds errors, and prints them to stdout.
-    const result = await context.runCommand(compiler.command, compiler.commandArguments);
+    // An `incremental` or `composite` tsconfig makes `tsc --noEmit` write a .tsbuildinfo next
+    // to it; point that file at an OS temp directory so nothing is written into the project.
+    // `--incremental` is what allows `--tsBuildInfoFile` for a project that is not incremental.
+    const buildInfoDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'tech-audit-tsc-'));
+    let result: CommandResult;
+    try {
+      // tsc exits with a non-zero code when it finds errors, and prints them to stdout.
+      result = await context.runCommand(compiler.command, [
+        ...compiler.commandArguments,
+        '--incremental',
+        '--tsBuildInfoFile',
+        path.join(buildInfoDirectory, 'tsconfig.tsbuildinfo'),
+      ]);
+    } finally {
+      await fs.rm(buildInfoDirectory, { recursive: true, force: true });
+    }
     const output = result.stdout;
     if (result.failure === undefined && output.includes('error TS')) {
       const count = (output.match(/error TS/g) || []).length;

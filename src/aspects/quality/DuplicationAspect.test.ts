@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { DuplicationAspect, selectScanPaths } from './DuplicationAspect';
+import { countedSourceFiles, DuplicationAspect, selectScanPaths } from './DuplicationAspect';
 import { createFakeAuditContext, exited, failedToRun } from '../../testUtils/fakeAuditContext';
 import { type AuditContext, type CommandResult } from '../../types';
 
@@ -53,12 +53,13 @@ describe('DuplicationAspect', () => {
   const createContext = async (
     report: string | undefined,
     outcome: CommandResult = exited(1),
+    files: ReadonlyArray<string> = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'],
   ): Promise<AuditContext> => {
     const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'duplication-aspect-'));
     temporaryDirectories.push(projectRoot);
     return createFakeAuditContext({
       projectRoot,
-      files: ['src/a.ts', 'src/b.ts'],
+      files,
       commands: async (_command, commandArguments) => {
         const outputDirectory = commandArguments[commandArguments.indexOf('--output') + 1];
         if (outputDirectory !== undefined && report !== undefined) {
@@ -99,6 +100,7 @@ describe('DuplicationAspect', () => {
         expect(command).toBe(process.execPath);
         expect(commandArguments[0]).toMatch(/[/\\]node_modules[/\\]jscpd[/\\]bin[/\\]jscpd$/u);
         expect(commandArguments.slice(1, 4)).toEqual(['app', 'index.ts', 'lib']);
+        expect(commandArguments).toContain('--gitignore');
         outputDirectory = commandArguments[commandArguments.indexOf('--output') + 1];
         if (outputDirectory !== undefined) {
           await fs.writeFile(path.join(outputDirectory, 'jscpd-report.json'), toJscpdReport([]));
@@ -144,6 +146,50 @@ describe('DuplicationAspect', () => {
     expect(result.score).toBe(100);
   });
 
+  it('does not count clones in files the audit excludes, though jscpd scanned their directory', async () => {
+    const context = await createContext(
+      toJscpdReport([
+        { firstFile: 'packages/web/index.ts', secondFile: 'packages/generated/api.ts', lines: 30 },
+        { firstFile: 'packages/web/index.ts', secondFile: 'packages/web/copy.ts', lines: 25 },
+      ]),
+      exited(1),
+      ['packages/web/index.ts', 'packages/web/copy.ts'],
+    );
+
+    const result = await aspect.run(context);
+
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.details).toContain('packages/web/copy.ts');
+  });
+
+  it('matches absolute and ./-prefixed report paths to the audited files', async () => {
+    const projectRoot = path.join(os.tmpdir(), 'duplication-paths');
+    const context = createFakeAuditContext({
+      projectRoot,
+      files: ['src/a.ts', 'src/b.ts'],
+      commands: async (_command, commandArguments) => {
+        const outputDirectory = commandArguments[commandArguments.indexOf('--output') + 1] ?? '';
+        await fs.writeFile(
+          path.join(outputDirectory, 'jscpd-report.json'),
+          toJscpdReport([
+            {
+              firstFile: path.join(projectRoot, 'src', 'a.ts'),
+              secondFile: './src/b.ts',
+              lines: 25,
+            },
+          ]),
+        );
+        return exited(1);
+      },
+    });
+
+    const result = await aspect.run(context);
+
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.filePath).toBe('src/a.ts');
+    expect(result.issues[0]?.details).toContain('src/b.ts:10-35');
+  });
+
   it('returns a perfect score when no duplication is found', async () => {
     const context = await createContext(toJscpdReport([]));
 
@@ -170,6 +216,20 @@ describe('DuplicationAspect', () => {
 
     expect(result.score).toBe(0);
     expect(result.details).toBe('Could not run jscpd: spawn npx ENOENT');
+  });
+
+  describe('countedSourceFiles', () => {
+    it('keeps the audited JavaScript and TypeScript sources, without tests', () => {
+      expect([
+        ...countedSourceFiles([
+          'src/a.ts',
+          'src/a.test.ts',
+          'src/b.spec.tsx',
+          'README.md',
+          String.raw`lib\c.js`,
+        ]),
+      ]).toEqual(['src/a.ts', 'lib/c.js']);
+    });
   });
 
   describe('selectScanPaths', () => {
