@@ -100,6 +100,6 @@ A broken plugin never crashes an audit:
 ## Security
 
 Plugins are regular Node.js code and run with the permissions of the process that runs the
-audit, including its tokens and API keys. Only list plugins you trust. In `review-pr` the
-configuration is read from the checked-out pull request, so do not review untrusted pull
-requests with secrets available.
+audit, including its tokens and API keys. Only list plugins you trust. A PR review does not
+load plugins unless `--allow-plugins` is passed, and then only the plugins in the base branch's
+configuration; see the [trust model](./trust-model).

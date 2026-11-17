@@ -33,6 +33,61 @@ function isDirectlyExecutable(command: string): boolean {
   return path.isAbsolute(command) && command.toLowerCase().endsWith('.exe');
 }
 
+/** Runs git in `directory` and returns its stdout. */
+export async function execGit(
+  directory: string,
+  gitArguments: ReadonlyArray<string>,
+): Promise<string> {
+  const execFileAsync = promisify(execFile);
+  const { stdout } = await execFileAsync('git', [...gitArguments], {
+    cwd: directory,
+    maxBuffer: childProcessMaxBuffer,
+  });
+  return stdout;
+}
+
+/** Runs git with the given arguments and returns its stdout. */
+export type GitRunner = (gitArguments: Array<string>) => Promise<string>;
+
+async function resolveCommit(
+  runGit: GitRunner,
+  gitArguments: Array<string>,
+): Promise<string | undefined> {
+  try {
+    const output = await runGit(gitArguments);
+    const commit = output.trim();
+    return commitHashPattern.test(commit) ? commit : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The commit a PR's head is compared against: the merge-base of base and head, or the tip of
+ * the base when no merge-base is found (shallow clone, unrelated histories). `commit` is
+ * undefined when the base ref does not resolve at all.
+ */
+export async function resolvePullRequestDiffBase(
+  runGit: GitRunner,
+  baseRef: string,
+  headRef: string,
+): Promise<PullRequestDiffBase> {
+  const mergeBase = await resolveCommit(runGit, ['merge-base', baseRef, headRef]);
+  if (mergeBase !== undefined) {
+    return { baseRef, headRef, commit: mergeBase, isMergeBase: true };
+  }
+
+  // No common ancestor in the available history (shallow clone, unrelated histories) or
+  // an unknown ref: fall back to the tip of the base, and say so in the report.
+  const baseTip = await resolveCommit(runGit, ['rev-parse', '--verify', `${baseRef}^{commit}`]);
+  return {
+    baseRef,
+    headRef,
+    isMergeBase: false,
+    ...(baseTip === undefined ? {} : { commit: baseTip }),
+  };
+}
+
 export class FileSystemAuditContext implements AuditContext {
   public pullRequestTitle?: string;
   public pullRequestDescription?: string;
@@ -94,7 +149,11 @@ export class FileSystemAuditContext implements AuditContext {
       return undefined;
     }
 
-    this.diffBasePromise ??= this.resolveDiffBase(this.pullRequestBase);
+    this.diffBasePromise ??= resolvePullRequestDiffBase(
+      async (gitArguments) => this.execGitCommand(gitArguments),
+      this.pullRequestBase,
+      this.pullRequestHead,
+    );
     return this.diffBasePromise;
   }
 
@@ -253,12 +312,7 @@ export class FileSystemAuditContext implements AuditContext {
   }
 
   private async execGitCommand(gitArguments: Array<string>): Promise<string> {
-    const execFileAsync = promisify(execFile);
-    const { stdout } = await execFileAsync('git', gitArguments, {
-      cwd: this.projectRoot,
-      maxBuffer: childProcessMaxBuffer,
-    });
-    return stdout;
+    return execGit(this.projectRoot, gitArguments);
   }
 
   /**
@@ -270,34 +324,6 @@ export class FileSystemAuditContext implements AuditContext {
   private async resolveDiffStart(baseRef: string): Promise<string> {
     const diffBase = await this.getPullRequestDiffBase();
     return diffBase?.commit ?? baseRef;
-  }
-
-  private async resolveDiffBase(baseRef: string): Promise<PullRequestDiffBase> {
-    const headRef = this.pullRequestHead;
-    const mergeBase = await this.resolveCommit(['merge-base', baseRef, headRef]);
-    if (mergeBase !== undefined) {
-      return { baseRef, headRef, commit: mergeBase, isMergeBase: true };
-    }
-
-    // No common ancestor in the available history (shallow clone, unrelated histories) or
-    // an unknown ref: fall back to the tip of the base, and say so in the report.
-    const baseTip = await this.resolveCommit(['rev-parse', '--verify', `${baseRef}^{commit}`]);
-    return {
-      baseRef,
-      headRef,
-      isMergeBase: false,
-      ...(baseTip === undefined ? {} : { commit: baseTip }),
-    };
-  }
-
-  private async resolveCommit(gitArguments: Array<string>): Promise<string | undefined> {
-    try {
-      const output = await this.execGitCommand(gitArguments);
-      const commit = output.trim();
-      return commitHashPattern.test(commit) ? commit : undefined;
-    } catch {
-      return undefined;
-    }
   }
 
   private async resolveChangedFiles(gitArguments: Array<string>): Promise<ReadonlyArray<string>> {
