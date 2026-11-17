@@ -43,12 +43,14 @@ export function resolveMinConfidence(
 }
 
 /**
- * True when aspects failed and none produced a result. Such a run has no score at all: its
+ * True when no aspect produced a result, because they failed, were skipped (for example a
+ * project tool that is not installed) or none ran. Such a run has no score at all: its
  * `overallScore` of 0 is a placeholder, not a measurement, so it must not be gated on,
- * published (badge, scorecard, benchmark, notifications) or written to the score history.
+ * published (badge, scorecard, benchmark, notifications), written to the score history or
+ * recorded as the baseline.
  */
 export function hasNoAuditResult(result: AuditResult): boolean {
-  return result.aspects.length === 0 && (result.failedAspects?.length ?? 0) > 0;
+  return result.aspects.length === 0;
 }
 
 export function applyFailUnderThreshold(result: AuditResult, options: CliOptions): void {

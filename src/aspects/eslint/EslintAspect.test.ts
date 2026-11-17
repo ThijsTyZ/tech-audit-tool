@@ -1,28 +1,48 @@
-import { describe, it, expect } from 'vitest';
+import fs from 'node:fs/promises';
+import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 
 import { EslintAspect } from './EslintAspect';
+import { AspectSkippedError } from '../../core/AspectSkippedError';
 import {
   createFakeAuditContext,
   exited,
   failedToRun,
   type FakeCommandOutcome,
 } from '../../testUtils/fakeAuditContext';
+import { createTemporaryProject, installFakePackage } from '../../testUtils/fakeInstalledPackage';
 import { type AuditContext } from '../../types';
 
 describe('EslintAspect', () => {
   const aspect = new EslintAspect();
+  let projectRoot: string;
+  let eslintBin: string;
 
-  /** A project where `npx eslint` ends with `lintOutcome`, like ESLint itself would. */
+  beforeAll(async () => {
+    projectRoot = await createTemporaryProject();
+    eslintBin = await installFakePackage(projectRoot, 'eslint', 'eslint');
+  });
+
+  afterAll(async () => {
+    await fs.rm(projectRoot, { recursive: true, force: true });
+  });
+
+  /**
+   * A project with ESLint installed, where running it ends with `lintOutcome`, like ESLint
+   * itself would. The aspect runs the project's own ESLint script with Node.js.
+   */
   const mockContext = (
     files: Array<string>,
     fileContentMap: Record<string, string>,
     lintOutcome: FakeCommandOutcome = '[]',
   ): AuditContext =>
     createFakeAuditContext({
+      projectRoot,
       files,
       fileContents: fileContentMap,
-      commands: (_command, commandArguments) =>
-        commandArguments.includes('--print-config') ? '{}' : lintOutcome,
+      commands: (command, commandArguments) => {
+        if (command !== process.execPath || commandArguments[0] !== eslintBin) return undefined;
+        return commandArguments.includes('--print-config') ? '{}' : lintOutcome;
+      },
     });
 
   it('should return 0 score if eslint config is missing', async () => {
@@ -96,5 +116,19 @@ describe('EslintAspect', () => {
     const result = await aspect.run(context);
     expect(result.score).toBe(90);
     expect(result.issues[0]?.details).toBe('Oops! Something went wrong!');
+  });
+
+  it('skips the aspect when the project has no ESLint installed, instead of downloading one', async () => {
+    const bareProject = await createTemporaryProject();
+    try {
+      const context = createFakeAuditContext({
+        projectRoot: bareProject,
+        fileContents: { '.eslintrc.js': '{}' },
+      });
+
+      await expect(aspect.run(context)).rejects.toThrow(AspectSkippedError);
+    } finally {
+      await fs.rm(bareProject, { recursive: true, force: true });
+    }
   });
 });

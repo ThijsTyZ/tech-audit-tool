@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 
-import { type BudgetOverrun } from '../cli/gating';
+import { type BudgetOverrun, hasNoAuditResult } from '../cli/gating';
 import { type CliOptions, type ProjectInfo } from '../cli/options';
 import { type AuditResult, type FailedAspect } from '../types';
 
@@ -50,6 +50,51 @@ async function resolveHeadCommitSha(
   return resolveLocalHeadCommitSha(projectPath);
 }
 
+/** The state and description of the commit status for one audit result. */
+export interface CommitStatusOutcome {
+  readonly isFailed: boolean;
+  readonly description: string;
+}
+
+/**
+ * Decides the commit status. A run in which no aspect produced a result has no score: its
+ * placeholder 0 is neither held against the threshold nor shown, while blocking failed aspects
+ * and budget overruns still fail the status.
+ */
+export function describeCommitStatus(
+  result: AuditResult,
+  threshold: number | undefined,
+  budgetOverruns: ReadonlyArray<BudgetOverrun>,
+  blockingFailedAspects: ReadonlyArray<FailedAspect>,
+): CommitStatusOutcome {
+  const hasScore = !hasNoAuditResult(result);
+  const isBelowThreshold = hasScore && threshold !== undefined && result.overallScore < threshold;
+
+  const failureReasons: Array<string> = [];
+  if (threshold !== undefined && isBelowThreshold) {
+    failureReasons.push(`below threshold ${threshold.toString()}`);
+  }
+  if (budgetOverruns.length > 0) {
+    failureReasons.push(
+      `over budget: ${budgetOverruns.map((overrun) => overrun.label).join(', ')}`,
+    );
+  }
+  if (blockingFailedAspects.length > 0) {
+    failureReasons.push(
+      `did not run: ${blockingFailedAspects.map((aspect) => aspect.aspectName).join(', ')}`,
+    );
+  }
+
+  const scoreText = hasScore
+    ? `Score: ${result.overallScore.toString()}/100`
+    : 'No score: no aspect produced a result';
+  return {
+    isFailed: failureReasons.length > 0,
+    description:
+      failureReasons.length > 0 ? `${scoreText} (${failureReasons.join('; ')})` : scoreText,
+  };
+}
+
 /**
  * Sets a real GitHub commit status check or Azure DevOps PR status check for the audit result,
  * independent of the chosen --report format.
@@ -67,32 +112,15 @@ export async function setPullRequestCommitStatus(
   const rawThreshold = options.failUnder === undefined ? undefined : Number(options.failUnder);
   const threshold =
     rawThreshold !== undefined && !Number.isNaN(rawThreshold) ? rawThreshold : undefined;
-  const isBelowThreshold = threshold !== undefined && result.overallScore < threshold;
-  const isOverBudget = budgetOverruns.length > 0;
-  const hasBlockingFailedAspects = blockingFailedAspects.length > 0;
-  const isFailed = isBelowThreshold || isOverBudget || hasBlockingFailedAspects;
+  const { isFailed, description } = describeCommitStatus(
+    result,
+    threshold,
+    budgetOverruns,
+    blockingFailedAspects,
+  );
 
   const safeProjectName = project.name.replaceAll(/[^a-z0-9]/gi, '-').toLowerCase();
   const context = totalProjects > 1 ? `tech-audit/${safeProjectName}` : 'tech-audit';
-
-  const failureReasons: Array<string> = [];
-  if (threshold !== undefined && isBelowThreshold) {
-    failureReasons.push(`below threshold ${threshold.toString()}`);
-  }
-  if (isOverBudget) {
-    failureReasons.push(
-      `over budget: ${budgetOverruns.map((overrun) => overrun.label).join(', ')}`,
-    );
-  }
-  if (hasBlockingFailedAspects) {
-    failureReasons.push(
-      `did not run: ${blockingFailedAspects.map((aspect) => aspect.aspectName).join(', ')}`,
-    );
-  }
-  const description =
-    failureReasons.length > 0
-      ? `Score: ${result.overallScore.toString()}/100 (${failureReasons.join('; ')})`
-      : `Score: ${result.overallScore.toString()}/100`;
 
   const { resolveAzureDevOpsToken, detectAzureRepoFromGitRemote, createAzurePullRequestStatus } =
     await import('../utils/azureDevopsApi');
