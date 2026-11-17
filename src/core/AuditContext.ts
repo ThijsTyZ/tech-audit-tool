@@ -25,6 +25,14 @@ const childProcessMaxBuffer = 100 * 1024 * 1024;
 /** A full object name as printed by `git merge-base` / `git rev-parse` (SHA-1 or SHA-256). */
 const commitHashPattern = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 
+/**
+ * An absolute path to an executable (such as `process.execPath`) starts without a shell, also on
+ * Windows; only the `.cmd` shims found on the PATH need one.
+ */
+function isDirectlyExecutable(command: string): boolean {
+  return path.isAbsolute(command) && command.toLowerCase().endsWith('.exe');
+}
+
 export class FileSystemAuditContext implements AuditContext {
   public pullRequestTitle?: string;
   public pullRequestDescription?: string;
@@ -199,7 +207,7 @@ export class FileSystemAuditContext implements AuditContext {
       maxBuffer: childProcessMaxBuffer,
     };
     try {
-      if (process.platform === 'win32') {
+      if (process.platform === 'win32' && !isDirectlyExecutable(command)) {
         // Windows starts the npm.cmd / npx.cmd shims only through a shell. A command that
         // does not exist then ends as a non-zero exit of that shell, not as a failure.
         const invocation = toWindowsShellInvocation(

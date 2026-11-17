@@ -1,4 +1,5 @@
 import { recommendedRules, reactRecommendedRules } from './RecommendedRules';
+import { AspectSkippedError } from '../../core/AspectSkippedError';
 import {
   type AuditAspect,
   type AuditContext,
@@ -7,6 +8,7 @@ import {
   type AspectId,
   type CommandResult,
 } from '../../types';
+import { findPackageBin } from '../../utils/toolBinaries';
 
 interface PackageJson {
   eslintConfig?: unknown;
@@ -107,11 +109,20 @@ export class EslintAspect implements AuditAspect {
       };
     }
 
+    // The project's own ESLint, which its config and plugins are written for. Never `npx eslint`,
+    // which downloads the latest ESLint when the project does not have it installed.
+    const eslintBin = findPackageBin('eslint', 'eslint', context.projectRoot);
+    if (eslintBin === undefined) {
+      throw new AspectSkippedError(
+        'ESLint is not installed in the project (no node_modules/eslint); install the dependencies to lint it',
+      );
+    }
+
     // Check for actual linting errors
-    score = await this.checkLintingErrors(context, score, issues);
+    score = await this.checkLintingErrors(context, eslintBin, score, issues);
 
     // Check against recommended rules
-    await this.checkRecommendedRules(context, issues, packageJson);
+    await this.checkRecommendedRules(context, eslintBin, issues, packageJson);
 
     // Recalculate score based on new issues (if any)
     const ruleIssues = issues.filter((issue) => issue.message.startsWith('Rule mismatch'));
@@ -139,6 +150,7 @@ export class EslintAspect implements AuditAspect {
 
   private async checkLintingErrors(
     context: AuditContext,
+    eslintBin: string,
     currentScore: number,
     issues: Array<AuditIssue>,
   ): Promise<number> {
@@ -163,8 +175,8 @@ export class EslintAspect implements AuditAspect {
 
       // Pass file paths as separate arguments to avoid shell injection via file names.
       // ESLint exits with 1 when it finds errors, and prints the JSON either way.
-      const result = await context.runCommand('npx', [
-        'eslint',
+      const result = await context.runCommand(process.execPath, [
+        eslintBin,
         ...eslintTargetArguments,
         '-f',
         'json',
@@ -179,7 +191,7 @@ export class EslintAspect implements AuditAspect {
             (result.stderr.trim() || `Unexpected output (exit code ${String(result.exitCode)}).`)
           ).slice(0, 500),
           recommendation:
-            'Make sure `npx eslint .` works in this project, then run the audit again.',
+            "Make sure the project's ESLint runs (`eslint .`), then run the audit again.",
           isExecutionFailure: true,
         });
         return Math.max(0, score - 10);
@@ -239,6 +251,7 @@ export class EslintAspect implements AuditAspect {
   // eslint-disable-next-line class-methods-use-this
   private async checkRecommendedRules(
     context: AuditContext,
+    eslintBin: string,
     issues: Array<AuditIssue>,
     packageJson?: PackageJson,
   ): Promise<void> {
@@ -266,8 +279,8 @@ export class EslintAspect implements AuditAspect {
         return;
       }
 
-      const configResult = await context.runCommand('npx', [
-        'eslint',
+      const configResult = await context.runCommand(process.execPath, [
+        eslintBin,
         '--print-config',
         targetFile,
       ]);

@@ -18,6 +18,7 @@ import {
 } from '../types';
 import { AiUsageTracker, formatUsd } from './AiUsageTracker';
 import { cachedAspectTiming, startAspectProfile, withAiService } from './AspectProfiler';
+import { AspectSkippedError } from './AspectSkippedError';
 import { applyDiffAwareness } from './DiffAwareness';
 import { computeProductionReadiness } from './ProductionReadinessCalculator';
 import { computeQualityDebt } from './QualityDebt';
@@ -202,7 +203,7 @@ function toFailedAspect(aspect: AuditAspect, error: unknown, timeoutMs: number):
  * service, and never after a timeout (the time is already spent).
  */
 function isRetryableAiFailure(aspect: AuditAspect, context: AuditContext, error: unknown): boolean {
-  if (error instanceof AspectTimeoutError) return false;
+  if (error instanceof AspectTimeoutError || error instanceof AspectSkippedError) return false;
   return aspect.aiMode !== undefined && context.aiService !== undefined;
 }
 
@@ -615,6 +616,10 @@ export class AuditRunner {
       }
       return { result };
     } catch (error: unknown) {
+      if (error instanceof AspectSkippedError) {
+        console.log(`Skipping aspect ${position}: ${aspect.name} (${error.reason})`);
+        return { skipped: { aspectId: aspect.id, aspectName: aspect.name, reason: error.reason } };
+      }
       const isTimeout = error instanceof AspectTimeoutError;
 
       if (isTimeout) {

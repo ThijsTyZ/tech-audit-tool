@@ -83,6 +83,32 @@ describe('updateBaseline', () => {
     expect(error).toHaveBeenCalledWith(expect.stringContaining('Baseline not updated'));
   });
 
+  it('leaves the existing baseline untouched when every aspect was skipped', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const existing = '{"version":1,"generatedAt":"2026-01-01","fingerprints":["kept"]}\n';
+    await writeFile(baselineFile, existing, 'utf8');
+
+    const isWritten = await updateBaseline(
+      project(),
+      1,
+      makeResult({
+        aspects: [],
+        overallScore: 0,
+        skippedAspects: [
+          {
+            aspectId: 'typescript' as AspectId,
+            aspectName: 'TypeScript Configuration',
+            reason: 'TypeScript is not installed in the project',
+          },
+        ],
+      }),
+      undefined,
+    );
+
+    expect(isWritten).toBe(false);
+    expect(await readFile(baselineFile, 'utf8')).toBe(existing);
+  });
+
   it('writes the baseline but warns when some aspects failed', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 

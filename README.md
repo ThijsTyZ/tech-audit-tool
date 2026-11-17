@@ -30,7 +30,7 @@ The tool currently ships 86 audit aspects, organized by category. The canonical 
 - **TODO Comments** (`todo-comments`) — Finds TODO, FIXME, and HACK comments in code
 - **AI Readiness** (`ai-readiness`) — Comprehensive check of AI coding assistant configuration, content quality, safety, and project AI-friendliness
 - **Circular Dependency Check** (`circular-dependency`) — Detects circular import chains between modules
-- **Code Duplication Check** (`duplication`) — Finds duplicate code blocks across source files
+- **Code Duplication Check** (`duplication`) — Finds duplicate code blocks across source files (jscpd, over every directory that holds JavaScript/TypeScript sources)
 - **Cross-file Consistency** (`consistency`) — Checks naming and pattern consistency across files
 - **DRY Analysis** (`dry-analysis`) — Detects repeated logic that could be abstracted
 - **Dead Code Detection** (`dead-code`) — Finds unused exports, functions, and variables
@@ -140,6 +140,18 @@ instead of failing the audit: the report (and, for the inline PR comment formats
 comment on the pull request) lists them under "Skipped Aspects" with the reason, and
 they are left out of the overall score. Only when every selected aspect needs Docker does the
 audit stop with an error.
+
+Tools run without `npx`, so an audit never downloads a package at run time. Tools tech-audit ships
+with (jscpd for `duplication`) run from its own installation. Tools whose version belongs to the
+audited project — its TypeScript compiler (`typescript`) and its ESLint (`eslint`) — are taken
+from the project's `node_modules` (or a parent's, for hoisted workspaces); when the project has not
+installed them, the aspect is listed under "Skipped Aspects" with the reason. Aspects write
+nothing into the audited project, apart from the files `sbom` and `bundle-budget` are configured
+to produce: jscpd's report and the `.tsbuildinfo` of an incremental `tsc --noEmit` go to an OS
+temp directory. `duplication` only counts clones in files the audit includes, so `.gitignore`d
+and excluded files do not lower its score. A run in which every aspect was skipped or failed has
+no score: it is not held against `--fail-under` (also not by `--set-commit-status`, which reports
+"No score" instead of 0) and leaves the badge, score history and baseline untouched.
 
 ## Usage
 
@@ -1136,6 +1148,10 @@ invalid definition or an id that is already taken (by a built-in or an earlier p
 skipped with a warning and reported as a failed `plugin:<entry>` aspect with a critical
 execution-failure issue, so CI notices it. An aspect that throws, returns a malformed result
 or times out fails on its own, like a built-in aspect would; the other aspects still run.
+An aspect that cannot say anything about the project because a prerequisite is missing (a tool
+the project has not installed, for example) throws `AspectSkippedError` (exported from
+`tech-audit-tool`) with a reason; it is then listed under "Skipped Aspects" and left out of the
+score instead of failing.
 
 Plugins are regular Node.js code and run with the auditor's permissions. Only list plugins you
 trust, and keep in mind that in `review-pr` the configuration comes from the checked-out pull
