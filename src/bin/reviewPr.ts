@@ -204,6 +204,14 @@ program
   .option('--repo <owner/repo>', 'GitHub repository (use with --pr-number for remote review)')
   .option('--install-deps', 'Install dependencies in cloned repo for tooling-dependent aspects')
   .option(
+    '--allow-install-scripts',
+    "With --install-deps: run the dependencies' lifecycle scripts (postinstall etc.); they are code from the PR",
+  )
+  .option(
+    '--allow-fork-tooling',
+    "Run the project's own tools (ESLint config, TypeScript compiler, yarn) on a fork PR; they are code from the fork",
+  )
+  .option(
     '--config-from-head',
     "Gate the PR with its own .techauditrc.json, baseline and false positives instead of the base branch's (trusted setups only)",
   )
@@ -526,11 +534,13 @@ When a PR URL is passed as the first argument, the tool:
 
         const cloneResult = await cloneForPullRequestReview(prInfo, buildAzureAuthHeader(token), {
           shouldInstallDeps: options.installDeps,
+          shouldAllowInstallScripts: options.allowInstallScripts,
         });
 
         rootDirectory = cloneResult.cloneDirectory;
         cloneCleanup = cloneResult.cleanup;
         isRemoteReview = true;
+        options.isForkPullRequest = prInfo.isFromFork;
 
         options.pullRequestBase = cloneResult.baseBranchRef;
         options.pullRequestHead = 'HEAD';
@@ -663,12 +673,16 @@ When a PR URL is passed as the first argument, the tool:
         const cloneResult = await cloneForPullRequestReview(
           { ...mrInfo, number: mrInfo.iid },
           buildGitlabGitAuthHeader(token),
-          { shouldInstallDeps: options.installDeps },
+          {
+            shouldInstallDeps: options.installDeps,
+            shouldAllowInstallScripts: options.allowInstallScripts,
+          },
         );
 
         rootDirectory = cloneResult.cloneDirectory;
         cloneCleanup = cloneResult.cleanup;
         isRemoteReview = true;
+        options.isForkPullRequest = mrInfo.isFromFork;
 
         options.pullRequestBase = cloneResult.baseBranchRef;
         options.pullRequestHead = 'HEAD';
@@ -803,12 +817,16 @@ When a PR URL is passed as the first argument, the tool:
         const cloneResult = await cloneForPullRequestReview(
           { ...prInfo, number: prInfo.id },
           buildBitbucketGitAuthHeader(token),
-          { shouldInstallDeps: options.installDeps },
+          {
+            shouldInstallDeps: options.installDeps,
+            shouldAllowInstallScripts: options.allowInstallScripts,
+          },
         );
 
         rootDirectory = cloneResult.cloneDirectory;
         cloneCleanup = cloneResult.cleanup;
         isRemoteReview = true;
+        options.isForkPullRequest = prInfo.isFromFork;
 
         options.pullRequestBase = cloneResult.baseBranchRef;
         options.pullRequestHead = 'HEAD';
@@ -925,11 +943,13 @@ When a PR URL is passed as the first argument, the tool:
 
         const cloneResult = await cloneForPullRequestReview(prInfo, token, {
           shouldInstallDeps: options.installDeps,
+          shouldAllowInstallScripts: options.allowInstallScripts,
         });
 
         rootDirectory = cloneResult.cloneDirectory;
         cloneCleanup = cloneResult.cleanup;
         isRemoteReview = true;
+        options.isForkPullRequest = prInfo.isFromFork;
 
         options.pullRequestBase = cloneResult.baseBranchRef;
         options.pullRequestHead = 'HEAD';
@@ -997,11 +1017,13 @@ When a PR URL is passed as the first argument, the tool:
       console.log(chalk.blue('Cloning repository...'));
       const cloneResult = await cloneForPullRequestReview(prInfo, token, {
         shouldInstallDeps: options.installDeps,
+        shouldAllowInstallScripts: options.allowInstallScripts,
       });
 
       rootDirectory = cloneResult.cloneDirectory;
       cloneCleanup = cloneResult.cleanup;
       isRemoteReview = true;
+      options.isForkPullRequest = prInfo.isFromFork;
 
       options.pullRequestBase = cloneResult.baseBranchRef;
       options.pullRequestHead = 'HEAD';

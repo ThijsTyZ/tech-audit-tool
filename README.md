@@ -499,6 +499,22 @@ npm run review-pr -- --pr-url "https://gitlab.com/group/project/-/merge_requests
 npm run review-pr -- --pr-url "https://bitbucket.org/workspace/repo/pull-requests/123" --bitbucket-token $BITBUCKET_TOKEN
 ```
 
+A remote review handles the PR as code you do not trust yet:
+
+- `--install-deps` installs the clone's dependencies **without lifecycle scripts**
+  (`--ignore-scripts`; for pnpm also `--ignore-pnpmfile`, for Yarn `YARN_ENABLE_SCRIPTS=false`
+  and `YARN_IGNORE_PATH=1`). `--allow-install-scripts` runs them, for PRs you trust.
+- For a PR from a fork, the aspects that run the project's own tools on your machine (ESLint
+  with the project's configuration, the TypeScript compiler, `npm-audit` through a yarn release
+  the repository pins) are skipped and listed as skipped in the report. `--allow-fork-tooling`
+  runs them anyway. Docker-based aspects still run, in their container.
+- Every command that runs in the audited project, in any mode, gets an allowlisted environment
+  (`PATH`, `HOME`, `CI`, locale, proxy and package-manager settings) instead of yours, so AI
+  keys, platform tokens and webhook URLs stay in tech-audit's own process. Variables whose name
+  contains `token`, `auth`, `secret`, `password` or `key` are never passed. For a private
+  registry whose `.npmrc` reads `${NPM_TOKEN}`, list it in `TECH_AUDIT_PASS_ENV=NPM_TOKEN`
+  (comma-separated) — only for code you trust.
+
 Alternatively, you can invoke PR mode via the standard audit command:
 
 ```bash
@@ -532,6 +548,10 @@ jobs:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           badge-output: 'tech-audit-badge.json'
 ```
+
+Use the `pull_request` trigger. Do **not** combine `pull_request_target` with a checkout of
+the PR head (`ref: ${{ github.event.pull_request.head.sha }}`): that runs the PR's code with the
+base repository's secrets and a write token, which is exactly what a malicious fork PR needs.
 
 Inputs (all optional except none — everything has a sensible default):
 
