@@ -20,7 +20,7 @@ A PR review audits code that is not trusted yet: the PR's head. Its inputs are s
 | `.techauditrc.json` and relative `extends` policies      | **Merge-base** of base and head           | The PR cannot loosen its own gate                |
 | Baseline (`.techauditrc.baseline.json`)                  | **Merge-base**                            | The PR cannot baseline its own new issues        |
 | False-positive file (`.techauditrc.falsepositives.json`) | **Merge-base**, plus marks made on the PR | The PR cannot mark its own issues as false       |
-| `extends` packages under `node_modules`                  | Disk                                      | Installed packages are not part of a commit      |
+| `extends` packages under `node_modules`                  | Disk, or the merge-base when tracked      | A committed package could be changed by the PR   |
 | Plugins                                                  | Not loaded, unless `--allow-plugins`      | Plugin code runs with the reviewer's credentials |
 
 ### Configuration from the base
@@ -28,6 +28,9 @@ A PR review audits code that is not trusted yet: the PR's head. Its inputs are s
 The configuration is read with `git show <merge-base>:<path>`, so a PR that raises
 `gate.budget`, adds `ignore` globs, disables aspects or lowers weights is still gated by the
 configuration it started from. Its changes take effect once it is merged, after review.
+Symlinks are followed inside the merge-base, so a PR cannot repoint a link either. An `extends`
+package under `node_modules` is read from disk when it was installed, and from the merge-base
+when the repository tracks it, because a tracked package is part of the PR's diff.
 
 The [`gate-config-changes`](/aspects/gate-config-changes) aspect flags every PR that changes
 `.techauditrc.json`, the baseline, the false-positive file or a local plugin, so reviewers see a

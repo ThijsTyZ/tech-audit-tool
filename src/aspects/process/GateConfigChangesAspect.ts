@@ -18,6 +18,11 @@ interface GateFile {
   readonly severity: AuditIssue['severity'];
 }
 
+/** A gate file as configured, with how a changed file is matched against it. */
+interface ConfiguredGateFile extends Omit<GateFile, 'filePath'> {
+  readonly matches: (changedFile: string) => boolean;
+}
+
 const configFileName = '.techauditrc.json';
 
 function normalizePath(filePath: string): string {
@@ -34,29 +39,50 @@ function isSameFile(changedFile: string, projectFile: string): boolean {
   return changed === target || changed.endsWith(`/${target}`);
 }
 
-/** The files that shape the gate, besides `.techauditrc.json` itself. */
-function configuredGateFiles(config: AuditConfig): ReadonlyArray<
-  Omit<GateFile, 'filePath'> & {
-    readonly target: string;
+/** Extensions Node resolution tries for an extensionless plugin specifier. */
+const pluginEntryExtensions: ReadonlyArray<string> = ['.js', '.cjs', '.mjs', '.json', '.node'];
+
+/**
+ * True when `changedFile` can be part of the local plugin `specifier`. Plugins resolve like
+ * `require()`, so `./tools/audit-plugin` is the file itself, the file with an extension, or a
+ * directory with its `package.json` and entry; every file below that directory counts, because
+ * the entry can import any of them.
+ */
+function isPluginFile(changedFile: string, specifier: string): boolean {
+  // normalize() collapses repeated slashes, so at most one trailing slash is left.
+  const normalized = path.posix.normalize(normalizePath(specifier));
+  const target = normalized.endsWith('/') ? normalized.slice(0, -1) : normalized;
+  const candidates = [target, ...pluginEntryExtensions.map((extension) => `${target}${extension}`)];
+  if (candidates.some((candidate) => isSameFile(changedFile, candidate))) {
+    return true;
   }
-> {
+  const changed = normalizePath(changedFile);
+  return changed.startsWith(`${target}/`) || changed.includes(`/${target}/`);
+}
+
+/** The files that shape the gate, besides `.techauditrc.json` itself. */
+function configuredGateFiles(config: AuditConfig): ReadonlyArray<ConfiguredGateFile> {
+  const baselinePath = config.baseline?.path ?? defaultBaselineFileName;
+  const falsePositivesPath = config.falsePositives?.path ?? defaultFalsePositivesFileName;
   const localPlugins = (config.plugins ?? []).filter((specifier) => specifier.startsWith('.'));
   return [
     {
-      target: config.baseline?.path ?? defaultBaselineFileName,
+      matches: (changedFile) => isSameFile(changedFile, baselinePath),
       role: 'the baseline: issues listed in it are suppressed',
       severity: 'medium',
     },
     {
-      target: config.falsePositives?.path ?? defaultFalsePositivesFileName,
+      matches: (changedFile) => isSameFile(changedFile, falsePositivesPath),
       role: 'the false-positive file: issues listed in it are suppressed',
       severity: 'medium',
     },
-    ...localPlugins.map((specifier) => ({
-      target: specifier,
-      role: 'a plugin configured in .techauditrc.json: its code runs during the audit',
-      severity: 'high' as const,
-    })),
+    ...localPlugins.map(
+      (specifier): ConfiguredGateFile => ({
+        matches: (changedFile) => isPluginFile(changedFile, specifier),
+        role: `part of the plugin '${specifier}' configured in .techauditrc.json: its code runs during the audit`,
+        severity: 'high',
+      }),
+    ),
   ];
 }
 
@@ -68,9 +94,7 @@ function classifyChangedFile(changedFile: string, config: AuditConfig): GateFile
       severity: 'high',
     };
   }
-  const match = configuredGateFiles(config).find((gateFile) =>
-    isSameFile(changedFile, gateFile.target),
-  );
+  const match = configuredGateFiles(config).find((gateFile) => gateFile.matches(changedFile));
   return match === undefined
     ? undefined
     : { filePath: changedFile, role: match.role, severity: match.severity };

@@ -74,4 +74,49 @@ describe('createCommitFileReader', () => {
       await fs.rm(outside, { recursive: true, force: true });
     }
   });
+
+  it('treats a directory whose name starts with ".." as inside the repository', async () => {
+    const commit = await repository.commit({ '..policies/org.json': '{"from":"base"}' }, 'policy');
+    await fs.writeFile(path.join(repository.directory, '..policies', 'org.json'), '{"from":"pr"}');
+    const read = await createCommitFileReader(repository.directory, commit);
+
+    expect(await read(path.join(repository.directory, '..policies', 'org.json'))).toBe(
+      '{"from":"base"}',
+    );
+  });
+
+  it('reads a node_modules package the PR committed from the commit, not from disk', async () => {
+    const committedPolicy = path.join('node_modules', 'org-policy', '.techauditrc.json');
+    await repository.commit({ [committedPolicy]: '{"loosened":true}' }, 'commit a package');
+    const read = await createCommitFileReader(repository.directory, baseCommit);
+
+    await expect(read(path.join(repository.directory, committedPolicy))).rejects.toSatisfy(
+      isFileNotFoundError,
+    );
+  });
+
+  it('follows symlinks inside the commit and ignores links changed in the working tree', async () => {
+    await repository.git('checkout', '--quiet', baseCommit);
+    await fs.mkdir(path.join(repository.directory, 'config'), { recursive: true });
+    await fs.writeFile(path.join(repository.directory, 'config', 'real.json'), '{"real":"base"}');
+    await fs.writeFile(path.join(repository.directory, 'config', 'loose.json'), '{"real":"pr"}');
+    await fs.symlink('real.json', path.join(repository.directory, 'config', 'link.json'));
+    await fs.symlink('link.json', path.join(repository.directory, 'config', 'chain.json'));
+    await fs.symlink('cycle-b.json', path.join(repository.directory, 'config', 'cycle-a.json'));
+    await fs.symlink('cycle-a.json', path.join(repository.directory, 'config', 'cycle-b.json'));
+    const linkedCommit = await repository.commit({}, 'links');
+    await fs.rm(path.join(repository.directory, 'config', 'link.json'));
+    await fs.symlink('loose.json', path.join(repository.directory, 'config', 'link.json'));
+    const read = await createCommitFileReader(repository.directory, linkedCommit);
+
+    expect(await read(path.join(repository.directory, 'config', 'link.json'))).toBe(
+      '{"real":"base"}',
+    );
+    expect(await read(path.join(repository.directory, 'config', 'chain.json'))).toBe(
+      '{"real":"base"}',
+    );
+    await expect(read(path.join(repository.directory, 'config', 'cycle-a.json'))).rejects.toSatisfy(
+      isFileNotFoundError,
+    );
+  });
 });
