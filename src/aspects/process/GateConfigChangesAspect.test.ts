@@ -58,6 +58,31 @@ describe('GateConfigChangesAspect', () => {
     expect(result.score).toBe(60);
   });
 
+  it('resolves extensionless and directory plugin specifiers like require() does', async () => {
+    const result = await aspect.run(
+      pullRequestContext(
+        [
+          'tools/audit-plugin.js',
+          'tools/audit-plugin/index.js',
+          'tools/audit-plugin/package.json',
+          'tools/audit-plugin/rules/naming.js',
+          'packages/web/plugins/local/index.mjs',
+          'tools/audit-plugin-other.js',
+          'tools/audit-plugins/index.js',
+        ],
+        { plugins: ['./tools/audit-plugin', './plugins/local/'] },
+      ),
+    );
+
+    expect(result.issues.map((issue) => issue.filePath)).toEqual([
+      'tools/audit-plugin.js',
+      'tools/audit-plugin/index.js',
+      'tools/audit-plugin/package.json',
+      'tools/audit-plugin/rules/naming.js',
+      'packages/web/plugins/local/index.mjs',
+    ]);
+  });
+
   it('passes a PR that does not touch the gate configuration', async () => {
     const result = await aspect.run(
       pullRequestContext(['src/app.ts', 'docs/techauditrc.md', 'config/.techauditrc.json.bak']),
