@@ -50,8 +50,14 @@ const allowedNames: ReadonlySet<string> = new Set([
 /** Prefixes passed on: locale settings and package-manager configuration. */
 const allowedPrefixes: ReadonlyArray<string> = ['LC_', 'NPM_CONFIG_', 'YARN_', 'PNPM_'];
 
-/** Never passed on, also when allowed by name or prefix (`npm_config__authToken`). */
-const secretPattern = /auth|token|password|passwd|secret|credential|private[_-]?key|api[_-]?key/iu;
+/**
+ * Never passed on, also when allowed by name or prefix: `npm_config__authToken`, and npm's
+ * TLS client key (`npm_config_key`, `npm_config_//registry/:key`), which holds a PEM key.
+ */
+const secretPatterns: ReadonlyArray<RegExp> = [
+  /auth|token|password|passwd|secret|credential|private[_-]?key|api[_-]?key/iu,
+  /(?:^|[^a-z])key$/iu,
+];
 
 /**
  * Extra variable names to pass on, comma-separated. For a private registry whose `.npmrc`
@@ -59,12 +65,24 @@ const secretPattern = /auth|token|password|passwd|secret|credential|private[_-]?
  */
 export const passEnvironmentVariable = 'TECH_AUDIT_PASS_ENV';
 
+/** The names listed in `TECH_AUDIT_PASS_ENV`, which are passed on as they are. */
+export function explicitlyPassedNames(
+  environment: NodeJS.ProcessEnv = process.env,
+): ReadonlySet<string> {
+  return new Set(
+    (environment[passEnvironmentVariable] ?? '')
+      .split(',')
+      .map((name) => name.trim())
+      .filter((name) => name !== ''),
+  );
+}
+
 function isAllowed(name: string, extraNames: ReadonlySet<string>): boolean {
   if (extraNames.has(name)) return true;
   const upperName = name.toUpperCase();
   const isListed =
     allowedNames.has(upperName) || allowedPrefixes.some((prefix) => upperName.startsWith(prefix));
-  return isListed && !secretPattern.test(name);
+  return isListed && !secretPatterns.some((pattern) => pattern.test(name));
 }
 
 /**
@@ -74,12 +92,7 @@ function isAllowed(name: string, extraNames: ReadonlySet<string>): boolean {
 export function createProjectCommandEnvironment(
   environment: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  const extraNames = new Set(
-    (environment[passEnvironmentVariable] ?? '')
-      .split(',')
-      .map((name) => name.trim())
-      .filter((name) => name !== ''),
-  );
+  const extraNames = explicitlyPassedNames(environment);
   const result: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(environment)) {
     if (value !== undefined && isAllowed(name, extraNames)) {

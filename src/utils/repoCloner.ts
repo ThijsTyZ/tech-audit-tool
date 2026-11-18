@@ -211,15 +211,6 @@ async function execInstallCommand(
   return stdout;
 }
 
-async function fileExists(filePath: string): Promise<boolean> {
-  try {
-    await fs.access(filePath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function detectPackageManager(directory: string): Promise<'pnpm' | 'yarn' | 'npm'> {
   try {
     await fs.access(path.join(directory, 'pnpm-lock.yaml'));
@@ -255,6 +246,30 @@ async function hasNpmLockfile(directory: string): Promise<boolean> {
 }
 
 /**
+ * The flags that keep a Yarn install from running scripts, for the Yarn that actually runs
+ * (asked under the install environment, so a committed release is ignored) rather than what
+ * the checkout's files suggest. Classic takes `--ignore-scripts`; Berry ignores
+ * `enableScripts` for workspaces and `dependenciesMeta.built`, so it skips the whole build
+ * step with `--mode=skip-build`. Throws when the version cannot be established, so the install
+ * does not run unprotected.
+ */
+async function yarnNoScriptArguments(
+  directory: string,
+  environment: NodeJS.ProcessEnv,
+): Promise<ReadonlyArray<string>> {
+  const version = await execInstallCommand('yarn', ['--version'], directory, environment).catch(
+    () => '',
+  );
+  const majorVersion = Number.parseInt(version.trim().split('.')[0] ?? '', 10);
+  if (Number.isNaN(majorVersion)) {
+    throw new TypeError(
+      `Could not determine the Yarn version (got '${version.trim()}'), so the install cannot be run without lifecycle scripts. Pass --allow-install-scripts to install anyway.`,
+    );
+  }
+  return majorVersion >= 2 ? ['--mode=skip-build'] : ['--ignore-scripts'];
+}
+
+/**
  * Installs the dependencies of a checkout with the package manager its lockfile belongs to.
  * The package manager gets the project-command environment (no AI keys or platform tokens),
  * and lifecycle scripts, pnpm hooks and a repository-pinned yarn release are disabled unless
@@ -271,8 +286,8 @@ export async function installDependencies(
   );
   const environment: NodeJS.ProcessEnv = {
     ...createProjectCommandEnvironment(),
-    // Yarn Berry has no --ignore-scripts; both Yarn lines honour these variables, and
-    // YARN_IGNORE_PATH stops a release committed to the repository (`yarnPath`) from running.
+    // YARN_IGNORE_PATH stops a release committed to the repository (`yarnPath`) from running;
+    // YARN_ENABLE_SCRIPTS is a second line of defence next to the flags per Yarn version.
     ...(isScriptAllowed ? {} : { YARN_ENABLE_SCRIPTS: 'false', YARN_IGNORE_PATH: '1' }),
   };
   const noScriptArguments = isScriptAllowed ? [] : ['--ignore-scripts'];
@@ -289,10 +304,12 @@ export async function installDependencies(
       break;
     }
     case 'yarn': {
-      const isBerry = await fileExists(path.join(directory, '.yarnrc.yml'));
+      const yarnArguments = isScriptAllowed
+        ? []
+        : await yarnNoScriptArguments(directory, environment);
       await execInstallCommand(
         'yarn',
-        ['install', '--frozen-lockfile', ...(isBerry ? [] : noScriptArguments)],
+        ['install', '--frozen-lockfile', ...yarnArguments],
         directory,
         environment,
       );

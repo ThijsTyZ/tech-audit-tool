@@ -11,7 +11,10 @@ import {
   type AuditIssue,
   type Severity,
 } from '../../types';
-import { createProjectCommandEnvironment } from '../../utils/projectCommandEnvironment';
+import {
+  createProjectCommandEnvironment,
+  explicitlyPassedNames,
+} from '../../utils/projectCommandEnvironment';
 import { timeDependentCacheTtlMs } from '../../utils/resultCache';
 
 const execAsync = promisify(exec);
@@ -278,8 +281,14 @@ export class NpmAuditAspect implements AuditAspect {
     // Start from the project-command allowlist: yarn runs the project's own release
     // (`yarnPath`) and plugins, so it must not see the tool's secrets.
     const projectEnvironment = createProjectCommandEnvironment();
+    // Names the user passed on explicitly (TECH_AUDIT_PASS_ENV=YARN_NPM_AUTH_TOKEN) stay.
+    const passedNames = explicitlyPassedNames();
 
     for (const key of Object.keys(projectEnvironment)) {
+      if (passedNames.has(key)) {
+        sanitizedEnvironment[key] = projectEnvironment[key];
+        continue;
+      }
       if (
         key.startsWith('npm_') ||
         key.startsWith('NPM_') ||

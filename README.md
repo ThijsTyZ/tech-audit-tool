@@ -502,8 +502,11 @@ npm run review-pr -- --pr-url "https://bitbucket.org/workspace/repo/pull-request
 A remote review handles the PR as code you do not trust yet:
 
 - `--install-deps` installs the clone's dependencies **without lifecycle scripts**
-  (`--ignore-scripts`; for pnpm also `--ignore-pnpmfile`, for Yarn `YARN_ENABLE_SCRIPTS=false`
-  and `YARN_IGNORE_PATH=1`). `--allow-install-scripts` runs them, for PRs you trust.
+  (`--ignore-scripts`; for pnpm also `--ignore-pnpmfile`; for Yarn Berry `--mode=skip-build`,
+  which also skips workspace builds; Yarn always runs with `YARN_IGNORE_PATH=1`, so a release
+  committed to the repository does not run). The flags follow the Yarn version that actually
+  runs; when it cannot be determined, nothing is installed. `--allow-install-scripts` runs the
+  scripts, for PRs you trust.
 - For a PR from a fork, the aspects that run the project's own tools on your machine (ESLint
   with the project's configuration, the TypeScript compiler, `npm-audit` through a yarn release
   the repository pins) are skipped and listed as skipped in the report. `--allow-fork-tooling`

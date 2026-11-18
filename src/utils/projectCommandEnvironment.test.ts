@@ -34,10 +34,16 @@ describe('createProjectCommandEnvironment', () => {
       npm_config__authToken: 'secret',
       'npm_config_//registry.example.com/:_authToken': 'secret',
       YARN_NPM_AUTH_TOKEN: 'secret',
+      npm_config_key: '-----BEGIN PRIVATE KEY-----',
+      'npm_config_//registry.example.com/:key': '-----BEGIN PRIVATE KEY-----',
+      npm_config_cert: 'public certificate',
       YARN_ENABLE_SCRIPTS: 'false',
     });
 
-    expect(environment).toEqual({ YARN_ENABLE_SCRIPTS: 'false' });
+    expect(environment).toEqual({
+      YARN_ENABLE_SCRIPTS: 'false',
+      npm_config_cert: 'public certificate',
+    });
   });
 
   it('matches Windows variable names case-insensitively', () => {
