@@ -37,6 +37,14 @@ export interface CliOptions {
   repo?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --install-deps flag
   installDeps?: boolean;
+  /** `--allow-install-scripts`: run lifecycle scripts when installing a cloned PR's dependencies. */
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --allow-install-scripts flag
+  allowInstallScripts?: boolean;
+  /** `--allow-fork-tooling`: run the project's own tools on a fork PR. */
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --allow-fork-tooling flag
+  allowForkTooling?: boolean;
+  /** Set by `review-pr` when the reviewed PR comes from a fork (remote review). */
+  isForkPullRequest?: boolean;
   /** `--config-from-head`: gate a PR with its own configuration instead of the base's. */
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --config-from-head flag
   configFromHead?: boolean;

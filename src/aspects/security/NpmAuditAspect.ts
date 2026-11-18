@@ -11,6 +11,7 @@ import {
   type AuditIssue,
   type Severity,
 } from '../../types';
+import { createProjectCommandEnvironment } from '../../utils/projectCommandEnvironment';
 import { timeDependentCacheTtlMs } from '../../utils/resultCache';
 
 const execAsync = promisify(exec);
@@ -250,7 +251,11 @@ export class NpmAuditAspect implements AuditAspect {
 
   private async getYarnVersion(cwd: string): Promise<number> {
     try {
-      const { stdout } = await execAsync('yarn -v', { cwd, encoding: 'utf8' });
+      const { stdout } = await execAsync('yarn -v', {
+        cwd,
+        encoding: 'utf8',
+        env: createProjectCommandEnvironment(),
+      });
       return Number.parseInt(stdout.trim().split('.')[0] || '1', 10);
     } catch {
       return 1; // Default to classic if check fails
@@ -270,8 +275,11 @@ export class NpmAuditAspect implements AuditAspect {
     // Aggressively sanitize environment to prevent npm/yarn context pollution
     const sanitizedEnvironment: NodeJS.ProcessEnv = {};
     const keysToExclude = new Set(['INIT_CWD', 'PROJECT_CWD', 'NODE_OPTIONS']);
+    // Start from the project-command allowlist: yarn runs the project's own release
+    // (`yarnPath`) and plugins, so it must not see the tool's secrets.
+    const projectEnvironment = createProjectCommandEnvironment();
 
-    for (const key of Object.keys(process.env)) {
+    for (const key of Object.keys(projectEnvironment)) {
       if (
         key.startsWith('npm_') ||
         key.startsWith('NPM_') ||
@@ -281,7 +289,7 @@ export class NpmAuditAspect implements AuditAspect {
       ) {
         continue;
       }
-      sanitizedEnvironment[key] = process.env[key];
+      sanitizedEnvironment[key] = projectEnvironment[key];
     }
 
     // Ensure critical system variables are preserved for Yarn to function
@@ -298,8 +306,8 @@ export class NpmAuditAspect implements AuditAspect {
       'TMP',
     ];
     for (const pKey of preserveKeys) {
-      if (process.env[pKey]) {
-        sanitizedEnvironment[pKey] = process.env[pKey];
+      if (projectEnvironment[pKey]) {
+        sanitizedEnvironment[pKey] = projectEnvironment[pKey];
       }
     }
 
@@ -463,6 +471,7 @@ export class NpmAuditAspect implements AuditAspect {
     const { stdout } = (await execAsync('npm audit --json', {
       encoding: 'utf8',
       cwd,
+      env: createProjectCommandEnvironment(),
     }).catch((error: unknown) => {
       const executionError = error as { stdout?: string };
       if (executionError.stdout) return executionError;

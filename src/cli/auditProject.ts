@@ -212,11 +212,52 @@ export interface DockerAspectSelection {
   readonly skippedAspects: ReadonlyArray<SkippedAspect>;
 }
 
+/** Why host-executed project tooling does not run on a fork PR. */
+export const forkToolingSkipReason =
+  "Not run on a fork PR: it executes the fork's own code (tool configuration, compiler or package manager) on this machine. Pass --allow-fork-tooling to run it anyway";
+
 /**
- * Splits off the selected aspects that need Docker when Docker is not installed or not
- * running, so the audit still completes (with a warning) instead of failing. The skipped
- * aspects are reported with the reason and left out of the score.
+ * Splits off the selected aspects that execute the checkout's own code on the host when the
+ * reviewed PR comes from a fork, unless `--allow-fork-tooling`. A fork's author is unknown, and
+ * that code would run on the reviewer's machine. The skipped aspects are reported with the
+ * reason and left out of the score; Docker-based aspects stay, they run in a sandbox.
  */
+export function skipForkProjectTooling(
+  selection: DockerAspectSelection,
+  availableAspects: ReadonlyArray<AspectMetadata>,
+  options: Pick<CliOptions, 'isForkPullRequest' | 'allowForkTooling'>,
+): DockerAspectSelection {
+  if (options.isForkPullRequest !== true || options.allowForkTooling === true) {
+    return selection;
+  }
+  const toolingAspects = selection.runnableAspectIds
+    .map((id) => availableAspects.find((aspect) => aspect.id === id))
+    .filter((aspect): aspect is AspectMetadata => aspect?.isProjectCodeExecutedOnHost === true);
+  if (toolingAspects.length === 0) {
+    return selection;
+  }
+
+  const skippedIds = new Set(toolingAspects.map((aspect) => aspect.id));
+  console.warn(
+    chalk.yellow(
+      `Fork PR: not running ${toolingAspects.map((aspect) => aspect.name).join(', ')}, ` +
+        "because they execute the fork's own code on this machine. They are listed as skipped " +
+        'in the report. Pass --allow-fork-tooling to run them anyway.',
+    ),
+  );
+  return {
+    runnableAspectIds: selection.runnableAspectIds.filter((id) => !skippedIds.has(id)),
+    skippedAspects: [
+      ...selection.skippedAspects,
+      ...toolingAspects.map((aspect) => ({
+        aspectId: aspect.id,
+        aspectName: aspect.name,
+        reason: forkToolingSkipReason,
+      })),
+    ],
+  };
+}
+
 /**
  * Throws when Docker was unavailable for every selected aspect: nothing would be audited, so
  * an (empty) report would only hide the problem.
@@ -231,6 +272,11 @@ export function assertSomeAspectCanRun(selection: DockerAspectSelection): void {
   }
 }
 
+/**
+ * Splits off the selected aspects that need Docker when Docker is not installed or not
+ * running, so the audit still completes (with a warning) instead of failing. The skipped
+ * aspects are reported with the reason and left out of the score.
+ */
 export async function skipUnavailableDockerAspects(
   filteredAspectIds: ReadonlyArray<AspectId>,
   availableAspects: ReadonlyArray<AspectMetadata>,
@@ -370,7 +416,11 @@ export async function auditProject(
     availableAspects,
   );
   assertSomeAspectCanRun(dockerSelection);
-  const { runnableAspectIds: filteredAspectIds, skippedAspects } = dockerSelection;
+  const { runnableAspectIds: filteredAspectIds, skippedAspects } = skipForkProjectTooling(
+    dockerSelection,
+    availableAspects,
+    options,
+  );
 
   const runner = new AuditRunner();
   for (const id of filteredAspectIds) {

@@ -3,9 +3,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { getAvailableAspects } from '../config/aspects';
 import { defaultBaselineFileName } from '../core/Baseline';
 import { type AspectId, type AuditResult, type FailedAspect } from '../types';
-import { applyAiBudgetOption, applyConcurrencyOption, updateBaseline } from './auditProject';
+import {
+  applyAiBudgetOption,
+  applyConcurrencyOption,
+  forkToolingSkipReason,
+  skipForkProjectTooling,
+  updateBaseline,
+} from './auditProject';
 
 const failedAspect: FailedAspect = {
   aspectId: 'secrets' as AspectId,
@@ -184,5 +191,45 @@ describe('applyAiBudgetOption', () => {
 
     expect(applyAiBudgetOption(config, { aiBudget: value })).toBe(config);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('--ai-budget'));
+  });
+});
+
+describe('skipForkProjectTooling', () => {
+  const availableAspects = getAvailableAspects({});
+  const selection = {
+    runnableAspectIds: ['eslint', 'typescript', 'npm-audit', 'strict-eslint', 'todo-comments'].map(
+      (id) => id as AspectId,
+    ),
+    skippedAspects: [],
+  };
+
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("skips aspects that run the fork's own code on the host, with the reason", () => {
+    const result = skipForkProjectTooling(selection, availableAspects, { isForkPullRequest: true });
+
+    expect(result.runnableAspectIds).toEqual(['strict-eslint', 'todo-comments']);
+    expect(result.skippedAspects.map((aspect) => aspect.aspectId)).toEqual([
+      'eslint',
+      'typescript',
+      'npm-audit',
+    ]);
+    expect(result.skippedAspects[0]?.reason).toBe(forkToolingSkipReason);
+  });
+
+  it('runs everything for a PR from the same repository or with --allow-fork-tooling', () => {
+    expect(skipForkProjectTooling(selection, availableAspects, {})).toBe(selection);
+    expect(
+      skipForkProjectTooling(selection, availableAspects, {
+        isForkPullRequest: true,
+        allowForkTooling: true,
+      }),
+    ).toBe(selection);
   });
 });

@@ -1,0 +1,90 @@
+/**
+ * The environment for commands that run in, or on behalf of, the audited project: its tools
+ * (ESLint with its configuration, the TypeScript compiler, the package manager) and its
+ * dependency installation. That code comes from the checkout under review, so it gets an
+ * allowlist of what tools need to work instead of the tool's own environment, which holds AI
+ * keys, platform tokens and webhook URLs.
+ */
+
+/** Variables passed on by exact name (Windows names are matched case-insensitively). */
+const allowedNames: ReadonlySet<string> = new Set([
+  'PATH',
+  'PATHEXT',
+  'HOME',
+  'USER',
+  'USERNAME',
+  'LOGNAME',
+  'SHELL',
+  'TERM',
+  'TZ',
+  'LANG',
+  'CI',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'SYSTEMROOT',
+  'SYSTEMDRIVE',
+  'WINDIR',
+  'COMSPEC',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'PROGRAMDATA',
+  'PROGRAMFILES',
+  'PROGRAMFILES(X86)',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'XDG_CACHE_HOME',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'NODE_EXTRA_CA_CERTS',
+  'NODE_OPTIONS',
+  'COREPACK_HOME',
+  'FORCE_COLOR',
+  'NO_COLOR',
+]);
+
+/** Prefixes passed on: locale settings and package-manager configuration. */
+const allowedPrefixes: ReadonlyArray<string> = ['LC_', 'NPM_CONFIG_', 'YARN_', 'PNPM_'];
+
+/** Never passed on, also when allowed by name or prefix (`npm_config__authToken`). */
+const secretPattern = /auth|token|password|passwd|secret|credential|private[_-]?key|api[_-]?key/iu;
+
+/**
+ * Extra variable names to pass on, comma-separated. For a private registry whose `.npmrc`
+ * reads `${NPM_TOKEN}`, set `TECH_AUDIT_PASS_ENV=NPM_TOKEN` — only for code you trust.
+ */
+export const passEnvironmentVariable = 'TECH_AUDIT_PASS_ENV';
+
+function isAllowed(name: string, extraNames: ReadonlySet<string>): boolean {
+  if (extraNames.has(name)) return true;
+  const upperName = name.toUpperCase();
+  const isListed =
+    allowedNames.has(upperName) || allowedPrefixes.some((prefix) => upperName.startsWith(prefix));
+  return isListed && !secretPattern.test(name);
+}
+
+/**
+ * Returns the allowlisted part of `environment` (default `process.env`), plus the names listed
+ * in `TECH_AUDIT_PASS_ENV`.
+ */
+export function createProjectCommandEnvironment(
+  environment: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const extraNames = new Set(
+    (environment[passEnvironmentVariable] ?? '')
+      .split(',')
+      .map((name) => name.trim())
+      .filter((name) => name !== ''),
+  );
+  const result: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(environment)) {
+    if (value !== undefined && isAllowed(name, extraNames)) {
+      result[name] = value;
+    }
+  }
+  return result;
+}

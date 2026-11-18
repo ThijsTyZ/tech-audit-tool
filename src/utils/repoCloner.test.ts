@@ -205,7 +205,7 @@ describe('repoCloner', () => {
 
       expect(mockExecFileAsync).toHaveBeenCalledWith(
         'npm',
-        ['ci'],
+        ['ci', '--ignore-scripts'],
         expect.objectContaining({ cwd: mockTemporaryDirectory }),
       );
     });
@@ -215,7 +215,7 @@ describe('repoCloner', () => {
 
       expect(mockExecFileAsync).toHaveBeenCalledWith(
         'npm',
-        ['install'],
+        ['install', '--ignore-scripts'],
         expect.objectContaining({ cwd: mockTemporaryDirectory }),
       );
     });
@@ -232,7 +232,7 @@ describe('repoCloner', () => {
 
       expect(mockExecFileAsync).toHaveBeenCalledWith(
         'pnpm',
-        ['install', '--frozen-lockfile'],
+        ['install', '--frozen-lockfile', '--ignore-scripts', '--ignore-pnpmfile'],
         expect.objectContaining({ cwd: mockTemporaryDirectory }),
       );
     });
@@ -249,9 +249,66 @@ describe('repoCloner', () => {
 
       expect(mockExecFileAsync).toHaveBeenCalledWith(
         'yarn',
+        ['install', '--frozen-lockfile', '--ignore-scripts'],
+        expect.objectContaining({
+          cwd: mockTemporaryDirectory,
+          env: expect.objectContaining({
+            YARN_ENABLE_SCRIPTS: 'false',
+            YARN_IGNORE_PATH: '1',
+          }) as unknown,
+        }),
+      );
+    });
+
+    it('disables scripts for Yarn Berry through the environment, which has no flag for it', async () => {
+      vi.mocked(fs.access).mockImplementation(async (filePath) => {
+        if (String(filePath).includes('yarn.lock') || String(filePath).includes('.yarnrc.yml')) {
+          return;
+        }
+        throw new Error('ENOENT');
+      });
+
+      await cloneForPullRequestReview(mockPrInfo, 'test-token', { shouldInstallDeps: true });
+
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'yarn',
         ['install', '--frozen-lockfile'],
+        expect.objectContaining({
+          env: expect.objectContaining({
+            YARN_ENABLE_SCRIPTS: 'false',
+            YARN_IGNORE_PATH: '1',
+          }) as unknown,
+        }),
+      );
+    });
+
+    it('runs lifecycle scripts only with shouldAllowInstallScripts', async () => {
+      await cloneForPullRequestReview(mockPrInfo, 'test-token', {
+        shouldInstallDeps: true,
+        shouldAllowInstallScripts: true,
+      });
+
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'npm',
+        ['install'],
         expect.objectContaining({ cwd: mockTemporaryDirectory }),
       );
+    });
+
+    it('installs without the tool secrets in the environment', async () => {
+      vi.stubEnv('ANTHROPIC_API_KEY', 'sk-secret');
+      vi.stubEnv('GITHUB_TOKEN', 'ghp-secret');
+      try {
+        await cloneForPullRequestReview(mockPrInfo, 'test-token', { shouldInstallDeps: true });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+
+      const installCall = mockExecFileAsync.mock.calls.find((call) => call[0] === 'npm');
+      const environment = installCall?.[2]['env'] as Record<string, string> | undefined;
+      expect(environment).toBeDefined();
+      expect(environment).not.toHaveProperty('ANTHROPIC_API_KEY');
+      expect(environment).not.toHaveProperty('GITHUB_TOKEN');
     });
 
     it('should not install deps when shouldInstallDeps is not set', async () => {

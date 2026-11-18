@@ -98,6 +98,12 @@ export interface AspectMetadata {
   readonly isLocalToolingRequired?: boolean;
   readonly relevance?: (profile: ProjectProfile) => boolean;
   readonly isDockerRequired?: boolean;
+  /**
+   * Runs code from the audited checkout on the host, outside a Docker sandbox: the project's
+   * ESLint configuration and plugins, its TypeScript compiler, a yarn release it pins. Skipped
+   * for fork PRs unless `--allow-fork-tooling`.
+   */
+  readonly isProjectCodeExecutedOnHost?: boolean;
   readonly create: () => AuditAspect;
 }
 
@@ -109,6 +115,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'typescript',
     category: 'typescript',
     relevance: (profile) => profile.hasTypeScript,
+    isProjectCodeExecutedOnHost: true,
     create: () => new TypeScriptAspect(),
   },
   {
@@ -172,6 +179,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'eslint',
     isPullRequestRelevant: true,
     isLocalToolingRequired: true,
+    isProjectCodeExecutedOnHost: true,
     create: () => new EslintAspect(),
   },
   {
@@ -474,6 +482,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'security',
     isPullRequestRelevant: true,
     isLocalToolingRequired: true,
+    isProjectCodeExecutedOnHost: true,
     create: () => new NpmAuditAspect(),
   },
   {

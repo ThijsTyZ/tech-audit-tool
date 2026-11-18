@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FileSystemAuditContext } from './AuditContext';
 
@@ -635,6 +635,46 @@ describe('FileSystemAuditContext', () => {
 
       expect(result.exitCode).toBeUndefined();
       expect(result.failure).toBeDefined();
+    });
+  });
+
+  describe('project command environment', () => {
+    const printEnvironment = 'process.stdout.write(JSON.stringify(process.env))';
+    const context = new FileSystemAuditContext(process.cwd(), []);
+
+    beforeEach(() => {
+      vi.stubEnv('ANTHROPIC_API_KEY', 'sk-secret');
+      vi.stubEnv('GITHUB_TOKEN', 'ghp-secret');
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it.each([
+      [
+        'runCommand',
+        async (): Promise<string> => {
+          const result = await context.runCommand(process.execPath, ['-e', printEnvironment]);
+          return result.stdout;
+        },
+      ],
+      [
+        'execCommandWithArgs',
+        async (): Promise<string> =>
+          context.execCommandWithArgs(process.execPath, ['-e', printEnvironment]),
+      ],
+      [
+        'execCommand',
+        async (): Promise<string> =>
+          context.execCommand(`"${process.execPath}" -e "${printEnvironment}"`),
+      ],
+    ])('keeps the tool secrets away from a command spawned with %s', async (_name, run) => {
+      const environment = JSON.parse(await run()) as Record<string, string>;
+
+      expect(environment).not.toHaveProperty('ANTHROPIC_API_KEY');
+      expect(environment).not.toHaveProperty('GITHUB_TOKEN');
+      expect(environment['PATH'] ?? environment['Path']).toBeDefined();
     });
   });
 });
