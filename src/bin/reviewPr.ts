@@ -204,6 +204,14 @@ program
   .option('--repo <owner/repo>', 'GitHub repository (use with --pr-number for remote review)')
   .option('--install-deps', 'Install dependencies in cloned repo for tooling-dependent aspects')
   .option(
+    '--config-from-head',
+    "Gate the PR with its own .techauditrc.json, baseline and false positives instead of the base branch's (trusted setups only)",
+  )
+  .option(
+    '--allow-plugins',
+    'Load the plugins configured in .techauditrc.json; they run code from the checkout under review',
+  )
+  .option(
     '--level <levels>',
     'Comma-separated list of issue levels to include (critical,high,medium,low,info)',
   )
@@ -1044,7 +1052,7 @@ When a PR URL is passed as the first argument, the tool:
       // --- Aspect Selection ---
       const hasAiKeys = hasAnyCloudAiCredentials(options);
       const builtInAspects = getAvailableAspects(aiService || (hasAiKeys ? {} : undefined));
-      const plugins = await loadConfiguredPlugins(rootDirectory);
+      const plugins = await loadConfiguredPlugins(rootDirectory, options);
       const availableAspects = [...builtInAspects, ...plugins.aspects];
       let candidateAspects = availableAspects.filter((a) => a.isPullRequestRelevant);
 

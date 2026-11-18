@@ -1,6 +1,7 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { type ProjectFileReader, readFromWorkingTree } from './projectFileReader';
 import { type AspectResult, type AuditResult } from '../types';
 import { computeIssueFingerprint } from '../utils/issueFingerprint';
 
@@ -48,11 +49,12 @@ function isFalsePositiveEntry(value: unknown): value is FalsePositiveEntry {
 export async function loadFalsePositives(
   projectRoot: string,
   falsePositivesPath?: string,
+  readProjectFile: ProjectFileReader = readFromWorkingTree,
 ): Promise<ReadonlyArray<FalsePositiveEntry> | undefined> {
   const filePath = resolveFalsePositivesPath(projectRoot, falsePositivesPath);
   let content: string;
   try {
-    content = await readFile(filePath, 'utf8');
+    content = await readProjectFile(filePath);
   } catch {
     return undefined;
   }

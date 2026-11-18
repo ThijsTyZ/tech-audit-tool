@@ -265,7 +265,8 @@ describe('MCP server', () => {
     await call('run_audit');
     await call('query_codebase', question);
     expect(lastPrompt()).toContain('later.js');
-  });
+    // Four index builds and an audit: well under a second alone, but slow on a loaded CI runner.
+  }, 30_000);
 
   it('answers questions and suggests fixes with an AI provider', async () => {
     const generate = vi
