@@ -44,7 +44,8 @@ type FileLocation =
  * `git show <commit>:<path>`, following symlinks inside the commit. Files outside the
  * repository (an absolute path to a shared file) are not part of any commit and are read from
  * disk, and so are installed packages under `node_modules` — unless the reviewed tree tracks
- * them, because then the PR could have committed them.
+ * them or a directory on their path (a committed symlink), because then the PR could have
+ * committed them.
  */
 export async function createCommitFileReader(
   projectRoot: string,
@@ -65,9 +66,28 @@ export async function createCommitFileReader(
       : { kind: 'repository', repositoryPath: segments.join('/') };
   };
 
+  const isIndexEntry = async (repositoryPath: string): Promise<boolean> => {
+    try {
+      await execGit(repositoryRoot, ['cat-file', '-e', `:${repositoryPath}`]);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /**
+   * True when the path, or any directory on the way to it, is tracked by the checked-out tree.
+   * An ancestor is tracked when the PR committed it as a symlink (`node_modules/org-policy ->
+   * ../policies`), which would otherwise make PR-controlled files look installed.
+   */
   const isTrackedInWorkingTree = async (repositoryPath: string): Promise<boolean> => {
-    const output = await execGit(repositoryRoot, ['ls-files', '--', repositoryPath]);
-    return output.trim() !== '';
+    const segments = repositoryPath.split('/');
+    for (let length = 1; length <= segments.length; length += 1) {
+      if (await isIndexEntry(segments.slice(0, length).join('/'))) {
+        return true;
+      }
+    }
+    return false;
   };
 
   const readFromCommit = async (repositoryPath: string, hops: number): Promise<string> => {

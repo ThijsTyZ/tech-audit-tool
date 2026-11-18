@@ -16,8 +16,8 @@ const noPlugins: PluginLoadResult = { aspects: [], failures: [], errors: [] };
  *
  * A plugin is JavaScript that runs with the reviewer's tokens and AI keys, so a PR review loads
  * plugins only with `--allow-plugins`: the PR's code, and on a fork the PR's whole checkout, is
- * not trusted. The plugin list then comes from the same configuration the gate uses (the base,
- * unless `--config-from-head`).
+ * not trusted. The plugin list then always comes from the base configuration, also with
+ * `--config-from-head`: that flag selects the gate configuration, not which code runs.
  */
 export async function loadConfiguredPlugins(
   rootDirectory: string,
@@ -26,7 +26,7 @@ export async function loadConfiguredPlugins(
   const config = await loadConfig(
     rootDirectory,
     undefined,
-    await resolveConfigFileReader(rootDirectory, options),
+    await resolveConfigFileReader(rootDirectory, { ...options, configFromHead: false }),
   );
   const specifiers = config.plugins ?? [];
   if (specifiers.length === 0) return noPlugins;

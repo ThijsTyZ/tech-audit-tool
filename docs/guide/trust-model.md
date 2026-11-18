@@ -55,7 +55,8 @@ A plugin is JavaScript that runs inside the audit process, with every token and 
 environment. In a PR review the plugin's file, or the checkout of a fork, can be changed by the
 PR. Plugins are therefore not loaded in a PR review unless `--allow-plugins` is passed; the run
 prints which plugins it skipped or loaded. The plugin list comes from the base configuration,
-so a PR cannot add a plugin and have it run, not even with `--allow-plugins`. Pass the flag only
+so a PR cannot add a plugin and have it run, not even with `--allow-plugins` combined with
+`--config-from-head`. Pass the flag only
 when the PR's code is trusted, for example in an internal repository without forks.
 
 ## Tools the audit runs

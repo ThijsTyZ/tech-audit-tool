@@ -149,4 +149,23 @@ describe('resolveConfigFileReader', () => {
 
     expect(result.aspects).toEqual([]);
   });
+
+  it('takes the plugin list from the base also with --config-from-head', async () => {
+    await repository.commit(
+      {
+        '.techauditrc.json': JSON.stringify({
+          plugins: [path.resolve(__dirname, '../../examples/plugin-example')],
+        }),
+      },
+      'add a plugin',
+    );
+
+    const result = await loadConfiguredPlugins(repository.directory, {
+      pullRequestBase: 'main',
+      allowPlugins: true,
+      configFromHead: true,
+    });
+
+    expect(result.aspects).toEqual([]);
+  });
 });
