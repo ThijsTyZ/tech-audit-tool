@@ -119,4 +119,19 @@ describe('createCommitFileReader', () => {
       isFileNotFoundError,
     );
   });
+
+  it('does not treat files behind a committed node_modules symlink as installed', async () => {
+    await repository.commit({ 'policies/.techauditrc.json': '{"loosened":true}' }, 'policy');
+    await fs.mkdir(path.join(repository.directory, 'node_modules'), { recursive: true });
+    await fs.symlink(
+      path.join('..', 'policies'),
+      path.join(repository.directory, 'node_modules', 'org-policy'),
+    );
+    await repository.commit({}, 'link the package to the policy');
+    const read = await createCommitFileReader(repository.directory, baseCommit);
+
+    await expect(
+      read(path.join(repository.directory, 'node_modules', 'org-policy', '.techauditrc.json')),
+    ).rejects.toSatisfy(isFileNotFoundError);
+  });
 });
