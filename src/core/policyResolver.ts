@@ -1,6 +1,6 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { type ProjectFileReader, readFromWorkingTree } from './projectFileReader';
 import { type AuditConfig } from '../types';
 
 /** Hard cap on `extends` nesting depth, guarding against pathological chains. */
@@ -40,9 +40,9 @@ function deepMerge(
   return result;
 }
 
-async function fileExists(candidate: string): Promise<boolean> {
+async function fileExists(candidate: string, readFile: ProjectFileReader): Promise<boolean> {
   try {
-    await fs.access(candidate);
+    await readFile(candidate);
     return true;
   } catch {
     return false;
@@ -59,6 +59,7 @@ async function resolveExtendsEntry(
   entry: string,
   fromDirectory: string,
   projectRoot: string,
+  readFile: ProjectFileReader,
 ): Promise<string | undefined> {
   const candidates: Array<string> = [];
 
@@ -80,7 +81,7 @@ async function resolveExtendsEntry(
   );
 
   for (const candidate of withJsonFallback) {
-    if (await fileExists(candidate)) {
+    if (await fileExists(candidate, readFile)) {
       return path.resolve(candidate);
     }
   }
@@ -95,6 +96,7 @@ async function resolveRecursive(
   configLabel: string,
   visited: Set<string>,
   depth: number,
+  readFile: ProjectFileReader,
 ): Promise<AuditConfig> {
   const { extends: extendsField, ...ownConfig } = rawConfig;
 
@@ -122,7 +124,7 @@ async function resolveRecursive(
       continue;
     }
 
-    const target = await resolveExtendsEntry(entry, fromDirectory, projectRoot);
+    const target = await resolveExtendsEntry(entry, fromDirectory, projectRoot, readFile);
     if (target === undefined) {
       console.warn(
         `Warning: Could not resolve "extends" policy "${entry}" referenced from ${configLabel}. ` +
@@ -141,8 +143,7 @@ async function resolveRecursive(
 
     let baseRaw: AuditConfig;
     try {
-      const content = await fs.readFile(target);
-      baseRaw = JSON.parse(content.toString()) as AuditConfig;
+      baseRaw = JSON.parse(await readFile(target)) as AuditConfig;
     } catch (error) {
       console.warn(`Warning: Failed to read "extends" policy at ${target}:`, error);
       continue;
@@ -155,6 +156,7 @@ async function resolveRecursive(
       target,
       visited,
       depth + 1,
+      readFile,
     );
     merged = deepMerge(merged, baseResolved as Readonly<Record<string, unknown>>);
   }
@@ -172,6 +174,7 @@ export async function resolveLayeredConfig(
   rawConfig: AuditConfig,
   configPath: string,
   projectRoot: string,
+  readFile: ProjectFileReader = readFromWorkingTree,
 ): Promise<AuditConfig> {
   const resolvedConfigPath = path.resolve(configPath);
   const visited = new Set<string>([resolvedConfigPath]);
@@ -183,5 +186,6 @@ export async function resolveLayeredConfig(
     configPath,
     visited,
     0,
+    readFile,
   );
 }

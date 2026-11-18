@@ -8,7 +8,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 86 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 87 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -88,6 +88,7 @@ The tool currently ships 86 audit aspects, organized by category. The canonical 
 - **CI/CD Pipeline** (`pipeline`) — Checks for CI/CD configuration and automation
 - **PR Title & Description (AI)** (`pr-description`) — Checks if the PR title and description are descriptive and match the changes
 - **Generated File Edit Detection** (`generated-file-edits`) — Flags manual edits to generated files and tracked build output
+- **Gate Configuration Changes** (`gate-config-changes`) — Flags PRs that change `.techauditrc.json`, the baseline, the false-positive file or local plugins, so changes to the quality gate are reviewed explicitly
 - **PR Size & Complexity** (`pr-size`) — Assesses the size/complexity of PR changes, weighted per file type
 - **PR & Branch Hygiene** (`branch-hygiene`) — Flags PRs that span unrelated domains, mix refactoring with new functionality, or lack a linked issue/tracking reference
 - **Commit Message Quality** (`commit-message-quality`) — Checks commits for Conventional Commits format and non-descriptive messages; judges meaningfulness against the diff with AI when available
@@ -333,6 +334,23 @@ This will:
 If no local checkout is found, the tool falls back to cloning the repository (which requires a `GITHUB_TOKEN`).
 
 **Prerequisites for URL mode:** the [`gh` CLI](https://cli.github.com/) must be installed and authenticated (`gh auth login`).
+
+#### Gate configuration in PR reviews
+
+A PR is gated with the configuration it started from, not with its own: `.techauditrc.json`
+(with relative `extends` policies), the baseline and the false-positive file are read from the
+merge-base of base and head (`git show <merge-base>:<path>`). A PR that raises `gate.budget`,
+adds `ignore` globs or baselines its own issues is still gated by the base, and the
+`gate-config-changes` aspect flags the change so reviewers see it. False-positive marks made on
+the PR itself are applied to the run as well.
+
+- `--config-from-head` — gate with the PR's own configuration instead (trusted setups only).
+- `--allow-plugins` — load the plugins listed in the base configuration. Without it a PR review
+  loads no plugins, because plugin code comes from the checkout under review and runs with the
+  reviewer's tokens.
+
+The [trust model](https://thijstyz.github.io/tech-audit-tool/guide/trust-model) lists every
+input and where it is read from.
 
 #### Review by Azure DevOps PR URL
 
@@ -1154,8 +1172,9 @@ the project has not installed, for example) throws `AspectSkippedError` (exporte
 score instead of failing.
 
 Plugins are regular Node.js code and run with the auditor's permissions. Only list plugins you
-trust, and keep in mind that in `review-pr` the configuration comes from the checked-out pull
-request. Plugin entries in a shared policy (`extends`) resolve from the project root as well.
+trust. A PR review does not load plugins unless `--allow-plugins` is passed, and then only the
+plugins in the base branch's configuration (see "Gate configuration in PR reviews"). Plugin
+entries in a shared policy (`extends`) resolve from the project root as well.
 
 ### License Checks
 

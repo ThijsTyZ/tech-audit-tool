@@ -27,6 +27,7 @@ export {
   type RegisterAspectOptions,
 } from './core/AuditRunner';
 export { loadConfig } from './core/ConfigLoader';
+export { type ProjectFileReader } from './core/projectFileReader';
 export {
   runLiveDiagnostics,
   selectLiveAspects,

@@ -149,6 +149,11 @@ program
   .option('--report <type>', 'Report format (markdown, html, prompt, json, sarif, pdf)')
   .option('--pr-base <branch>', 'Base branch for Pull Request review (e.g., main)')
   .option('--pr-head <branch>', 'Head branch for Pull Request review (defaults to HEAD)')
+  .option(
+    '--config-from-head',
+    "In PR mode, gate with the PR's own .techauditrc.json, baseline and false positives instead of the base branch's",
+  )
+  .option('--allow-plugins', 'In PR mode, load the plugins configured in .techauditrc.json')
   .option('--github-token <token>', 'GitHub Token for posting PR comments')
   .option('--azure-token <token>', 'Azure DevOps Token (PAT) for posting PR comments')
   .option('--pr-number <number>', 'Pull Request number for posting comments')
@@ -333,7 +338,7 @@ Examples:
     }
     const baseAiService = getAiService(options);
     const builtInAspects = getAvailableAspects(baseAiService || (hasAiKeys ? {} : undefined));
-    const plugins = await loadConfiguredPlugins(rootDirectory);
+    const plugins = await loadConfiguredPlugins(rootDirectory, options);
     const availableAspects = [...builtInAspects, ...plugins.aspects];
 
     if (!options.report) {
