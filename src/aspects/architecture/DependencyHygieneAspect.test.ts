@@ -328,4 +328,17 @@ describe('DependencyHygieneAspect', () => {
     expect(processId).not.toBe(String(process.pid));
     expect(seenKey).toBe('none');
   });
+
+  it('still reports unused dependencies when a project configuration writes to stdout', async () => {
+    const projectRoot = await createProject({
+      'package.json': packageJson({ lodash: '^4.17.21' }),
+      'src/index.ts': 'export const nothing = 0;\n',
+      '.eslintrc.js': "console.log('loading config');\nmodule.exports = {};\n",
+    });
+
+    const result = await aspect.run(contextFor(projectRoot));
+
+    expect(result.details).not.toContain('Unused dependency check skipped');
+    expect(result.issues.some((issue) => issue.message.includes('lodash'))).toBe(true);
+  });
 });
