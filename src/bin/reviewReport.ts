@@ -13,7 +13,7 @@ import { parseAuditReport } from '../utils/reportParser';
 import { toolVersion } from '../version';
 
 // Load environment variables
-dotenv.config();
+dotenv.config({ quiet: true });
 
 interface ReportEntry {
   readonly filePath: string;

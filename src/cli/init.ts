@@ -15,6 +15,7 @@ import {
 } from '../core/ProjectProfileDetector';
 import { type AuditConfig, type AuditProfile } from '../types';
 import { type LockfileType, lockfileCandidates } from '../utils/lockfiles';
+import { toolVersion } from '../version';
 
 const execFileAsync = promisify(execFile);
 
@@ -158,7 +159,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: ThijsTyZ/tech-audit-tool@main
+      - uses: ThijsTyZ/tech-audit-tool@v${toolVersion}
         with:
           pr-url: \${{ github.event.pull_request.html_url }}
           fail-under: '${failUnder.toString()}'

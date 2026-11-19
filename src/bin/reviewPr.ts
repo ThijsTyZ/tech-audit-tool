@@ -64,7 +64,7 @@ import { cloneForPullRequestReview } from '../utils/repoCloner';
 import { toolVersion } from '../version';
 
 // Load environment variables
-dotenv.config();
+dotenv.config({ quiet: true });
 
 function getRemoteBranches(
   projectPath: string,
