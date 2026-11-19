@@ -251,6 +251,29 @@ describe('NpmAuditAspect', () => {
     expect(result.details).toContain('| `semver` | **MODERATE** | `<7.5.2` | ReDoS in semver |');
   });
 
+  it('keeps package-manager credentials the user passed on explicitly for a Yarn audit', async () => {
+    vi.stubEnv('TECH_AUDIT_PASS_ENV', 'YARN_NPM_AUTH_TOKEN');
+    vi.stubEnv('YARN_NPM_AUTH_TOKEN', 'private-registry');
+    vi.stubEnv('YARN_NPM_REGISTRY_SERVER', 'https://registry.example.com');
+    vi.stubEnv('GITHUB_TOKEN', 'ghp-secret');
+    try {
+      const context = await createContext(['yarn.lock']);
+      mockExec({ 'yarn -v': '4.5.0\n' });
+      mockSpawn('');
+
+      await aspect.run(context);
+
+      const options = (spawn as unknown as Mock).mock.lastCall?.[2] as
+        | { readonly env?: NodeJS.ProcessEnv }
+        | undefined;
+      expect(options?.env?.['YARN_NPM_AUTH_TOKEN']).toBe('private-registry');
+      expect(options?.env).not.toHaveProperty('YARN_NPM_REGISTRY_SERVER');
+      expect(options?.env).not.toHaveProperty('GITHUB_TOKEN');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('reports a missing lockfile', async () => {
     const context = await createContext([]);
 

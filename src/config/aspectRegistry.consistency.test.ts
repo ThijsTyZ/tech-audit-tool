@@ -97,6 +97,7 @@ describe('aspect registry consistency', () => {
       'bundle-size',
       'code-complete',
       'complexity',
+      'dependency-hygiene',
       'duplication',
       'eslint',
       'lodash-eslint',

@@ -205,7 +205,7 @@ describe('repoCloner', () => {
 
       expect(mockExecFileAsync).toHaveBeenCalledWith(
         'npm',
-        ['ci'],
+        ['ci', '--ignore-scripts'],
         expect.objectContaining({ cwd: mockTemporaryDirectory }),
       );
     });
@@ -215,7 +215,7 @@ describe('repoCloner', () => {
 
       expect(mockExecFileAsync).toHaveBeenCalledWith(
         'npm',
-        ['install'],
+        ['install', '--ignore-scripts'],
         expect.objectContaining({ cwd: mockTemporaryDirectory }),
       );
     });
@@ -232,26 +232,144 @@ describe('repoCloner', () => {
 
       expect(mockExecFileAsync).toHaveBeenCalledWith(
         'pnpm',
-        ['install', '--frozen-lockfile'],
+        ['install', '--frozen-lockfile', '--ignore-scripts', '--ignore-pnpmfile'],
         expect.objectContaining({ cwd: mockTemporaryDirectory }),
       );
     });
 
-    it('should install deps with yarn when yarn.lock is detected', async () => {
-      vi.mocked(fs.access).mockImplementation(async (filePath) => {
-        if (String(filePath).includes('yarn.lock')) {
-          return;
-        }
-        throw new Error('ENOENT');
+    describe('with yarn.lock', () => {
+      const mockYarnVersion = (version: string): void => {
+        mockExecFileAsync.mockImplementation(async (command, commandArguments) => ({
+          stdout: command === 'yarn' && commandArguments[0] === '--version' ? version : '',
+          stderr: '',
+        }));
+      };
+
+      beforeEach(() => {
+        vi.mocked(fs.access).mockImplementation(async (filePath) => {
+          if (String(filePath).includes('yarn.lock')) {
+            return;
+          }
+          throw new Error('ENOENT');
+        });
       });
 
-      await cloneForPullRequestReview(mockPrInfo, 'test-token', { shouldInstallDeps: true });
+      it('passes --ignore-scripts to Yarn Classic, also when the checkout has a .yarnrc.yml', async () => {
+        mockYarnVersion('1.22.22\n');
+        vi.mocked(fs.access).mockImplementation(async (filePath) => {
+          if (String(filePath).includes('yarn.lock') || String(filePath).includes('.yarnrc.yml')) {
+            return;
+          }
+          throw new Error('ENOENT');
+        });
+
+        await cloneForPullRequestReview(mockPrInfo, 'test-token', { shouldInstallDeps: true });
+
+        expect(mockExecFileAsync).toHaveBeenCalledWith(
+          'yarn',
+          ['install', '--frozen-lockfile', '--ignore-scripts'],
+          expect.objectContaining({
+            cwd: mockTemporaryDirectory,
+            env: expect.objectContaining({
+              YARN_ENABLE_SCRIPTS: 'false',
+              YARN_IGNORE_PATH: '1',
+            }) as unknown,
+          }),
+        );
+      });
+
+      it('skips the whole build step for Yarn Berry, workspaces and built: true included', async () => {
+        mockYarnVersion('4.5.0\n');
+
+        await cloneForPullRequestReview(mockPrInfo, 'test-token', { shouldInstallDeps: true });
+
+        expect(mockExecFileAsync).toHaveBeenCalledWith(
+          'yarn',
+          ['install', '--frozen-lockfile', '--mode=skip-build'],
+          expect.objectContaining({ cwd: mockTemporaryDirectory }),
+        );
+      });
+
+      it('skips the build step with --skip-builds on Yarn 2, which predates --mode', async () => {
+        mockYarnVersion('2.4.3\n');
+
+        await cloneForPullRequestReview(mockPrInfo, 'test-token', { shouldInstallDeps: true });
+
+        expect(mockExecFileAsync).toHaveBeenCalledWith(
+          'yarn',
+          ['install', '--frozen-lockfile', '--skip-builds'],
+          expect.objectContaining({ cwd: mockTemporaryDirectory }),
+        );
+      });
+
+      it('asks the Yarn version under the install environment, ignoring a committed release', async () => {
+        mockYarnVersion('4.5.0\n');
+
+        await cloneForPullRequestReview(mockPrInfo, 'test-token', { shouldInstallDeps: true });
+
+        expect(mockExecFileAsync).toHaveBeenCalledWith(
+          'yarn',
+          ['--version'],
+          expect.objectContaining({
+            env: expect.objectContaining({ YARN_IGNORE_PATH: '1' }) as unknown,
+          }),
+        );
+      });
+
+      it('does not install when the Yarn version cannot be established', async () => {
+        mockYarnVersion('');
+
+        await expect(
+          cloneForPullRequestReview(mockPrInfo, 'test-token', { shouldInstallDeps: true }),
+        ).rejects.toThrow('Could not determine the Yarn version');
+        expect(
+          mockExecFileAsync.mock.calls.some(
+            (call) => call[0] === 'yarn' && call[1][0] === 'install',
+          ),
+        ).toBe(false);
+      });
+
+      it('installs without restrictions with shouldAllowInstallScripts', async () => {
+        await cloneForPullRequestReview(mockPrInfo, 'test-token', {
+          shouldInstallDeps: true,
+          shouldAllowInstallScripts: true,
+        });
+
+        expect(mockExecFileAsync).toHaveBeenCalledWith(
+          'yarn',
+          ['install', '--frozen-lockfile'],
+          expect.anything(),
+        );
+      });
+    });
+
+    it('runs lifecycle scripts only with shouldAllowInstallScripts', async () => {
+      await cloneForPullRequestReview(mockPrInfo, 'test-token', {
+        shouldInstallDeps: true,
+        shouldAllowInstallScripts: true,
+      });
 
       expect(mockExecFileAsync).toHaveBeenCalledWith(
-        'yarn',
-        ['install', '--frozen-lockfile'],
+        'npm',
+        ['install'],
         expect.objectContaining({ cwd: mockTemporaryDirectory }),
       );
+    });
+
+    it('installs without the tool secrets in the environment', async () => {
+      vi.stubEnv('ANTHROPIC_API_KEY', 'sk-secret');
+      vi.stubEnv('GITHUB_TOKEN', 'ghp-secret');
+      try {
+        await cloneForPullRequestReview(mockPrInfo, 'test-token', { shouldInstallDeps: true });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+
+      const installCall = mockExecFileAsync.mock.calls.find((call) => call[0] === 'npm');
+      const environment = installCall?.[2]['env'] as Record<string, string> | undefined;
+      expect(environment).toBeDefined();
+      expect(environment).not.toHaveProperty('ANTHROPIC_API_KEY');
+      expect(environment).not.toHaveProperty('GITHUB_TOKEN');
     });
 
     it('should not install deps when shouldInstallDeps is not set', async () => {

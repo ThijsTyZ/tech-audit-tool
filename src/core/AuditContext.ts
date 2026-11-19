@@ -11,6 +11,7 @@ import {
   type ProjectGraph,
   type PullRequestDiffBase,
 } from '../types';
+import { createProjectCommandEnvironment } from '../utils/projectCommandEnvironment';
 import { buildProjectGraph } from '../utils/projectGraph';
 import { toWindowsShellInvocation } from '../utils/windowsCommand';
 
@@ -226,6 +227,7 @@ export class FileSystemAuditContext implements AuditContext {
         cwd: this.projectRoot,
         timeout,
         maxBuffer: childProcessMaxBuffer,
+        env: createProjectCommandEnvironment(),
       });
       return stdout;
     } catch (error: unknown) {
@@ -247,6 +249,7 @@ export class FileSystemAuditContext implements AuditContext {
         cwd: this.projectRoot,
         timeout,
         maxBuffer: childProcessMaxBuffer,
+        env: createProjectCommandEnvironment(),
       });
       return stdout;
     } catch (error: unknown) {
@@ -264,6 +267,7 @@ export class FileSystemAuditContext implements AuditContext {
       cwd: this.projectRoot,
       timeout: this.config.aspectTimeoutMs,
       maxBuffer: childProcessMaxBuffer,
+      env: createProjectCommandEnvironment(),
     };
     try {
       if (process.platform === 'win32' && !isDirectlyExecutable(command)) {

@@ -64,5 +64,22 @@ when the PR's code is trusted, for example in an internal repository without for
 Some aspects run tools: jscpd from tech-audit's own installation, and the project's own
 TypeScript compiler and ESLint from its `node_modules`. The project's tools load the project's
 configuration (`tsconfig.json`, `eslint.config.*`) and ESLint plugins, which is code from the
-checkout. For an untrusted PR, review without `--install-deps` and without secrets in the
-environment, or in an isolated runner.
+checkout.
+
+- **No secrets in their environment.** Every command that runs in the audited project gets an
+  allowlist (`PATH`, `HOME`, `CI`, locale, proxy and package-manager settings) instead of the
+  tool's environment. AI keys, platform tokens and webhook URLs stay in tech-audit's own
+  process; names containing `token`, `auth`, `secret`, `password` or `key` are never passed, nor
+  URL values with credentials (`http://user:password@proxy:8080`).
+  `TECH_AUDIT_PASS_ENV` lists extra names to pass, for example `NPM_TOKEN` for a private
+  registry. Files the reviewer's account can read (such as `~/.npmrc`) are still readable.
+- **No install scripts.** `--install-deps` installs without lifecycle scripts, pnpm hooks or a
+  yarn release committed to the repository. `--allow-install-scripts` opts back in.
+- **No fork code on the host.** For a fork PR in a remote review, the aspects that run the
+  project's own code on the host (ESLint, TypeScript, `npm-audit`, `dependency-hygiene`) are skipped and reported as
+  skipped. `--allow-fork-tooling` runs them. Docker-based aspects run in a container without
+  the tool's environment.
+
+In CI, use the `pull_request` trigger. `pull_request_target` with a checkout of the PR head runs
+the PR's code with the base repository's secrets; don't combine them. For an untrusted PR that
+you review some other way, use an isolated runner without secrets.
