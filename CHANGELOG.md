@@ -1,5 +1,25 @@
 # Changelog
 
+## [2.0.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.8.2...v2.0.0) (2026-11-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* gate PRs with the base branch's configuration and keep plugins out of PR reviews ([#353](https://github.com/ThijsTyZ/tech-audit-tool/issues/353))
+* review-pr reads the gate configuration, baseline and false positives from the base branch instead of the PR head, and loads plugins only with --allow-plugins. Pass --config-from-head and/or --allow-plugins to keep the old behaviour.
+
+### Bug Fixes
+
+* address Copilot review feedback on depcheck isolation, credential URLs and Yarn 2 ([3dd6ba0](https://github.com/ThijsTyZ/tech-audit-tool/commit/3dd6ba023ce3862ef40a98089139a7e6159b71ff))
+* address Copilot review feedback on depcheck output from project configuration ([7d3662d](https://github.com/ThijsTyZ/tech-audit-tool/commit/7d3662da6eab0a741bdeebab5c3cba8f138fadf6))
+* address Copilot review feedback on install script and environment hardening ([2aa7c45](https://github.com/ThijsTyZ/tech-audit-tool/commit/2aa7c45d2f6862d1086699b213b4abf1fe113eb5))
+* address Copilot review feedback on plugin source and committed symlinks ([aec2e2b](https://github.com/ThijsTyZ/tech-audit-tool/commit/aec2e2ba74ec4b251ae365484cd1b65130449185))
+* address Copilot review feedback on reading the gate from the base ([76630c4](https://github.com/ThijsTyZ/tech-audit-tool/commit/76630c4c46fe3556c0e82e727529b021c4f4d9c3))
+* gate PRs with the base branch's configuration and keep plugins out of PR reviews ([c6035b8](https://github.com/ThijsTyZ/tech-audit-tool/commit/c6035b8a7b4b3cb961ccee4aa425b1bd781b0c5e)), closes [#331](https://github.com/ThijsTyZ/tech-audit-tool/issues/331)
+* gate PRs with the base branch's configuration and keep plugins out of PR reviews ([#353](https://github.com/ThijsTyZ/tech-audit-tool/issues/353)) ([cd7bc5b](https://github.com/ThijsTyZ/tech-audit-tool/commit/cd7bc5bbe3e7257bdb3fab3c2a75f73af9f5bd0c))
+* keep secrets and install scripts away from untrusted PR code ([0f3fe44](https://github.com/ThijsTyZ/tech-audit-tool/commit/0f3fe443a4cd4b6d80beb6389f9439427ec23cc0)), closes [#332](https://github.com/ThijsTyZ/tech-audit-tool/issues/332)
+* keep secrets and install scripts away from untrusted PR code ([#355](https://github.com/ThijsTyZ/tech-audit-tool/issues/355)) ([b9657e0](https://github.com/ThijsTyZ/tech-audit-tool/commit/b9657e067cc9e0a45da17384355f41dfd7e127a6))
+
 ## [1.8.2](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.8.1...v1.8.2) (2026-11-17)
 
 
