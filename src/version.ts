@@ -3,4 +3,4 @@
  * SARIF/SBOM tool metadata. release-please bumps it together with package.json;
  * keep the marker comment on the same line.
  */
-export const toolVersion = '1.8.2'; // x-release-please-version
+export const toolVersion = '2.0.0'; // x-release-please-version
