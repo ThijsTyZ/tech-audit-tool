@@ -7,8 +7,9 @@ branding:
 
 inputs:
   pr-url:
+    # No ${{ }} expressions in descriptions: the runner rejects the whole action.yml.
     description: >
-      Full GitHub PR URL to review (e.g. ${{ github.event.pull_request.html_url }}).
+      Full GitHub PR URL to review (e.g. github.event.pull_request.html_url).
       Leave unset to let review-pr auto-detect the PR from the GITHUB_TOKEN + repo context
       when running inside a pull_request-triggered workflow.
     required: false
@@ -80,28 +81,75 @@ outputs:
   overall-score:
     description: 'The overall audit score (0-100).'
     value: ${{ steps.audit.outputs.overall-score }}
+  version:
+    description: 'The tech-audit version that ran; equals the ref the workflow pinned.'
+    value: ${{ steps.version.outputs.version }}
 
 runs:
   using: 'composite'
   steps:
-    - name: Checkout tech-audit-tool
-      uses: actions/checkout@v4
-      with:
-        repository: ThijsTyZ/tech-audit-tool
-        path: .tech-audit-tool
-        ref: main
-
+    # The runner already downloaded this action at the ref the workflow pinned
+    # (`uses: ThijsTyZ/tech-audit-tool@<ref>`), so build and run that code from
+    # github.action_path: a second checkout would run whatever another ref holds.
     - name: Set up Node.js
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
       with:
         node-version: '20'
 
-    - name: Install and build tech-audit-tool
+    - name: Compute build cache key
+      id: build-key
       shell: bash
-      working-directory: .tech-audit-tool
+      working-directory: ${{ github.action_path }}
+      # hashFiles() only sees the workspace, and the action lives outside it.
+      run: |
+        HASH=$(node -e "
+          const crypto = require('node:crypto');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const hash = crypto.createHash('sha256');
+          const add = (entry) => {
+            const stat = fs.statSync(entry, { throwIfNoEntry: false });
+            if (stat === undefined) return;
+            if (stat.isDirectory()) {
+              for (const child of fs.readdirSync(entry).sort()) add(path.join(entry, child));
+              return;
+            }
+            hash.update(entry.split(path.sep).join('/'));
+            hash.update(fs.readFileSync(entry));
+          };
+          for (const entry of ['package.json', 'package-lock.json', 'tsconfig.json', 'tsconfig.build.json', 'src', 'docker']) add(entry);
+          console.log(hash.digest('hex'));
+        ")
+        echo "key=tech-audit-${{ runner.os }}-node20-$HASH" >> "$GITHUB_OUTPUT"
+
+    - name: Restore tech-audit-tool build
+      id: build-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: |
+          ${{ github.action_path }}/node_modules
+          ${{ github.action_path }}/dist
+        key: ${{ steps.build-key.outputs.key }}
+
+    - name: Install and build tech-audit-tool
+      if: steps.build-cache.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        HUSKY: '0'
       run: |
         npm ci
         npm run build
+
+    - name: Print tech-audit version
+      id: version
+      shell: bash
+      env:
+        TECH_AUDIT_TOOL_DIR: ${{ github.action_path }}
+      run: |
+        VERSION=$(node "$TECH_AUDIT_TOOL_DIR/dist/bin/reviewPr.js" --version)
+        echo "tech-audit $VERSION"
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
     - name: Run audit
       id: audit
@@ -129,7 +177,7 @@ runs:
         INPUT_BADGE_OUTPUT: ${{ inputs.badge-output }}
         INPUT_SCORECARD_OUTPUT: ${{ inputs.scorecard-output }}
         INPUT_EXTRA_ARGS: ${{ inputs.extra-args }}
-        TECH_AUDIT_TOOL_DIR: ${{ github.workspace }}/.tech-audit-tool
+        TECH_AUDIT_TOOL_DIR: ${{ github.action_path }}
       run: |
         set -e
         # Always request a badge JSON, even if the caller didn't ask for one, so

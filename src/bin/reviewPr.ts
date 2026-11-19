@@ -7,6 +7,7 @@ import path from 'node:path';
 
 import {
   type CliOptions,
+  applyCommanderOptionAliases,
   auditProject,
   discoverProjects,
   selectAiProvider,
@@ -36,6 +37,7 @@ import {
   resolveBitbucketToken,
 } from '../utils/bitbucketApi';
 import {
+  buildGithubGitAuthHeader,
   detectRepoFromGitRemote,
   fetchPrBranchesWithGhCli,
   fetchPullRequestInfo,
@@ -64,7 +66,7 @@ import { cloneForPullRequestReview } from '../utils/repoCloner';
 import { toolVersion } from '../version';
 
 // Load environment variables
-dotenv.config();
+dotenv.config({ quiet: true });
 
 function getRemoteBranches(
   projectPath: string,
@@ -343,6 +345,7 @@ When a PR URL is passed as the first argument, the tool:
 `,
   )
   .action(async (directoryOrUrl: string | undefined, options: CliOptions): Promise<void> => {
+    applyCommanderOptionAliases(options);
     console.log(chalk.cyan.bold('\n🔍 PR Review Mode\n'));
 
     if (options.nonInteractive === true) {
@@ -941,10 +944,14 @@ When a PR URL is passed as the first argument, the tool:
           console.log(chalk.yellow('Note: This PR is from a fork'));
         }
 
-        const cloneResult = await cloneForPullRequestReview(prInfo, token, {
-          shouldInstallDeps: options.installDeps,
-          shouldAllowInstallScripts: options.allowInstallScripts,
-        });
+        const cloneResult = await cloneForPullRequestReview(
+          prInfo,
+          buildGithubGitAuthHeader(token),
+          {
+            shouldInstallDeps: options.installDeps,
+            shouldAllowInstallScripts: options.allowInstallScripts,
+          },
+        );
 
         rootDirectory = cloneResult.cloneDirectory;
         cloneCleanup = cloneResult.cleanup;
@@ -1015,7 +1022,7 @@ When a PR URL is passed as the first argument, the tool:
       }
 
       console.log(chalk.blue('Cloning repository...'));
-      const cloneResult = await cloneForPullRequestReview(prInfo, token, {
+      const cloneResult = await cloneForPullRequestReview(prInfo, buildGithubGitAuthHeader(token), {
         shouldInstallDeps: options.installDeps,
         shouldAllowInstallScripts: options.allowInstallScripts,
       });

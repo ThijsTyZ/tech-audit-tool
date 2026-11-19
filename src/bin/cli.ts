@@ -6,6 +6,7 @@ import path from 'node:path';
 
 import {
   type CliOptions,
+  applyCommanderOptionAliases,
   auditProject,
   discoverProjects,
   getAiService,
@@ -33,7 +34,7 @@ import {
 import { toolVersion } from '../version';
 
 // Load environment variables
-dotenv.config();
+dotenv.config({ quiet: true });
 
 async function resolveProjectDirectory(directory: string | undefined): Promise<string> {
   if (directory) {
@@ -319,6 +320,7 @@ Examples:
 `,
   )
   .action(async (directory: string | undefined, options: CliOptions): Promise<void> => {
+    applyCommanderOptionAliases(options);
     if (options.nonInteractive === true || options.ci === true) {
       setNonInteractiveMode(true);
     }

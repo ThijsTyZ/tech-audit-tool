@@ -49,6 +49,40 @@ jobs:
       - name: Eval corpus (precision/recall vs. baseline)
         run: node dist/bin/eval.js
 
+  # Runs the GitHub Action from this checkout (`uses: ./`) on the PR itself, so action.yml is
+  # tested before a release, and checks that the version it ran is the one in package.json:
+  # the action must run the code at the pinned ref, not another branch. --dry-run posts
+  # nothing, so a read-only token suffices.
+  action-smoke-test:
+    name: action smoke test
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run the action from this checkout
+        id: action
+        uses: ./
+        with:
+          pr-url: ${{ github.event.pull_request.html_url }}
+          set-commit-status: 'false'
+          extra-args: '--dry-run'
+
+      - name: Check the version that ran
+        env:
+          ACTION_VERSION: ${{ steps.action.outputs.version }}
+        run: |
+          EXPECTED=$(node -p "require('./package.json').version")
+          echo "action ran tech-audit $ACTION_VERSION, package.json has $EXPECTED"
+          test "$ACTION_VERSION" = "$EXPECTED"
+
   # Dogfooding: audit this repository with the CLI built from this commit.
   # This job runs untrusted PR code (npm ci, build, audit), so it only gets a read-only token;
   # the jobs below that need write access only consume its artifact.

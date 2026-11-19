@@ -20,6 +20,7 @@ import {
   suggestAuditProfile,
 } from './init';
 import { type ProjectProfile } from '../core/ProjectProfileDetector';
+import { toolVersion } from '../version';
 
 const bareProfile: ProjectProfile = {
   hasReact: false,
@@ -88,7 +89,7 @@ describe('generateCiConfig', () => {
     const steps = at(workflow, 'jobs', 'audit', 'steps') as ReadonlyArray<YamlRecord>;
     const auditStep = steps.find((step) => String(step['uses']).startsWith('ThijsTyZ/'));
     expect(auditStep).toMatchObject({
-      uses: 'ThijsTyZ/tech-audit-tool@main',
+      uses: `ThijsTyZ/tech-audit-tool@v${toolVersion}`,
       with: {
         // eslint-disable-next-line no-template-curly-in-string -- GitHub Actions expression, not a JS template
         'pr-url': '${{ github.event.pull_request.html_url }}',

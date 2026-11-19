@@ -25,7 +25,7 @@ import { type AiService } from '../services/AiService';
 import { type AspectId } from '../types';
 import { toolVersion } from '../version';
 
-dotenv.config();
+dotenv.config({ quiet: true });
 
 interface EvalCliOptions extends CliOptions {
   readonly fixtures: string;

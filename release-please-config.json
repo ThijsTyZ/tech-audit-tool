@@ -10,7 +10,7 @@
       "include-component-in-tag": false,
       "changelog-path": "CHANGELOG.md",
       "exclude-paths": ["extension"],
-      "extra-files": ["src/version.ts"]
+      "extra-files": ["src/version.ts", "README.md", "docs/guide/ci-integration.md"]
     },
     "extension": {
       "release-type": "node",
