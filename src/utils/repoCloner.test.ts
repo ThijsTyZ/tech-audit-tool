@@ -290,6 +290,18 @@ describe('repoCloner', () => {
         );
       });
 
+      it('skips the build step with --skip-builds on Yarn 2, which predates --mode', async () => {
+        mockYarnVersion('2.4.3\n');
+
+        await cloneForPullRequestReview(mockPrInfo, 'test-token', { shouldInstallDeps: true });
+
+        expect(mockExecFileAsync).toHaveBeenCalledWith(
+          'yarn',
+          ['install', '--frozen-lockfile', '--skip-builds'],
+          expect.objectContaining({ cwd: mockTemporaryDirectory }),
+        );
+      });
+
       it('asks the Yarn version under the install environment, ignoring a committed release', async () => {
         mockYarnVersion('4.5.0\n');
 

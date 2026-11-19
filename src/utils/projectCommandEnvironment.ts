@@ -60,6 +60,12 @@ const secretPatterns: ReadonlyArray<RegExp> = [
 ];
 
 /**
+ * A URL with credentials in it (`http://user:password@proxy:8080`, `//user:pass@registry/`):
+ * never passed on unless listed in `TECH_AUDIT_PASS_ENV`, whatever the name.
+ */
+const credentialUrlPattern = /\/\/[^/\s@]+@/u;
+
+/**
  * Extra variable names to pass on, comma-separated. For a private registry whose `.npmrc`
  * reads `${NPM_TOKEN}`, set `TECH_AUDIT_PASS_ENV=NPM_TOKEN` — only for code you trust.
  */
@@ -77,12 +83,16 @@ export function explicitlyPassedNames(
   );
 }
 
-function isAllowed(name: string, extraNames: ReadonlySet<string>): boolean {
+function isAllowed(name: string, value: string, extraNames: ReadonlySet<string>): boolean {
   if (extraNames.has(name)) return true;
   const upperName = name.toUpperCase();
   const isListed =
     allowedNames.has(upperName) || allowedPrefixes.some((prefix) => upperName.startsWith(prefix));
-  return isListed && !secretPatterns.some((pattern) => pattern.test(name));
+  return (
+    isListed &&
+    !secretPatterns.some((pattern) => pattern.test(name)) &&
+    !credentialUrlPattern.test(value)
+  );
 }
 
 /**
@@ -95,7 +105,7 @@ export function createProjectCommandEnvironment(
   const extraNames = explicitlyPassedNames(environment);
   const result: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(environment)) {
-    if (value !== undefined && isAllowed(name, extraNames)) {
+    if (value !== undefined && isAllowed(name, value, extraNames)) {
       result[name] = value;
     }
   }

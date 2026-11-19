@@ -69,13 +69,14 @@ checkout.
 - **No secrets in their environment.** Every command that runs in the audited project gets an
   allowlist (`PATH`, `HOME`, `CI`, locale, proxy and package-manager settings) instead of the
   tool's environment. AI keys, platform tokens and webhook URLs stay in tech-audit's own
-  process; names containing `token`, `auth`, `secret`, `password` or `key` are never passed.
+  process; names containing `token`, `auth`, `secret`, `password` or `key` are never passed, nor
+  URL values with credentials (`http://user:password@proxy:8080`).
   `TECH_AUDIT_PASS_ENV` lists extra names to pass, for example `NPM_TOKEN` for a private
   registry. Files the reviewer's account can read (such as `~/.npmrc`) are still readable.
 - **No install scripts.** `--install-deps` installs without lifecycle scripts, pnpm hooks or a
   yarn release committed to the repository. `--allow-install-scripts` opts back in.
 - **No fork code on the host.** For a fork PR in a remote review, the aspects that run the
-  project's own code on the host (ESLint, TypeScript, `npm-audit`) are skipped and reported as
+  project's own code on the host (ESLint, TypeScript, `npm-audit`, `dependency-hygiene`) are skipped and reported as
   skipped. `--allow-fork-tooling` runs them. Docker-based aspects run in a container without
   the tool's environment.
 
