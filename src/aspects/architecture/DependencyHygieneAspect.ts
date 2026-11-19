@@ -1,4 +1,5 @@
-import depcheck from 'depcheck';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { parse as parseYaml } from 'yaml';
 
 import {
@@ -16,6 +17,7 @@ import {
   type LockfileType,
 } from '../../utils/lockfiles';
 import { createMissingPackageJsonResult, readPackageJson } from '../../utils/packageDependencies';
+import { createProjectCommandEnvironment } from '../../utils/projectCommandEnvironment';
 
 interface DuplicatePackage {
   readonly name: string;
@@ -56,6 +58,75 @@ const ignoredDirectoryPatterns: ReadonlyArray<string> = [
 ];
 
 const maxReportedDuplicates = 10;
+
+const execFileAsync = promisify(execFile);
+
+/** The part of depcheck's result this aspect reads. */
+interface DepcheckResult {
+  readonly dependencies: ReadonlyArray<string>;
+  readonly devDependencies: ReadonlyArray<string>;
+}
+
+/**
+ * Runs depcheck in the child process started by `runDepcheck`: argv holds depcheck's module
+ * path, the project root and the options as JSON. Only the unused-dependency lists go back.
+ */
+const depcheckChildScript = [
+  'const depcheck = require(process.argv[1]);',
+  'const run = depcheck.default ?? depcheck;',
+  'run(process.argv[2], JSON.parse(process.argv[3])).then(',
+  '  (result) => process.stdout.write(JSON.stringify({',
+  '    dependencies: result.dependencies, devDependencies: result.devDependencies })),',
+  '  (error) => { process.stderr.write(String(error?.message ?? error)); process.exit(1); },',
+  ');',
+].join('\n');
+
+const depcheckTimeoutMs = 300_000;
+const depcheckMaxBuffer = 16 * 1024 * 1024;
+
+function isStringArray(value: unknown): value is ReadonlyArray<string> {
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+}
+
+function isDepcheckResult(value: unknown): value is DepcheckResult {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return isStringArray(candidate['dependencies']) && isStringArray(candidate['devDependencies']);
+}
+
+/**
+ * Runs depcheck on `projectRoot` in a separate Node process with the project-command
+ * environment. depcheck `require`s the project's own JavaScript configuration (ESLint, Babel,
+ * webpack, Storybook) and TypeScript, which is checkout code and must not see the tool's
+ * secrets.
+ */
+async function runDepcheck(projectRoot: string): Promise<DepcheckResult> {
+  const options = {
+    ignoreMatches: implicitlyUsedPackages,
+    ignorePatterns: ignoredDirectoryPatterns,
+  };
+  const { stdout } = await execFileAsync(
+    process.execPath,
+    ['-e', depcheckChildScript, require.resolve('depcheck'), projectRoot, JSON.stringify(options)],
+    {
+      cwd: projectRoot,
+      env: createProjectCommandEnvironment(),
+      timeout: depcheckTimeoutMs,
+      maxBuffer: depcheckMaxBuffer,
+    },
+  ).catch((error: unknown) => {
+    const stderr = (error as { readonly stderr?: unknown }).stderr;
+    if (typeof stderr === 'string' && stderr.trim() !== '') {
+      throw new Error(stderr.trim());
+    }
+    throw error instanceof Error ? error : new Error(String(error));
+  });
+  const parsed: unknown = JSON.parse(stdout);
+  if (!isDepcheckResult(parsed)) {
+    throw new Error('depcheck returned an unexpected result');
+  }
+  return parsed;
+}
 
 const dedupeCommands: Readonly<Record<LockfileType, string>> = {
   npm: 'npm dedupe',
@@ -244,12 +315,9 @@ async function checkUnusedDependencies(
   issues: Array<AuditIssue>,
   detailLines: Array<string>,
 ): Promise<number> {
-  let depcheckResults: depcheck.Results;
+  let depcheckResults: DepcheckResult;
   try {
-    depcheckResults = await depcheck(context.projectRoot, {
-      ignoreMatches: implicitlyUsedPackages,
-      ignorePatterns: ignoredDirectoryPatterns,
-    });
+    depcheckResults = await runDepcheck(context.projectRoot);
   } catch (error) {
     detailLines.push(
       `Unused dependency check skipped: ${error instanceof Error ? error.message : String(error)}.`,

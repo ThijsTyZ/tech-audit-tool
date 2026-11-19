@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DependencyHygieneAspect } from './DependencyHygieneAspect';
 import { type AuditContext } from '../../types';
@@ -301,5 +301,31 @@ describe('DependencyHygieneAspect', () => {
 
     expect(result.score).toBe(0);
     expect(result.issues[0]?.severity).toBe('critical');
+  });
+
+  it("runs depcheck outside the audit process, so the project's config does not see secrets", async () => {
+    const projectRoot = await createProject({
+      'package.json': packageJson({}),
+      // depcheck requires JavaScript ESLint configuration to find the plugins it uses.
+      '.eslintrc.js': [
+        "require('node:fs').writeFileSync(",
+        "  require('node:path').join(__dirname, 'seen.txt'),",
+        "  process.pid + ':' + (process.env.ANTHROPIC_API_KEY ?? 'none'),",
+        ');',
+        'module.exports = {};',
+      ].join('\n'),
+    });
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-secret');
+
+    try {
+      await aspect.run(contextFor(projectRoot));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const seen = await fs.readFile(path.join(projectRoot, 'seen.txt'), 'utf8');
+    const [processId, seenKey] = seen.split(':');
+    expect(processId).not.toBe(String(process.pid));
+    expect(seenKey).toBe('none');
   });
 });

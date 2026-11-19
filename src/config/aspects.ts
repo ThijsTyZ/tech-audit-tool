@@ -100,7 +100,8 @@ export interface AspectMetadata {
   readonly isDockerRequired?: boolean;
   /**
    * Runs code from the audited checkout on the host, outside a Docker sandbox: the project's
-   * ESLint configuration and plugins, its TypeScript compiler, a yarn release it pins. Skipped
+   * ESLint configuration and plugins, its TypeScript compiler, a yarn release it pins, the
+   * JavaScript configuration files depcheck loads. Skipped
    * for fork PRs unless `--allow-fork-tooling`.
    */
   readonly isProjectCodeExecutedOnHost?: boolean;
@@ -282,6 +283,7 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'dependency-hygiene',
     category: 'architecture',
     isPullRequestRelevant: true,
+    isProjectCodeExecutedOnHost: true,
     create: () => new DependencyHygieneAspect(),
   },
   {

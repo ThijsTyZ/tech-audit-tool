@@ -209,7 +209,7 @@ program
   )
   .option(
     '--allow-fork-tooling',
-    "Run the project's own tools (ESLint config, TypeScript compiler, yarn) on a fork PR; they are code from the fork",
+    "Run the project's own tools (ESLint config, TypeScript compiler, yarn, depcheck) on a fork PR; they are code from the fork",
   )
   .option(
     '--config-from-head',

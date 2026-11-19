@@ -111,7 +111,10 @@ describe.runIf(yarnMajorVersion !== undefined)('installDependencies with a real 
     await fs.writeFile(path.join(directory, 'yarn.lock'), '');
     if ((yarnMajorVersion ?? 1) >= 2) {
       // Berry rewrites an empty lockfile; create it first so --frozen-lockfile accepts it.
-      execFileSync('yarn', ['install', '--mode=update-lockfile'], {
+      // Yarn 2 has no --mode; both flags skip the build step, so no marker is written here.
+      const skipBuildArgument =
+        (yarnMajorVersion ?? 2) >= 3 ? '--mode=skip-build' : '--skip-builds';
+      execFileSync('yarn', ['install', skipBuildArgument], {
         cwd: directory,
         env: { ...process.env, YARN_IGNORE_PATH: '1', YARN_ENABLE_SCRIPTS: 'false' },
         stdio: 'ignore',

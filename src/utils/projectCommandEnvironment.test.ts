@@ -46,6 +46,28 @@ describe('createProjectCommandEnvironment', () => {
     });
   });
 
+  it('drops URL values with credentials unless listed in TECH_AUDIT_PASS_ENV', () => {
+    const environment = createProjectCommandEnvironment({
+      HTTPS_PROXY: 'http://reviewer:password@proxy.example:8080',
+      npm_config_registry: 'https://user:pass@registry.example.com/',
+      HTTP_PROXY: 'http://proxy.example:8080',
+      npm_config_cafile: '/etc/ssl/registry.pem',
+      'npm_config_@scope:registry': 'https://registry.example.com/@scope/',
+    });
+
+    expect(environment).toEqual({
+      HTTP_PROXY: 'http://proxy.example:8080',
+      npm_config_cafile: '/etc/ssl/registry.pem',
+      'npm_config_@scope:registry': 'https://registry.example.com/@scope/',
+    });
+    expect(
+      createProjectCommandEnvironment({
+        TECH_AUDIT_PASS_ENV: 'HTTPS_PROXY',
+        HTTPS_PROXY: 'http://reviewer:password@proxy.example:8080',
+      }),
+    ).toEqual({ HTTPS_PROXY: 'http://reviewer:password@proxy.example:8080' });
+  });
+
   it('matches Windows variable names case-insensitively', () => {
     const environment = createProjectCommandEnvironment({
       Path: 'C:/Windows',
