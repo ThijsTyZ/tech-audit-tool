@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
+import { createProjectCommandEnvironment } from './projectCommandEnvironment';
+
 export interface GenericPullRequestInfo {
   readonly number: number;
   readonly title: string;
@@ -22,7 +24,16 @@ export interface CloneResult {
   readonly cleanup: () => Promise<void>;
 }
 
-interface CloneOptions {
+export interface InstallOptions {
+  /**
+   * Runs the dependencies' lifecycle scripts (`postinstall` and the like). Off by default: in a
+   * PR review they are code from the PR, and a fork PR's scripts would run on the reviewer's
+   * machine.
+   */
+  readonly shouldAllowInstallScripts?: boolean | undefined;
+}
+
+interface CloneOptions extends InstallOptions {
   readonly shouldInstallDeps?: boolean | undefined;
 }
 
@@ -190,10 +201,12 @@ async function execInstallCommand(
   command: string,
   commandArguments: ReadonlyArray<string>,
   cwd: string,
+  environment: NodeJS.ProcessEnv,
 ): Promise<string> {
   const { stdout } = await execFileAsync(command, [...commandArguments], {
     cwd,
     timeout: 300_000,
+    env: environment,
   });
   return stdout;
 }
@@ -230,6 +243,89 @@ async function hasNpmLockfile(directory: string): Promise<boolean> {
   }
 
   return false;
+}
+
+/**
+ * The flags that keep a Yarn install from running scripts, for the Yarn that actually runs
+ * (asked under the install environment, so a committed release is ignored) rather than what
+ * the checkout's files suggest. Classic takes `--ignore-scripts`; Berry ignores
+ * `enableScripts` for workspaces and `dependenciesMeta.built`, so it skips the whole build
+ * step: `--mode=skip-build` from Yarn 3, `--skip-builds` in Yarn 2. Throws when the version cannot be established, so the install
+ * does not run unprotected.
+ */
+async function yarnNoScriptArguments(
+  directory: string,
+  environment: NodeJS.ProcessEnv,
+): Promise<ReadonlyArray<string>> {
+  const version = await execInstallCommand('yarn', ['--version'], directory, environment).catch(
+    () => '',
+  );
+  const majorVersion = Number.parseInt(version.trim().split('.')[0] ?? '', 10);
+  if (Number.isNaN(majorVersion)) {
+    throw new TypeError(
+      `Could not determine the Yarn version (got '${version.trim()}'), so the install cannot be run without lifecycle scripts. Pass --allow-install-scripts to install anyway.`,
+    );
+  }
+  if (majorVersion >= 3) return ['--mode=skip-build'];
+  // Yarn 2 named the same option `--skip-builds`; Yarn 3 renamed it to `--mode=skip-build`.
+  return majorVersion === 2 ? ['--skip-builds'] : ['--ignore-scripts'];
+}
+
+/**
+ * Installs the dependencies of a checkout with the package manager its lockfile belongs to.
+ * The package manager gets the project-command environment (no AI keys or platform tokens),
+ * and lifecycle scripts, pnpm hooks and a repository-pinned yarn release are disabled unless
+ * `shouldAllowInstallScripts` is set.
+ */
+export async function installDependencies(
+  directory: string,
+  options: InstallOptions = {},
+): Promise<void> {
+  const packageManager = await detectPackageManager(directory);
+  const isScriptAllowed = options.shouldAllowInstallScripts === true;
+  console.warn(
+    `Installing dependencies with ${packageManager}${isScriptAllowed ? ' (lifecycle scripts enabled)' : ' without lifecycle scripts'}...`,
+  );
+  const environment: NodeJS.ProcessEnv = {
+    ...createProjectCommandEnvironment(),
+    // YARN_IGNORE_PATH stops a release committed to the repository (`yarnPath`) from running;
+    // YARN_ENABLE_SCRIPTS is a second line of defence next to the flags per Yarn version.
+    ...(isScriptAllowed ? {} : { YARN_ENABLE_SCRIPTS: 'false', YARN_IGNORE_PATH: '1' }),
+  };
+  const noScriptArguments = isScriptAllowed ? [] : ['--ignore-scripts'];
+
+  switch (packageManager) {
+    case 'pnpm': {
+      const pnpmfileArguments = isScriptAllowed ? [] : ['--ignore-pnpmfile'];
+      await execInstallCommand(
+        'pnpm',
+        ['install', '--frozen-lockfile', ...noScriptArguments, ...pnpmfileArguments],
+        directory,
+        environment,
+      );
+      break;
+    }
+    case 'yarn': {
+      const yarnArguments = isScriptAllowed
+        ? []
+        : await yarnNoScriptArguments(directory, environment);
+      await execInstallCommand(
+        'yarn',
+        ['install', '--frozen-lockfile', ...yarnArguments],
+        directory,
+        environment,
+      );
+      break;
+    }
+    case 'npm': {
+      const npmCommand = (await hasNpmLockfile(directory)) ? 'ci' : 'install';
+      await execInstallCommand('npm', [npmCommand, ...noScriptArguments], directory, environment);
+      break;
+    }
+    default: {
+      break;
+    }
+  }
 }
 
 export async function cloneForPullRequestReview(
@@ -322,29 +418,7 @@ export async function cloneForPullRequestReview(
     }
 
     if (options?.shouldInstallDeps) {
-      const packageManager = await detectPackageManager(temporaryDirectory);
-      console.warn(`Installing dependencies with ${packageManager}...`);
-
-      switch (packageManager) {
-        case 'pnpm': {
-          await execInstallCommand('pnpm', ['install', '--frozen-lockfile'], temporaryDirectory);
-          break;
-        }
-        case 'yarn': {
-          await execInstallCommand('yarn', ['install', '--frozen-lockfile'], temporaryDirectory);
-          break;
-        }
-        case 'npm': {
-          const npmCommandArguments = (await hasNpmLockfile(temporaryDirectory))
-            ? ['ci']
-            : ['install'];
-          await execInstallCommand('npm', npmCommandArguments, temporaryDirectory);
-          break;
-        }
-        default: {
-          break;
-        }
-      }
+      await installDependencies(temporaryDirectory, options);
     }
 
     return {

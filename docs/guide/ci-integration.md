@@ -34,6 +34,10 @@ jobs:
           badge-output: 'tech-audit-badge.json'
 ```
 
+Use the `pull_request` trigger. Do **not** use `pull_request_target` with a checkout of the PR
+head: that runs the PR's code with the base repository's secrets and a write token. See the
+[trust model](./trust-model.md).
+
 A pull request is diffed against the merge-base of its base and head. When the checkout is too
 shallow to contain that commit, the report shows a warning and the diff is taken against the tip
 of the base branch instead; set `fetch-depth: 0` on `actions/checkout` to avoid that.
