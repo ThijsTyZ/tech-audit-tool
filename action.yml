@@ -7,8 +7,9 @@ branding:
 
 inputs:
   pr-url:
+    # No ${{ }} expressions in descriptions: the runner rejects the whole action.yml.
     description: >
-      Full GitHub PR URL to review (e.g. ${{ github.event.pull_request.html_url }}).
+      Full GitHub PR URL to review (e.g. github.event.pull_request.html_url).
       Leave unset to let review-pr auto-detect the PR from the GITHUB_TOKEN + repo context
       when running inside a pull_request-triggered workflow.
     required: false
