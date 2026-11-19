@@ -1,4 +1,7 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { parse as parseYaml } from 'yaml';
 
@@ -69,20 +72,30 @@ interface DepcheckResult {
 
 /**
  * Runs depcheck in the child process started by `runDepcheck`: argv holds depcheck's module
- * path, the project root and the options as JSON. Only the unused-dependency lists go back.
+ * path, the project root, the options as JSON and the result file. The result (the
+ * unused-dependency lists, or the error message) goes to that file, not stdout, which the
+ * project's configuration files can write to as well.
  */
 const depcheckChildScript = [
-  'const depcheck = require(process.argv[1]);',
+  "const { writeFileSync } = require('node:fs');",
+  'const [, modulePath, projectRoot, options, resultPath] = process.argv;',
+  'const depcheck = require(modulePath);',
   'const run = depcheck.default ?? depcheck;',
-  'run(process.argv[2], JSON.parse(process.argv[3])).then(',
-  '  (result) => process.stdout.write(JSON.stringify({',
+  'run(projectRoot, JSON.parse(options)).then(',
+  '  (result) => writeFileSync(resultPath, JSON.stringify({',
   '    dependencies: result.dependencies, devDependencies: result.devDependencies })),',
-  '  (error) => { process.stderr.write(String(error?.message ?? error)); process.exit(1); },',
+  '  (error) => writeFileSync(resultPath, JSON.stringify({ error: String(error?.message ?? error) })),',
   ');',
 ].join('\n');
 
 const depcheckTimeoutMs = 300_000;
 const depcheckMaxBuffer = 16 * 1024 * 1024;
+
+function depcheckError(value: unknown): string | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const error = (value as Record<string, unknown>)['error'];
+  return typeof error === 'string' ? error : undefined;
+}
 
 function isStringArray(value: unknown): value is ReadonlyArray<string> {
   return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
@@ -105,27 +118,39 @@ async function runDepcheck(projectRoot: string): Promise<DepcheckResult> {
     ignoreMatches: implicitlyUsedPackages,
     ignorePatterns: ignoredDirectoryPatterns,
   };
-  const { stdout } = await execFileAsync(
-    process.execPath,
-    ['-e', depcheckChildScript, require.resolve('depcheck'), projectRoot, JSON.stringify(options)],
-    {
-      cwd: projectRoot,
-      env: createProjectCommandEnvironment(),
-      timeout: depcheckTimeoutMs,
-      maxBuffer: depcheckMaxBuffer,
-    },
-  ).catch((error: unknown) => {
-    const stderr = (error as { readonly stderr?: unknown }).stderr;
-    if (typeof stderr === 'string' && stderr.trim() !== '') {
-      throw new Error(stderr.trim());
+  const resultDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'tech-audit-depcheck-'));
+  const resultPath = path.join(resultDirectory, 'result.json');
+  try {
+    await execFileAsync(
+      process.execPath,
+      [
+        '-e',
+        depcheckChildScript,
+        require.resolve('depcheck'),
+        projectRoot,
+        JSON.stringify(options),
+        resultPath,
+      ],
+      {
+        cwd: projectRoot,
+        env: createProjectCommandEnvironment(),
+        timeout: depcheckTimeoutMs,
+        maxBuffer: depcheckMaxBuffer,
+      },
+    );
+    // eslint-disable-next-line unicorn/prefer-json-parse-buffer -- JSON.parse takes a string
+    const parsed: unknown = JSON.parse(await fs.readFile(resultPath, 'utf8'));
+    const error = depcheckError(parsed);
+    if (error !== undefined) {
+      throw new Error(error);
     }
-    throw error instanceof Error ? error : new Error(String(error));
-  });
-  const parsed: unknown = JSON.parse(stdout);
-  if (!isDepcheckResult(parsed)) {
-    throw new Error('depcheck returned an unexpected result');
+    if (!isDepcheckResult(parsed)) {
+      throw new Error('depcheck returned an unexpected result');
+    }
+    return parsed;
+  } finally {
+    await fs.rm(resultDirectory, { recursive: true, force: true });
   }
-  return parsed;
 }
 
 const dedupeCommands: Readonly<Record<LockfileType, string>> = {
