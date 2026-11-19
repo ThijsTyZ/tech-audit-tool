@@ -37,6 +37,7 @@ import {
   resolveBitbucketToken,
 } from '../utils/bitbucketApi';
 import {
+  buildGithubGitAuthHeader,
   detectRepoFromGitRemote,
   fetchPrBranchesWithGhCli,
   fetchPullRequestInfo,
@@ -943,10 +944,14 @@ When a PR URL is passed as the first argument, the tool:
           console.log(chalk.yellow('Note: This PR is from a fork'));
         }
 
-        const cloneResult = await cloneForPullRequestReview(prInfo, token, {
-          shouldInstallDeps: options.installDeps,
-          shouldAllowInstallScripts: options.allowInstallScripts,
-        });
+        const cloneResult = await cloneForPullRequestReview(
+          prInfo,
+          buildGithubGitAuthHeader(token),
+          {
+            shouldInstallDeps: options.installDeps,
+            shouldAllowInstallScripts: options.allowInstallScripts,
+          },
+        );
 
         rootDirectory = cloneResult.cloneDirectory;
         cloneCleanup = cloneResult.cleanup;
@@ -1017,7 +1022,7 @@ When a PR URL is passed as the first argument, the tool:
       }
 
       console.log(chalk.blue('Cloning repository...'));
-      const cloneResult = await cloneForPullRequestReview(prInfo, token, {
+      const cloneResult = await cloneForPullRequestReview(prInfo, buildGithubGitAuthHeader(token), {
         shouldInstallDeps: options.installDeps,
         shouldAllowInstallScripts: options.allowInstallScripts,
       });
