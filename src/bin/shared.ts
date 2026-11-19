@@ -20,6 +20,7 @@ export {
   selectProjectsToAudit,
 } from '../cli/monorepo';
 export {
+  applyCommanderOptionAliases,
   getOutputFilename,
   getReportsDirectory,
   isNonInteractiveMode,

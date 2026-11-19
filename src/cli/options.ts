@@ -122,6 +122,34 @@ export interface CliOptions {
   debtCurrency?: string;
 }
 
+/**
+ * Commander names an option after its flag (`--pr-url` → `prUrl`), but `CliOptions` spells
+ * these fields out. Maps each such Commander name to its `CliOptions` field.
+ */
+export const commanderOptionAliases: Readonly<Record<string, keyof CliOptions>> = {
+  prBase: 'pullRequestBase',
+  prHead: 'pullRequestHead',
+  prNumber: 'pullRequestNumber',
+  prUrl: 'pullRequestUrl',
+  openaiCompatibleKey: 'openAiCompatibleKey',
+  azureOpenaiKey: 'azureOpenAiKey',
+};
+
+/**
+ * Copies the values Commander stored under its own names (`prUrl`) to the `CliOptions` fields
+ * the code reads (`pullRequestUrl`). Call it first in a command's action; it mutates `options`.
+ */
+export function applyCommanderOptionAliases(options: CliOptions): CliOptions {
+  const record = options as Record<string, unknown>;
+  for (const [commanderName, optionName] of Object.entries(commanderOptionAliases)) {
+    const value = record[commanderName];
+    if (value !== undefined && record[optionName] === undefined) {
+      record[optionName] = value;
+    }
+  }
+  return options;
+}
+
 let isNonInteractiveModeEnabled = false;
 
 /** Enables CI mode: all interactive prompts are skipped and defaults are used. */
