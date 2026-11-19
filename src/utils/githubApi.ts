@@ -160,6 +160,17 @@ export function detectRepoFromGitRemote(cwd: string): {
 }
 
 /**
+ * The Authorization header for git over HTTPS against GitHub. GitHub's git endpoint does not
+ * accept `Bearer` (git then asks for a username and the clone fails); it takes Basic auth with
+ * `x-access-token` as the user, like actions/checkout. Works for GITHUB_TOKEN, app tokens and
+ * personal access tokens.
+ */
+export function buildGithubGitAuthHeader(token: string): string {
+  const base64Auth = Buffer.from(`x-access-token:${token.trim()}`).toString('base64');
+  return `Basic ${base64Auth}`;
+}
+
+/**
  * Resolves a GitHub token in order of preference:
  * explicit flag value → GITHUB_TOKEN env var → `gh auth token` (gh CLI).
  * Returns undefined when no token can be found.

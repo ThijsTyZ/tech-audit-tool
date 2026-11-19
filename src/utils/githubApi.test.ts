@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  buildGithubGitAuthHeader,
   createCommitStatus,
   detectRepoFromGitRemote,
   fetchPrBranchesWithGhCli,
@@ -514,5 +515,13 @@ describe('githubApi', () => {
 
       expect(resolveGithubToken()).toBeUndefined();
     });
+  });
+});
+
+describe('buildGithubGitAuthHeader', () => {
+  it('builds Basic auth with x-access-token, which GitHub git over HTTPS accepts', () => {
+    const header = buildGithubGitAuthHeader(' ghs_token ');
+
+    expect(header).toBe(`Basic ${Buffer.from('x-access-token:ghs_token').toString('base64')}`);
   });
 });
