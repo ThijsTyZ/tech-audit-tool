@@ -7,6 +7,7 @@ import path from 'node:path';
 
 import {
   type CliOptions,
+  applyCommanderOptionAliases,
   auditProject,
   discoverProjects,
   selectAiProvider,
@@ -343,6 +344,7 @@ When a PR URL is passed as the first argument, the tool:
 `,
   )
   .action(async (directoryOrUrl: string | undefined, options: CliOptions): Promise<void> => {
+    applyCommanderOptionAliases(options);
     console.log(chalk.cyan.bold('\n🔍 PR Review Mode\n'));
 
     if (options.nonInteractive === true) {
