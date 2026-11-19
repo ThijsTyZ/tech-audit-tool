@@ -546,13 +546,17 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@v4
-      - uses: ThijsTyZ/tech-audit-tool@main
+      - uses: ThijsTyZ/tech-audit-tool@v1.8.2 # x-release-please-version
         with:
           pr-url: ${{ github.event.pull_request.html_url }}
           fail-under: '70'
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           badge-output: 'tech-audit-badge.json'
 ```
+
+Pin the action to a release tag or commit SHA: the action builds and runs the code at that ref
+(cached between runs), so results stay reproducible and an update only arrives when you change the
+pin. The `version` output reports the tech-audit version that ran.
 
 Use the `pull_request` trigger. Do **not** combine `pull_request_target` with a checkout of
 the PR head (`ref: ${{ github.event.pull_request.head.sha }}`): that runs the PR's code with the

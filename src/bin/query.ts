@@ -14,7 +14,7 @@ import {
 } from '../core/CodebaseQuery';
 import { toolVersion } from '../version';
 
-dotenv.config();
+dotenv.config({ quiet: true });
 
 interface QueryCliOptions extends CliOptions {
   readonly project?: string;

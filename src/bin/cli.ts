@@ -33,7 +33,7 @@ import {
 import { toolVersion } from '../version';
 
 // Load environment variables
-dotenv.config();
+dotenv.config({ quiet: true });
 
 async function resolveProjectDirectory(directory: string | undefined): Promise<string> {
   if (directory) {
