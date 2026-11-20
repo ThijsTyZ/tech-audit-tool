@@ -287,6 +287,24 @@ describe('sanitising AI-generated comment text', () => {
     expect(body).toContain('Thanks `@someone` &lt;a href="https://evil.test">here&lt;/a>');
   });
 
+  it('should fence snippets, code and file paths so their backticks cannot close the fence', () => {
+    const snippetBody = formatInlineCommentBody(
+      { ...issue, filePath: 'src/a`b.ts', snippet: '```\n@maintainer <img src=x>' },
+      format,
+    );
+    expect(snippetBody).toContain('````typescript\n```\n@maintainer <img src=x>\n````');
+    expect(snippetBody).toContain('— ``src/a`b.ts:3``');
+
+    const fixBody = formatInlineCommentBody(issue, format, {
+      filePath: 'src/app.ts',
+      issue,
+      originalCode: 'const a = 1;',
+      suggestedCode: 'const a = `x`;\n```\n@maintainer',
+      explanation: 'Use a template.',
+    });
+    expect(fixBody).toContain('````typescript\nconst a = `x`;\n```\n@maintainer\n````');
+  });
+
   it('should keep the issue marker based on the original message', () => {
     const body = formatInlineCommentBody(issue, format);
 

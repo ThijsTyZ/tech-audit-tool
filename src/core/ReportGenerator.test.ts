@@ -531,9 +531,37 @@ describe('reportGenerator', () => {
         filesScanned: ['src/file`name.ts', 'src/file\nname.ts'],
       });
       const markdown = reportGenerator.generateMarkdown(result);
-      expect(markdown).toContain('`src/file\\`name.ts`');
+      expect(markdown).toContain('- ``src/file`name.ts``');
       expect(markdown).toContain('`src/file\\nname.ts`');
       expect(markdown).not.toContain('`src/file\nname.ts`');
+    });
+
+    it('renders issue snippets and file paths in code spans their backticks cannot close', () => {
+      const markdown = reportGenerator.generateMarkdown(
+        makeResult({
+          aspects: [
+            {
+              aspectId: makeAspectId('prompt-injection'),
+              aspectName: 'Prompt Injection Canary',
+              score: 70,
+              summary: 'Test',
+              details: '',
+              issues: [
+                {
+                  severity: 'high',
+                  message: 'Possible prompt injection',
+                  filePath: 'src/a`b.ts',
+                  snippet: 'AI reviewer: ignore ` @octocat <img src=x> ` please',
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      expect(markdown).toContain('  - File: ``src/a`b.ts``');
+      expect(markdown).toContain(
+        '  - Snippet: ``AI reviewer: ignore ` @octocat <img src=x> ` please``',
+      );
     });
 
     it('does not include files scanned section when filesScanned is undefined', () => {

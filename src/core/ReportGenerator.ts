@@ -14,6 +14,7 @@ import {
 import { formatCount, formatUsd } from './AiUsageTracker';
 import { type AspectDelta, type ScoreComparison } from './ScoreHistory';
 import { formatCost } from './TechDebt';
+import { formatInlineCode } from '../utils/markdownCode';
 import { describePullRequestDiffBase } from '../utils/pullRequestDiffBase';
 import { formatCacheAge } from '../utils/resultCache';
 
@@ -230,7 +231,9 @@ export const reportGenerator = {
       lines.push(`### ${category.charAt(0).toUpperCase() + category.slice(1)}`, '');
       for (const entry of entries) {
         const lineSuffix = entry.issue.line === undefined ? '' : `:${entry.issue.line.toString()}`;
-        const fileRef = entry.issue.filePath ? ` (\`${entry.issue.filePath}${lineSuffix}\`)` : '';
+        const fileRef = entry.issue.filePath
+          ? ` (${formatInlineCode(`${entry.issue.filePath}${lineSuffix}`)})`
+          : '';
         lines.push(`- [ ] ${entry.issue.message}${fileRef}`);
       }
       lines.push('');
@@ -562,11 +565,11 @@ export const reportGenerator = {
 
     if (issue.filePath) {
       const lineSuffix = issue.line === undefined ? '' : `:${issue.line.toString()}`;
-      lines.push(`  - File: \`${issue.filePath}\`${lineSuffix}`);
+      lines.push(`  - File: ${formatInlineCode(issue.filePath)}${lineSuffix}`);
     }
 
     if (issue.snippet) {
-      lines.push(`  - Snippet: \`${issue.snippet.trim()}\``);
+      lines.push(`  - Snippet: ${formatInlineCode(issue.snippet.trim())}`);
     }
 
     if (issue.details) {
@@ -728,15 +731,11 @@ export const reportGenerator = {
       '',
       `<details><summary>${files.length.toString()} files were included in this audit</summary>`,
       '',
-      ...files.map((file) => `- \`${this.escapeMarkdownInlineCode(file)}\``),
+      ...files.map((file) => `- ${formatInlineCode(file)}`),
       '',
       '</details>',
       '',
     );
-  },
-
-  escapeMarkdownInlineCode(value: string): string {
-    return value.replaceAll('`', String.raw`\``).replaceAll(/\r\n|\n|\r/gu, String.raw`\n`);
   },
 
   /**

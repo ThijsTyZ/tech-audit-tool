@@ -45,6 +45,26 @@ describe('sanitizeCommentText', () => {
     expect(sanitizeCommentText('``code` @c``')).toBe('``code` @c``');
   });
 
+  it('should not pair backticks across lines or blank lines', () => {
+    expect(sanitizeCommentText('a `\n\n@octocat <img src=x>\n\n`')).toBe(
+      'a \\`\n\n`@octocat` &lt;img src=x>\n\n\\`',
+    );
+  });
+
+  it('should close a fence at a longer fence, as Markdown does', () => {
+    const text = 'Fix:\n```\ncode\n````\n@octocat <img src=x>\n```\nmore';
+    expect(sanitizeCommentText(text)).toBe(
+      'Fix:\n```\ncode\n````\n`@octocat` &lt;img src=x>\n\\`\\`\\`\nmore',
+    );
+  });
+
+  it('should escape fence openers that are unclosed or on the first line', () => {
+    expect(sanitizeCommentText('Fix:\n~~~\n@octocat')).toBe('Fix:\n\\~\\~\\~\n`@octocat`');
+    expect(sanitizeCommentText('```\n@octocat <img src=x>\n```')).toBe(
+      '\\`\\`\\`\n`@octocat` &lt;img src=x>\n\\`\\`\\`',
+    );
+  });
+
   it('should neutralise escaped mentions, which Markdown renders as mentions', () => {
     expect(sanitizeCommentText(String.raw`hi \@octocat`)).toBe('hi `@octocat`');
   });
