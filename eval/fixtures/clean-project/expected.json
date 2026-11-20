@@ -12,7 +12,8 @@
     "typescript-casting",
     "typescript-types",
     "git-hooks",
-    "pipeline"
+    "pipeline",
+    "prompt-injection"
   ],
   "issues": []
 }

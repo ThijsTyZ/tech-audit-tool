@@ -10,7 +10,11 @@ import { parseAiResponse } from '../../utils/aiResponseParser';
 import { runChunkedAiAnalysis } from '../../utils/chunkedAiAnalysis';
 import { chunkDiffText, splitDiffByFile } from '../../utils/diffContext';
 import { fileFilters } from '../../utils/fileFilters';
-import { buildPullRequestPromptContext } from '../../utils/promptContext';
+import {
+  buildPullRequestPromptContext,
+  withUntrustedDataPolicy,
+  wrapUntrustedData,
+} from '../../utils/promptContext';
 
 interface NamingIssue {
   name: string;
@@ -30,8 +34,9 @@ interface NamingAnalysisResult {
 const maxChunkLength = 8000;
 const maxFilesOutsidePrMode = 10;
 const maxFileContentLength = 4000;
-const systemPrompt =
-  'You are a critical code reviewer. Output only valid JSON, no trailing commas. Keep explanations brief.';
+const systemPrompt = withUntrustedDataPolicy(
+  'You are a critical code reviewer. Output only valid JSON, no trailing commas. Keep explanations brief.',
+);
 
 function isSourceCodeFile(file: string): boolean {
   return (
@@ -168,7 +173,7 @@ ${prPromptContext}${chunkNote}You are a Super Senior Technical Director and Code
 Review the following code samples and critique the naming of variables, functions, classes, interfaces, and components.
 
 Code Samples:
-${codeChunk}
+${wrapUntrustedData('code samples', codeChunk)}
 
 Your Criteria:
 1. **Accuracy**: Does the name perfectly describe what it does? (e.g. 'data' is bad, 'userProfile' is good).

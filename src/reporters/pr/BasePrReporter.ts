@@ -10,6 +10,7 @@ import {
   type Severity,
   type SkippedAspect,
 } from '../../types';
+import { sanitizeCommentText } from '../../utils/commentSanitizer';
 import { getLanguageFromFilePath } from '../../utils/languageDetection';
 
 /**
@@ -217,6 +218,36 @@ export interface PrCommentFormat {
   readonly canUseSuggestionBlocks: boolean;
 }
 
+const maxMessageLength = 300;
+const maxDetailsLength = 2000;
+const maxRecommendationLength = 2000;
+/** HTML the Markdown report itself uses (the collapsible file list). */
+const reportAllowedTags: ReadonlyArray<string> = ['details', 'summary', 'b', 'br'];
+
+interface SanitizedIssueText {
+  readonly message: string;
+  readonly details: string | undefined;
+  readonly recommendation: string | undefined;
+}
+
+/**
+ * Issue text can be AI output or quote PR-controlled content, so it is sanitised before it is
+ * posted: no raw HTML, no `@mentions`, bounded length.
+ */
+function sanitizeIssueText(issue: AuditIssue): SanitizedIssueText {
+  return {
+    message: sanitizeCommentText(issue.message, { maxLength: maxMessageLength }),
+    details:
+      issue.details === undefined
+        ? undefined
+        : sanitizeCommentText(issue.details, { maxLength: maxDetailsLength }),
+    recommendation:
+      issue.recommendation === undefined
+        ? undefined
+        : sanitizeCommentText(issue.recommendation, { maxLength: maxRecommendationLength }),
+  };
+}
+
 function getIssueLineContent(issue: AuditIssue): string | undefined {
   const issueLine = issue.codeContext?.lines.find((contextLine) => contextLine.isIssueLine);
   return issueLine?.content ?? issue.snippet;
@@ -240,7 +271,8 @@ function formatFixLines(
   fix: FixSuggestion,
   shouldUseSuggestionBlock: boolean,
 ): Array<string> {
-  const lines: Array<string> = ['', `💡 **Suggested fix:** ${fix.explanation}`];
+  const explanation = sanitizeCommentText(fix.explanation, { maxLength: maxDetailsLength });
+  const lines: Array<string> = ['', `💡 **Suggested fix:** ${explanation}`];
 
   if (shouldUseSuggestionBlock && canUseSuggestionBlock(issue, fix)) {
     lines.push('', '```suggestion', fix.suggestedCode, '```');
@@ -288,18 +320,19 @@ export function formatInlineCommentBody(
   const emoji = severityEmoji[issue.severity];
   const confidence = formatConfidenceSuffix(issue.confidence);
   const location = formatLocation(issue);
+  const text = sanitizeIssueText(issue);
   const header =
     location === undefined
-      ? `${emoji} **[${issue.severity.toUpperCase()}]**${confidence} ${issue.message}`
-      : `${emoji} **[${issue.severity.toUpperCase()}]**${confidence} ${issue.message} — \`${location}\``;
+      ? `${emoji} **[${issue.severity.toUpperCase()}]**${confidence} ${text.message}`
+      : `${emoji} **[${issue.severity.toUpperCase()}]**${confidence} ${text.message} — \`${location}\``;
 
   const lines: Array<string> = [header];
 
-  if (issue.details !== undefined) {
-    lines.push('', `**Details:** ${issue.details}`);
+  if (text.details !== undefined) {
+    lines.push('', `**Details:** ${text.details}`);
   }
-  if (issue.recommendation !== undefined) {
-    lines.push('', `> 💡 **Recommendation:** ${issue.recommendation}`);
+  if (text.recommendation !== undefined) {
+    lines.push('', `> 💡 **Recommendation:** ${text.recommendation}`);
   }
 
   if (fix === undefined) {
@@ -332,8 +365,9 @@ export function formatSummaryIssueBody(
 ): string {
   const emoji = severityEmoji[issue.severity];
   const confidence = formatConfidenceSuffix(issue.confidence);
+  const text = sanitizeIssueText(issue);
   const lines: Array<string> = [
-    `### ${emoji} [${issue.severity.toUpperCase()}]${confidence} ${issue.message}`,
+    `### ${emoji} [${issue.severity.toUpperCase()}]${confidence} ${text.message}`,
   ];
 
   if (issue.filePath !== undefined) {
@@ -345,11 +379,11 @@ export function formatSummaryIssueBody(
       format.buildPermalink(issue.filePath, issue.line),
     );
   }
-  if (issue.details !== undefined) {
-    lines.push('', `**Details:** ${issue.details}`);
+  if (text.details !== undefined) {
+    lines.push('', `**Details:** ${text.details}`);
   }
-  if (issue.recommendation !== undefined) {
-    lines.push('', `> 💡 **Recommendation:** ${issue.recommendation}`);
+  if (text.recommendation !== undefined) {
+    lines.push('', `> 💡 **Recommendation:** ${text.recommendation}`);
   }
 
   const codeLines = formatCodeContextLines(issue);
@@ -370,7 +404,8 @@ export function formatSummaryIssueBody(
 
 /** Wraps a full Markdown audit report in a collapsible block for posting as a PR comment. */
 export function formatReportCommentBody(title: string, markdown: string): string {
-  return `<details>\n<summary><b>🤖 Tech Audit Report: ${title}</b></summary>\n\n${markdown}\n</details>`;
+  const sanitizedMarkdown = sanitizeCommentText(markdown, { allowedTags: reportAllowedTags });
+  return `<details>\n<summary><b>🤖 Tech Audit Report: ${title}</b></summary>\n\n${sanitizedMarkdown}\n</details>`;
 }
 
 export interface RenderedComment<IssueType extends AuditIssue> {

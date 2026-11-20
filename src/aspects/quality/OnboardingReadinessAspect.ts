@@ -17,6 +17,7 @@ import {
   filterSourceFiles,
   toRelativePosixPath,
 } from '../../utils/fileFilters';
+import { withUntrustedDataPolicy, wrapUntrustedData } from '../../utils/promptContext';
 import { timeDependentCacheTtlMs } from '../../utils/resultCache';
 
 const sourceExtensions = ['.ts', '.tsx', '.js', '.jsx'];
@@ -639,9 +640,10 @@ function buildOnboardingPrompt(
   return `You are evaluating whether a new developer, with no prior context, could successfully clone this repository and get it running using ONLY the documentation below.
 
 README:
-${readmeContent}
-${contributingContent ? `\nCONTRIBUTING guide:\n${contributingContent}\n` : ''}
-Available package.json scripts: ${scripts.length > 0 ? scripts.join(', ') : 'none found'}
+${wrapUntrustedData('README', readmeContent)}
+${contributingContent ? `\nCONTRIBUTING guide:\n${wrapUntrustedData('CONTRIBUTING guide', contributingContent)}\n` : ''}
+Available package.json scripts:
+${wrapUntrustedData('package.json scripts', scripts.length > 0 ? scripts.join(', ') : 'none found')}
 
 Judge strictly: are prerequisites, install steps, how to run the project, and how to run tests all clearly documented? Identify concrete, specific gaps (e.g. "no Node version specified", "no instructions for running tests", "required environment variables aren't documented").
 
@@ -861,7 +863,9 @@ export class OnboardingReadinessAspect implements AuditAspect {
       );
       const response = await context.aiService.generate(
         prompt,
-        'You are an automated code analysis tool. Output only valid JSON. No markdown code blocks.',
+        withUntrustedDataPolicy(
+          'You are an automated code analysis tool. Output only valid JSON. No markdown code blocks.',
+        ),
       );
       const parsed = parseAiResponse<OnboardingAiJudgement>(response);
 

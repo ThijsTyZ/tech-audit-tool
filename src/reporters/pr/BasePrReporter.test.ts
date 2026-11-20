@@ -4,7 +4,10 @@ import {
   createInlinePoster,
   createPrReporter,
   extractIssueMarkers,
+  formatInlineCommentBody,
+  formatReportCommentBody,
   formatSkippedAspectsCommentBody,
+  formatSummaryIssueBody,
   toUnrunAspects,
   type PrPlatformAdapter,
   type RenderedComments,
@@ -236,5 +239,70 @@ describe('createPrReporter.postInlineComments', () => {
     await reporter.postInlineComments(baseResult, 'token', '1', undefined, []);
 
     expect(reporter.createAdapter).not.toHaveBeenCalled();
+  });
+});
+
+describe('sanitising AI-generated comment text', () => {
+  const format = {
+    buildPermalink: (filePath: string): string => `https://example.test/${filePath}`,
+    falsePositiveHint: 'reply',
+    canUseSuggestionBlocks: false,
+  };
+  const issue: AuditIssue = {
+    severity: 'medium',
+    message: 'Ping @maintainer <img src=x onerror=alert(1)>',
+    details: '<script>steal()</script> cc @org/admins',
+    recommendation: `Rename it. ${'x'.repeat(3000)}`,
+    filePath: 'src/app.ts',
+    line: 3,
+  };
+
+  it('should escape HTML, neutralise mentions and limit length in inline comments', () => {
+    const body = formatInlineCommentBody(issue, format);
+
+    expect(body).toContain('Ping `@maintainer` &lt;img src=x onerror=alert(1)>');
+    expect(body).toContain('**Details:** &lt;script>steal()&lt;/script> cc `@org/admins`');
+    expect(body).not.toContain('<img');
+    expect(body).not.toContain('<script>');
+    expect(body).not.toContain('x'.repeat(2500));
+    expect(body).toContain('…');
+  });
+
+  it('should sanitise summary issue bodies the same way', () => {
+    const body = formatSummaryIssueBody(issue, format);
+
+    expect(body).toContain('Ping `@maintainer` &lt;img');
+    expect(body).not.toContain('<script>');
+  });
+
+  it('should sanitise the fix explanation', () => {
+    const body = formatInlineCommentBody(issue, format, {
+      filePath: 'src/app.ts',
+      issue,
+      originalCode: 'const a = 1;',
+      suggestedCode: 'const answer = 1;',
+      explanation: 'Thanks @someone <a href="https://evil.test">here</a>',
+    });
+
+    expect(body).toContain('Thanks `@someone` &lt;a href="https://evil.test">here&lt;/a>');
+  });
+
+  it('should keep the issue marker based on the original message', () => {
+    const body = formatInlineCommentBody(issue, format);
+
+    expect(extractIssueMarkers([body]).size).toBe(1);
+    expect(
+      extractIssueMarkers([formatInlineCommentBody({ ...issue, details: 'x' }, format)]),
+    ).toEqual(extractIssueMarkers([body]));
+  });
+
+  it('should sanitise the posted report but keep its own collapsible markup', () => {
+    const body = formatReportCommentBody(
+      'shop',
+      '## Naming\n\nAI says hi @everyone <iframe src=x></iframe>\n\n<details><summary>3 files</summary>\n\n- a.ts\n</details>',
+    );
+
+    expect(body).toContain('`@everyone` &lt;iframe src=x>&lt;/iframe>');
+    expect(body).toContain('<details><summary>3 files</summary>');
   });
 });
