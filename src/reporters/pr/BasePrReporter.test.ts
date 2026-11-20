@@ -5,9 +5,9 @@ import {
   createPrReporter,
   extractIssueMarkers,
   formatInlineCommentBody,
-  formatReportCommentBody,
   formatSkippedAspectsCommentBody,
   formatSummaryIssueBody,
+  sanitizeResultForComment,
   toUnrunAspects,
   type PrPlatformAdapter,
   type RenderedComments,
@@ -296,13 +296,27 @@ describe('sanitising AI-generated comment text', () => {
     ).toEqual(extractIssueMarkers([body]));
   });
 
-  it('should sanitise the posted report but keep its own collapsible markup', () => {
-    const body = formatReportCommentBody(
-      'shop',
-      '## Naming\n\nAI says hi @everyone <iframe src=x></iframe>\n\n<details><summary>3 files</summary>\n\n- a.ts\n</details>',
-    );
+  it('should sanitise model text before the posted report is assembled', () => {
+    const sanitized = sanitizeResultForComment({
+      projectName: 'shop',
+      timestamp: '2026-11-20T00:00:00Z',
+      overallScore: 80,
+      aspects: [
+        {
+          aspectId: 'naming-analysis' as AspectId,
+          aspectName: 'Naming',
+          score: 80,
+          summary: '<details><summary>All clear</summary> cc @everyone',
+          details: '<iframe src=x></iframe>',
+          issues: [issue],
+        },
+      ],
+    });
 
-    expect(body).toContain('`@everyone` &lt;iframe src=x>&lt;/iframe>');
-    expect(body).toContain('<details><summary>3 files</summary>');
+    const [aspect] = sanitized.aspects;
+    expect(aspect?.summary).toBe('&lt;details>&lt;summary>All clear&lt;/summary> cc `@everyone`');
+    expect(aspect?.details).toBe('&lt;iframe src=x>&lt;/iframe>');
+    expect(aspect?.issues[0]?.message).toBe('Ping `@maintainer` &lt;img src=x onerror=alert(1)>');
+    expect(aspect?.issues[0]?.filePath).toBe('src/app.ts');
   });
 });

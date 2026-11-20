@@ -14,14 +14,6 @@ describe('sanitizeCommentText', () => {
     );
   });
 
-  it('should keep allowed tags', () => {
-    expect(
-      sanitizeCommentText('<details><summary>Files</summary><script>x</script></details>', {
-        allowedTags: ['details', 'summary'],
-      }),
-    ).toBe('<details><summary>Files</summary>&lt;script>x&lt;/script></details>');
-  });
-
   it('should turn user and team mentions into code spans', () => {
     expect(sanitizeCommentText('@octocat please review, cc @org/security-team and (@all)')).toBe(
       '`@octocat` please review, cc `@org/security-team` and (`@all`)',
@@ -40,6 +32,30 @@ describe('sanitizeCommentText', () => {
     expect(sanitizeCommentText(text)).toBe(
       'Use `Array<string>` here:\n```ts\nconst list: Array<string> = []; // @owner\n```\n&lt;b>done&lt;/b>',
     );
+  });
+
+  it('should not treat backslash-escaped backticks as code', () => {
+    expect(sanitizeCommentText('\\`@octocat <img src=x>\\`')).toBe(
+      '\\``@octocat` &lt;img src=x>\\`',
+    );
+  });
+
+  it('should escape unmatched backticks so they cannot pair with later text', () => {
+    expect(sanitizeCommentText('a `b @c <i>')).toBe('a \\`b `@c` &lt;i>');
+    expect(sanitizeCommentText('``code` @c``')).toBe('``code` @c``');
+  });
+
+  it('should neutralise escaped mentions, which Markdown renders as mentions', () => {
+    expect(sanitizeCommentText(String.raw`hi \@octocat`)).toBe('hi `@octocat`');
+  });
+
+  it('should truncate before sanitising, so a cut code span cannot reactivate its content', () => {
+    const text = `\`@octocat <img src=x>${' '.repeat(300)}\``;
+
+    const sanitized = sanitizeCommentText(text, { maxLength: 100 });
+
+    expect(sanitized.startsWith('\\``@octocat` &lt;img src=x>')).toBe(true);
+    expect(sanitized.endsWith('…')).toBe(true);
   });
 
   it('should truncate text beyond the length limit', () => {
