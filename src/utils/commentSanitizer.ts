@@ -36,32 +36,74 @@ function findClosingRun(text: string, from: number, length: number): number {
   return -1;
 }
 
+/** A fence opener: up to three spaces, then three or more backticks or tildes. */
+const fenceOpenerPattern = /^( {0,3})(`{3,}|~{3,})(.*)/;
+
+interface Fence {
+  readonly character: string;
+  readonly length: number;
+}
+
+function parseFenceOpener(line: string): Fence | undefined {
+  const match = fenceOpenerPattern.exec(line);
+  const run = match?.[2];
+  if (run === undefined) return undefined;
+  const character = run.charAt(0);
+  // A backtick fence's info string cannot hold backticks; such a line is inline code.
+  if (character === '`' && (match?.[3] ?? '').includes('`')) return undefined;
+  return { character, length: run.length };
+}
+
+function isClosingFence(line: string, fence: Fence): boolean {
+  const match = /^ {0,3}(`+|~+)\s*$/.exec(line);
+  const run = match?.[1];
+  return run?.startsWith(fence.character) === true && run.length >= fence.length;
+}
+
+/** The index of the line that closes `fence`, searching from `from`, or -1. */
+function findClosingFenceLine(lines: ReadonlyArray<string>, from: number, fence: Fence): number {
+  for (let index = from; index < lines.length; index++) {
+    if (isClosingFence(lines[index] ?? '', fence)) return index;
+  }
+  return -1;
+}
+
+/** Escapes the fence characters at the start of a line, so the line cannot open a fence. */
+function escapeFenceOpener(line: string): string {
+  return line.replace(
+    /^( {0,3})(`+|~+)/,
+    (_match: string, indent: string, run: string) =>
+      indent + run.replaceAll(/[`~]/g, String.raw`\$&`),
+  );
+}
+
 /**
- * Splits text into code (inline code spans and fenced blocks, where markup and mentions are
- * inert) and plain text, following Markdown's rules: a backslash-escaped backtick opens
- * nothing, and a backtick run without a matching closing run is literal text. Such unmatched
- * runs are escaped, so they cannot pair with backticks that follow the text in the comment.
+ * Splits one line into inline code spans and plain text, following Markdown's rules: a
+ * backslash-escaped backtick opens nothing, and a span closes only at a backtick run of the
+ * same length. A span is only exempted when it closes on the same line, because a span
+ * cannot cross a block boundary and the line's block context depends on where the text ends
+ * up in the comment. Unmatched runs are escaped, so they cannot pair with other backticks.
  */
-function splitCodeSegments(text: string): ReadonlyArray<TextSegment> {
+function splitInlineCode(line: string): ReadonlyArray<TextSegment> {
   const segments: Array<TextSegment> = [];
   let plain = '';
   let index = 0;
-  while (index < text.length) {
-    const character = text[index];
-    if (character === '\\' && index + 1 < text.length) {
+  while (index < line.length) {
+    const character = line[index];
+    if (character === '\\' && index + 1 < line.length) {
       // Markdown renders `\@name` as `@name`: drop that escape so the mention is found.
-      plain += text[index + 1] === '@' ? '@' : text.slice(index, index + 2);
+      plain += line[index + 1] === '@' ? '@' : line.slice(index, index + 2);
       index += 2;
     } else if (character === '`') {
-      const runLength = backtickRunLength(text, index);
-      const closingIndex = findClosingRun(text, index + runLength, runLength);
+      const runLength = backtickRunLength(line, index);
+      const closingIndex = findClosingRun(line, index + runLength, runLength);
       if (closingIndex === -1) {
         plain += '\\`'.repeat(runLength);
         index += runLength;
       } else {
         segments.push({ text: plain, isCode: false });
         plain = '';
-        segments.push({ text: text.slice(index, closingIndex + runLength), isCode: true });
+        segments.push({ text: line.slice(index, closingIndex + runLength), isCode: true });
         index = closingIndex + runLength;
       }
     } else {
@@ -70,6 +112,33 @@ function splitCodeSegments(text: string): ReadonlyArray<TextSegment> {
     }
   }
   segments.push({ text: plain, isCode: false });
+  return segments;
+}
+
+/**
+ * Splits text into code (fenced blocks and inline code spans, where markup and mentions are
+ * inert) and plain text. A fenced block is only exempted when it opens at the start of a line
+ * after the first (the first line may continue a line of the comment, where it opens nothing)
+ * and has a closing fence; any other fence opener is escaped.
+ */
+function splitCodeSegments(text: string): ReadonlyArray<TextSegment> {
+  const lines = text.split('\n');
+  const segments: Array<TextSegment> = [];
+  let index = 0;
+  while (index < lines.length) {
+    if (index > 0) segments.push({ text: '\n', isCode: false });
+    const line = lines[index] ?? '';
+    const fence = parseFenceOpener(line);
+    const closingIndex =
+      fence === undefined || index === 0 ? -1 : findClosingFenceLine(lines, index + 1, fence);
+    if (closingIndex === -1) {
+      segments.push(...splitInlineCode(fence === undefined ? line : escapeFenceOpener(line)));
+      index++;
+    } else {
+      segments.push({ text: lines.slice(index, closingIndex + 1).join('\n'), isCode: true });
+      index = closingIndex + 1;
+    }
+  }
   return segments;
 }
 

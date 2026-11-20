@@ -12,6 +12,7 @@ import {
 } from '../../types';
 import { sanitizeCommentText } from '../../utils/commentSanitizer';
 import { getLanguageFromFilePath } from '../../utils/languageDetection';
+import { formatCodeFence, formatInlineCode } from '../../utils/markdownCode';
 
 /**
  * Platform-independent core shared by the GitHub, GitLab, Bitbucket and Azure DevOps
@@ -273,7 +274,7 @@ function formatFixLines(
   const lines: Array<string> = ['', `💡 **Suggested fix:** ${explanation}`];
 
   if (shouldUseSuggestionBlock && canUseSuggestionBlock(issue, fix)) {
-    lines.push('', '```suggestion', fix.suggestedCode, '```');
+    lines.push('', formatCodeFence(fix.suggestedCode, 'suggestion'));
     return lines;
   }
 
@@ -281,14 +282,10 @@ function formatFixLines(
   lines.push(
     '',
     '**Before:**',
-    `\`\`\`${language}`,
-    fix.originalCode,
-    '```',
+    formatCodeFence(fix.originalCode, language),
     '',
     '**After:**',
-    `\`\`\`${language}`,
-    fix.suggestedCode,
-    '```',
+    formatCodeFence(fix.suggestedCode, language),
   );
   return lines;
 }
@@ -300,10 +297,10 @@ function formatCodeContextLines(issue: AuditIssue): Array<string> {
     const contextContent = issue.codeContext.lines
       .map((contextLine) => contextLine.content)
       .join('\n');
-    return ['', `\`\`\`${language}`, contextContent, '```'];
+    return ['', formatCodeFence(contextContent, language)];
   }
   if (issue.snippet !== undefined) {
-    return ['', `\`\`\`${language}`, issue.snippet, '```'];
+    return ['', formatCodeFence(issue.snippet, language)];
   }
   return [];
 }
@@ -348,7 +345,7 @@ export function formatInlineCommentBody(
   const header =
     location === undefined
       ? `${emoji} **[${issue.severity.toUpperCase()}]**${confidence} ${text.message}`
-      : `${emoji} **[${issue.severity.toUpperCase()}]**${confidence} ${text.message} — \`${location}\``;
+      : `${emoji} **[${issue.severity.toUpperCase()}]**${confidence} ${text.message} — ${formatInlineCode(location)}`;
 
   const lines: Array<string> = [header];
 
@@ -398,7 +395,7 @@ export function formatSummaryIssueBody(
     // A bare permalink on its own line is auto-rendered by GitHub as an embedded code snippet
     lines.push(
       '',
-      `📍 \`${formatLocation(issue) ?? issue.filePath}\``,
+      `📍 ${formatInlineCode(formatLocation(issue) ?? issue.filePath)}`,
       '',
       format.buildPermalink(issue.filePath, issue.line),
     );
