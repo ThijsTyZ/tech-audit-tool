@@ -74,6 +74,7 @@ import { InputValidationAspect } from '../aspects/security/InputValidationAspect
 import { LicenseAspect } from '../aspects/security/LicenseAspect';
 import { LockfileIntegrityAspect } from '../aspects/security/LockfileIntegrityAspect';
 import { NpmAuditAspect } from '../aspects/security/NpmAuditAspect';
+import { PromptInjectionAspect } from '../aspects/security/PromptInjectionAspect';
 import { SbomAspect } from '../aspects/security/SbomAspect';
 import { SecretsAspect } from '../aspects/security/SecretsAspect';
 import { TransitiveVulnerabilityAspect } from '../aspects/security/TransitiveVulnerabilityAspect';
@@ -467,6 +468,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'security',
     isPullRequestRelevant: true,
     create: () => new SecretsAspect(),
+  },
+  {
+    id: 'prompt-injection' as AspectId,
+    name: 'Prompt Injection Canary',
+    description:
+      'Flags text that tries to instruct an AI reviewer (PR description, commits, changed lines, docs)',
+    value: 'prompt-injection',
+    category: 'security',
+    isPullRequestRelevant: true,
+    create: () => new PromptInjectionAspect(),
   },
   {
     id: 'hardcoded-urls' as AspectId,

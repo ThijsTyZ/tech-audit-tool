@@ -8,6 +8,7 @@ import {
 } from '../../types';
 import { parseAiResponse } from '../../utils/aiResponseParser';
 import { splitDiffByFile } from '../../utils/diffContext';
+import { withUntrustedDataPolicy, wrapUntrustedData } from '../../utils/promptContext';
 
 const maxDiffContextLength = 6000;
 
@@ -98,14 +99,14 @@ Return a STRICT JSON object (no markdown, no trailing commas):
 }
 
 README Content:
-${truncatedContent}
+${wrapUntrustedData('README', truncatedContent)}
 ${documentationDiffSection}`;
 
     // An AI call or response that fails is not caught here: the runner retries the aspect
     // once and then lists it under failedAspects, instead of scoring the code 0 for it.
     const response = await context.aiService.generate(
       prompt,
-      'Output only valid JSON. No markdown code blocks.',
+      withUntrustedDataPolicy('Output only valid JSON. No markdown code blocks.'),
     );
 
     const result = parseAiResponse<DocumentationAnalysisResult>(response);
@@ -178,7 +179,7 @@ ${documentationDiffSection}`;
         ? `${documentationDiff.slice(0, maxDiffContextLength)}\n... (diff truncated)`
         : documentationDiff;
 
-    return `\nDocumentation changes in this PR:\n${truncated}\n\nJudge whether these changes to the documentation are consistent, complete, and correctly reflect the rest of the project.`;
+    return `\nDocumentation changes in this PR:\n${wrapUntrustedData('documentation diff', truncated)}\n\nJudge whether these changes to the documentation are consistent, complete, and correctly reflect the rest of the project.`;
   }
 
   private runStaticChecks(context: AuditContext): ReadonlyArray<AuditIssue> {
