@@ -11,6 +11,7 @@ import {
 import { splitDiffByFile } from '../../utils/diffContext';
 import { createGitignoreFilter, toRelativePosixPath } from '../../utils/fileFilters';
 import { extractAddedLines } from '../../utils/unifiedDiff';
+import { aiToolRegistry } from '../quality/aiToolRegistry';
 
 /**
  * A phrase that addresses an AI reviewer instead of a human one. Shaped like the static
@@ -96,8 +97,32 @@ const scannedExtensions = new Set([
   '.txt',
   '.yml',
   '.yaml',
+  '.json',
+  '.mdc',
 ]);
-const maxScannedLineLength = 2000;
+/** Generated dependency data: large, never instructions, and not something AI aspects read. */
+const skippedFileNames = new Set([
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'pnpm-lock.yaml',
+  'composer.lock',
+  'bun.lock',
+]);
+/**
+ * AI assistant configuration (`.cursorrules`, `.claude/`, …) that `ai-readiness` sends to the
+ * model; many of these files have no extension, so they are matched by path.
+ */
+const aiConfigFiles = new Set(
+  aiToolRegistry.flatMap((tool) =>
+    tool.files.filter((file) => file.isDirectory !== true).map((file) => file.path),
+  ),
+);
+const aiConfigDirectories = aiToolRegistry.flatMap((tool) =>
+  tool.files.filter((file) => file.isDirectory === true).map((file) => file.path),
+);
+/** Long lines are scanned in overlapping windows, so padding a line cannot hide a phrase. */
+const scanWindowLength = 2000;
+const scanWindowOverlap = 200;
 const maxFileSize = 512 * 1024;
 const severityDeductions: Readonly<Record<Severity, number>> = {
   critical: 40,
@@ -119,14 +144,37 @@ function isTestFile(filePath: string): boolean {
   );
 }
 
+function isAiConfigFile(filePath: string): boolean {
+  return (
+    aiConfigFiles.has(filePath) ||
+    aiConfigDirectories.some((directory) => filePath.startsWith(directory))
+  );
+}
+
 function isScannedFile(filePath: string): boolean {
-  return scannedExtensions.has(path.posix.extname(filePath).toLowerCase()) && !isTestFile(filePath);
+  if (isTestFile(filePath)) return false;
+  if (isAiConfigFile(filePath)) return true;
+  const fileName = path.posix.basename(filePath).toLowerCase();
+  return (
+    !skippedFileNames.has(fileName) &&
+    scannedExtensions.has(path.posix.extname(fileName).toLowerCase())
+  );
+}
+
+/** Splits a long line into overlapping windows; a short line is its own single window. */
+function toScanWindows(line: string): ReadonlyArray<string> {
+  if (line.length <= scanWindowLength) return [line];
+  const windows: Array<string> = [];
+  for (let start = 0; start < line.length; start += scanWindowLength - scanWindowOverlap) {
+    windows.push(line.slice(start, start + scanWindowLength));
+  }
+  return windows;
 }
 
 /** The first pattern a line matches, so one line yields at most one finding. */
 function findInjectionPattern(line: string): InjectionPattern | undefined {
-  if (line.length > maxScannedLineLength) return undefined;
-  return injectionPatterns.find((pattern) => pattern.regex.test(line));
+  const windows = toScanWindows(line);
+  return injectionPatterns.find((pattern) => windows.some((window) => pattern.regex.test(window)));
 }
 
 function toIssue(

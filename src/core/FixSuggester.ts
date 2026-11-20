@@ -179,7 +179,8 @@ function buildBatchPrompt(
 
   return `Analyze the following code and provide concrete fix suggestions for each issue.
 
-File: ${filePath}
+File:
+${wrapUntrustedData('file path', filePath)}
 
 Code context:
 ${wrapUntrustedData('code context', codeContext)}

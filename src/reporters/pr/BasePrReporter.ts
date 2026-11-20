@@ -221,8 +221,6 @@ export interface PrCommentFormat {
 const maxMessageLength = 300;
 const maxDetailsLength = 2000;
 const maxRecommendationLength = 2000;
-/** HTML the Markdown report itself uses (the collapsible file list). */
-const reportAllowedTags: ReadonlyArray<string> = ['details', 'summary', 'b', 'br'];
 
 interface SanitizedIssueText {
   readonly message: string;
@@ -308,6 +306,32 @@ function formatCodeContextLines(issue: AuditIssue): Array<string> {
     return ['', `\`\`\`${language}`, issue.snippet, '```'];
   }
   return [];
+}
+
+/**
+ * A copy of the result whose aspect and issue text (AI output, or quotes of PR-controlled
+ * content) is sanitised, for building the Markdown report that is posted to the PR. Fields are
+ * cleaned before the report is assembled, so the report's own markup stays intact while
+ * markup in model output cannot imitate or collapse it.
+ */
+export function sanitizeResultForComment(result: AuditResult): AuditResult {
+  return {
+    ...result,
+    aspects: result.aspects.map((aspect) => ({
+      ...aspect,
+      summary: sanitizeCommentText(aspect.summary),
+      details: sanitizeCommentText(aspect.details),
+      issues: aspect.issues.map((issue): AuditIssue => {
+        const text = sanitizeIssueText(issue);
+        return {
+          ...issue,
+          message: text.message,
+          ...(text.details === undefined ? {} : { details: text.details }),
+          ...(text.recommendation === undefined ? {} : { recommendation: text.recommendation }),
+        };
+      }),
+    })),
+  };
 }
 
 /** Body of an inline or file-level comment for a single issue. */
@@ -404,8 +428,7 @@ export function formatSummaryIssueBody(
 
 /** Wraps a full Markdown audit report in a collapsible block for posting as a PR comment. */
 export function formatReportCommentBody(title: string, markdown: string): string {
-  const sanitizedMarkdown = sanitizeCommentText(markdown, { allowedTags: reportAllowedTags });
-  return `<details>\n<summary><b>🤖 Tech Audit Report: ${title}</b></summary>\n\n${sanitizedMarkdown}\n</details>`;
+  return `<details>\n<summary><b>🤖 Tech Audit Report: ${title}</b></summary>\n\n${markdown}\n</details>`;
 }
 
 export interface RenderedComment<IssueType extends AuditIssue> {
@@ -702,7 +725,10 @@ export function createPrReporter<TokenType>(
     getPullRequestUrl: platform.getPullRequestUrl,
 
     async postComment(result, token, pullRequestNumber, projectRoot, config): Promise<void> {
-      const markdownReport = reportGenerator.generateMarkdown(result, config);
+      const markdownReport = reportGenerator.generateMarkdown(
+        sanitizeResultForComment(result),
+        config,
+      );
       await platform.postReport(
         markdownReport,
         result.projectName,
