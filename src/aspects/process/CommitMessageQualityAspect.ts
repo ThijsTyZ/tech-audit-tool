@@ -1,4 +1,7 @@
+import { z } from 'zod';
+
 import {
+  type AiAnalysisCoverage,
   type AspectCacheInput,
   type AspectId,
   type AspectResult,
@@ -7,7 +10,7 @@ import {
   type AuditIssue,
   type Severity,
 } from '../../types';
-import { parseAiResponse } from '../../utils/aiResponseParser';
+import { coverageOf, requestAiJson, scoreSchema } from '../../utils/aiStructuredResponse';
 import { withUntrustedDataPolicy, wrapUntrustedData } from '../../utils/promptContext';
 
 /** How many commits to pull from history when not reviewing a specific PR. */
@@ -61,11 +64,25 @@ const meaninglessDescriptions = new Set([
   'minor fixes',
 ]);
 
-interface AiCommitJudgement {
-  readonly score?: number;
-  readonly issue?: string;
-  readonly recommendation?: string;
+const commitJudgementSchema = z.object({
+  score: scoreSchema.optional(),
+  issue: z.string().optional(),
+  recommendation: z.string().optional(),
+});
+
+/** The AI's finding (if any) and how much of the AI check happened. */
+interface AiCheckOutcome {
+  readonly issue: AuditIssue | undefined;
+  readonly coverage: AiAnalysisCoverage | undefined;
 }
+
+/** Coverage of an AI check whose call or response failed. */
+const failedAiCheckCoverage: AiAnalysisCoverage = {
+  analysedChunkCount: 0,
+  totalChunkCount: 1,
+  isTruncated: false,
+  invalidItemCount: 0,
+};
 
 interface CommitClassification {
   readonly evaluated: ReadonlyArray<string>;
@@ -175,8 +192,8 @@ export class CommitMessageQualityAspect implements AuditAspect {
     const meaningIssue = this.buildMeaningIssue(meaningless, evaluatedCount);
     if (meaningIssue !== undefined) issues.push(meaningIssue);
 
-    const aiIssue = await this.buildAiIssue(context, evaluated);
-    if (aiIssue !== undefined) issues.push(aiIssue);
+    const aiCheck = await this.buildAiIssue(context, evaluated);
+    if (aiCheck.issue !== undefined) issues.push(aiCheck.issue);
 
     const totalDeduction = issues.reduce(
       (sum, issue) => sum + deductionForSeverity(issue.severity),
@@ -194,6 +211,7 @@ export class CommitMessageQualityAspect implements AuditAspect {
           : `${issues.length.toString()} commit message issue(s): ${issues.map((issue) => issue.message.split(':')[0] ?? '').join('; ')}.`,
       details: `Evaluated ${evaluatedCount.toString()} of ${commits.length.toString()} commit(s) (merges/reverts/fixups excluded): ${nonConventional.length.toString()} non-conventional, ${meaningless.length.toString()} non-descriptive.`,
       issues,
+      ...(aiCheck.coverage === undefined ? {} : { aiCoverage: aiCheck.coverage }),
     };
   }
 
@@ -265,40 +283,50 @@ export class CommitMessageQualityAspect implements AuditAspect {
   private async buildAiIssue(
     context: AuditContext,
     commits: ReadonlyArray<string>,
-  ): Promise<AuditIssue | undefined> {
-    if (!context.aiService || !context.isPullRequestMode) return undefined;
+  ): Promise<AiCheckOutcome> {
+    const skipped: AiCheckOutcome = { issue: undefined, coverage: undefined };
+    if (!context.aiService || !context.isPullRequestMode) return skipped;
+
+    let diff = '';
+    try {
+      diff = await context.getDiff();
+    } catch {
+      return skipped;
+    }
+    if (diff.trim().length === 0) return skipped;
 
     try {
-      const diff = await context.getDiff();
-      if (diff.trim().length === 0) return undefined;
-
       const diffExcerpt = diff.slice(0, maxAiDiffLength);
-      const prompt = buildAiPrompt(commits, diffExcerpt);
-      const response = await context.aiService.generate(
-        prompt,
-        withUntrustedDataPolicy(
+      const response = await requestAiJson(context.aiService, {
+        prompt: buildAiPrompt(commits, diffExcerpt),
+        systemPrompt: withUntrustedDataPolicy(
           'You are an automated code analysis tool. Output only valid JSON. No markdown code blocks.',
         ),
-      );
-      const parsed = parseAiResponse<AiCommitJudgement>(response);
+        schema: commitJudgementSchema,
+        schemaName: 'commit_message_judgement',
+      });
+      const judgement = response.value;
+      const coverage = coverageOf(response);
 
-      if (!Number.isFinite(parsed.score) || (parsed.score ?? 100) >= aiMeaningfulnessThreshold) {
-        return undefined;
+      if (judgement.score === undefined || judgement.score >= aiMeaningfulnessThreshold) {
+        return { issue: undefined, coverage };
       }
 
-      const score = parsed.score ?? 0;
-      const severity = severityForAiScore(score);
-
       return {
-        severity,
-        message: `AI: ${parsed.issue !== undefined && parsed.issue.length > 0 ? parsed.issue : "commit messages don't clearly reflect the PR diff"}`,
-        recommendation:
-          parsed.recommendation !== undefined && parsed.recommendation.length > 0
-            ? parsed.recommendation
-            : 'Rewrite the commit messages so they describe what actually changed in the diff.',
+        issue: {
+          severity: severityForAiScore(judgement.score),
+          message: `AI: ${judgement.issue !== undefined && judgement.issue.length > 0 ? judgement.issue : "commit messages don't clearly reflect the PR diff"}`,
+          recommendation:
+            judgement.recommendation !== undefined && judgement.recommendation.length > 0
+              ? judgement.recommendation
+              : 'Rewrite the commit messages so they describe what actually changed in the diff.',
+        },
+        coverage,
       };
-    } catch {
-      return undefined;
+    } catch (error) {
+      // The static checks still stand; the report shows that the AI check did not happen.
+      console.warn('AI commit message check failed:', error);
+      return { issue: undefined, coverage: failedAiCheckCoverage };
     }
   }
 }

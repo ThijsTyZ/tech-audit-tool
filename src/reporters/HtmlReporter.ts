@@ -9,6 +9,7 @@ import {
   type AuditResult,
   type AspectResult,
 } from '../types';
+import { describeCoverageGaps, isCoverageIncomplete } from '../utils/aiStructuredResponse';
 import { describePullRequestDiffBase } from '../utils/pullRequestDiffBase';
 
 export const htmlReporter = {
@@ -1036,11 +1037,22 @@ export const htmlReporter = {
         </div>
         <div class="aspect-body" id="${this.sanitizeId(aspect.aspectName)}-body">
           <p>${this.escapeHtml(aspect.summary)}</p>
+          ${this.renderAiCoverage(aspect)}
           ${aspect.details ? `<p><strong>Details:</strong><br>${this.escapeHtml(aspect.details).replaceAll('\n', '<br>')}</p>` : ''}
           ${issuesHtml}
         </div>
       </div>
     `;
+  },
+
+  /** A notice when part of the aspect's AI analysis is missing or items were dropped. */
+  renderAiCoverage(aspect: AspectResult): string {
+    const gaps = describeCoverageGaps(aspect.aiCoverage);
+    if (gaps === undefined) return '';
+    const label = isCoverageIncomplete(aspect.aiCoverage)
+      ? 'Partial AI analysis'
+      : 'AI response check';
+    return `<p class="ai-coverage"><strong>⚠️ ${label}:</strong> ${this.escapeHtml(gaps)}</p>`;
   },
 
   renderIssue(issue: AuditIssue, projectRoot?: string): string {

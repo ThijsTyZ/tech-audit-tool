@@ -211,7 +211,35 @@ describe('PrDescriptionAspect', () => {
 
       expect(result.score).toBe(70);
       expect(result.summary).toBe('Chunk 2 ok');
+      expect(result.aiCoverage).toEqual({
+        analysedChunkCount: 1,
+        totalChunkCount: 2,
+        isTruncated: false,
+        invalidItemCount: 0,
+      });
       consoleSpy.mockRestore();
+    });
+
+    it('drops and counts an AI finding with an unknown severity', async () => {
+      const context = mockContext({});
+      (mockAiService.generate as Mock).mockResolvedValueOnce(
+        JSON.stringify({
+          score: 60,
+          issues: [
+            { severity: 'High', message: 'Title is vague' },
+            { severity: 'blocker', message: 'Unknown severity' },
+          ],
+        }),
+      );
+
+      const result = await aspect.run(context);
+
+      expect(result.issues.map((issue) => [issue.severity, issue.message])).toContainEqual([
+        'high',
+        'Title is vague',
+      ]);
+      expect(result.issues.some((issue) => issue.message === 'Unknown severity')).toBe(false);
+      expect(result.aiCoverage?.invalidItemCount).toBe(1);
     });
 
     it('does not chunk a small diff into more than one AI call', async () => {

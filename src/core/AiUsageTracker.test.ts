@@ -68,7 +68,7 @@ describe('AiUsageTracker', () => {
     expect(report?.total.callCount).toBe(3);
     expect(report?.total.estimatedCostUsd).toBeCloseTo(1.8);
     expect(report?.budget).toBeUndefined();
-    expect(service.generateWithUsage).toHaveBeenCalledWith('prompt', 'system');
+    expect(service.generateWithUsage).toHaveBeenCalledWith('prompt', 'system', undefined);
   });
 
   it('counts calls of a service without usage reporting as unpriced', async () => {

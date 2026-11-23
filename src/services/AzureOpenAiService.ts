@@ -1,9 +1,14 @@
 import OpenAI from 'openai';
 
-import { defaultEffort, getEffortSettings } from './aiEffort';
+import { defaultEffort, getOutputTokenLimit } from './aiEffort';
 import { firstNonBlank } from './aiProviderCredentials';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
-import { type AiEffort, type AiGeneration, type AiService } from './AiService';
+import {
+  type AiEffort,
+  type AiGeneration,
+  type AiGenerationOptions,
+  type AiService,
+} from './AiService';
 import { optionalUsage, usageFromChatCompletion } from './aiUsage';
 
 const defaultAzureDeployment = 'gpt-4o';
@@ -48,8 +53,12 @@ export class AzureOpenAiService implements AiService {
     return text;
   }
 
-  public async generateWithUsage(prompt: string, systemPrompt?: string): Promise<AiGeneration> {
-    const { maxTokens } = getEffortSettings(this.effort);
+  public async generateWithUsage(
+    prompt: string,
+    systemPrompt?: string,
+    options: AiGenerationOptions = {},
+  ): Promise<AiGeneration> {
+    const maxTokens = getOutputTokenLimit(this.effort, options.outputTokenFactor);
 
     for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
       try {
@@ -62,9 +71,11 @@ export class AzureOpenAiService implements AiService {
           ],
         });
 
+        const choice = response.choices[0];
         return {
-          text: response.choices[0]?.message.content ?? '',
+          text: choice?.message.content ?? '',
           ...optionalUsage(usageFromChatCompletion(response)),
+          isTruncated: choice?.finish_reason === 'length',
         };
       } catch (error: unknown) {
         const caughtError = error as { message?: string; status?: number; headers?: Headers };

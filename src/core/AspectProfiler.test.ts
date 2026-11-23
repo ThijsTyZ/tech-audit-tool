@@ -147,7 +147,7 @@ describe('startAspectProfile', () => {
     await vi.advanceTimersByTimeAsync(3000);
 
     await expect(response).resolves.toEqual(generation);
-    expect(aiService.generateWithUsage).toHaveBeenCalledWith('prompt', 'system');
+    expect(aiService.generateWithUsage).toHaveBeenCalledWith('prompt', 'system', undefined);
     expect(profile.finish(aspect).aiDurationMs).toBe(3000);
   });
 
