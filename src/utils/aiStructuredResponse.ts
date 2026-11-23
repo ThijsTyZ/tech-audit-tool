@@ -153,8 +153,25 @@ function resolvePath(root: unknown, path: ReadonlyArray<PropertyKey>): unknown {
   return current;
 }
 
-/** Removes the array elements at `itemPaths` from `root`; returns how many were removed. */
-function removeItems(root: unknown, itemPaths: ReadonlyArray<ReadonlyArray<PropertyKey>>): number {
+function isPathPrefix(
+  prefix: ReadonlyArray<PropertyKey>,
+  path: ReadonlyArray<PropertyKey>,
+): boolean {
+  return prefix.length < path.length && prefix.every((segment, index) => segment === path[index]);
+}
+
+/**
+ * Removes the array elements at `itemPaths` from `root`; returns how many were removed. An
+ * element inside another removed element goes with it, and deeper arrays are handled first,
+ * so removing an ancestor never shifts the indices of a path that is still to be resolved.
+ */
+function removeItems(
+  root: unknown,
+  allItemPaths: ReadonlyArray<ReadonlyArray<PropertyKey>>,
+): number {
+  const itemPaths = allItemPaths.filter(
+    (itemPath) => !allItemPaths.some((other) => isPathPrefix(other, itemPath)),
+  );
   const indicesByParent = new Map<
     string,
     { path: ReadonlyArray<PropertyKey>; indices: Set<number> }
@@ -170,7 +187,10 @@ function removeItems(root: unknown, itemPaths: ReadonlyArray<ReadonlyArray<Prope
   }
 
   let removedCount = 0;
-  for (const { path, indices } of indicesByParent.values()) {
+  const parents = [...indicesByParent.values()].toSorted(
+    (first, second) => second.path.length - first.path.length,
+  );
+  for (const { path, indices } of parents) {
     const parent = resolvePath(root, path);
     if (!Array.isArray(parent)) continue;
     for (const index of [...indices].toSorted((a, b) => b - a)) {
@@ -194,7 +214,14 @@ export function validateAiValue<T>(schema: z.ZodType<T>, raw: unknown): AiValida
   let invalidItemCount = 0;
   for (let pass = 0; pass < maxValidationPasses; pass++) {
     const result = schema.safeParse(candidate);
-    if (result.success) return { value: result.data, invalidItemCount };
+    if (result.success) {
+      // Every root field of most schemas is optional, so an unrelated object (an error
+      // message, say) would be stripped to an empty object and pass as a complete analysis.
+      if (isRecord(result.data) && Object.keys(result.data).length === 0) {
+        throw new Error('AI response does not match the expected schema: no expected field');
+      }
+      return { value: result.data, invalidItemCount };
+    }
 
     const itemPaths = result.error.issues.map((issue) => toItemPath(issue.path));
     const removableItemPaths = itemPaths.filter((itemPath) => itemPath !== undefined);

@@ -113,6 +113,8 @@ export class OpenAiService implements AiService {
           /response_format|json_schema|schema/i.test(caughtError.message ?? '')
         ) {
           shouldUseStructuredOutput = false;
+          // Format negotiation must not use up a rate-limit retry; this happens at most once.
+          attempt -= 1;
           continue;
         }
 

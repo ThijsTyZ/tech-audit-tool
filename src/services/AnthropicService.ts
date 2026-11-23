@@ -181,6 +181,8 @@ export class AnthropicService implements AiService {
           // Checked first: a rejected output format also mentions `output_config`.
           if (shouldUseStructuredOutput && isStructuredOutputRejection(errorMessage)) {
             shouldUseStructuredOutput = false;
+            // Format negotiation must not use up a rate-limit retry; this happens at most once.
+            attempt -= 1;
             continue;
           }
 

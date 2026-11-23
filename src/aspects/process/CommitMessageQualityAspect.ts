@@ -65,7 +65,8 @@ const meaninglessDescriptions = new Set([
 ]);
 
 const commitJudgementSchema = z.object({
-  score: scoreSchema.optional(),
+  // Required: a response without a score is no judgement, so it counts as a failed AI check.
+  score: scoreSchema,
   issue: z.string().optional(),
   recommendation: z.string().optional(),
 });
@@ -308,7 +309,7 @@ export class CommitMessageQualityAspect implements AuditAspect {
       const judgement = response.value;
       const coverage = coverageOf(response);
 
-      if (judgement.score === undefined || judgement.score >= aiMeaningfulnessThreshold) {
+      if (judgement.score >= aiMeaningfulnessThreshold) {
         return { issue: undefined, coverage };
       }
 

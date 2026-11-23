@@ -57,6 +57,32 @@ describe('validateAiValue', () => {
     ]);
   });
 
+  it('removes nested items before their ancestors so sibling indices stay valid', () => {
+    const layersSchema = z.object({
+      layers: z.array(z.object({ quality: z.string(), technologies: z.array(z.string()) })),
+    });
+
+    const result = validateAiValue(layersSchema, {
+      layers: [
+        { quality: 1, technologies: ['a'] },
+        { quality: 'good', technologies: [2, 'b'] },
+        { quality: 'fine', technologies: ['c', 'd'] },
+      ],
+    });
+
+    expect(result.invalidItemCount).toBe(2);
+    expect(result.value.layers).toEqual([
+      { quality: 'good', technologies: ['b'] },
+      { quality: 'fine', technologies: ['c', 'd'] },
+    ]);
+  });
+
+  it('rejects a response that contains none of the expected fields', () => {
+    expect(() => validateAiValue(findingsSchema, { error: 'analysis unavailable' })).toThrow(
+      'AI response does not match the expected schema',
+    );
+  });
+
   it('throws when the response itself has the wrong shape', () => {
     expect(() => validateAiValue(findingsSchema, { score: 'high', issues: [] })).toThrow(
       'AI response does not match the expected schema',
