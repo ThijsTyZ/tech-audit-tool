@@ -344,4 +344,29 @@ describe('OpenAiService structured output and truncation', () => {
     expect(generation).toMatchObject({ text: '{}', isTruncated: false });
     expect(mockCreate.mock.calls[1]?.[0]).not.toHaveProperty('response_format');
   });
+
+  it('does not let the format fallback use up a rate-limit retry', async () => {
+    const rateLimitError = Object.assign(new Error('Rate limited'), {
+      status: 429,
+      headers: new Headers(),
+    });
+    mockCreate
+      .mockRejectedValueOnce(rateLimitError)
+      .mockRejectedValueOnce(rateLimitError)
+      .mockRejectedValueOnce(rateLimitError)
+      .mockRejectedValueOnce({ status: 400, message: "Invalid parameter: 'response_format'" })
+      .mockResolvedValueOnce({ choices: [{ message: { content: '{}' }, finish_reason: 'stop' }] });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const aiRetry = await import('./aiRetry');
+    const delaySpy = vi.spyOn(aiRetry, 'delay').mockResolvedValue(undefined);
+
+    const generation = await new OpenAiService('key').generateWithUsage('prompt', 'system', {
+      responseFormat,
+    });
+
+    expect(generation.text).toBe('{}');
+    expect(mockCreate).toHaveBeenCalledTimes(5);
+    delaySpy.mockRestore();
+    warnSpy.mockRestore();
+  });
 });

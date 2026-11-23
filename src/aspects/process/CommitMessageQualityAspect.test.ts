@@ -143,6 +143,26 @@ describe('CommitMessageQualityAspect', () => {
     expect(aiIssue?.severity).toBe('high');
   });
 
+  it('should record a failed AI check when the response has no score', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const aiService = {
+      generate: vi
+        .fn()
+        .mockResolvedValue(JSON.stringify({ issue: 'The commits describe an unrelated change' })),
+      setModel: vi.fn(),
+      setEffort: vi.fn(),
+      getAvailableModels: vi.fn().mockResolvedValue([]),
+    } satisfies AiService;
+
+    const context = mockContext({
+      commits: ['feat(auth): add login flow'],
+      diff: 'diff --git a/src/auth.ts b/src/auth.ts\n+export function login() {}\n',
+      aiService,
+    });
+    const result = await aspect.run(context);
+    expect(result.aiCoverage).toMatchObject({ analysedChunkCount: 0, totalChunkCount: 1 });
+  });
+
   it('should not flag commits the AI judges as meaningful', async () => {
     const aiService = {
       generate: vi

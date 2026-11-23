@@ -74,6 +74,36 @@ describe('toUnrunAspects', () => {
     );
   });
 
+  it('lists an aspect whose AI analysis is incomplete', () => {
+    const unrun = toUnrunAspects({
+      aspects: [
+        {
+          aspectId: 'naming-analysis' as AspectId,
+          aspectName: 'Naming Analysis',
+          score: 90,
+          summary: '',
+          details: '',
+          issues: [],
+          aiCoverage: {
+            analysedChunkCount: 1,
+            totalChunkCount: 2,
+            isTruncated: false,
+            invalidItemCount: 0,
+          },
+        },
+      ],
+    });
+
+    expect(unrun).toEqual([
+      {
+        aspectId: 'naming-analysis',
+        aspectName: 'Naming Analysis',
+        reason:
+          'partial AI analysis — only 1 of 2 AI calls succeeded, so part of the change was not analysed',
+      },
+    ]);
+  });
+
   it('is empty when every aspect ran', () => {
     expect(toUnrunAspects({})).toEqual([]);
   });

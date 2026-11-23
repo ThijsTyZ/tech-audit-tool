@@ -10,6 +10,7 @@ import {
   type Severity,
   type SkippedAspect,
 } from '../../types';
+import { describeCoverageGaps, isCoverageIncomplete } from '../../utils/aiStructuredResponse';
 import { sanitizeCommentText } from '../../utils/commentSanitizer';
 import { getLanguageFromFilePath } from '../../utils/languageDetection';
 import { formatCodeFence, formatInlineCode } from '../../utils/markdownCode';
@@ -121,11 +122,13 @@ function buildSkippedAspectsMarker(skippedAspects: ReadonlyArray<SkippedAspect>)
 }
 
 /**
- * Every selected aspect without a result, for the PR notice: the skipped ones and the ones
- * that threw or timed out (`failedAspects`), whose reason is marked as a failure.
+ * Every selected aspect that did not run completely, for the PR notice: the skipped ones, the
+ * ones that threw or timed out (`failedAspects`), whose reason is marked as a failure, and the
+ * ones whose AI analysis is incomplete (a skipped chunk or a truncated response).
  */
 export function toUnrunAspects(
-  result: Pick<AuditResult, 'failedAspects' | 'skippedAspects'>,
+  result: Pick<AuditResult, 'failedAspects' | 'skippedAspects'> &
+    Partial<Pick<AuditResult, 'aspects'>>,
 ): ReadonlyArray<SkippedAspect> {
   return [
     ...(result.failedAspects ?? []).map((aspect) => ({
@@ -134,6 +137,13 @@ export function toUnrunAspects(
       reason: `failed — ${aspect.reason}`,
     })),
     ...(result.skippedAspects ?? []),
+    ...(result.aspects ?? [])
+      .filter((aspect) => isCoverageIncomplete(aspect.aiCoverage))
+      .map((aspect) => ({
+        aspectId: aspect.aspectId,
+        aspectName: aspect.aspectName,
+        reason: `partial AI analysis — ${describeCoverageGaps(aspect.aiCoverage) ?? 'incomplete'}`,
+      })),
   ];
 }
 
@@ -142,7 +152,7 @@ export function formatSkippedAspectsCommentBody(
   skippedAspects: ReadonlyArray<SkippedAspect>,
 ): string {
   return [
-    `> ⏭️ ${String(skippedAspects.length)} aspect(s) did not run, so this review is partial. They are not included in the score.`,
+    `> ⏭️ ${String(skippedAspects.length)} aspect(s) did not run or ran only partially, so this review is partial. Aspects that did not run are not included in the score.`,
     '',
     ...skippedAspects.map((aspect) => `- **${aspect.aspectName}**: ${aspect.reason}`),
     '',
