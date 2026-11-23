@@ -33,6 +33,26 @@ describe('printAiUsageSummary', () => {
     expect(log).toHaveBeenCalledWith('AI budget: $0.25 of $1.00 used.');
   });
 
+  it('names the models that answered', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const aspect = { ...total, isLimitedByBudget: false };
+
+    printAiUsageSummary({
+      aspects: [
+        { ...aspect, aspectId: 'naming' as AspectId, aspectName: 'Naming', models: ['b-model'] },
+        {
+          ...aspect,
+          aspectId: 'architecture' as AspectId,
+          aspectName: 'Architecture',
+          models: ['a-model', 'b-model'],
+        },
+      ],
+      total,
+    });
+
+    expect(log).toHaveBeenCalledWith('AI models used: a-model, b-model');
+  });
+
   it('warns when the budget ran out and notes calls without a price', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
