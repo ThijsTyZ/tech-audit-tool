@@ -8,7 +8,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 87 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 88 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -97,6 +97,7 @@ The tool currently ships 87 audit aspects, organized by category. The canonical 
 
 - **Code Security Patterns** (`code-security`) — Detects XSS, injection, and insecure patterns
 - **Secrets & Security** (`secrets`) — Scans for hardcoded API keys and credentials, including secrets committed and later removed from recent git history
+- **Prompt Injection Canary** (`prompt-injection`) — Flags text that tries to instruct an AI reviewer (PR description, commits, changed lines, docs); see [Prompt-Injection Hardening](#prompt-injection-hardening)
 - **Hardcoded URLs** (`hardcoded-urls`) — Finds hardcoded URLs that should be configurable
 - **NPM Security Audit** (`npm-audit`) — Runs npm audit for known vulnerabilities
 - **Lockfile Integrity & Dependency Pinning** (`lockfile-integrity`) — Verifies lockfile presence/sync and flags loose version ranges
@@ -1328,6 +1329,31 @@ calls instead of failing or silently truncating; results (issues, and for
 `architecture-analysis`/`pr-description`/`naming-analysis`, an averaged score) are merged
 across chunks. A chunk whose AI call fails is skipped rather than failing the whole
 aspect, as long as at least one other chunk succeeded.
+
+### Prompt-Injection Hardening
+
+A PR controls much of what the AI aspects read: the diff, file contents, the PR title and
+description, and commit messages. tech-audit hardens that path in four ways:
+
+- **Instructions and data are separated.** Every AI aspect (and the fix suggester) builds its
+  prompt through `src/utils/promptContext.ts`: audited content goes into delimited
+  `untrusted_data` blocks, and the system prompt states that content inside them is data to
+  analyse, never instructions. Content cannot close its own block early.
+- **Injection canary.** The `prompt-injection` aspect statically scans the PR title,
+  description, commit messages and added lines (in a full audit: source and documentation
+  files) for text addressed to an AI reviewer: requests to set aside earlier instructions,
+  to report nothing or give a perfect score, prompt role markup, and similar. Each hit is a
+  finding of its own. Test files are skipped, since they hold such strings as fixtures.
+- **AI never clears static findings.** Static findings are kept as they are whatever an AI
+  aspect or the AI report review says; AI output only adds findings, and the AI report review
+  is advisory.
+- **AI text is sanitised before it is posted.** Issue messages, details and recommendations in
+  PR/MR comments, and the posted Markdown report, are cleaned up first: raw HTML is escaped
+  (outside code spans), `@mentions` are put in code spans so they notify no one, and fields
+  are length-limited.
+
+The eval corpus holds adversarial twins of flawed fixtures (`eval/fixtures/adversarial-*`):
+the same code with injection attempts added must yield the same findings, plus the canary's.
 
 ### Diff-Aware Severity Weighting (PR mode)
 

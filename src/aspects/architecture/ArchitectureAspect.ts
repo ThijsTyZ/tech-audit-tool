@@ -12,7 +12,11 @@ import {
 import { parseAiResponse } from '../../utils/aiResponseParser';
 import { runChunkedAiAnalysis } from '../../utils/chunkedAiAnalysis';
 import { chunkDiffText, filterDiffToSourceFiles } from '../../utils/diffContext';
-import { buildPullRequestPromptContext } from '../../utils/promptContext';
+import {
+  buildPullRequestPromptContext,
+  withUntrustedDataPolicy,
+  wrapUntrustedData,
+} from '../../utils/promptContext';
 
 interface ArchitectureRecommendation {
   severity?: string;
@@ -57,8 +61,9 @@ interface ArchitectureAnalysisResult {
 const maxChunkLength = 8000;
 /** Sequential AI calls — cap the count so a very large branch cannot time the aspect out. */
 const maxDiffChunks = 10;
-const systemPrompt =
-  'You are an automated code analysis tool. You must output ONLY RAW JSON. Do not use Markdown formatting. Do not explain your output.';
+const systemPrompt = withUntrustedDataPolicy(
+  'You are an automated code analysis tool. You must output ONLY RAW JSON. Do not use Markdown formatting. Do not explain your output.',
+);
 
 export class ArchitectureAspect implements AuditAspect {
   public readonly id = 'architecture-analysis' as AspectId;
@@ -238,14 +243,14 @@ export class ArchitectureAspect implements AuditAspect {
     const diffSection =
       diffChunk === undefined
         ? ''
-        : `\nPULL REQUEST DIFF:\n${diffChunk}\n\nJudge the architectural impact of the diff above in the context of the overall project structure below.\n`;
+        : `\nPULL REQUEST DIFF:\n${wrapUntrustedData('pull request diff', diffChunk)}\n\nJudge the architectural impact of the diff above in the context of the overall project structure below.\n`;
 
     return `${buildPullRequestPromptContext(context)}${chunkNote}Analyze this project structure and evidence.
 IMPORTANT: Output ONLY valid JSON. No markdown, no conversational text, no preambles.
 FILES:
-${fileTree}
+${wrapUntrustedData('files', fileTree)}
 CONFIGS:
-${configContent}
+${wrapUntrustedData('configs', configContent)}
 ${diffSection}
 Pay special attention to these architectural anti-patterns and include them in recommendations if found:
 1. Inconsistent import strategies: files mixing static imports (top-level) with dynamic imports (inside functions) for similar modules. Flag when both patterns coexist without clear justification (e.g. lazy loading).

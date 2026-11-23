@@ -9,6 +9,7 @@ import {
 import { parseAiResponse } from '../../utils/aiResponseParser';
 import { runChunkedAiAnalysis } from '../../utils/chunkedAiAnalysis';
 import { chunkDiffText, filterDiffToSourceFiles } from '../../utils/diffContext';
+import { withUntrustedDataPolicy, wrapUntrustedData } from '../../utils/promptContext';
 
 interface PrDescriptionIssue {
   readonly severity?: string;
@@ -26,8 +27,9 @@ interface PrDescriptionResult {
 const maxChunkLength = 8000;
 /** Sequential AI calls — cap the count so a very large branch cannot time the aspect out. */
 const maxDiffChunks = 10;
-const systemPrompt =
-  'You are a critical code reviewer. Output only valid JSON, no trailing commas. Keep explanations brief.';
+const systemPrompt = withUntrustedDataPolicy(
+  'You are a critical code reviewer. Output only valid JSON, no trailing commas. Keep explanations brief.',
+);
 
 export class PrDescriptionAspect implements AuditAspect {
   public readonly id = 'pr-description' as AspectId;
@@ -126,14 +128,16 @@ export class PrDescriptionAspect implements AuditAspect {
     return `You are a Super Senior Technical Director reviewing a pull request.
 Evaluate ONLY the quality of the PR title and description below, judged against the actual code changes.
 
-PR title: ${title.length > 0 ? title : '(empty)'}
-PR description: ${description.length > 0 ? description : '(empty)'}
+PR title:
+${wrapUntrustedData('PR title', title.length > 0 ? title : '(empty)')}
+PR description:
+${wrapUntrustedData('PR description', description.length > 0 ? description : '(empty)')}
 ${chunkNote}
 Changed files:
-${fileList}
+${wrapUntrustedData('changed files', fileList)}
 
 Actual changes in this PR:
-${diffChunk}
+${wrapUntrustedData('pull request diff', diffChunk)}
 
 Your criteria:
 1. **Descriptiveness**: Is the title clear and specific? Is the description present and informative? Flag empty, too short, or generic titles/descriptions (e.g. "Update", "fix", "WIP", "changes").
