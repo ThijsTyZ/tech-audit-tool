@@ -154,16 +154,21 @@ function repairAndParse<T>(jsonString: string, originalError: Error): T {
   }
 }
 
+/** A parsed AI response, and whether it had to be repaired because it was cut off. */
+export interface ParsedAiResponse {
+  readonly value: unknown;
+  /**
+   * True when the JSON was truncated and auto-repaired: whatever followed the cut (often the
+   * remaining findings) is missing from `value`.
+   */
+  readonly isRepaired: boolean;
+}
+
 /**
- * Parses a JSON response from an AI service.
- * Handles common issues like markdown code fences, trailing commas, and truncated JSON.
- *
- * @param response The raw string response from the AI.
- * @returns The parsed object of type T.
- * @throws Error if no JSON is found or if parsing fails even after repair attempts.
+ * Like `parseAiResponse`, but returns an unknown value (to validate with a schema) and says
+ * whether truncated JSON had to be repaired.
  */
-// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters
-export function parseAiResponse<T>(response: string): T {
+export function parseAiResponseWithRepairInfo(response: string): ParsedAiResponse {
   // Strip markdown code fences if present
   let cleanResponse = response.trim();
   if (cleanResponse.startsWith('```json')) {
@@ -199,8 +204,25 @@ export function parseAiResponse<T>(response: string): T {
 
   // Try to parse the JSON first
   try {
-    return JSON.parse(cleanedJsonString) as T;
+    return { value: JSON.parse(cleanedJsonString) as unknown, isRepaired: false };
   } catch (parseError) {
-    return repairAndParse<T>(cleanedJsonString, parseError as Error);
+    return {
+      value: repairAndParse<unknown>(cleanedJsonString, parseError as Error),
+      isRepaired: true,
+    };
   }
+}
+
+/**
+ * Parses a JSON response from an AI service.
+ * Handles common issues like markdown code fences, trailing commas, and truncated JSON.
+ * The result is not validated; AI aspects use `requestAiJson`, which validates it.
+ *
+ * @param response The raw string response from the AI.
+ * @returns The parsed object of type T.
+ * @throws Error if no JSON is found or if parsing fails even after repair attempts.
+ */
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters
+export function parseAiResponse<T>(response: string): T {
+  return parseAiResponseWithRepairInfo(response).value as T;
 }

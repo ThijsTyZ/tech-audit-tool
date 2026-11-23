@@ -1,6 +1,8 @@
 import { Node, SyntaxKind, type MethodDeclaration, type VariableDeclaration } from 'ts-morph';
+import { z } from 'zod';
 
 import {
+  type AiAnalysisCoverage,
   type AspectCacheInput,
   type AspectId,
   type AspectResult,
@@ -9,7 +11,7 @@ import {
   type AuditIssue,
   type Severity,
 } from '../../types';
-import { parseAiResponse } from '../../utils/aiResponseParser';
+import { coverageOf, requestAiJson, scoreSchema } from '../../utils/aiStructuredResponse';
 import { disposeSourceFile, getNodeLine, parseSourceFile } from '../../utils/astParser';
 import {
   createGitignoreFilter,
@@ -84,6 +86,8 @@ interface BusFactorAnalysis {
 interface AiJudgementResult {
   readonly status: AiJudgementStatus;
   readonly issue: AuditIssue | undefined;
+  /** Undefined when no AI call was made. */
+  readonly coverage: AiAnalysisCoverage | undefined;
 }
 
 interface TestRunnabilityResult {
@@ -107,12 +111,12 @@ interface PackageJsonScripts {
   readonly scripts?: Readonly<Record<string, string>>;
 }
 
-// The AI response is untrusted JSON — fields are typed as unknown and
-// validated at the point of use rather than assumed to match this shape.
-interface OnboardingAiJudgement {
-  readonly score?: unknown;
-  readonly gaps?: unknown;
-}
+// The AI response is untrusted JSON: a response without a `gaps` array is rejected (no
+// assessment rather than a clean bill of health), and a gap that is not a string is dropped.
+const onboardingJudgementSchema = z.object({
+  score: scoreSchema.optional(),
+  gaps: z.array(z.string()),
+});
 
 function isPublicMethod(method: MethodDeclaration): boolean {
   return (
@@ -768,6 +772,7 @@ export class OnboardingReadinessAspect implements AuditAspect {
           : `No onboarding readiness gaps found across ${factors.length.toString()} contributing factor(s).`,
       details: buildDetails(factors, context.aiService !== undefined, busFactor),
       issues,
+      ...(aiJudgement.coverage === undefined ? {} : { aiCoverage: aiJudgement.coverage }),
     };
   }
 
@@ -848,38 +853,36 @@ export class OnboardingReadinessAspect implements AuditAspect {
     readmeContent: string,
     scripts: Readonly<Record<string, string>>,
   ): Promise<AiJudgementResult> {
-    if (!context.aiService || !readmeContent) return { status: 'unavailable', issue: undefined };
+    if (!context.aiService || !readmeContent) {
+      return { status: 'unavailable', issue: undefined, coverage: undefined };
+    }
 
+    let contributingContent = '';
     try {
-      let contributingContent = '';
       if (await context.fileExists('CONTRIBUTING.md')) {
         contributingContent = await context.readFile('CONTRIBUTING.md');
       }
+    } catch {
+      // An unreadable CONTRIBUTING.md is judged as absent.
+    }
 
-      const prompt = buildOnboardingPrompt(
-        readmeContent.slice(0, maxReadmeLength),
-        contributingContent.slice(0, maxContributingLength),
-        Object.keys(scripts),
-      );
-      const response = await context.aiService.generate(
-        prompt,
-        withUntrustedDataPolicy(
+    try {
+      const response = await requestAiJson(context.aiService, {
+        prompt: buildOnboardingPrompt(
+          readmeContent.slice(0, maxReadmeLength),
+          contributingContent.slice(0, maxContributingLength),
+          Object.keys(scripts),
+        ),
+        systemPrompt: withUntrustedDataPolicy(
           'You are an automated code analysis tool. Output only valid JSON. No markdown code blocks.',
         ),
-      );
-      const parsed = parseAiResponse<OnboardingAiJudgement>(response);
+        schema: onboardingJudgementSchema,
+        schemaName: 'onboarding_judgement',
+      });
+      const coverage = coverageOf(response);
+      const { gaps, score = 50 } = response.value;
+      if (gaps.length === 0) return { status: 'sufficient', issue: undefined, coverage };
 
-      // A non-array `gaps` field means the response could not be validated —
-      // treat it as no assessment rather than a clean bill of health.
-      if (!Array.isArray(parsed.gaps)) return { status: 'unavailable', issue: undefined };
-
-      const gaps = parsed.gaps.filter((gap): gap is string => typeof gap === 'string');
-      if (gaps.length === 0) return { status: 'sufficient', issue: undefined };
-
-      const score =
-        typeof parsed.score === 'number' && Number.isFinite(parsed.score)
-          ? Math.min(100, Math.max(0, parsed.score))
-          : 50;
       return {
         status: 'gaps',
         issue: {
@@ -888,9 +891,21 @@ export class OnboardingReadinessAspect implements AuditAspect {
           message: `AI: newcomer setup friction detected (${gaps.length.toString()} gap(s)) — ${gaps.slice(0, 3).join('; ')}`,
           recommendation: 'Address the identified onboarding gaps in the README/CONTRIBUTING docs.',
         },
+        coverage,
       };
-    } catch {
-      return { status: 'unavailable', issue: undefined };
+    } catch (error) {
+      // The other factors still stand; the report shows that the AI judgement did not happen.
+      console.warn('AI onboarding judgement failed:', error);
+      return {
+        status: 'unavailable',
+        issue: undefined,
+        coverage: {
+          analysedChunkCount: 0,
+          totalChunkCount: 1,
+          isTruncated: false,
+          invalidItemCount: 0,
+        },
+      };
     }
   }
 }

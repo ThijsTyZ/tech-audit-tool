@@ -1,5 +1,10 @@
 import { estimateCallCostUsd } from '../services/aiPricing';
-import { type AiGeneration, type AiService, type AiTokenUsage } from '../services/AiService';
+import {
+  type AiGeneration,
+  type AiGenerationOptions,
+  type AiService,
+  type AiTokenUsage,
+} from '../services/AiService';
 import {
   type AiAspectUsage,
   type AiCostConfig,
@@ -101,6 +106,7 @@ export class AiUsageTracker {
     const generateWithUsage = async (
       prompt: string,
       systemPrompt?: string,
+      options?: AiGenerationOptions,
     ): Promise<AiGeneration> => {
       const { budgetUsd } = this.config;
       if (budgetUsd !== undefined && this.isBudgetExhausted()) {
@@ -115,7 +121,7 @@ export class AiUsageTracker {
         const generation =
           aiService.generateWithUsage === undefined
             ? { text: await aiService.generate(prompt, systemPrompt) }
-            : await aiService.generateWithUsage(prompt, systemPrompt);
+            : await aiService.generateWithUsage(prompt, systemPrompt, options);
         this.record(aspect, generation.usage);
         return generation;
       } finally {

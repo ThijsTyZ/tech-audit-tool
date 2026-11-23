@@ -43,6 +43,29 @@ const allSkipped = makeResult({
 });
 
 describe('describeCommitStatus', () => {
+  it('names aspects with an incomplete AI analysis separately from aspects that did not run', () => {
+    const outcome = describeCommitStatus(
+      makeResult(),
+      undefined,
+      [],
+      [
+        failedSecretsAspect,
+        {
+          aspectId: 'naming-analysis' as AspectId,
+          aspectName: 'Naming Analysis',
+          reason: 'cut off',
+          isTimeout: false,
+          isPartialAnalysis: true,
+        },
+      ],
+    );
+
+    expect(outcome).toEqual({
+      isFailed: true,
+      description: 'Score: 80/100 (did not run: Secrets; incomplete AI analysis: Naming Analysis)',
+    });
+  });
+
   it('fails a score below the threshold and shows the score', () => {
     expect(describeCommitStatus(makeResult(), 95, [], [])).toEqual({
       isFailed: true,

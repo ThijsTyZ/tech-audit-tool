@@ -1328,7 +1328,34 @@ file's changes are never split across two AI requests) and analyzed across multi
 calls instead of failing or silently truncating; results (issues, and for
 `architecture-analysis`/`pr-description`/`naming-analysis`, an averaged score) are merged
 across chunks. A chunk whose AI call fails is skipped rather than failing the whole
-aspect, as long as at least one other chunk succeeded.
+aspect, as long as at least one other chunk succeeded; the report then marks the analysis as
+partial (see [Validated AI Responses](#validated-ai-responses-and-partial-analysis)).
+
+### Validated AI Responses and Partial Analysis
+
+Every AI aspect declares the shape of the JSON it expects as a [zod](https://zod.dev) schema
+(`src/utils/aiStructuredResponse.ts`), and tech-audit enforces it in three places:
+
+- **Structured output.** Anthropic and OpenAI are asked for output constrained to that schema
+  (`output_config.format` and a strict `json_schema` response format). A model that does not
+  support it is retried without the constraint. Other providers get the plain prompt.
+- **Validation.** Every response is validated, whatever the provider. A finding that does not
+  match (an unknown severity, a line number that is not a positive integer) is dropped and
+  counted, never used. A response whose overall shape is wrong fails the AI call.
+- **Truncation.** A response that stops at the output-token limit (Anthropic `max_tokens`,
+  OpenAI `length`) is retried once with twice the limit (at most 20,000 tokens) instead of
+  being repaired. Truncated JSON is still repaired as a last resort, but then counts as
+  truncated, also for providers that do not report why they stopped.
+
+Each AI aspect records how complete its analysis was (`aiCoverage` in the JSON result: AI calls
+analysed of the total, whether a response was truncated, and how many items were dropped). When
+part of the analysis is missing, the Markdown, HTML and PR reports show it under the aspect:
+
+> ⚠️ **Partial AI analysis:** only 2 of 3 AI calls succeeded, so part of the change was not analysed
+
+Such an aspect looks complete while part of the PR was never analysed, so the gate treats it
+like a [failed aspect](#failed-aspects): `gate.onAspectFailure` decides whether it warns or fails
+the run. Dropped items alone are reported but do not trigger the gate.
 
 ### Prompt-Injection Hardening
 
@@ -1454,6 +1481,11 @@ fails the run:
 | `warn`    | Print a warning; the exit code is not affected                            |
 | `ignore`  | Say nothing on the console (the reports still list the aspect)            |
 | _(unset)_ | `fail` for aspects in the security category, `warn` for all others        |
+
+An aspect whose AI analysis is incomplete (a skipped diff chunk or a truncated AI response, see
+[Validated AI Responses](#validated-ai-responses-and-partial-analysis)) goes through the same
+gate. It keeps its score and findings, and the console says it `has an incomplete AI analysis`
+instead of that it did not run.
 
 Exit codes: `0` — passed; `1` — the code is below the bar (`--fail-under`, the quality budget) or
 the command itself failed; `3` — the gates on the code passed, but one or more aspects did not run

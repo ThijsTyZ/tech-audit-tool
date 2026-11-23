@@ -980,6 +980,32 @@ describe('AuditRunner', () => {
       expect(result.aspects[0]?.score).toBe(80);
     });
 
+    it('does not cache a result whose AI analysis is incomplete', async () => {
+      const runner = new AuditRunner();
+      const aspect: AuditAspect = {
+        ...makeAspect('ai-1', 80),
+        run: vi.fn().mockResolvedValue({
+          ...makeAspectResult('ai-1', 80),
+          aiCoverage: {
+            analysedChunkCount: 1,
+            totalChunkCount: 2,
+            isTruncated: false,
+            invalidItemCount: 0,
+          },
+        }),
+      };
+      runner.registerAspect(aspect, 'quality');
+
+      const context = makeContext({}, ['src/a.ts']);
+      (context.readFile as ReturnType<typeof vi.fn>).mockResolvedValue('content');
+
+      const cache = await ResultCache.load('/nonexistent/cache.json');
+      await runner.run(context, { cache });
+      await runner.run(context, { cache });
+
+      expect(aspect.run).toHaveBeenCalledTimes(2);
+    });
+
     it('always re-runs an aspect that opts out of result caching', async () => {
       const runner = new AuditRunner();
       const aspect: AuditAspect = { ...makeAspect('side-effecting', 80), isResultCacheable: false };

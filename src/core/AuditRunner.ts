@@ -22,6 +22,7 @@ import { AspectSkippedError } from './AspectSkippedError';
 import { applyDiffAwareness } from './DiffAwareness';
 import { computeProductionReadiness } from './ProductionReadinessCalculator';
 import { computeQualityDebt } from './QualityDebt';
+import { isCoverageIncomplete } from '../utils/aiStructuredResponse';
 import { runWithSharedParseCache } from '../utils/astParser';
 import {
   computeConfigHash,
@@ -555,10 +556,15 @@ export class AuditRunner {
       isCacheable && cacheContext !== undefined
         ? await cacheKeyFor(aspect, cacheContext)
         : undefined;
-    const cached =
+    const cacheEntry =
       cacheKey === undefined
         ? undefined
         : cacheContext?.cache.get(aspect.id, cacheKey, aspect.cacheTtlMs);
+    // An incomplete AI analysis is rerun so a recovered provider can complete it.
+    const cached =
+      cacheEntry !== undefined && isCoverageIncomplete(cacheEntry.result.aiCoverage)
+        ? undefined
+        : cacheEntry;
     if (cached !== undefined && cacheContext !== undefined) {
       const age = formatCacheAge(cached.cachedAtMs, Date.now());
       console.log(`Using cached result for aspect ${position}: ${aspect.name} (cached ${age} ago)`);
@@ -610,8 +616,13 @@ export class AuditRunner {
       console.log(
         `Completed aspect ${position}: ${aspect.name} (score: ${result.score.toString()})`,
       );
-      // A result the AI budget cut short must not be reused by a run that has budget left.
-      if (cacheKey !== undefined && aiUsageTracker?.isLimited(aspect.id) !== true) {
+      // A result the AI budget cut short, or whose AI analysis is incomplete (a failed chunk,
+      // a truncated response), must not be reused: a rerun should complete the analysis.
+      if (
+        cacheKey !== undefined &&
+        aiUsageTracker?.isLimited(aspect.id) !== true &&
+        !isCoverageIncomplete(result.aiCoverage)
+      ) {
         cacheContext?.cache.set(aspect.id, cacheKey, result);
       }
       return { result };

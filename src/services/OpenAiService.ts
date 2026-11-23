@@ -1,8 +1,13 @@
 import OpenAI from 'openai';
 
-import { defaultEffort, getEffortSettings } from './aiEffort';
+import { defaultEffort, getEffortSettings, getOutputTokenLimit } from './aiEffort';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
-import { type AiEffort, type AiGeneration, type AiService } from './AiService';
+import {
+  type AiEffort,
+  type AiGeneration,
+  type AiGenerationOptions,
+  type AiService,
+} from './AiService';
 import { optionalUsage, usageFromChatCompletion } from './aiUsage';
 
 // Reasoning effort is only accepted by reasoning-capable models (o-series, gpt-5).
@@ -58,8 +63,15 @@ export class OpenAiService implements AiService {
     return text;
   }
 
-  public async generateWithUsage(prompt: string, systemPrompt?: string): Promise<AiGeneration> {
-    const { maxTokens, reasoningEffort } = getEffortSettings(this.effort);
+  public async generateWithUsage(
+    prompt: string,
+    systemPrompt?: string,
+    options: AiGenerationOptions = {},
+  ): Promise<AiGeneration> {
+    const { reasoningEffort } = getEffortSettings(this.effort);
+    const maxTokens = getOutputTokenLimit(this.effort, options.outputTokenFactor);
+    // Native structured output; dropped for models that reject it (validation still applies).
+    let shouldUseStructuredOutput = options.responseFormat !== undefined;
 
     for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
       try {
@@ -71,14 +83,40 @@ export class OpenAiService implements AiService {
             { role: 'user', content: prompt },
           ],
           ...(isReasoningModel(this.model) ? { reasoning_effort: reasoningEffort } : {}),
+          ...(shouldUseStructuredOutput && options.responseFormat !== undefined
+            ? {
+                response_format: {
+                  type: 'json_schema' as const,
+                  json_schema: {
+                    name: options.responseFormat.name,
+                    schema: options.responseFormat.jsonSchema,
+                    strict: true,
+                  },
+                },
+              }
+            : {}),
         });
 
+        const choice = response.choices[0];
         return {
-          text: response.choices[0]?.message.content ?? '',
+          text: choice?.message.content ?? '',
           ...optionalUsage(usageFromChatCompletion(response)),
+          isTruncated: choice?.finish_reason === 'length',
         };
       } catch (error: unknown) {
         const caughtError = error as { message?: string; status?: number; headers?: Headers };
+
+        // An older model, or a schema outside the strict subset: retry without the format.
+        if (
+          caughtError.status === 400 &&
+          shouldUseStructuredOutput &&
+          /response_format|json_schema|schema/i.test(caughtError.message ?? '')
+        ) {
+          shouldUseStructuredOutput = false;
+          // Format negotiation must not use up a rate-limit retry; this happens at most once.
+          attempt -= 1;
+          continue;
+        }
 
         if (caughtError.status === 429 && attempt < maxRateLimitRetries) {
           const retryDelay = getRetryDelayMs(caughtError.headers ?? new Headers(), attempt);

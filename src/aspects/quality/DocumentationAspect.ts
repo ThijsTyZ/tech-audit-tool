@@ -1,12 +1,18 @@
+import { z } from 'zod';
+
 import {
   type AuditAspect,
   type AuditContext,
   type AspectResult,
   type AuditIssue,
-  type Severity,
   type AspectId,
 } from '../../types';
-import { parseAiResponse } from '../../utils/aiResponseParser';
+import {
+  coverageOf,
+  requestAiJson,
+  scoreSchema,
+  severitySchema,
+} from '../../utils/aiStructuredResponse';
 import { splitDiffByFile } from '../../utils/diffContext';
 import { withUntrustedDataPolicy, wrapUntrustedData } from '../../utils/promptContext';
 
@@ -22,16 +28,20 @@ function isDocumentationRelevantFile(file: string): boolean {
   );
 }
 
-interface DocumentationAnalysisResult {
-  score?: number;
-  summary?: string;
-  findings?: Array<string>;
-  recommendations?: Array<{
-    severity?: string;
-    title?: string;
-    description?: string;
-  }>;
-}
+const documentationResponseSchema = z.object({
+  score: scoreSchema.optional(),
+  summary: z.string().optional(),
+  findings: z.array(z.string()).optional(),
+  recommendations: z
+    .array(
+      z.object({
+        severity: severitySchema.optional(),
+        title: z.string().optional(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
+});
 
 export class DocumentationAspect implements AuditAspect {
   public readonly id = 'documentation' as AspectId;
@@ -104,15 +114,16 @@ ${documentationDiffSection}`;
 
     // An AI call or response that fails is not caught here: the runner retries the aspect
     // once and then lists it under failedAspects, instead of scoring the code 0 for it.
-    const response = await context.aiService.generate(
+    const response = await requestAiJson(context.aiService, {
       prompt,
-      withUntrustedDataPolicy('Output only valid JSON. No markdown code blocks.'),
-    );
-
-    const result = parseAiResponse<DocumentationAnalysisResult>(response);
+      systemPrompt: withUntrustedDataPolicy('Output only valid JSON. No markdown code blocks.'),
+      schema: documentationResponseSchema,
+      schemaName: 'documentation_analysis',
+    });
+    const result = response.value;
 
     const aiIssues: Array<AuditIssue> = (result.recommendations || []).map((rec) => ({
-      severity: (rec.severity || 'medium') as Severity,
+      severity: rec.severity ?? 'medium',
       message: rec.title || 'Documentation recommendation',
       recommendation: rec.description || 'No specific recommendation',
     }));
@@ -129,6 +140,7 @@ ${documentationDiffSection}`;
       summary: result.summary || 'Documentation Analysis Complete',
       details: `Key Findings:\n${(result.findings || []).join('\n')}`,
       issues: allIssues,
+      aiCoverage: coverageOf(response),
     };
   }
 

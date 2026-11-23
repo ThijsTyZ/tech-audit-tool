@@ -1,6 +1,8 @@
+import { z } from 'zod';
+
 import { type ContentCheck, type ContentQualityRule } from './aiToolRegistry';
-import { type AiService } from '../../types';
-import { parseAiResponse } from '../../utils/aiResponseParser';
+import { type AiAnalysisCoverage, type AiService } from '../../types';
+import { coverageOf, requestAiJson } from '../../utils/aiStructuredResponse';
 import { withUntrustedDataPolicy, wrapUntrustedData } from '../../utils/promptContext';
 
 export interface ContentCheckResult {
@@ -131,11 +133,20 @@ export interface AiContentQualityResult {
   readonly feedback: string;
 }
 
-interface AiContentQualityResponse {
-  readonly relevanceScore: number;
-  readonly completenessScore: number;
-  readonly specificityScore: number;
-  readonly feedback?: string | undefined;
+const unitScoreSchema = z.number().min(0).max(1);
+
+const contentQualityResponseSchema = z.object({
+  relevanceScore: unitScoreSchema,
+  completenessScore: unitScoreSchema,
+  specificityScore: unitScoreSchema,
+  feedback: z.string().optional(),
+});
+
+/** The AI's assessment (undefined when none was made or it failed) and its coverage. */
+export interface AiContentQualityAssessment {
+  readonly result: AiContentQualityResult | undefined;
+  /** Undefined when no AI call was made (content too short to assess). */
+  readonly coverage: AiAnalysisCoverage | undefined;
 }
 
 const minContentLengthForAi = 200;
@@ -164,43 +175,43 @@ export async function assessContentQualityWithAi(
   aiService: AiService,
   toolName: string,
   content: string,
-): Promise<AiContentQualityResult | undefined> {
+): Promise<AiContentQualityAssessment> {
   if (content.length < minContentLengthForAi) {
-    return undefined;
+    return { result: undefined, coverage: undefined };
   }
 
   try {
-    const prompt = buildAiQualityPrompt(toolName, content);
-    const response = await aiService.generate(
-      prompt,
-      withUntrustedDataPolicy(
+    const response = await requestAiJson(aiService, {
+      prompt: buildAiQualityPrompt(toolName, content),
+      systemPrompt: withUntrustedDataPolicy(
         'You are an automated code analysis tool. Output only valid JSON. No markdown code blocks.',
       ),
-    );
-
-    const parsed = parseAiResponse<AiContentQualityResponse>(response);
-
-    if (
-      !Number.isFinite(parsed.relevanceScore) ||
-      !Number.isFinite(parsed.completenessScore) ||
-      !Number.isFinite(parsed.specificityScore)
-    ) {
-      return undefined;
-    }
-
-    const relevanceScore = Math.max(0, Math.min(1, parsed.relevanceScore));
-    const completenessScore = Math.max(0, Math.min(1, parsed.completenessScore));
-    const specificityScore = Math.max(0, Math.min(1, parsed.specificityScore));
-    const overallScore = (relevanceScore + completenessScore + specificityScore) / 3;
+      schema: contentQualityResponseSchema,
+      schemaName: 'ai_configuration_quality',
+    });
+    const { relevanceScore, completenessScore, specificityScore, feedback } = response.value;
 
     return {
-      relevanceScore,
-      completenessScore,
-      specificityScore,
-      overallScore,
-      feedback: parsed.feedback ?? '',
+      result: {
+        relevanceScore,
+        completenessScore,
+        specificityScore,
+        overallScore: (relevanceScore + completenessScore + specificityScore) / 3,
+        feedback: feedback ?? '',
+      },
+      coverage: coverageOf(response),
     };
-  } catch {
-    return undefined;
+  } catch (error) {
+    // The static checks still stand; the report shows that the AI assessment did not happen.
+    console.warn(`AI quality assessment of ${toolName} failed:`, error);
+    return {
+      result: undefined,
+      coverage: {
+        analysedChunkCount: 0,
+        totalChunkCount: 1,
+        isTruncated: false,
+        invalidItemCount: 0,
+      },
+    };
   }
 }
