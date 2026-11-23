@@ -125,7 +125,7 @@ describe('OpenAiService', () => {
     });
 
     it('uses OPENAI_MODEL environment variable when set at construction', async () => {
-      process.env['OPENAI_MODEL'] = 'gpt-4-turbo';
+      process.env['OPENAI_MODEL'] = 'gpt-5-mini';
       service = new OpenAiService('test-api-key');
       mockCreate.mockResolvedValue({
         choices: [{ message: { content: 'ok' } }],
@@ -133,17 +133,17 @@ describe('OpenAiService', () => {
 
       await service.generate('test');
 
-      expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-4-turbo' }));
+      expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-5-mini' }));
     });
 
-    it('defaults to gpt-4o when no OPENAI_MODEL env var is set', async () => {
+    it('defaults to gpt-5 when no OPENAI_MODEL env var is set', async () => {
       mockCreate.mockResolvedValue({
         choices: [{ message: { content: 'ok' } }],
       });
 
       await service.generate('test');
 
-      expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-4o' }));
+      expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-5' }));
     });
 
     it('uses model set via setModel', async () => {
@@ -151,10 +151,10 @@ describe('OpenAiService', () => {
         choices: [{ message: { content: 'ok' } }],
       });
 
-      service.setModel('gpt-4');
+      service.setModel('gpt-4.1');
       await service.generate('test');
 
-      expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-4' }));
+      expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-4.1' }));
     });
 
     it('retries on 429 rate limit error and eventually succeeds', async () => {
@@ -208,18 +208,18 @@ describe('OpenAiService', () => {
     it('returns sorted GPT models from the API', async () => {
       mockList.mockResolvedValue({
         data: [
-          { id: 'gpt-4', created: 1_680_000_000 },
+          { id: 'gpt-4.1', created: 1_680_000_000 },
           { id: 'gpt-4o', created: 1_700_000_000 },
-          { id: 'claude-3-opus', created: 1_690_000_000 },
+          { id: 'claude-opus-5-5', created: 1_690_000_000 },
         ],
       });
 
       const models = await service.getAvailableModels();
-      expect(models).toContain('gpt-4');
+      expect(models).toContain('gpt-4.1');
       expect(models).toContain('gpt-4o');
-      expect(models).not.toContain('claude-3-opus');
+      expect(models).not.toContain('claude-opus-5-5');
       // Newer model should come first
-      expect(models.indexOf('gpt-4o')).toBeLessThan(models.indexOf('gpt-4'));
+      expect(models.indexOf('gpt-4o')).toBeLessThan(models.indexOf('gpt-4.1'));
     });
 
     it('returns fallback static list when API call fails', async () => {
@@ -252,10 +252,10 @@ describe('OpenAiService', () => {
   describe('describeConfiguration', () => {
     it('changes when the model changes', () => {
       const before = service.describeConfiguration();
-      service.setModel('gpt-5');
+      service.setModel('gpt-5-mini');
 
       expect(service.describeConfiguration()).not.toBe(before);
-      expect(service.describeConfiguration()).toMatch(/^openai:gpt-5:/);
+      expect(service.describeConfiguration()).toMatch(/^openai:gpt-5-mini:/);
     });
   });
 
@@ -265,10 +265,10 @@ describe('OpenAiService', () => {
         choices: [{ message: { content: 'result' } }],
       });
 
-      service.setModel('gpt-3.5-turbo');
+      service.setModel('gpt-5-nano');
       await service.generate('prompt');
 
-      expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-3.5-turbo' }));
+      expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-5-nano' }));
     });
   });
 });

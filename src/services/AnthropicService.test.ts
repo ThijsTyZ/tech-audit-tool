@@ -77,11 +77,11 @@ describe('AnthropicService', () => {
         content: [{ type: 'text', text: 'ok' }],
       });
 
-      service.setModel('claude-3-opus-20240229');
+      service.setModel('claude-opus-5-5');
       await service.generate('test');
 
       expect(mockCreate).toHaveBeenCalledWith(
-        expect.objectContaining({ model: 'claude-3-opus-20240229' }),
+        expect.objectContaining({ model: 'claude-opus-5-5' }),
       );
     });
 
@@ -110,7 +110,7 @@ describe('AnthropicService', () => {
     it('enables budget thinking for high effort on legacy models', async () => {
       mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });
 
-      service.setModel('claude-3-7-sonnet-20250219');
+      service.setModel('claude-haiku-4-5-20251001');
       service.setEffort('high');
       await service.generate('test');
 
@@ -120,7 +120,7 @@ describe('AnthropicService', () => {
     });
 
     it('auto-adapts to adaptive thinking when API returns 400 requesting adaptive thinking', async () => {
-      service.setModel('claude-3-7-sonnet-20250219');
+      service.setModel('claude-unlisted-model');
       service.setEffort('high');
 
       const adaptiveError = Object.assign(
@@ -144,7 +144,7 @@ describe('AnthropicService', () => {
     });
 
     it('auto-adapts to disabled thinking when model does not support thinking', async () => {
-      service.setModel('claude-3-5-haiku-20241022');
+      service.setModel('claude-unlisted-model');
       service.setEffort('high');
 
       const noThinkingError = Object.assign(new Error('thinking is not supported for this model'), {
@@ -177,36 +177,77 @@ describe('AnthropicService', () => {
       );
     });
 
-    it('falls back to next model on 404 error', async () => {
-      const notFoundError = Object.assign(new Error('Model not found'), { status: 404 });
+    it('sends the default model when none is configured', async () => {
+      mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });
 
+      await service.generate('test');
+
+      expect(mockCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ model: 'claude-sonnet-5-5' }),
+      );
+    });
+
+    it('replaces an unavailable default with the newest model of its family, and says so', async () => {
+      const notFoundError = Object.assign(new Error('not_found_error: model'), { status: 404 });
       mockCreate.mockRejectedValueOnce(notFoundError).mockResolvedValueOnce({
         content: [{ type: 'text', text: 'fallback response' }],
       });
-
-      const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
-
-      const result = await service.generate('test');
-      expect(result).toBe('fallback response');
-      expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('fallback'));
-    });
-
-    it('falls back to next model on 400 error when not related to thinking', async () => {
-      const badRequestError = Object.assign(new Error('Invalid parameter xyz'), { status: 400 });
-
-      mockCreate.mockRejectedValueOnce(badRequestError).mockResolvedValueOnce({
-        content: [{ type: 'text', text: 'ok' }],
+      mockList.mockResolvedValue({
+        data: [
+          { id: 'claude-opus-6', created_at: '2027-02-01T00:00:00Z' },
+          { id: 'claude-sonnet-6', created_at: '2027-01-01T00:00:00Z' },
+          { id: 'claude-sonnet-5-5', created_at: '2026-06-01T00:00:00Z' },
+        ],
       });
-
-      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
       const result = await service.generate('test');
-      expect(result).toBe('ok');
+
+      expect(result).toBe('fallback response');
+      expect(mockCreate.mock.calls[1]?.[0]).toMatchObject({ model: 'claude-sonnet-6' });
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('using "claude-sonnet-6"'));
     });
 
-    it('throws immediately on non-404/400 errors without retrying model', async () => {
+    it('does not fall back from an explicitly configured model that does not exist', async () => {
+      const notFoundError = Object.assign(new Error('model: claude-retired'), { status: 404 });
+      mockCreate.mockRejectedValue(notFoundError);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      service.setModel('claude-retired');
+
+      await expect(service.generate('test')).rejects.toThrow(
+        'Anthropic model "claude-retired" is not available',
+      );
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+      expect(mockList).not.toHaveBeenCalled();
+    });
+
+    it('does not fall back from ANTHROPIC_MODEL either', async () => {
+      process.env['ANTHROPIC_MODEL'] = 'claude-retired';
+      mockCreate.mockRejectedValue(Object.assign(new Error('not found'), { status: 404 }));
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      await expect(service.generate('test')).rejects.toThrow('"claude-retired" is not available');
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not retry a 400 such as a prompt that is too long on another model', async () => {
+      const tooLongError = Object.assign(
+        new Error('prompt is too long: 1200000 tokens > 1000000'),
+        {
+          status: 400,
+        },
+      );
+      mockCreate.mockRejectedValue(tooLongError);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      await expect(service.generate('test')).rejects.toThrow('prompt is too long');
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+      expect(mockList).not.toHaveBeenCalled();
+    });
+
+    it('throws immediately on server errors without trying another model', async () => {
       const serverError = Object.assign(new Error('Internal server error'), { status: 500 });
 
       mockCreate.mockRejectedValue(serverError);
@@ -216,14 +257,14 @@ describe('AnthropicService', () => {
       expect(mockCreate).toHaveBeenCalledTimes(1);
     });
 
-    it('throws with aggregated message when all models fail', async () => {
-      const notFoundError = Object.assign(new Error('Model not found'), { status: 404 });
-
-      mockCreate.mockRejectedValue(notFoundError);
-      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    it('fails clearly when the default is unavailable and no replacement exists', async () => {
+      mockCreate.mockRejectedValue(Object.assign(new Error('not found'), { status: 404 }));
+      mockList.mockResolvedValue({ data: [] });
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
-      await expect(service.generate('test')).rejects.toThrow('All models failed');
+      await expect(service.generate('test')).rejects.toThrow(
+        'The default Anthropic model "claude-sonnet-5-5" is not available',
+      );
     });
 
     it('retries on 429 rate limit error and eventually succeeds', async () => {
@@ -271,19 +312,19 @@ describe('AnthropicService', () => {
     it('returns sorted Claude models from the API', async () => {
       mockList.mockResolvedValue({
         data: [
-          { id: 'claude-3-haiku-20240307', created_at: '2024-01-01T00:00:00Z' },
-          { id: 'claude-3-5-sonnet-20240620', created_at: '2024-06-20T00:00:00Z' },
+          { id: 'claude-haiku-4-5-20251001', created_at: '2024-01-01T00:00:00Z' },
+          { id: 'claude-sonnet-5-5', created_at: '2024-06-20T00:00:00Z' },
           { id: 'gpt-4o', created_at: '2024-05-01T00:00:00Z' },
         ],
       });
 
       const models = await service.getAvailableModels();
-      expect(models).toContain('claude-3-5-sonnet-20240620');
-      expect(models).toContain('claude-3-haiku-20240307');
+      expect(models).toContain('claude-sonnet-5-5');
+      expect(models).toContain('claude-haiku-4-5-20251001');
       expect(models).not.toContain('gpt-4o');
       // Newer model should come first
-      expect(models.indexOf('claude-3-5-sonnet-20240620')).toBeLessThan(
-        models.indexOf('claude-3-haiku-20240307'),
+      expect(models.indexOf('claude-sonnet-5-5')).toBeLessThan(
+        models.indexOf('claude-haiku-4-5-20251001'),
       );
     });
 
@@ -304,13 +345,13 @@ describe('AnthropicService', () => {
     it('filters out non-claude models from API response', async () => {
       mockList.mockResolvedValue({
         data: [
-          { id: 'claude-3-opus-20240229', created_at: '2024-02-29T00:00:00Z' },
+          { id: 'claude-opus-5-5', created_at: '2024-02-29T00:00:00Z' },
           { id: 'other-model-v1', created_at: '2024-03-01T00:00:00Z' },
         ],
       });
 
       const models = await service.getAvailableModels();
-      expect(models).toEqual(['claude-3-opus-20240229']);
+      expect(models).toEqual(['claude-opus-5-5']);
     });
   });
 

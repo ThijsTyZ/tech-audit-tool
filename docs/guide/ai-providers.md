@@ -24,7 +24,7 @@ tech-audit . --anthropic-key $ANTHROPIC_API_KEY
 
 # OpenRouter, Mistral, Groq, LiteLLM, LM Studio, …
 export OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1
-export OPENAI_COMPATIBLE_MODEL=openai/gpt-4o # required for non-OpenRouter endpoints
+export OPENAI_COMPATIBLE_MODEL=openai/gpt-5 # required for non-OpenRouter endpoints
 tech-audit . --openai-compatible-key $OPENAI_COMPATIBLE_API_KEY --provider openai-compatible
 
 # Azure OpenAI — the deployment name is sent as the model id

@@ -79,7 +79,7 @@ describe('OpenAiCompatibleService', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
     const models = await service.getAvailableModels();
-    expect(models).toEqual(['openai/gpt-4o']);
+    expect(models).toEqual(['openai/gpt-5']);
   });
 
   it('has no default model for endpoints other than OpenRouter', async () => {
