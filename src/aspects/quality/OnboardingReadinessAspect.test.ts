@@ -248,7 +248,8 @@ describe('OnboardingReadinessAspect', () => {
     expect(result.details).toContain('deeper AI setup review not available');
   });
 
-  it('should default to medium severity when the AI returns a non-numeric score', async () => {
+  it('should reject an AI response with a non-numeric score and report the AI check as failed', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const aiService = {
       generate: vi.fn().mockResolvedValue(
         JSON.stringify({
@@ -268,9 +269,14 @@ describe('OnboardingReadinessAspect', () => {
     });
 
     const result = await aspect.run(context);
-    const aiIssue = result.issues.find((issue) => issue.message.startsWith('AI:'));
-    expect(aiIssue).toBeDefined();
-    expect(aiIssue?.severity).toBe('medium');
+    expect(result.issues.some((issue) => issue.message.startsWith('AI:'))).toBe(false);
+    expect(result.aiCoverage).toEqual({
+      analysedChunkCount: 0,
+      totalChunkCount: 1,
+      isTruncated: false,
+      invalidItemCount: 0,
+    });
+    warnSpy.mockRestore();
   });
 
   it('should flag a missing Architecture Decision Record directory', async () => {

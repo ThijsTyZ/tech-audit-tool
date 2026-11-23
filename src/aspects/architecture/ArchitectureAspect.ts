@@ -1,15 +1,15 @@
 import ignore from 'ignore';
 import path from 'node:path';
+import { z } from 'zod';
 
 import {
   type AuditAspect,
   type AuditContext,
   type AspectResult,
   type AuditIssue,
-  type Severity,
   type AspectId,
 } from '../../types';
-import { parseAiResponse } from '../../utils/aiResponseParser';
+import { lineNumberSchema, scoreSchema, severitySchema } from '../../utils/aiStructuredResponse';
 import { runChunkedAiAnalysis } from '../../utils/chunkedAiAnalysis';
 import { chunkDiffText, filterDiffToSourceFiles } from '../../utils/diffContext';
 import {
@@ -18,45 +18,65 @@ import {
   wrapUntrustedData,
 } from '../../utils/promptContext';
 
-interface ArchitectureRecommendation {
-  severity?: string;
-  message?: string;
-  details?: string;
-  filePath?: string;
-  line?: number;
-  recommendation?: string;
-}
+const optionalStrings = z.array(z.string()).optional();
 
-interface DetailedAnalysis {
-  techStack?: {
-    frontend?: Array<string>;
-    backend?: Array<string>;
-    database?: Array<string>;
-    buildTools?: Array<string>;
-    otherTools?: Array<string>;
-  };
-  designPatterns?: Array<{
-    pattern?: string;
-    location?: string;
-    example?: string;
-    assessment?: string;
-  }>;
-  architecturalLayers?: Array<{
-    layer?: string;
-    location?: string;
-    technologies?: Array<string>;
-    quality?: string;
-  }>;
-  keyObservations?: Array<string>;
-}
+const architectureResponseSchema = z.object({
+  score: scoreSchema.optional(),
+  summary: z.string().optional(),
+  architecturalStyle: z.string().optional(),
+  detailedAnalysis: z
+    .object({
+      techStack: z
+        .object({
+          frontend: optionalStrings,
+          backend: optionalStrings,
+          database: optionalStrings,
+          buildTools: optionalStrings,
+          otherTools: optionalStrings,
+        })
+        .optional(),
+      designPatterns: z
+        .array(
+          z.object({
+            pattern: z.string().optional(),
+            location: z.string().optional(),
+            example: z.string().optional(),
+            assessment: z.string().optional(),
+          }),
+        )
+        .optional(),
+      architecturalLayers: z
+        .array(
+          z.object({
+            layer: z.string().optional(),
+            location: z.string().optional(),
+            technologies: optionalStrings,
+            quality: z.string().optional(),
+          }),
+        )
+        .optional(),
+      keyObservations: optionalStrings,
+    })
+    .optional(),
+  recommendations: z
+    .array(
+      z.object({
+        severity: severitySchema.optional(),
+        message: z.string().optional(),
+        details: z.string().optional(),
+        filePath: z.string().optional(),
+        line: lineNumberSchema.optional(),
+        recommendation: z.string().optional(),
+      }),
+    )
+    .optional(),
+});
 
-interface ArchitectureAnalysisResult {
-  score?: number;
-  summary?: string;
-  architecturalStyle?: string;
-  detailedAnalysis?: DetailedAnalysis;
-  recommendations?: Array<ArchitectureRecommendation>;
-}
+type ArchitectureAnalysisResult = z.infer<typeof architectureResponseSchema>;
+type ArchitectureRecommendation = NonNullable<
+  ArchitectureAnalysisResult['recommendations']
+>[number];
+type DetailedAnalysis = NonNullable<ArchitectureAnalysisResult['detailedAnalysis']>;
 
 const maxChunkLength = 8000;
 /** Sequential AI calls — cap the count so a very large branch cannot time the aspect out. */
@@ -102,20 +122,21 @@ export class ArchitectureAspect implements AuditAspect {
           )
         : [this.constructPrompt(fileTree, configContent, context)];
 
-    const chunkResults = await runChunkedAiAnalysis<ArchitectureAnalysisResult>(
-      context.aiService,
+    const { results: chunkResults, coverage } = await runChunkedAiAnalysis(context.aiService, {
       systemPrompt,
       prompts,
-      (response) => parseAiResponse<ArchitectureAnalysisResult>(response),
-    );
+      schema: architectureResponseSchema,
+      schemaName: 'architecture_analysis',
+    });
 
-    return this.mergeResults(
+    const result = this.mergeResults(
       chunkResults,
       new Set(filesToAnalyze),
       filesToAnalyze,
       codeFilesCount,
       totalFilesCount,
     );
+    return { ...result, aiCoverage: coverage };
   }
 
   private async gatherFiles(context: AuditContext): Promise<{
@@ -286,7 +307,7 @@ Rules for recommendations:
   }
 
   private mapRecommendationsToIssues(
-    recs: Array<ArchitectureRecommendation>,
+    recs: ReadonlyArray<ArchitectureRecommendation>,
     knownFiles: ReadonlySet<string>,
   ): Array<AuditIssue> {
     return recs.map((rec) => {
@@ -296,12 +317,12 @@ Rules for recommendations:
         filePath = rec.filePath;
       }
       let line: number | undefined;
-      if (filePath !== undefined && typeof rec.line === 'number' && rec.line > 0) {
-        line = Math.floor(rec.line);
+      if (filePath !== undefined && rec.line !== undefined) {
+        line = rec.line;
       }
 
       return {
-        severity: (rec.severity || 'medium') as Severity,
+        severity: rec.severity ?? 'medium',
         message: rec.message || 'Architectural Recommendation',
         ...(rec.details ? { details: rec.details } : {}),
         recommendation: rec.recommendation || rec.details || rec.message || 'Review architecture',

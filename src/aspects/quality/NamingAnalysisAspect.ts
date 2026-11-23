@@ -1,12 +1,13 @@
+import { z } from 'zod';
+
 import {
   type AuditAspect,
   type AuditContext,
   type AspectResult,
   type AuditIssue,
-  type Severity,
   type AspectId,
 } from '../../types';
-import { parseAiResponse } from '../../utils/aiResponseParser';
+import { lineNumberSchema, scoreSchema, severitySchema } from '../../utils/aiStructuredResponse';
 import { runChunkedAiAnalysis } from '../../utils/chunkedAiAnalysis';
 import { chunkDiffText, splitDiffByFile } from '../../utils/diffContext';
 import { fileFilters } from '../../utils/fileFilters';
@@ -16,20 +17,24 @@ import {
   wrapUntrustedData,
 } from '../../utils/promptContext';
 
-interface NamingIssue {
-  name: string;
-  severity?: string;
-  reason: string;
-  improvement: string;
-  filePath?: string;
-  line?: number;
-}
+const namingResponseSchema = z.object({
+  score: scoreSchema.optional(),
+  summary: z.string().optional(),
+  issues: z
+    .array(
+      z.object({
+        name: z.string(),
+        severity: severitySchema.optional(),
+        reason: z.string(),
+        improvement: z.string(),
+        filePath: z.string().optional(),
+        line: lineNumberSchema.optional(),
+      }),
+    )
+    .optional(),
+});
 
-interface NamingAnalysisResult {
-  score?: number;
-  summary?: string;
-  issues?: Array<NamingIssue>;
-}
+type NamingAnalysisResult = z.infer<typeof namingResponseSchema>;
 
 const maxChunkLength = 8000;
 const maxFilesOutsidePrMode = 10;
@@ -90,14 +95,14 @@ export class NamingAnalysisAspect implements AuditAspect {
 
     // An AI call or response that fails is not caught here: the runner retries the aspect
     // once and then lists it under failedAspects, instead of scoring the code 0 for it.
-    const chunkResults = await runChunkedAiAnalysis<NamingAnalysisResult>(
-      context.aiService,
+    const { results: chunkResults, coverage } = await runChunkedAiAnalysis(context.aiService, {
       systemPrompt,
       prompts,
-      (response) => parseAiResponse<NamingAnalysisResult>(response),
-    );
+      schema: namingResponseSchema,
+      schemaName: 'naming_analysis',
+    });
 
-    return this.mergeResults(chunkResults, knownFiles, fileCount);
+    return { ...this.mergeResults(chunkResults, knownFiles, fileCount), aiCoverage: coverage };
   }
 
   // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
@@ -219,12 +224,12 @@ Keep explanations concise to avoid response truncation.
           filePath = issue.filePath;
         }
         let line: number | undefined;
-        if (filePath !== undefined && typeof issue.line === 'number' && issue.line > 0) {
-          line = Math.floor(issue.line);
+        if (filePath !== undefined && issue.line !== undefined) {
+          line = issue.line;
         }
 
         return {
-          severity: (issue.severity?.toLowerCase() ?? 'medium') as Severity,
+          severity: issue.severity ?? 'medium',
           message: `Poor Naming: ${issue.name}`,
           details: `Reason: ${issue.reason}`,
           recommendation: `Rename to: ${issue.improvement}`,

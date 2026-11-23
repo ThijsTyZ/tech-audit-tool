@@ -1,28 +1,33 @@
+import { z } from 'zod';
+
 import {
   type AuditAspect,
   type AuditContext,
   type AspectResult,
   type AuditIssue,
-  type Severity,
   type AspectId,
 } from '../../types';
-import { parseAiResponse } from '../../utils/aiResponseParser';
+import { scoreSchema, severitySchema } from '../../utils/aiStructuredResponse';
 import { runChunkedAiAnalysis } from '../../utils/chunkedAiAnalysis';
 import { chunkDiffText, filterDiffToSourceFiles } from '../../utils/diffContext';
 import { withUntrustedDataPolicy, wrapUntrustedData } from '../../utils/promptContext';
 
-interface PrDescriptionIssue {
-  readonly severity?: string;
-  readonly message?: string;
-  readonly details?: string;
-  readonly recommendation?: string;
-}
+const prDescriptionResponseSchema = z.object({
+  score: scoreSchema.optional(),
+  summary: z.string().optional(),
+  issues: z
+    .array(
+      z.object({
+        severity: severitySchema.optional(),
+        message: z.string().optional(),
+        details: z.string().optional(),
+        recommendation: z.string().optional(),
+      }),
+    )
+    .optional(),
+});
 
-interface PrDescriptionResult {
-  readonly score?: number;
-  readonly summary?: string;
-  readonly issues?: ReadonlyArray<PrDescriptionIssue>;
-}
+type PrDescriptionResult = z.infer<typeof prDescriptionResponseSchema>;
 
 const maxChunkLength = 8000;
 /** Sequential AI calls — cap the count so a very large branch cannot time the aspect out. */
@@ -69,18 +74,18 @@ export class PrDescriptionAspect implements AuditAspect {
       this.buildPrompt(title, description, changedFiles, chunk, index, diffChunks.length),
     );
 
-    const chunkResults = await runChunkedAiAnalysis<PrDescriptionResult>(
-      context.aiService,
+    const { results: chunkResults, coverage } = await runChunkedAiAnalysis(context.aiService, {
       systemPrompt,
       prompts,
-      (response) => parseAiResponse<PrDescriptionResult>(response),
-    );
+      schema: prDescriptionResponseSchema,
+      schemaName: 'pr_description_analysis',
+    });
 
     if (chunkResults.length === 0) {
       throw new Error('AI analysis produced no usable results for any diff chunk.');
     }
 
-    return this.mergeResults(chunkResults);
+    return { ...this.mergeResults(chunkResults), aiCoverage: coverage };
   }
 
   // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
@@ -166,7 +171,7 @@ Keep explanations concise to avoid response truncation.`;
     const issues: Array<AuditIssue> = chunkResults.flatMap((result) =>
       (result.issues ?? []).map(
         (issue): AuditIssue => ({
-          severity: (issue.severity?.toLowerCase() ?? 'medium') as Severity,
+          severity: issue.severity ?? 'medium',
           message: issue.message ?? 'PR description issue',
           ...(issue.details === undefined ? {} : { details: issue.details }),
           recommendation:

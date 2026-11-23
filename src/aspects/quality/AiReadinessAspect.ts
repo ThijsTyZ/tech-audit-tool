@@ -8,12 +8,14 @@ import {
 import { assessProjectStructure } from './aiProjectStructure';
 import { aiToolRegistry, type AiToolDefinition } from './aiToolRegistry';
 import {
+  type AiAnalysisCoverage,
   type AuditAspect,
   type AuditContext,
   type AspectResult,
   type AuditIssue,
   type AspectId,
 } from '../../types';
+import { combineCoverage } from '../../utils/aiStructuredResponse';
 
 interface DetectedTool {
   readonly definition: AiToolDefinition;
@@ -312,12 +314,18 @@ function buildIssues(
 
 const maxAiChecks = 3;
 
+interface AiQualityEnrichment {
+  readonly tools: Array<DetectedTool>;
+  /** Undefined when no AI call was made. */
+  readonly coverage: AiAnalysisCoverage | undefined;
+}
+
 async function enrichWithAiQuality(
   tools: ReadonlyArray<DetectedTool>,
   context: AuditContext,
-): Promise<Array<DetectedTool>> {
+): Promise<AiQualityEnrichment> {
   if (context.aiService === undefined) {
-    return [...tools];
+    return { tools: [...tools], coverage: undefined };
   }
 
   const aiService = context.aiService;
@@ -331,17 +339,23 @@ async function enrichWithAiQuality(
   );
 
   const aiMap = new Map<string, AiContentQualityResult>();
-  for (const [index, aiResult] of aiResults.entries()) {
+  for (const [index, assessment] of aiResults.entries()) {
     const tool = toolsToCheck[index];
-    if (aiResult !== undefined && tool !== undefined) {
-      aiMap.set(tool.definition.id, aiResult);
+    if (assessment.result !== undefined && tool !== undefined) {
+      aiMap.set(tool.definition.id, assessment.result);
     }
   }
 
-  return tools.map((tool) => {
-    const aiResult = aiMap.get(tool.definition.id);
-    return aiResult === undefined ? tool : { ...tool, aiQuality: aiResult };
-  });
+  const coverages = aiResults
+    .map((assessment) => assessment.coverage)
+    .filter((coverage) => coverage !== undefined);
+  return {
+    tools: tools.map((tool) => {
+      const aiResult = aiMap.get(tool.definition.id);
+      return aiResult === undefined ? tool : { ...tool, aiQuality: aiResult };
+    }),
+    coverage: coverages.length === 0 ? undefined : combineCoverage(coverages),
+  };
 }
 
 function getSummary(total: number): string {
@@ -367,7 +381,8 @@ export class AiReadinessAspect implements AuditAspect {
     );
 
     // 2. Optional AI-powered content quality assessment
-    allDetected = await enrichWithAiQuality(allDetected, context);
+    const aiEnrichment = await enrichWithAiQuality(allDetected, context);
+    allDetected = aiEnrichment.tools;
 
     // 3. Split by category
     const detectedInstructions = allDetected.filter(
@@ -443,6 +458,7 @@ export class AiReadinessAspect implements AuditAspect {
       summary: getSummary(total),
       details,
       issues,
+      ...(aiEnrichment.coverage === undefined ? {} : { aiCoverage: aiEnrichment.coverage }),
     };
   }
 }

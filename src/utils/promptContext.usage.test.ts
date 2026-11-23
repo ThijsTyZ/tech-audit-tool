@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
  */
 describe('AI prompts use the untrusted-data helper', () => {
   const repositoryRoot = path.resolve(__dirname, '../..');
-  const aiCallPattern = /\.generate\(|runChunkedAiAnalysis[<(]/;
+  const aiCallPattern = /\.generate\(|runChunkedAiAnalysis[<(]|requestAiJson[<(]/;
 
   const findAiCallers = (): ReadonlyArray<string> => {
     const aspectFiles = fs

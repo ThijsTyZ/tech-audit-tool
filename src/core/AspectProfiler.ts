@@ -1,4 +1,4 @@
-import { type AiGeneration, type AiService } from '../services/AiService';
+import { type AiGeneration, type AiGenerationOptions, type AiService } from '../services/AiService';
 import { type AspectTiming, type AuditAspect, type AuditContext } from '../types';
 
 /** How often the heap is sampled while an aspect runs, to catch its peak. */
@@ -51,8 +51,12 @@ function createTimedAiService(aiService: AiService): TimedAiService {
     ...(generateWithUsage === undefined
       ? {}
       : {
-          generateWithUsage(prompt: string, systemPrompt?: string): Promise<AiGeneration> {
-            return timed(() => generateWithUsage(prompt, systemPrompt));
+          generateWithUsage(
+            prompt: string,
+            systemPrompt?: string,
+            options?: AiGenerationOptions,
+          ): Promise<AiGeneration> {
+            return timed(() => generateWithUsage(prompt, systemPrompt, options));
           },
         }),
     setModel(model): void {

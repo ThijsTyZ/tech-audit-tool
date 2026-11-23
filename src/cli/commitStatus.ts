@@ -1,8 +1,8 @@
 import chalk from 'chalk';
 
-import { type BudgetOverrun, hasNoAuditResult } from '../cli/gating';
+import { type BudgetOverrun, type GatedAspect, hasNoAuditResult } from '../cli/gating';
 import { type CliOptions, type ProjectInfo } from '../cli/options';
-import { type AuditResult, type FailedAspect } from '../types';
+import { type AuditResult } from '../types';
 
 async function resolveLocalHeadCommitSha(projectPath: string): Promise<string | undefined> {
   const { execFile } = await import('node:child_process');
@@ -65,7 +65,7 @@ export function describeCommitStatus(
   result: AuditResult,
   threshold: number | undefined,
   budgetOverruns: ReadonlyArray<BudgetOverrun>,
-  blockingFailedAspects: ReadonlyArray<FailedAspect>,
+  blockingFailedAspects: ReadonlyArray<GatedAspect>,
 ): CommitStatusOutcome {
   const hasScore = !hasNoAuditResult(result);
   const isBelowThreshold = hasScore && threshold !== undefined && result.overallScore < threshold;
@@ -79,9 +79,14 @@ export function describeCommitStatus(
       `over budget: ${budgetOverruns.map((overrun) => overrun.label).join(', ')}`,
     );
   }
-  if (blockingFailedAspects.length > 0) {
+  const notRun = blockingFailedAspects.filter((aspect) => aspect.isPartialAnalysis !== true);
+  const incomplete = blockingFailedAspects.filter((aspect) => aspect.isPartialAnalysis === true);
+  if (notRun.length > 0) {
+    failureReasons.push(`did not run: ${notRun.map((aspect) => aspect.aspectName).join(', ')}`);
+  }
+  if (incomplete.length > 0) {
     failureReasons.push(
-      `did not run: ${blockingFailedAspects.map((aspect) => aspect.aspectName).join(', ')}`,
+      `incomplete AI analysis: ${incomplete.map((aspect) => aspect.aspectName).join(', ')}`,
     );
   }
 
@@ -105,7 +110,7 @@ export async function setPullRequestCommitStatus(
   totalProjects: number,
   options: CliOptions,
   budgetOverruns: ReadonlyArray<BudgetOverrun>,
-  blockingFailedAspects: ReadonlyArray<FailedAspect> = [],
+  blockingFailedAspects: ReadonlyArray<GatedAspect> = [],
 ): Promise<void> {
   if (options.setCommitStatus !== true) return;
 
