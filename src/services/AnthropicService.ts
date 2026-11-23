@@ -1,11 +1,21 @@
 import Anthropic from '@anthropic-ai/sdk';
 
-import { defaultEffort, getEffortSettings } from './aiEffort';
+import { defaultEffort, getEffortSettings, getOutputTokenLimit } from './aiEffort';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
-import { type AiEffort, type AiGeneration, type AiService } from './AiService';
+import {
+  type AiEffort,
+  type AiGeneration,
+  type AiGenerationOptions,
+  type AiService,
+} from './AiService';
 import { optionalUsage, usageFromAnthropicMessage } from './aiUsage';
 
 type ThinkingMode = 'adaptive' | 'enabled' | 'disabled';
+
+/** A 400 caused by the structured-output format (an older model, or an unsupported schema). */
+function isStructuredOutputRejection(errorMessage: string): boolean {
+  return /output_config\.format|json_schema|structured output|schema/i.test(errorMessage);
+}
 
 export class AnthropicService implements AiService {
   private readonly client: Anthropic;
@@ -56,7 +66,11 @@ export class AnthropicService implements AiService {
     return text;
   }
 
-  public async generateWithUsage(prompt: string, systemPrompt?: string): Promise<AiGeneration> {
+  public async generateWithUsage(
+    prompt: string,
+    systemPrompt?: string,
+    options: AiGenerationOptions = {},
+  ): Promise<AiGeneration> {
     // Fall back to the floating model-family aliases (not dated snapshots) so
     // this list doesn't silently go stale as older dated snapshots reach
     // end-of-life and start 404ing.
@@ -78,7 +92,7 @@ export class AnthropicService implements AiService {
 
     for (const model of uniqueModels) {
       try {
-        return await this.tryModelWithRetries(model, prompt, systemPrompt);
+        return await this.tryModelWithRetries(model, prompt, systemPrompt, options);
       } catch (error: unknown) {
         const caughtError = error as { message?: string; status?: number };
         lastError = error;
@@ -111,8 +125,12 @@ export class AnthropicService implements AiService {
     model: string,
     prompt: string,
     systemPrompt: string | undefined,
+    options: AiGenerationOptions,
   ): Promise<AiGeneration> {
-    const { maxTokens, thinkingBudgetTokens } = getEffortSettings(this.effort);
+    const { thinkingBudgetTokens } = getEffortSettings(this.effort);
+    const maxTokens = getOutputTokenLimit(this.effort, options.outputTokenFactor);
+    // Native structured output; dropped for models that reject it (validation still applies).
+    let shouldUseStructuredOutput = options.responseFormat !== undefined;
     let thinkingMode: ThinkingMode = 'disabled';
     if (thinkingBudgetTokens !== undefined) {
       thinkingMode = this.isAdaptiveThinkingModel(model) ? 'adaptive' : 'enabled';
@@ -127,11 +145,21 @@ export class AnthropicService implements AiService {
           ...(systemPrompt ? { system: systemPrompt } : {}),
         };
 
+        const outputConfig: Record<string, unknown> = {};
         if (thinkingMode === 'adaptive') {
           createParams['thinking'] = { type: 'adaptive' };
-          createParams['output_config'] = { effort: this.effort };
+          outputConfig['effort'] = this.effort;
         } else if (thinkingMode === 'enabled' && thinkingBudgetTokens !== undefined) {
           createParams['thinking'] = { type: 'enabled', budget_tokens: thinkingBudgetTokens };
+        }
+        if (shouldUseStructuredOutput && options.responseFormat !== undefined) {
+          outputConfig['format'] = {
+            type: 'json_schema',
+            schema: options.responseFormat.jsonSchema,
+          };
+        }
+        if (Object.keys(outputConfig).length > 0) {
+          createParams['output_config'] = outputConfig;
         }
 
         const message = (await this.client.messages.create(
@@ -142,6 +170,7 @@ export class AnthropicService implements AiService {
         return {
           text: textContent ? textContent.text : '',
           ...optionalUsage(usageFromAnthropicMessage(message)),
+          isTruncated: message.stop_reason === 'max_tokens',
         };
       } catch (error: unknown) {
         const caughtError = error as { message?: string; status?: number; headers?: Headers };
@@ -149,6 +178,14 @@ export class AnthropicService implements AiService {
 
         // Check if 400 is due to thinking mode incompatibility and adapt immediately
         if (caughtError.status === 400) {
+          // Checked first: a rejected output format also mentions `output_config`.
+          if (shouldUseStructuredOutput && isStructuredOutputRejection(errorMessage)) {
+            shouldUseStructuredOutput = false;
+            // Format negotiation must not use up a rate-limit retry; this happens at most once.
+            attempt -= 1;
+            continue;
+          }
+
           if (
             thinkingMode !== 'adaptive' &&
             (errorMessage.includes('thinking.type.adaptive') ||

@@ -44,6 +44,8 @@ export { detectProjectProfile, type ProjectProfile } from './core/ProjectProfile
 export {
   type AiEffort,
   type AiGeneration,
+  type AiGenerationOptions,
+  type AiResponseFormat,
   type AiService,
   type AiTokenUsage,
 } from './services/AiService';
@@ -57,6 +59,7 @@ export { OpenAiService } from './services/OpenAiService';
 export {
   type AspectCacheInput,
   type AspectId,
+  type AiAnalysisCoverage,
   type AspectResult,
   type AiAspectUsage,
   type AiBudgetStatus,

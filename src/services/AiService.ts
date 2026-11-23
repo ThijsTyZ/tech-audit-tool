@@ -22,6 +22,36 @@ export interface AiTokenUsage {
 export interface AiGeneration {
   readonly text: string;
   readonly usage?: AiTokenUsage;
+  /**
+   * True when the provider stopped because the response hit its output-token limit, so the
+   * text is cut off. Undefined when the provider does not report why it stopped.
+   */
+  readonly isTruncated?: boolean;
+}
+
+/** A JSON schema the response must follow, for providers with native structured output. */
+export interface AiResponseFormat {
+  /** A short identifier for the schema (letters, digits, `_` and `-`). */
+  readonly name: string;
+  /**
+   * A JSON schema in the strict subset providers accept: every object lists all its properties
+   * as required (optional ones are nullable) and sets `additionalProperties: false`.
+   */
+  readonly jsonSchema: Readonly<Record<string, unknown>>;
+}
+
+/** Per-call options for `generateWithUsage`. */
+export interface AiGenerationOptions {
+  /**
+   * Constrains the response to this schema where the provider supports structured output.
+   * Providers without it ignore the option; callers validate the response either way.
+   */
+  readonly responseFormat?: AiResponseFormat;
+  /**
+   * Multiplies the effort's output-token limit (capped by `maxRetryOutputTokens`), used to
+   * retry a truncated response with more room.
+   */
+  readonly outputTokenFactor?: number;
 }
 
 export interface AiService {
@@ -31,7 +61,11 @@ export interface AiService {
    * AI budget. Optional, so custom services keep working: their calls are counted, but
    * without tokens or cost.
    */
-  generateWithUsage?: (prompt: string, systemPrompt?: string) => Promise<AiGeneration>;
+  generateWithUsage?: (
+    prompt: string,
+    systemPrompt?: string,
+    options?: AiGenerationOptions,
+  ) => Promise<AiGeneration>;
   /**
    * Identifies the provider, model and effort this service currently uses, joined by colons;
    * self-hosted and resource-scoped providers include their endpoint, where model names are local.

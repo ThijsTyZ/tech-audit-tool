@@ -12,6 +12,7 @@ import {
   type Confidence,
   type FailedAspect,
 } from '../types';
+import { describeCoverageGaps, isCoverageIncomplete } from '../utils/aiStructuredResponse';
 import { allConfidenceLevels } from '../utils/confidenceFilter';
 
 function isConfidence(value: string): value is Confidence {
@@ -188,11 +189,33 @@ export const aspectFailureExitCode = 3;
 
 const aspectFailureModes: ReadonlyArray<AspectFailureMode> = ['fail', 'warn', 'ignore'];
 
+/**
+ * An aspect the failure gate judges: one that failed to run, or one that ran with part of its
+ * AI analysis missing (a skipped diff chunk or a truncated response, see `AiAnalysisCoverage`).
+ */
+export interface GatedAspect extends FailedAspect {
+  /** True when the aspect produced a result, but part of its AI analysis is missing. */
+  readonly isPartialAnalysis?: boolean;
+}
+
 export interface AspectFailureGateOutcome {
-  /** Failed aspects that fail the run. */
-  readonly blocking: ReadonlyArray<FailedAspect>;
-  /** Failed aspects that are only reported on the console. */
-  readonly warned: ReadonlyArray<FailedAspect>;
+  /** Failed or incomplete aspects that fail the run. */
+  readonly blocking: ReadonlyArray<GatedAspect>;
+  /** Failed or incomplete aspects that are only reported on the console. */
+  readonly warned: ReadonlyArray<GatedAspect>;
+}
+
+/** Aspects whose result is missing part of its AI analysis, in the gate's terms. */
+function findPartialAnalyses(result: AuditResult): ReadonlyArray<GatedAspect> {
+  return result.aspects
+    .filter((aspect) => isCoverageIncomplete(aspect.aiCoverage))
+    .map((aspect) => ({
+      aspectId: aspect.aspectId,
+      aspectName: aspect.aspectName,
+      reason: describeCoverageGaps(aspect.aiCoverage) ?? 'partial AI analysis',
+      isTimeout: false,
+      isPartialAnalysis: true,
+    }));
 }
 
 function resolveConfiguredAspectFailureMode(config: AuditConfig): AspectFailureMode | undefined {
@@ -214,7 +237,9 @@ function resolveConfiguredAspectFailureMode(config: AuditConfig): AspectFailureM
  * aspect never lowers the score, so this gate is the only way it can stop a PR. Without
  * `gate.onAspectFailure`, a failed security aspect fails the run (a security check that did
  * not happen must not pass unnoticed) and any other failed aspect is a warning. When no
- * aspect produced a result at all, every failed aspect fails the run in every mode.
+ * aspect produced a result at all, every failed aspect fails the run in every mode. An aspect
+ * whose AI analysis is incomplete is judged like a failed one: its result looks complete,
+ * while part of the change was never analysed.
  */
 export function evaluateAspectFailures(
   result: AuditResult,
@@ -222,14 +247,20 @@ export function evaluateAspectFailures(
   aspectCategories: ReadonlyMap<AspectId, AuditCategory>,
 ): AspectFailureGateOutcome {
   const failedAspects = result.failedAspects ?? [];
-  if (failedAspects.length === 0) return { blocking: [], warned: [] };
   // Nothing was audited at all: that can never pass, whatever the configured mode.
-  if (hasNoAuditResult(result)) return { blocking: failedAspects, warned: [] };
+  if (failedAspects.length > 0 && hasNoAuditResult(result)) {
+    return { blocking: failedAspects, warned: [] };
+  }
+  const gatedAspects: ReadonlyArray<GatedAspect> = [
+    ...failedAspects,
+    ...findPartialAnalyses(result),
+  ];
+  if (gatedAspects.length === 0) return { blocking: [], warned: [] };
 
   const configuredMode = resolveConfiguredAspectFailureMode(config);
-  const blocking: Array<FailedAspect> = [];
-  const warned: Array<FailedAspect> = [];
-  for (const aspect of failedAspects) {
+  const blocking: Array<GatedAspect> = [];
+  const warned: Array<GatedAspect> = [];
+  for (const aspect of gatedAspects) {
     const defaultMode = aspectCategories.get(aspect.aspectId) === 'security' ? 'fail' : 'warn';
     const mode = configuredMode ?? defaultMode;
     if (mode === 'fail') blocking.push(aspect);
@@ -247,7 +278,9 @@ export function applyAspectFailureGate(outcome: AspectFailureGateOutcome): void 
   for (const aspect of outcome.warned) {
     console.warn(
       chalk.yellow(
-        `⚠ Aspect "${aspect.aspectName}" did not run (${aspect.reason}); it is not part of the score`,
+        aspect.isPartialAnalysis === true
+          ? `⚠ Aspect "${aspect.aspectName}" has an incomplete AI analysis (${aspect.reason})`
+          : `⚠ Aspect "${aspect.aspectName}" did not run (${aspect.reason}); it is not part of the score`,
       ),
     );
   }
@@ -255,7 +288,9 @@ export function applyAspectFailureGate(outcome: AspectFailureGateOutcome): void 
   for (const aspect of outcome.blocking) {
     console.error(
       chalk.red(
-        `✗ Aspect "${aspect.aspectName}" did not run (${aspect.reason}); failing because of gate.onAspectFailure`,
+        aspect.isPartialAnalysis === true
+          ? `✗ Aspect "${aspect.aspectName}" has an incomplete AI analysis (${aspect.reason}); failing because of gate.onAspectFailure`
+          : `✗ Aspect "${aspect.aspectName}" did not run (${aspect.reason}); failing because of gate.onAspectFailure`,
       ),
     );
   }

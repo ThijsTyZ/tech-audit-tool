@@ -14,6 +14,7 @@ import {
 import { formatCount, formatUsd } from './AiUsageTracker';
 import { type AspectDelta, type ScoreComparison } from './ScoreHistory';
 import { formatCost } from './TechDebt';
+import { describeCoverageGaps, isCoverageIncomplete } from '../utils/aiStructuredResponse';
 import { formatInlineCode } from '../utils/markdownCode';
 import { describePullRequestDiffBase } from '../utils/pullRequestDiffBase';
 import { formatCacheAge } from '../utils/resultCache';
@@ -543,6 +544,14 @@ export const reportGenerator = {
 
   addAspectSection(lines: Array<string>, aspect: AspectResult): void {
     lines.push(`### ${aspect.aspectName} (${aspect.score.toString()}/100)`, aspect.summary, '');
+
+    const coverageGaps = describeCoverageGaps(aspect.aiCoverage);
+    if (coverageGaps !== undefined) {
+      const label = isCoverageIncomplete(aspect.aiCoverage)
+        ? 'Partial AI analysis'
+        : 'AI response check';
+      lines.push(`> ⚠️ **${label}:** ${coverageGaps}`, '');
+    }
 
     if (aspect.details) {
       lines.push('**Details:**', aspect.details, '');

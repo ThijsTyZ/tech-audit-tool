@@ -59,6 +59,26 @@ export interface AspectResult {
   readonly summary: string;
   readonly details: string;
   readonly issues: ReadonlyArray<AuditIssue>;
+  /** How completely the AI analysed this aspect; set by AI aspects only. */
+  readonly aiCoverage?: AiAnalysisCoverage;
+}
+
+/**
+ * How much of an AI aspect's analysis actually happened. A diff can be split over several AI
+ * calls (chunks); a chunk whose call or response failed is skipped, and a response can be cut
+ * off at the output-token limit. Either way the result looks complete while part of the
+ * change was never analysed, so the reports show it and the gate treats it like a failed
+ * aspect (`gate.onAspectFailure`).
+ */
+export interface AiAnalysisCoverage {
+  /** AI calls (diff chunks) whose response was analysed. */
+  readonly analysedChunkCount: number;
+  /** AI calls (diff chunks) the analysis needed. */
+  readonly totalChunkCount: number;
+  /** A response was still cut off at the output-token limit after a retry with more room. */
+  readonly isTruncated: boolean;
+  /** Items in the responses that did not match the schema and were dropped. */
+  readonly invalidItemCount: number;
 }
 
 /** An aspect that was selected but not run, e.g. because Docker is unavailable. */

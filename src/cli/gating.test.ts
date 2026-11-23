@@ -130,6 +130,68 @@ describe('aspect failure gate', () => {
       expect(outcome).toEqual({ blocking: [failedQualityAspect], warned: [] });
     });
 
+    it('judges an aspect with an incomplete AI analysis like a failed aspect', () => {
+      const partial = makeResult();
+      const withPartialAnalysis: AuditResult = {
+        ...partial,
+        aspects: [
+          ...partial.aspects,
+          {
+            aspectId: 'naming-analysis' as AspectId,
+            aspectName: 'Naming Analysis',
+            score: 95,
+            summary: '',
+            details: '',
+            issues: [],
+            aiCoverage: {
+              analysedChunkCount: 1,
+              totalChunkCount: 2,
+              isTruncated: false,
+              invalidItemCount: 0,
+            },
+          },
+        ],
+      };
+      const expected = {
+        aspectId: 'naming-analysis',
+        aspectName: 'Naming Analysis',
+        reason: 'only 1 of 2 AI calls succeeded, so part of the change was not analysed',
+        isTimeout: false,
+        isPartialAnalysis: true,
+      };
+
+      expect(evaluateAspectFailures(withPartialAnalysis, makeConfig(), aspectCategories)).toEqual({
+        blocking: [],
+        warned: [expected],
+      });
+      expect(
+        evaluateAspectFailures(withPartialAnalysis, makeConfig('fail'), aspectCategories),
+      ).toEqual({ blocking: [expected], warned: [] });
+      expect(
+        evaluateAspectFailures(withPartialAnalysis, makeConfig('ignore'), aspectCategories),
+      ).toEqual({ blocking: [], warned: [] });
+    });
+
+    it('does not gate on dropped invalid items alone', () => {
+      const result = makeResult();
+      const withDroppedItems: AuditResult = {
+        ...result,
+        aspects: result.aspects.map((aspect) => ({
+          ...aspect,
+          aiCoverage: {
+            analysedChunkCount: 1,
+            totalChunkCount: 1,
+            isTruncated: false,
+            invalidItemCount: 2,
+          },
+        })),
+      };
+
+      expect(
+        evaluateAspectFailures(withDroppedItems, makeConfig('fail'), aspectCategories),
+      ).toEqual({ blocking: [], warned: [] });
+    });
+
     it('has nothing to report when no aspect failed', () => {
       const outcome = evaluateAspectFailures(makeResult(), makeConfig('fail'), aspectCategories);
 
@@ -154,6 +216,18 @@ describe('aspect failure gate', () => {
       expect(process.exitCode).toBeUndefined();
       expect(console.warn).toHaveBeenCalledWith(
         expect.stringContaining('Aspect "Naming Analysis" did not run'),
+      );
+    });
+
+    it('says an aspect with a partial AI analysis is incomplete rather than not run', () => {
+      applyAspectFailureGate({
+        blocking: [{ ...failedQualityAspect, reason: 'cut off', isPartialAnalysis: true }],
+        warned: [],
+      });
+
+      expect(process.exitCode).toBe(aspectFailureExitCode);
+      expect(console.error).toHaveBeenCalledWith(
+        expect.stringContaining('Aspect "Naming Analysis" has an incomplete AI analysis (cut off)'),
       );
     });
 

@@ -536,6 +536,33 @@ describe('reportGenerator', () => {
       expect(markdown).not.toContain('`src/file\nname.ts`');
     });
 
+    it("shows a notice when part of an aspect's AI analysis is missing", () => {
+      const markdown = reportGenerator.generateMarkdown(
+        makeResult({
+          aspects: [
+            {
+              aspectId: makeAspectId('architecture-analysis'),
+              aspectName: 'Architecture Analysis (AI)',
+              score: 80,
+              summary: 'Test',
+              details: '',
+              issues: [],
+              aiCoverage: {
+                analysedChunkCount: 2,
+                totalChunkCount: 3,
+                isTruncated: true,
+                invalidItemCount: 0,
+              },
+            },
+          ],
+        }),
+      );
+
+      expect(markdown).toContain(
+        '> ⚠️ **Partial AI analysis:** only 2 of 3 AI calls succeeded, so part of the change was not analysed; an AI response was cut off at the output-token limit, so findings may be missing',
+      );
+    });
+
     it('renders issue snippets and file paths in code spans their backticks cannot close', () => {
       const markdown = reportGenerator.generateMarkdown(
         makeResult({

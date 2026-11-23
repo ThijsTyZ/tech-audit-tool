@@ -296,6 +296,77 @@ describe('OpenAiService generateWithUsage', () => {
         outputTokens: 20,
         cacheReadInputTokens: 40,
       },
+      isTruncated: false,
     });
+  });
+});
+
+describe('OpenAiService structured output and truncation', () => {
+  const responseFormat = {
+    name: 'findings',
+    jsonSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    delete process.env['OPENAI_MODEL'];
+  });
+
+  it('sends a strict json_schema response format and reports a length stop', async () => {
+    mockCreate.mockResolvedValue({
+      choices: [{ message: { content: '{"a":' }, finish_reason: 'length' }],
+    });
+
+    const generation = await new OpenAiService('key').generateWithUsage('prompt', 'system', {
+      responseFormat,
+    });
+
+    expect(generation.isTruncated).toBe(true);
+    expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        response_format: {
+          type: 'json_schema',
+          json_schema: { name: 'findings', schema: responseFormat.jsonSchema, strict: true },
+        },
+      }),
+    );
+  });
+
+  it('retries without the format when the model rejects it', async () => {
+    mockCreate
+      .mockRejectedValueOnce({ status: 400, message: "Invalid parameter: 'response_format'" })
+      .mockResolvedValueOnce({ choices: [{ message: { content: '{}' }, finish_reason: 'stop' }] });
+
+    const generation = await new OpenAiService('key').generateWithUsage('prompt', 'system', {
+      responseFormat,
+    });
+
+    expect(generation).toMatchObject({ text: '{}', isTruncated: false });
+    expect(mockCreate.mock.calls[1]?.[0]).not.toHaveProperty('response_format');
+  });
+
+  it('does not let the format fallback use up a rate-limit retry', async () => {
+    const rateLimitError = Object.assign(new Error('Rate limited'), {
+      status: 429,
+      headers: new Headers(),
+    });
+    mockCreate
+      .mockRejectedValueOnce(rateLimitError)
+      .mockRejectedValueOnce(rateLimitError)
+      .mockRejectedValueOnce(rateLimitError)
+      .mockRejectedValueOnce({ status: 400, message: "Invalid parameter: 'response_format'" })
+      .mockResolvedValueOnce({ choices: [{ message: { content: '{}' }, finish_reason: 'stop' }] });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const aiRetry = await import('./aiRetry');
+    const delaySpy = vi.spyOn(aiRetry, 'delay').mockResolvedValue(undefined);
+
+    const generation = await new OpenAiService('key').generateWithUsage('prompt', 'system', {
+      responseFormat,
+    });
+
+    expect(generation.text).toBe('{}');
+    expect(mockCreate).toHaveBeenCalledTimes(5);
+    delaySpy.mockRestore();
+    warnSpy.mockRestore();
   });
 });

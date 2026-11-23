@@ -370,6 +370,71 @@ describe('AnthropicService generateWithUsage', () => {
         cacheReadInputTokens: 0,
         cacheWriteInputTokens: 5,
       },
+      isTruncated: false,
     });
+  });
+});
+
+describe('AnthropicService structured output and truncation', () => {
+  const responseFormat = {
+    name: 'findings',
+    jsonSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('sends the response format as output_config.format and reports a max_tokens stop', async () => {
+    mockCreate.mockResolvedValue({
+      content: [{ type: 'text', text: '{"a":' }],
+      stop_reason: 'max_tokens',
+    });
+
+    const generation = await new AnthropicService('key').generateWithUsage('prompt', 'system', {
+      responseFormat,
+    });
+
+    expect(generation.isTruncated).toBe(true);
+    expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        max_tokens: 4096,
+        output_config: { format: { type: 'json_schema', schema: responseFormat.jsonSchema } },
+      }),
+    );
+  });
+
+  it('raises the output-token limit for a retry, capped for non-streaming requests', async () => {
+    mockCreate.mockResolvedValue({
+      content: [{ type: 'text', text: '{}' }],
+      stop_reason: 'end_turn',
+    });
+    const service = new AnthropicService('key');
+    service.setEffort('high');
+
+    const generation = await service.generateWithUsage('prompt', 'system', {
+      outputTokenFactor: 2,
+    });
+
+    expect(generation.isTruncated).toBe(false);
+    expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ max_tokens: 20_000 }));
+  });
+
+  it('retries without the format when the model rejects structured output', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockCreate
+      .mockRejectedValueOnce({
+        status: 400,
+        message: 'output_config.format: structured outputs are not supported by this model',
+      })
+      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{}' }], stop_reason: 'end_turn' });
+
+    const generation = await new AnthropicService('key').generateWithUsage('prompt', 'system', {
+      responseFormat,
+    });
+
+    expect(generation.text).toBe('{}');
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+    expect(mockCreate.mock.calls[1]?.[0]).not.toHaveProperty('output_config');
   });
 });
