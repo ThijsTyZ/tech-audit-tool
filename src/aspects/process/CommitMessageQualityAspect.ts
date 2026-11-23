@@ -8,6 +8,7 @@ import {
   type Severity,
 } from '../../types';
 import { parseAiResponse } from '../../utils/aiResponseParser';
+import { withUntrustedDataPolicy, wrapUntrustedData } from '../../utils/promptContext';
 
 /** How many commits to pull from history when not reviewing a specific PR. */
 const recentCommitLimit = 20;
@@ -131,10 +132,10 @@ function buildAiPrompt(commits: ReadonlyArray<string>, diffExcerpt: string): str
   return `You are a meticulous code reviewer assessing whether commit messages meaningfully describe the code changes in a pull request.
 
 Commit messages in this PR (newest first):
-${commits.map((commit) => `- ${commit}`).join('\n')}
+${wrapUntrustedData('commit messages', commits.map((commit) => `- ${commit}`).join('\n'))}
 
 Actual changes in this PR (diff, possibly truncated):
-${diffExcerpt}
+${wrapUntrustedData('pull request diff', diffExcerpt)}
 
 Judge whether the commit messages, taken together, meaningfully and accurately describe what changed in the diff. Flag messages that are generic, misleading, or omit significant changes (e.g. "fix stuff" for a PR that adds a new feature, or a message that claims one change while the diff shows something else). Do not penalize concise messages that are still accurate and specific.
 
@@ -275,7 +276,9 @@ export class CommitMessageQualityAspect implements AuditAspect {
       const prompt = buildAiPrompt(commits, diffExcerpt);
       const response = await context.aiService.generate(
         prompt,
-        'You are an automated code analysis tool. Output only valid JSON. No markdown code blocks.',
+        withUntrustedDataPolicy(
+          'You are an automated code analysis tool. Output only valid JSON. No markdown code blocks.',
+        ),
       );
       const parsed = parseAiResponse<AiCommitJudgement>(response);
 

@@ -10,7 +10,9 @@ import {
   type Severity,
   type SkippedAspect,
 } from '../../types';
+import { sanitizeCommentText } from '../../utils/commentSanitizer';
 import { getLanguageFromFilePath } from '../../utils/languageDetection';
+import { formatCodeFence, formatInlineCode } from '../../utils/markdownCode';
 
 /**
  * Platform-independent core shared by the GitHub, GitLab, Bitbucket and Azure DevOps
@@ -217,6 +219,34 @@ export interface PrCommentFormat {
   readonly canUseSuggestionBlocks: boolean;
 }
 
+const maxMessageLength = 300;
+const maxDetailsLength = 2000;
+const maxRecommendationLength = 2000;
+
+interface SanitizedIssueText {
+  readonly message: string;
+  readonly details: string | undefined;
+  readonly recommendation: string | undefined;
+}
+
+/**
+ * Issue text can be AI output or quote PR-controlled content, so it is sanitised before it is
+ * posted: no raw HTML, no `@mentions`, bounded length.
+ */
+function sanitizeIssueText(issue: AuditIssue): SanitizedIssueText {
+  return {
+    message: sanitizeCommentText(issue.message, { maxLength: maxMessageLength }),
+    details:
+      issue.details === undefined
+        ? undefined
+        : sanitizeCommentText(issue.details, { maxLength: maxDetailsLength }),
+    recommendation:
+      issue.recommendation === undefined
+        ? undefined
+        : sanitizeCommentText(issue.recommendation, { maxLength: maxRecommendationLength }),
+  };
+}
+
 function getIssueLineContent(issue: AuditIssue): string | undefined {
   const issueLine = issue.codeContext?.lines.find((contextLine) => contextLine.isIssueLine);
   return issueLine?.content ?? issue.snippet;
@@ -240,10 +270,11 @@ function formatFixLines(
   fix: FixSuggestion,
   shouldUseSuggestionBlock: boolean,
 ): Array<string> {
-  const lines: Array<string> = ['', `💡 **Suggested fix:** ${fix.explanation}`];
+  const explanation = sanitizeCommentText(fix.explanation, { maxLength: maxDetailsLength });
+  const lines: Array<string> = ['', `💡 **Suggested fix:** ${explanation}`];
 
   if (shouldUseSuggestionBlock && canUseSuggestionBlock(issue, fix)) {
-    lines.push('', '```suggestion', fix.suggestedCode, '```');
+    lines.push('', formatCodeFence(fix.suggestedCode, 'suggestion'));
     return lines;
   }
 
@@ -251,14 +282,10 @@ function formatFixLines(
   lines.push(
     '',
     '**Before:**',
-    `\`\`\`${language}`,
-    fix.originalCode,
-    '```',
+    formatCodeFence(fix.originalCode, language),
     '',
     '**After:**',
-    `\`\`\`${language}`,
-    fix.suggestedCode,
-    '```',
+    formatCodeFence(fix.suggestedCode, language),
   );
   return lines;
 }
@@ -270,12 +297,38 @@ function formatCodeContextLines(issue: AuditIssue): Array<string> {
     const contextContent = issue.codeContext.lines
       .map((contextLine) => contextLine.content)
       .join('\n');
-    return ['', `\`\`\`${language}`, contextContent, '```'];
+    return ['', formatCodeFence(contextContent, language)];
   }
   if (issue.snippet !== undefined) {
-    return ['', `\`\`\`${language}`, issue.snippet, '```'];
+    return ['', formatCodeFence(issue.snippet, language)];
   }
   return [];
+}
+
+/**
+ * A copy of the result whose aspect and issue text (AI output, or quotes of PR-controlled
+ * content) is sanitised, for building the Markdown report that is posted to the PR. Fields are
+ * cleaned before the report is assembled, so the report's own markup stays intact while
+ * markup in model output cannot imitate or collapse it.
+ */
+export function sanitizeResultForComment(result: AuditResult): AuditResult {
+  return {
+    ...result,
+    aspects: result.aspects.map((aspect) => ({
+      ...aspect,
+      summary: sanitizeCommentText(aspect.summary),
+      details: sanitizeCommentText(aspect.details),
+      issues: aspect.issues.map((issue): AuditIssue => {
+        const text = sanitizeIssueText(issue);
+        return {
+          ...issue,
+          message: text.message,
+          ...(text.details === undefined ? {} : { details: text.details }),
+          ...(text.recommendation === undefined ? {} : { recommendation: text.recommendation }),
+        };
+      }),
+    })),
+  };
 }
 
 /** Body of an inline or file-level comment for a single issue. */
@@ -288,18 +341,19 @@ export function formatInlineCommentBody(
   const emoji = severityEmoji[issue.severity];
   const confidence = formatConfidenceSuffix(issue.confidence);
   const location = formatLocation(issue);
+  const text = sanitizeIssueText(issue);
   const header =
     location === undefined
-      ? `${emoji} **[${issue.severity.toUpperCase()}]**${confidence} ${issue.message}`
-      : `${emoji} **[${issue.severity.toUpperCase()}]**${confidence} ${issue.message} — \`${location}\``;
+      ? `${emoji} **[${issue.severity.toUpperCase()}]**${confidence} ${text.message}`
+      : `${emoji} **[${issue.severity.toUpperCase()}]**${confidence} ${text.message} — ${formatInlineCode(location)}`;
 
   const lines: Array<string> = [header];
 
-  if (issue.details !== undefined) {
-    lines.push('', `**Details:** ${issue.details}`);
+  if (text.details !== undefined) {
+    lines.push('', `**Details:** ${text.details}`);
   }
-  if (issue.recommendation !== undefined) {
-    lines.push('', `> 💡 **Recommendation:** ${issue.recommendation}`);
+  if (text.recommendation !== undefined) {
+    lines.push('', `> 💡 **Recommendation:** ${text.recommendation}`);
   }
 
   if (fix === undefined) {
@@ -332,24 +386,25 @@ export function formatSummaryIssueBody(
 ): string {
   const emoji = severityEmoji[issue.severity];
   const confidence = formatConfidenceSuffix(issue.confidence);
+  const text = sanitizeIssueText(issue);
   const lines: Array<string> = [
-    `### ${emoji} [${issue.severity.toUpperCase()}]${confidence} ${issue.message}`,
+    `### ${emoji} [${issue.severity.toUpperCase()}]${confidence} ${text.message}`,
   ];
 
   if (issue.filePath !== undefined) {
     // A bare permalink on its own line is auto-rendered by GitHub as an embedded code snippet
     lines.push(
       '',
-      `📍 \`${formatLocation(issue) ?? issue.filePath}\``,
+      `📍 ${formatInlineCode(formatLocation(issue) ?? issue.filePath)}`,
       '',
       format.buildPermalink(issue.filePath, issue.line),
     );
   }
-  if (issue.details !== undefined) {
-    lines.push('', `**Details:** ${issue.details}`);
+  if (text.details !== undefined) {
+    lines.push('', `**Details:** ${text.details}`);
   }
-  if (issue.recommendation !== undefined) {
-    lines.push('', `> 💡 **Recommendation:** ${issue.recommendation}`);
+  if (text.recommendation !== undefined) {
+    lines.push('', `> 💡 **Recommendation:** ${text.recommendation}`);
   }
 
   const codeLines = formatCodeContextLines(issue);
@@ -667,7 +722,10 @@ export function createPrReporter<TokenType>(
     getPullRequestUrl: platform.getPullRequestUrl,
 
     async postComment(result, token, pullRequestNumber, projectRoot, config): Promise<void> {
-      const markdownReport = reportGenerator.generateMarkdown(result, config);
+      const markdownReport = reportGenerator.generateMarkdown(
+        sanitizeResultForComment(result),
+        config,
+      );
       await platform.postReport(
         markdownReport,
         result.projectName,

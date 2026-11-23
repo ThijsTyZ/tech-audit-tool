@@ -9,10 +9,12 @@ import {
 import { parseAiResponse } from '../utils/aiResponseParser';
 import { toRelativePosixPath } from '../utils/fileFilters';
 import { getLanguageFromFilePath } from '../utils/languageDetection';
+import { withUntrustedDataPolicy, wrapUntrustedData } from '../utils/promptContext';
 
-const systemPrompt = `You are a senior developer providing concrete code fixes for issues found in a code audit.
+const systemPrompt =
+  withUntrustedDataPolicy(`You are a senior developer providing concrete code fixes for issues found in a code audit.
 For each issue, provide the original problematic code and a corrected version with a clear explanation.
-Output ONLY valid JSON with no trailing commas.`;
+Output ONLY valid JSON with no trailing commas.`);
 
 const maxCodeContextLines = 50;
 const minLinesPerIssue = 3;
@@ -177,15 +179,14 @@ function buildBatchPrompt(
 
   return `Analyze the following code and provide concrete fix suggestions for each issue.
 
-File: ${filePath}
+File:
+${wrapUntrustedData('file path', filePath)}
 
 Code context:
-\`\`\`
-${codeContext}
-\`\`\`
+${wrapUntrustedData('code context', codeContext)}
 
 Issues found:
-${JSON.stringify(issueDescriptions, undefined, 2)}
+${wrapUntrustedData('issues', JSON.stringify(issueDescriptions, undefined, 2))}
 
 For each issue, provide a JSON response with this format:
 {
