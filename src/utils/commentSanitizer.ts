@@ -42,6 +42,11 @@ const fenceOpenerPattern = /^( {0,3})(`{3,}|~{3,})(.*)/;
 interface Fence {
   readonly character: string;
   readonly length: number;
+  /**
+   * An indented fence may belong to a list item that a later, unindented line closes
+   * together with the fence, so only an unindented fence is certain to hold its content.
+   */
+  readonly isIndented: boolean;
 }
 
 function parseFenceOpener(line: string): Fence | undefined {
@@ -51,7 +56,7 @@ function parseFenceOpener(line: string): Fence | undefined {
   const character = run.charAt(0);
   // A backtick fence's info string cannot hold backticks; such a line is inline code.
   if (character === '`' && (match?.[3] ?? '').includes('`')) return undefined;
-  return { character, length: run.length };
+  return { character, length: run.length, isIndented: (match?.[1] ?? '') !== '' };
 }
 
 function isClosingFence(line: string, fence: Fence): boolean {
@@ -117,9 +122,9 @@ function splitInlineCode(line: string): ReadonlyArray<TextSegment> {
 
 /**
  * Splits text into code (fenced blocks and inline code spans, where markup and mentions are
- * inert) and plain text. A fenced block is only exempted when it opens at the start of a line
- * after the first (the first line may continue a line of the comment, where it opens nothing)
- * and has a closing fence; any other fence opener is escaped.
+ * inert) and plain text. A fenced block is only exempted when it opens unindented at the
+ * start of a line after the first (the first line may continue a line of the comment, where
+ * it opens nothing) and has a closing fence; any other fence opener is escaped.
  */
 function splitCodeSegments(text: string): ReadonlyArray<TextSegment> {
   const lines = text.split('\n');
@@ -130,7 +135,9 @@ function splitCodeSegments(text: string): ReadonlyArray<TextSegment> {
     const line = lines[index] ?? '';
     const fence = parseFenceOpener(line);
     const closingIndex =
-      fence === undefined || index === 0 ? -1 : findClosingFenceLine(lines, index + 1, fence);
+      fence === undefined || fence.isIndented || index === 0
+        ? -1
+        : findClosingFenceLine(lines, index + 1, fence);
     if (closingIndex === -1) {
       segments.push(...splitInlineCode(fence === undefined ? line : escapeFenceOpener(line)));
       index++;

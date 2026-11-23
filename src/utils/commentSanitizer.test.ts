@@ -65,6 +65,13 @@ describe('sanitizeCommentText', () => {
     );
   });
 
+  it('should escape indented fences, which a list boundary can close early', () => {
+    const text = 'Fix:\n- item\n  ~~~\n  code\n# outside\n@octocat <img src=x>\n~~~';
+    expect(sanitizeCommentText(text)).toBe(
+      'Fix:\n- item\n  \\~\\~\\~\n  code\n# outside\n`@octocat` &lt;img src=x>\n\\~\\~\\~',
+    );
+  });
+
   it('should neutralise escaped mentions, which Markdown renders as mentions', () => {
     expect(sanitizeCommentText(String.raw`hi \@octocat`)).toBe('hi `@octocat`');
   });
