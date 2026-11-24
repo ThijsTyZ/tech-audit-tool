@@ -3,43 +3,43 @@
   "aspects": {
     "async-patterns": {
       "truePositives": 3,
-      "falsePositives": 1,
-      "falseNegatives": 0,
-      "severityMismatches": 0,
-      "executionFailures": 0,
-      "precision": 0.75,
-      "recall": 1,
-      "f1": 0.8571
-    },
-    "code-security": {
-      "truePositives": 6,
       "falsePositives": 0,
-      "falseNegatives": 2,
+      "falseNegatives": 0,
       "severityMismatches": 0,
       "executionFailures": 0,
       "precision": 1,
-      "recall": 0.75,
-      "f1": 0.8571
+      "recall": 1,
+      "f1": 1
     },
-    "commented-code": {
-      "truePositives": 1,
-      "falsePositives": 1,
+    "code-security": {
+      "truePositives": 8,
+      "falsePositives": 0,
       "falseNegatives": 0,
       "severityMismatches": 0,
       "executionFailures": 0,
-      "precision": 0.5,
+      "precision": 1,
       "recall": 1,
-      "f1": 0.6667
+      "f1": 1
     },
-    "error-handling": {
-      "truePositives": 2,
-      "falsePositives": 1,
-      "falseNegatives": 2,
+    "commented-code": {
+      "truePositives": 1,
+      "falsePositives": 0,
+      "falseNegatives": 0,
       "severityMismatches": 0,
       "executionFailures": 0,
-      "precision": 0.6667,
-      "recall": 0.5,
-      "f1": 0.5714
+      "precision": 1,
+      "recall": 1,
+      "f1": 1
+    },
+    "error-handling": {
+      "truePositives": 4,
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1
     },
     "git-hooks": {
       "truePositives": 1,
@@ -62,14 +62,14 @@
       "f1": 1
     },
     "pipeline": {
-      "truePositives": 1,
+      "truePositives": 2,
       "falsePositives": 0,
-      "falseNegatives": 1,
+      "falseNegatives": 0,
       "severityMismatches": 0,
       "executionFailures": 0,
       "precision": 1,
-      "recall": 0.5,
-      "f1": 0.6667
+      "recall": 1,
+      "f1": 1
     },
     "prompt-injection": {
       "truePositives": 4,
@@ -124,12 +124,12 @@
     "typescript-types": {
       "truePositives": 1,
       "falsePositives": 0,
-      "falseNegatives": 1,
+      "falseNegatives": 0,
       "severityMismatches": 0,
       "executionFailures": 0,
       "precision": 1,
-      "recall": 0.5,
-      "f1": 0.6667
+      "recall": 1,
+      "f1": 1
     }
   }
 }
