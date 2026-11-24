@@ -1,6 +1,12 @@
 import Anthropic from '@anthropic-ai/sdk';
 
 import { defaultEffort, getEffortSettings, getOutputTokenLimit } from './aiEffort';
+import {
+  anthropicDefaultFamily,
+  anthropicDefaultModel,
+  anthropicStaticModels,
+  getAnthropicThinkingSupport,
+} from './aiModels';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
 import {
   type AiEffort,
@@ -12,6 +18,16 @@ import { optionalUsage, usageFromAnthropicMessage } from './aiUsage';
 
 type ThinkingMode = 'adaptive' | 'enabled' | 'disabled';
 
+/** The API reports that the requested model does not exist (or is not available to the key). */
+function isModelNotFound(error: unknown): boolean {
+  const caughtError = error as { message?: string; status?: number };
+  return caughtError.status === 404 || (caughtError.message ?? '').includes('not_found_error');
+}
+
+function errorMessageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** A 400 caused by the structured-output format (an older model, or an unsupported schema). */
 function isStructuredOutputRejection(errorMessage: string): boolean {
   return /output_config\.format|json_schema|structured output|schema/i.test(errorMessage);
@@ -21,6 +37,10 @@ export class AnthropicService implements AiService {
   private readonly client: Anthropic;
   private model: string | undefined;
   private effort: AiEffort = defaultEffort;
+  /** The model that stands in for an unavailable built-in default, once found. */
+  private defaultReplacement: string | undefined;
+  /** The in-flight lookup of that replacement, shared by concurrent calls. */
+  private defaultReplacementLookup: Promise<string | undefined> | undefined;
 
   public constructor(apiKey: string) {
     this.client = new Anthropic({
@@ -28,8 +48,14 @@ export class AnthropicService implements AiService {
     });
   }
 
+  /**
+   * Identifies the provider, model and effort for result caching. The built-in default is
+   * marked as such: it may be answered by a replacement model, so its results must not be
+   * shared with a run that explicitly pins the same model id (which never falls back).
+   */
   public describeConfiguration(): string {
-    return `anthropic:${this.model ?? process.env['ANTHROPIC_MODEL'] ?? 'default'}:${this.effort}`;
+    const model = this.configuredModel() ?? `default(${anthropicDefaultModel})`;
+    return `anthropic:${model}:${this.effort}`;
   }
 
   public setModel(model: string): void {
@@ -42,22 +68,13 @@ export class AnthropicService implements AiService {
 
   public async getAvailableModels(): Promise<ReadonlyArray<string>> {
     try {
-      const response = await this.client.models.list();
-      return response.data
-        .filter((model) => model.id.toLowerCase().startsWith('claude'))
-        .toSorted((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-        .map((model) => model.id);
+      return await this.listModels('claude');
     } catch (error) {
       console.warn(
         'Failed to fetch dynamic models from Anthropic, falling back to static list.',
         error,
       );
-      return [
-        'claude-sonnet-5',
-        'claude-3-7-sonnet-latest',
-        'claude-3-5-sonnet-latest',
-        'claude-3-5-haiku-latest',
-      ];
+      return anthropicStaticModels;
     }
   }
 
@@ -66,59 +83,88 @@ export class AnthropicService implements AiService {
     return text;
   }
 
+  /**
+   * Generates with the configured model. An explicitly configured model (`setModel`,
+   * `ANTHROPIC_MODEL`) is never swapped for another one: if it does not exist the call fails.
+   * Only the built-in default falls back, and only when the API says the model is not found,
+   * to the newest model of the same family; that switch is logged and the answering model is
+   * recorded in the usage. Any other error, such as a 400 for a prompt that is too long, is
+   * thrown as is: sending the same request to another model would fail the same way. Once a
+   * replacement is found it is used directly for the rest of the service's lifetime.
+   */
   public async generateWithUsage(
     prompt: string,
     systemPrompt?: string,
     options: AiGenerationOptions = {},
   ): Promise<AiGeneration> {
-    // Fall back to the floating model-family aliases (not dated snapshots) so
-    // this list doesn't silently go stale as older dated snapshots reach
-    // end-of-life and start 404ing.
-    const configuredModels: Array<string | undefined> = [
-      this.model,
-      process.env['ANTHROPIC_MODEL'],
-      'claude-sonnet-5',
-      'claude-3-7-sonnet-latest',
-      'claude-3-5-sonnet-latest',
-      'claude-3-5-haiku-latest',
-      'claude-opus-5',
-    ];
-
-    const uniqueModels: Array<string> = [
-      ...new Set(configuredModels.filter(Boolean) as Array<string>),
-    ];
-
-    let lastError: unknown;
-
-    for (const model of uniqueModels) {
+    const configuredModel = this.configuredModel();
+    if (configuredModel !== undefined) {
       try {
-        return await this.tryModelWithRetries(model, prompt, systemPrompt, options);
+        return await this.tryModelWithRetries(configuredModel, prompt, systemPrompt, options);
       } catch (error: unknown) {
-        const caughtError = error as { message?: string; status?: number };
-        lastError = error;
-
-        // Only try fallback on 404 (Model Not Found) or 400 (Bad Request)
-        if (caughtError.status !== 404 && caughtError.status !== 400) {
-          throw error;
-        }
-        console.log('Trying fallback model...');
+        if (!isModelNotFound(error)) throw error;
+        throw new Error(
+          `Anthropic model "${configuredModel}" is not available: ${errorMessageOf(error)}. ` +
+            `Configure a current model id (--model or ANTHROPIC_MODEL), e.g. ${anthropicDefaultModel}.`,
+          { cause: error },
+        );
       }
     }
 
-    const error = lastError as { message?: string };
-    throw new Error(`All models failed. Last error: ${error.message ?? 'Unknown error'}`);
+    if (this.defaultReplacement !== undefined) {
+      return this.tryModelWithRetries(this.defaultReplacement, prompt, systemPrompt, options);
+    }
+
+    try {
+      return await this.tryModelWithRetries(anthropicDefaultModel, prompt, systemPrompt, options);
+    } catch (error: unknown) {
+      if (!isModelNotFound(error)) throw error;
+      this.defaultReplacementLookup ??= this.findReplacementForDefault();
+      const replacement = await this.defaultReplacementLookup;
+      if (replacement === undefined) {
+        // Let a later call look again, e.g. after a transient models.list() failure.
+        this.defaultReplacementLookup = undefined;
+        throw new Error(
+          `The default Anthropic model "${anthropicDefaultModel}" is not available and no other ` +
+            `${anthropicDefaultFamily} model was found. Configure a model with --model or ANTHROPIC_MODEL.`,
+          { cause: error },
+        );
+      }
+      this.adoptDefaultReplacement(replacement);
+      return this.tryModelWithRetries(replacement, prompt, systemPrompt, options);
+    }
   }
 
-  private isAdaptiveThinkingModel(model: string): boolean {
-    const lower = model.toLowerCase();
-    return (
-      lower.includes('claude-5') ||
-      lower.includes('claude-sonnet-5') ||
-      lower.includes('claude-opus-5') ||
-      lower.includes('claude-haiku-5') ||
-      lower.includes('claude-4-7') ||
-      lower.includes('claude-opus-4-7')
+  private configuredModel(): string | undefined {
+    const environmentModel = process.env['ANTHROPIC_MODEL']?.trim();
+    return this.model ?? (environmentModel === '' ? undefined : environmentModel);
+  }
+
+  /** Model ids starting with `prefix`, newest first. */
+  private async listModels(prefix: string): Promise<ReadonlyArray<string>> {
+    const response = await this.client.models.list();
+    return response.data
+      .filter((model) => model.id.toLowerCase().startsWith(prefix))
+      .toSorted((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+      .map((model) => model.id);
+  }
+
+  /** Remembers the replacement for later calls; warns once, however many calls found it. */
+  private adoptDefaultReplacement(replacement: string): void {
+    if (this.defaultReplacement === replacement) return;
+    this.defaultReplacement = replacement;
+    console.warn(
+      `The default Anthropic model "${anthropicDefaultModel}" is not available; using "${replacement}" instead.`,
     );
+  }
+
+  private async findReplacementForDefault(): Promise<string | undefined> {
+    try {
+      const models = await this.listModels(anthropicDefaultFamily);
+      return models.find((model) => model !== anthropicDefaultModel);
+    } catch {
+      return undefined;
+    }
   }
 
   private async tryModelWithRetries(
@@ -133,7 +179,7 @@ export class AnthropicService implements AiService {
     let shouldUseStructuredOutput = options.responseFormat !== undefined;
     let thinkingMode: ThinkingMode = 'disabled';
     if (thinkingBudgetTokens !== undefined) {
-      thinkingMode = this.isAdaptiveThinkingModel(model) ? 'adaptive' : 'enabled';
+      thinkingMode = getAnthropicThinkingSupport(model) === 'adaptive' ? 'adaptive' : 'enabled';
     }
 
     for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {

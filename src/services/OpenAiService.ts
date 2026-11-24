@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 
 import { defaultEffort, getEffortSettings, getOutputTokenLimit } from './aiEffort';
+import { isOpenAiReasoningModel, openAiDefaultModel, openAiStaticModels } from './aiModels';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
 import {
   type AiEffort,
@@ -9,14 +10,6 @@ import {
   type AiService,
 } from './AiService';
 import { optionalUsage, usageFromChatCompletion } from './aiUsage';
-
-// Reasoning effort is only accepted by reasoning-capable models (o-series, gpt-5).
-function isReasoningModel(model: string): boolean {
-  const normalized = model.toLowerCase();
-  return (
-    normalized.startsWith('o1') || normalized.startsWith('o3') || normalized.startsWith('gpt-5')
-  );
-}
 
 export class OpenAiService implements AiService {
   private readonly client: OpenAI;
@@ -27,7 +20,7 @@ export class OpenAiService implements AiService {
     this.client = new OpenAI({
       apiKey,
     });
-    this.model = process.env['OPENAI_MODEL'] ?? 'gpt-4o';
+    this.model = process.env['OPENAI_MODEL'] ?? openAiDefaultModel;
   }
 
   public describeConfiguration(): string {
@@ -54,7 +47,7 @@ export class OpenAiService implements AiService {
         'Failed to fetch dynamic models from OpenAI, falling back to static list.',
         error,
       );
-      return ['gpt-4o', 'gpt-4-turbo', 'gpt-4', 'gpt-3.5-turbo'];
+      return openAiStaticModels;
     }
   }
 
@@ -82,7 +75,7 @@ export class OpenAiService implements AiService {
             { role: 'system', content: systemPrompt ?? 'You are a helpful assistant.' },
             { role: 'user', content: prompt },
           ],
-          ...(isReasoningModel(this.model) ? { reasoning_effort: reasoningEffort } : {}),
+          ...(isOpenAiReasoningModel(this.model) ? { reasoning_effort: reasoningEffort } : {}),
           ...(shouldUseStructuredOutput && options.responseFormat !== undefined
             ? {
                 response_format: {
