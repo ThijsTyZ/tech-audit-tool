@@ -46,6 +46,15 @@ describe('parseFixtureManifest', () => {
     expect(fixture.issues).toEqual([{ aspect: 'secrets', file: 'a.ts', diff: 'pre-existing' }]);
   });
 
+  it('accepts a commit message only in a PR-mode scenario', () => {
+    const manifest = { aspects: ['secrets'], commitMessage: 'wip' };
+
+    expect(parseFixtureManifest('pr', '/p/project', manifest, '/p/base').commitMessage).toBe('wip');
+    expect(() => parseFixtureManifest('static', '/p/project', manifest)).toThrow(
+      /"commitMessage" requires a base\/ directory/,
+    );
+  });
+
   it('rejects an unknown diff classification', () => {
     expect(() =>
       parseFixtureManifest(

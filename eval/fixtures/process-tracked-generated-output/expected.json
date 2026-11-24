@@ -1,0 +1,13 @@
+{
+  "description": "Full-audit mode of generated-file-edits: codegen output under src/__generated__ is tracked instead of ignored. The hand-written sources must not be flagged.",
+  "aspects": [
+    "generated-file-edits"
+  ],
+  "issues": [
+    {
+      "aspect": "generated-file-edits",
+      "messageIncludes": "'src/__generated__/' is not ignored",
+      "note": "Two generated files tracked"
+    }
+  ]
+}

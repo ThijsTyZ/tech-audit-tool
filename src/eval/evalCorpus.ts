@@ -51,6 +51,8 @@ export interface EvalFixture {
   readonly projectDirectory: string;
   /** Absolute path of the PR's base state; set for PR-mode scenarios only. */
   readonly baseDirectory?: string;
+  /** PR-mode scenarios only: message of the PR commit (default `feat: change`). */
+  readonly commitMessage?: string;
   /** Aspects evaluated on this fixture; issues they report beyond `issues` are false positives. */
   readonly aspects: ReadonlyArray<AspectId>;
   readonly issues: ReadonlyArray<ExpectedIssue>;
@@ -150,6 +152,11 @@ export function parseFixtureManifest(
   }
   const aspectSet = new Set(rawAspects);
 
+  const commitMessage = readOptionalString(value, 'commitMessage', where);
+  if (commitMessage !== undefined && baseDirectory === undefined) {
+    throw new Error(`${where}: "commitMessage" requires a ${fixtureBaseDirectoryName}/ directory`);
+  }
+
   const rawIssues = value['issues'] ?? [];
   if (!Array.isArray(rawIssues)) throw new Error(`${where}: "issues" must be an array`);
   const issues = rawIssues.map((issue: unknown, index) =>
@@ -166,6 +173,7 @@ export function parseFixtureManifest(
     description,
     projectDirectory,
     ...(baseDirectory === undefined ? {} : { baseDirectory }),
+    ...(commitMessage === undefined ? {} : { commitMessage }),
     aspects: [...aspectSet] as Array<AspectId>,
     issues,
   };

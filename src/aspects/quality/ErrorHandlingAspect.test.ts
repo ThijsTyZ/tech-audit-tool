@@ -218,6 +218,30 @@ describe('ErrorHandlingAspect', () => {
     expect(issue).toBeUndefined();
   });
 
+  it('should not flag .then() with a rejection handler as its second argument', async () => {
+    const context = mockContext(['src/products.ts'], {
+      'src/products.ts': [
+        'fetchProducts(url).then(setProducts, () => setProducts([]));',
+        'load().then(',
+        '  (value) => use(value, { retries: 2 }),',
+        '  (error) => report(error),',
+        ');',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toEqual([]);
+  });
+
+  it('should flag .then() whose only argument has a comma inside it', async () => {
+    const context = mockContext(['src/products.ts'], {
+      'src/products.ts': "fetchProducts(url).then((items) => render(items, 'grid'));",
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues.map((issue) => issue.line)).toEqual([1]);
+  });
+
   it('should detect a fire-and-forget async callback with await but no try/catch', async () => {
     const context = mockContext(['src/widget.ts'], {
       'src/widget.ts': [

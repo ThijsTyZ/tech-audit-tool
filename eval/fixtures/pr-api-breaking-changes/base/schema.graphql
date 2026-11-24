@@ -1,0 +1,8 @@
+type Order {
+  id: ID!
+  total: Int
+}
+
+type Query {
+  orders(status: String): [Order!]!
+}

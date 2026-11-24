@@ -230,6 +230,33 @@ function analyzeCatchBlocks(
   return issues;
 }
 
+/**
+ * Whether the first `.then(` call in `text` passes a second argument, the rejection handler.
+ * Scans its argument list with bracket depth, skipping string literals.
+ */
+function hasThenRejectionHandler(text: string): boolean {
+  const thenMatch = promiseThenPattern.exec(text);
+  if (!thenMatch) return false;
+  let depth = 0;
+  let index = thenMatch.index + thenMatch[0].length - 1;
+  while (index < text.length) {
+    const char = text[index] ?? '';
+    if (isStringStart(char)) {
+      index = skipStringLiteral(text, index, char);
+      continue;
+    }
+    if (char === '(' || char === '[' || char === '{') depth++;
+    else if (char === ')' || char === ']' || char === '}') {
+      depth--;
+      if (depth === 0) return false;
+    } else if (char === ',' && depth === 1) {
+      return true;
+    }
+    index++;
+  }
+  return false;
+}
+
 function analyzePromiseChains(
   lines: ReadonlyArray<string>,
   filePath: string,
@@ -245,7 +272,7 @@ function analyzePromiseChains(
       const windowEnd = Math.min(lines.length - 1, index + 5);
       const window = lines.slice(windowStart, windowEnd + 1).join('\n');
 
-      if (!promiseCatchPattern.test(window)) {
+      if (!promiseCatchPattern.test(window) && !hasThenRejectionHandler(window)) {
         issues.push({
           severity: 'medium',
           message: '.then() used without a .catch() handler — unhandled promise rejection.',

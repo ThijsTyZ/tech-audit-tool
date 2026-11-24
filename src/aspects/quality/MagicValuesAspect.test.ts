@@ -98,6 +98,45 @@ describe('MagicValuesAspect', () => {
     expect(result.issues.some((issue) => issue.message.includes('Magic number'))).toBe(false);
   });
 
+  it('should not flag numbers nested in a returned JSX element, object or call', async () => {
+    const context = mockContext(['src/card.tsx'], {
+      'src/card.tsx': [
+        'export function Card(): JSX.Element {',
+        '  return <img src="/a.webp" width={320} height={240} />;',
+        '}',
+        'export function size(): { readonly width: number } {',
+        '  return { width: 320 };',
+        '}',
+        'export function scaled(value: number): number {',
+        '  return Math.round(value * 37);',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toEqual([]);
+  });
+
+  it('should flag a number that is the returned value or computes it', async () => {
+    const context = mockContext(['src/rate.ts'], {
+      'src/rate.ts': [
+        'export function rate(isMember: boolean): number {',
+        '  return isMember ? 0.85 : 0.95;',
+        '}',
+        'export function fee(amount: number): number {',
+        '  return amount * 0.029;',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues.map((issue) => issue.message)).toEqual([
+      'Magic number 0.85 in condition or return',
+      'Magic number 0.95 in condition or return',
+      'Magic number 0.029 in condition or return',
+    ]);
+  });
+
   it('should not flag function-call arguments', async () => {
     const context = mockContext(['src/app.ts'], {
       'src/app.ts': 'setTimeout(callback, 12345);',

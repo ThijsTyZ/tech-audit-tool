@@ -1,0 +1,13 @@
+.product-list {
+  display: grid;
+  gap: var(--space-medium);
+}
+
+.product-card {
+  position: relative;
+  z-index: var(--layer-card);
+}
+
+.product-card button:focus-visible {
+  outline: 3px solid var(--color-focus);
+}

@@ -1960,9 +1960,10 @@ npm run eval -- --ai --provider anthropic  # opt-in AI mode, compared against ev
 ```
 
 The command prints a per-aspect table (true/false positives, false negatives, precision, recall,
-F1, severity mismatches and execution failures) and **exits non-zero when any aspect's precision
-or recall drops below the baseline**, an aspect starts failing, or a baselined aspect disappears.
-CI runs it in the default static (`--no-ai`) mode, which is deterministic.
+F1, severity mismatches, execution failures and the false-positive rate on clean projects) and
+**exits non-zero when any aspect's precision or recall drops below the baseline**, an aspect starts
+failing, or a baselined aspect disappears. CI runs it in the default static (`--no-ai`) mode, which
+is deterministic, and adds the table to the job summary.
 
 Each fixture in `eval/fixtures/<scenario>/` is a mini project plus its annotations:
 
@@ -1985,12 +1986,24 @@ eval/fixtures/security-secrets/
 
 A reported issue matches an annotation of the same aspect when the `file` is equal, the `line` is
 within `--line-tolerance` (default 2) and the message contains `messageIncludes` (each only when
-given). Every reported issue that matches no annotation counts as a false positive, so a fixture
-with an empty `issues` list (like `clean-project`) guards against noise. Annotate what a reviewer
-_should_ flag, not what the tool currently reports: known misses stay in the baseline as false
-negatives and show up as an improvement once fixed. Aspects that need Docker are not supported in
-the corpus. To add a fixture, create the directory, run `npm run eval -- --verbose --fixture
-<name>` to check the matches, then refresh the baseline with `--update-baseline` and commit both.
+given). Every reported issue that matches no annotation counts as a false positive. A fixture with
+an empty `issues` list is a **clean project** (`clean-library`, `clean-node-api`, `clean-react-app`,
+`clean-project`): realistic, well-written code on which every listed aspect must stay silent. The
+`Clean FP` column shows each aspect's false positives over the clean projects it ran on (`0/3`).
+Annotate what a reviewer _should_ flag, not what the tool currently reports: known misses stay in
+the baseline as false negatives and show up as an improvement once fixed.
+
+**PR-mode scenarios.** A fixture with a `base/` directory next to `project/` runs in PR mode:
+`base/` is committed on `main`, `project/` on top of it as the PR commit (message `commitMessage`,
+default `feat: change`), and each finding is classified against the diff like the diff-aware gate
+does. An annotation may require that classification with `"diff": "in-diff"` or
+`"diff": "pre-existing"`. PR-mode metrics are keyed `<aspect>@pr`, so they are tracked apart from
+the full-audit numbers.
+
+Every PR-relevant aspect that can run in the corpus (no Docker, no locally installed tooling, no
+required AI) must have a fixture; `src/eval/evalCoverage.consistency.test.ts` fails otherwise. To
+add a fixture, create the directory, run `npm run eval -- --verbose --fixture <name>` to check the
+matches, then refresh the baseline with `--update-baseline` and commit both.
 
 ### Output Formats
 

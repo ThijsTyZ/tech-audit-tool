@@ -1,0 +1,15 @@
+{
+  "description": "PR-mode scenario: the PR changes pricing.ts, a complex file that also changed in the base commit, so it is above the median in churn and complexity. labels.ts changes as often but is simple; the other files changed once. Only pricing.ts is a hotspot.",
+  "aspects": [
+    "risk-hotspot-map"
+  ],
+  "commitMessage": "fix: round VAT per line (#7)",
+  "issues": [
+    {
+      "aspect": "risk-hotspot-map",
+      "file": "src/pricing.ts",
+      "messageIncludes": "Risk hotspot",
+      "note": "Complex and frequently changed"
+    }
+  ]
+}
