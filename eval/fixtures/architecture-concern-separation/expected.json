@@ -1,0 +1,34 @@
+{
+  "description": "Components that fetch data themselves, an exported mutable variable, global state on window, and three state libraries mixed (Redux, Context and Zustand). src/hooks/useOrders.ts and src/services/orderApi.ts are the right homes for data access and must not be flagged.",
+  "aspects": [
+    "concern-separation"
+  ],
+  "issues": [
+    {
+      "aspect": "concern-separation",
+      "file": "src/components/OrderList.tsx",
+      "line": 10,
+      "messageIncludes": "API call directly in component",
+      "note": "Component fetches its own data"
+    },
+    {
+      "aspect": "concern-separation",
+      "file": "src/components/OrderList.tsx",
+      "line": 4,
+      "messageIncludes": "Exported mutable",
+      "note": "export let"
+    },
+    {
+      "aspect": "concern-separation",
+      "file": "src/components/OrderList.tsx",
+      "line": 12,
+      "messageIncludes": "window/globalThis",
+      "note": "Global state on window"
+    },
+    {
+      "aspect": "concern-separation",
+      "messageIncludes": "Mixed state management",
+      "note": "Redux, Context and Zustand side by side"
+    }
+  ]
+}

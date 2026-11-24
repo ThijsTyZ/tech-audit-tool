@@ -1,0 +1,42 @@
+{
+  "description": "N+1 queries in a for-of loop and in a forEach callback, a lazy relation awaited per loop item, and full-entity fetches without field scoping. src/batched.ts loads the same data with one scoped query and must not be flagged.",
+  "aspects": [
+    "orm-anti-patterns"
+  ],
+  "issues": [
+    {
+      "aspect": "orm-anti-patterns",
+      "file": "src/users.ts",
+      "line": 6,
+      "messageIncludes": "N+1",
+      "note": "Query per iteration of a for-of loop"
+    },
+    {
+      "aspect": "orm-anti-patterns",
+      "file": "src/users.ts",
+      "line": 13,
+      "messageIncludes": "N+1",
+      "note": "Query per forEach callback"
+    },
+    {
+      "aspect": "orm-anti-patterns",
+      "file": "src/users.ts",
+      "line": 20,
+      "note": "Lazy relation resolved per loop item"
+    },
+    {
+      "aspect": "orm-anti-patterns",
+      "file": "src/users.ts",
+      "line": 27,
+      "messageIncludes": "field scoping",
+      "note": "findMany without select"
+    },
+    {
+      "aspect": "orm-anti-patterns",
+      "file": "src/users.ts",
+      "line": 31,
+      "messageIncludes": "field scoping",
+      "note": "findFirst without select"
+    }
+  ]
+}

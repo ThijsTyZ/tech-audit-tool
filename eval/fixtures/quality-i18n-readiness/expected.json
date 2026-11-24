@@ -1,0 +1,40 @@
+{
+  "description": "A react-i18next app with hardcoded UI text and attribute text, a translation key missing from the locales, a key no code uses, and a locale missing a key. src/Header.tsx routes all text through t() and must not be flagged.",
+  "aspects": [
+    "i18n-readiness"
+  ],
+  "issues": [
+    {
+      "aspect": "i18n-readiness",
+      "file": "src/Cart.tsx",
+      "line": 8,
+      "messageIncludes": "Shopping basket",
+      "note": "Hardcoded heading text"
+    },
+    {
+      "aspect": "i18n-readiness",
+      "file": "src/Cart.tsx",
+      "line": 9,
+      "messageIncludes": "Discount code",
+      "note": "Hardcoded aria-label"
+    },
+    {
+      "aspect": "i18n-readiness",
+      "file": "src/Cart.tsx",
+      "line": 10,
+      "messageIncludes": "cart.checkout",
+      "note": "Key used in code but missing from the locales"
+    },
+    {
+      "aspect": "i18n-readiness",
+      "file": "src/locales/en.json",
+      "messageIncludes": "legacy.banner",
+      "note": "Key in the locales that no code uses"
+    },
+    {
+      "aspect": "i18n-readiness",
+      "messageIncludes": "Locale \"nl\" is missing",
+      "note": "nl lacks cart.empty"
+    }
+  ]
+}

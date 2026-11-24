@@ -15,8 +15,13 @@ const callbackLoopPattern = /\.(?:forEach|map|filter|reduce|flatMap|some|every|f
 const emptyFindPattern = /\.find\s*\(\s*\{\s*\}\s*\)/;
 const findAllPattern = /\.findAll\s*\(\s*\)/;
 const selectAllPattern = /SELECT\s+\*\s+FROM\s+(?!.*\bLIMIT\b)/i;
-const syncFsPattern =
-  /fs\.(?:readFileSync|writeFileSync|appendFileSync|mkdirSync|readdirSync)\s*\(/;
+// Also matches a named import called directly, not only a call through the fs module.
+const syncFsPattern = /\b(?:readFileSync|writeFileSync|appendFileSync|mkdirSync|readdirSync)\s*\(/;
+/** A variable initialised with a string literal. */
+const stringInitializedVariablePattern = /\b(?:let|var)\s+(\w+)\s*=\s*['"`]/g;
+/** A variable annotated as a string. */
+const stringTypedVariablePattern = /\b(?:let|var)\s+(\w+)\s*:\s*string\b/g;
+const stringLiteralStartPattern = /^['"`]/;
 const chattyApiPattern = /(?:fetch|axios\.(?:get|post|put|patch|delete))\s*\(/;
 
 interface LoopContext {
@@ -59,10 +64,26 @@ function checkJsonClone(trimmed: string, index: number, filePath: string): Audit
   return undefined;
 }
 
+/** Names of the variables a file declares as strings. */
+function collectStringVariables(content: string): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const pattern of [stringInitializedVariablePattern, stringTypedVariablePattern]) {
+    for (const match of content.matchAll(pattern)) {
+      if (match[1] !== undefined) names.add(match[1]);
+    }
+  }
+  return names;
+}
+
+/**
+ * Flags `x += ...` in a loop only when it builds a string: `x` was declared as a string, or the
+ * appended value is a string literal. Numeric accumulation (`count += items.length`) is fine.
+ */
 function checkStringConcatInLoop(
   trimmed: string,
   index: number,
   isInsideLoop: boolean,
+  stringVariables: ReadonlySet<string>,
   filePath: string,
 ): AuditIssue | undefined {
   if (!isInsideLoop || !trimmed.includes('+=')) return undefined;
@@ -71,8 +92,9 @@ function checkStringConcatInLoop(
   if (!concatMatch) return undefined;
 
   const afterOperator = trimmed.slice(trimmed.indexOf('+=') + 2).trim();
-  const isLikelyNumeric = /^\d+(?:\s*;)?\s*$/.test(afterOperator);
-  if (isLikelyNumeric) return undefined;
+  const isStringConcatenation =
+    stringVariables.has(concatMatch[1] ?? '') || stringLiteralStartPattern.test(afterOperator);
+  if (!isStringConcatenation) return undefined;
 
   return {
     severity: 'low',
@@ -126,6 +148,7 @@ function analyzeFile(content: string, filePath: string): ReadonlyArray<AuditIssu
   const lines = content.split('\n');
   let overallBraceDepth = 0;
   const loopStack: Array<LoopContext> = [];
+  const stringVariables = collectStringVariables(content);
 
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
@@ -142,7 +165,13 @@ function analyzeFile(content: string, filePath: string): ReadonlyArray<AuditIssu
     const jsonIssue = checkJsonClone(trimmed, index, filePath);
     if (jsonIssue) issues.push(jsonIssue);
 
-    const concatIssue = checkStringConcatInLoop(trimmed, index, isInsideLoop, filePath);
+    const concatIssue = checkStringConcatInLoop(
+      trimmed,
+      index,
+      isInsideLoop,
+      stringVariables,
+      filePath,
+    );
     if (concatIssue) issues.push(concatIssue);
 
     // Fetch-all without pagination

@@ -1,0 +1,57 @@
+{
+  "description": "A product card with an image without alt text, a clickable div without role or keyboard handler, a positive tabIndex, a link with onClick but no href, an unlabelled input, a skipped heading level and a removed focus outline. src/AccessibleCard.tsx and styles/focus.css do the same accessibly and must not be flagged.",
+  "aspects": [
+    "accessibility"
+  ],
+  "issues": [
+    {
+      "aspect": "accessibility",
+      "file": "src/ProductCard.tsx",
+      "line": 6,
+      "messageIncludes": "without alt",
+      "note": "Image without alt text"
+    },
+    {
+      "aspect": "accessibility",
+      "file": "src/ProductCard.tsx",
+      "line": 7,
+      "messageIncludes": "Clickable",
+      "note": "Clickable div"
+    },
+    {
+      "aspect": "accessibility",
+      "file": "src/ProductCard.tsx",
+      "line": 8,
+      "messageIncludes": "Positive tabIndex",
+      "note": "tabIndex 3"
+    },
+    {
+      "aspect": "accessibility",
+      "file": "src/ProductCard.tsx",
+      "line": 9,
+      "messageIncludes": "missing or empty href",
+      "note": "Link without href"
+    },
+    {
+      "aspect": "accessibility",
+      "file": "src/ProductCard.tsx",
+      "line": 10,
+      "messageIncludes": "without associated label",
+      "note": "Unlabelled input"
+    },
+    {
+      "aspect": "accessibility",
+      "file": "src/ProductCard.tsx",
+      "line": 5,
+      "messageIncludes": "h2 to h4",
+      "note": "Heading level skipped"
+    },
+    {
+      "aspect": "accessibility",
+      "file": "styles/card.css",
+      "line": 2,
+      "messageIncludes": "Focus outline removed",
+      "note": "Focus outline removed"
+    }
+  ]
+}

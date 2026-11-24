@@ -38,6 +38,44 @@ describe('PrivacyPatternsAspect', () => {
     expect(result.issues.some((issue) => issue.message.includes('PII in console.log'))).toBe(true);
   });
 
+  it('should not take log text that mentions an e-mail for logged PII', async () => {
+    const context = mockContext(['src/notify.ts'], {
+      'src/notify.ts': "console.info('Password reset email sent', { userId });",
+    });
+    const result = await aspect.run(context);
+    expect(result.issues).toEqual([]);
+  });
+
+  it('should detect PII interpolated into an error message', async () => {
+    const context = mockContext(['src/account.ts'], {
+      // eslint-disable-next-line no-template-curly-in-string
+      'src/account.ts': 'throw new Error(`Weak password for ${account.email}`);',
+    });
+    const result = await aspect.run(context);
+    expect(result.issues.map((issue) => issue.message)).toEqual(['PII in error messages detected']);
+  });
+
+  it('should not flag an error message that only names a field', async () => {
+    const context = mockContext(['src/account.ts'], {
+      'src/account.ts': "throw new Error('Invalid email address');",
+    });
+    const result = await aspect.run(context);
+    expect(result.issues).toEqual([]);
+  });
+
+  it('should not flag tracking and cookies gated on consent', async () => {
+    const context = mockContext(['src/analytics.ts'], {
+      'src/analytics.ts': [
+        "if (hasConsent('analytics')) {",
+        "  gtag('event', 'sign_up');",
+        "  document.cookie = 'returning=1';",
+        '}',
+      ].join('\n'),
+    });
+    const result = await aspect.run(context);
+    expect(result.issues).toEqual([]);
+  });
+
   it('should detect sensitive data in localStorage', async () => {
     const context = mockContext(['src/auth.ts'], {
       'src/auth.ts': "localStorage.setItem('user', JSON.stringify(userData));",

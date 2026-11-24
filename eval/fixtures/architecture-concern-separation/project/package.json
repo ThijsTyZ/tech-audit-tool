@@ -1,0 +1,11 @@
+{
+  "name": "architecture-concern-separation",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@reduxjs/toolkit": "^2.0.0",
+    "react": "^19.0.0",
+    "react-redux": "^9.0.0",
+    "zustand": "^5.0.0"
+  }
+}

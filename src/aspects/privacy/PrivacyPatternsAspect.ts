@@ -18,6 +18,35 @@ interface PrivacyPattern {
   readonly severity: Severity;
   readonly recommendation: string;
   readonly scoreDeduction: number;
+  /**
+   * Tests the line with the text of its string literals removed (template interpolations
+   * kept), so a message that merely mentions "email" is not taken for logged PII.
+   */
+  readonly isMatchedOnCodeOnly?: boolean;
+  /** Not reported when a consent check appears on the line or the few lines before it. */
+  readonly isSkippedWhenConsentChecked?: boolean;
+}
+
+/** Lines above a tracking call or cookie write searched for a consent check. */
+const consentLookbackLines = 4;
+const consentCheckPattern = /consent/i;
+const quotedStringPattern = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g;
+const templateLiteralPattern = /`(?:\\.|[^`\\])*`/g;
+const templateInterpolationPattern = /\$\{[^}]*\}/g;
+
+function stripStringLiteralText(line: string): string {
+  return line
+    .replaceAll(quotedStringPattern, "''")
+    .replaceAll(
+      templateLiteralPattern,
+      (template) => `\`${(template.match(templateInterpolationPattern) ?? []).join('')}\``,
+    );
+}
+
+function hasConsentCheckNearby(lines: ReadonlyArray<string>, index: number): boolean {
+  return lines
+    .slice(Math.max(0, index - consentLookbackLines), index + 1)
+    .some((line) => consentCheckPattern.test(line));
 }
 
 const privacyPatterns: ReadonlyArray<PrivacyPattern> = [
@@ -25,6 +54,7 @@ const privacyPatterns: ReadonlyArray<PrivacyPattern> = [
     name: 'PII in console.log',
     regex:
       /console\.(?:log|info|debug|warn|error)\s*\(.*(?:email|password|ssn|creditCard|credit_card|phone|phoneNumber|phone_number|socialSecurity|dateOfBirth|date_of_birth)/i,
+    isMatchedOnCodeOnly: true,
     severity: 'high',
     recommendation:
       'Never log personally identifiable information (PII). Remove PII from log statements or use a structured logger with PII redaction.',
@@ -43,6 +73,7 @@ const privacyPatterns: ReadonlyArray<PrivacyPattern> = [
     name: 'Tracking without consent check',
     regex:
       /(?:ga\s*\(|gtag\s*\(|fbq\s*\(|_paq\.push\s*\(|analytics\.track\s*\(|mixpanel\.track\s*\()/,
+    isSkippedWhenConsentChecked: true,
     severity: 'medium',
     recommendation:
       'Ensure tracking/analytics calls are gated behind user consent. Check for consent management before sending analytics events.',
@@ -51,6 +82,7 @@ const privacyPatterns: ReadonlyArray<PrivacyPattern> = [
   {
     name: 'Cookie set without consent',
     regex: /document\.cookie\s*=/,
+    isSkippedWhenConsentChecked: true,
     severity: 'medium',
     recommendation:
       'Check for user consent before setting cookies, especially for tracking purposes. Use a cookie consent library.',
@@ -60,6 +92,7 @@ const privacyPatterns: ReadonlyArray<PrivacyPattern> = [
     name: 'PII in error messages',
     regex:
       /(?:throw\s+new\s+Error|reject)\s*\(.*(?:email|password|phone|ssn|creditCard|credit_card)/i,
+    isMatchedOnCodeOnly: true,
     severity: 'medium',
     recommendation:
       'Avoid including PII in error messages. Use generic error messages and log details separately with PII redaction.',
@@ -90,20 +123,24 @@ function scanFileForPrivacy(
       continue;
     }
 
+    const codeOnly = stripStringLiteralText(trimmed);
     for (const pattern of privacyPatterns) {
-      if (pattern.regex.test(trimmed)) {
-        findings.push({
-          issue: {
-            severity: pattern.severity,
-            message: `${pattern.name} detected`,
-            filePath: relativePath,
-            line: index + 1,
-            snippet: trimmed.slice(0, 120),
-            recommendation: pattern.recommendation,
-          },
-          deduction: pattern.scoreDeduction,
-        });
+      const target = pattern.isMatchedOnCodeOnly === true ? codeOnly : trimmed;
+      if (!pattern.regex.test(target)) continue;
+      if (pattern.isSkippedWhenConsentChecked === true && hasConsentCheckNearby(lines, index)) {
+        continue;
       }
+      findings.push({
+        issue: {
+          severity: pattern.severity,
+          message: `${pattern.name} detected`,
+          filePath: relativePath,
+          line: index + 1,
+          snippet: trimmed.slice(0, 120),
+          recommendation: pattern.recommendation,
+        },
+        deduction: pattern.scoreDeduction,
+      });
     }
   }
 

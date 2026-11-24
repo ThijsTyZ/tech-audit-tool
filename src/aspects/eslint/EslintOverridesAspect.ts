@@ -28,13 +28,13 @@ export class EslintOverridesAspect implements AuditAspect {
       penalty: 5,
     },
     {
-      pattern: /\/\/\s*eslint-disable-line/g,
+      pattern: /\/\/\s*eslint-disable-line\b([^\n]*)/g,
       type: 'eslint-disable-line',
       severity: 'high' as const,
       penalty: 5,
     },
     {
-      pattern: /\/\/\s*eslint-disable-next-line/g,
+      pattern: /\/\/\s*eslint-disable-next-line\b([^\n]*)/g,
       type: 'eslint-disable-next-line',
       severity: 'medium' as const,
       penalty: 2,
@@ -159,7 +159,9 @@ export class EslintOverridesAspect implements AuditAspect {
         pattern.lastIndex = 0;
         const match = pattern.exec(line);
         if (match) {
-          const specificRule = match[1] ? ` (${match[1].trim()})` : '';
+          // The disabled rules, without the `-- reason` justification that may follow them.
+          const ruleList = (match[1] ?? '').split(/\s*--\s/)[0]?.trim() ?? '';
+          const specificRule = ruleList === '' ? '' : ` (${ruleList})`;
           const isDisableAll = type.includes('(all)');
 
           // Check if the disable comment includes a justification (-- reason syntax)

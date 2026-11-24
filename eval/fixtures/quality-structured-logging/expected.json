@@ -1,0 +1,36 @@
+{
+  "description": "A pino-based Express service with console.log left in, console.warn next to the structured logger, a logged e-mail address, and a request handler that logs without a request ID. src/payments.ts and the CLI seed script log properly and must not be flagged.",
+  "aspects": [
+    "structured-logging-quality"
+  ],
+  "issues": [
+    {
+      "aspect": "structured-logging-quality",
+      "file": "src/signup.ts",
+      "line": 9,
+      "messageIncludes": "console.log",
+      "note": "console.log in production code"
+    },
+    {
+      "aspect": "structured-logging-quality",
+      "file": "src/signup.ts",
+      "line": 10,
+      "messageIncludes": "PII",
+      "note": "E-mail address logged"
+    },
+    {
+      "aspect": "structured-logging-quality",
+      "file": "src/signup.ts",
+      "line": 14,
+      "messageIncludes": "console.warn",
+      "note": "console.warn despite pino"
+    },
+    {
+      "aspect": "structured-logging-quality",
+      "file": "src/routes.ts",
+      "line": 7,
+      "messageIncludes": "correlation",
+      "note": "Handler logs without a request ID"
+    }
+  ]
+}

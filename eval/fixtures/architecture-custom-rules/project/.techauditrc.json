@@ -1,0 +1,30 @@
+{
+  "customRules": [
+    {
+      "id": "no-legacy-imports",
+      "type": "forbiddenImport",
+      "message": "Do not import from the legacy module",
+      "imports": ["src/legacy/**"],
+      "exclude": ["src/legacy/**"]
+    },
+    {
+      "id": "no-moment",
+      "type": "forbiddenPattern",
+      "message": "Use Intl or date-fns instead of moment",
+      "pattern": "from ['\\\"]moment['\\\"]"
+    },
+    {
+      "id": "require-security-policy",
+      "type": "requiredFile",
+      "message": "Every service needs a SECURITY.md",
+      "path": "SECURITY.md"
+    },
+    {
+      "id": "small-route-files",
+      "type": "maxFileLines",
+      "message": "Route files must stay under 12 lines",
+      "maxLines": 12,
+      "files": ["src/routes/**"]
+    }
+  ]
+}
