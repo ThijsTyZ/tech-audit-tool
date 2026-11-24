@@ -51,6 +51,55 @@ interface PnpmLockfileWithPackages {
 // compiled output) and therefore trigger depcheck false positives.
 const implicitlyUsedPackages: ReadonlyArray<string> = ['tslib'];
 
+/**
+ * Command names of popular packages whose binary is not called like the package. depcheck reads
+ * binaries from `node_modules`, so in a checkout without an install it cannot tell that a
+ * script running `tsc` uses `typescript`.
+ */
+const binaryNameByPackage: Readonly<Record<string, ReadonlyArray<string>>> = {
+  typescript: ['tsc', 'tsserver'],
+  '@biomejs/biome': ['biome'],
+  '@playwright/test': ['playwright'],
+  '@angular/cli': ['ng'],
+  '@vue/cli-service': ['vue-cli-service'],
+  '@changesets/cli': ['changeset'],
+  '@storybook/cli': ['storybook', 'sb'],
+  'npm-run-all': ['npm-run-all', 'run-s', 'run-p'],
+  'npm-run-all2': ['npm-run-all', 'run-s', 'run-p'],
+};
+
+function binaryNamesOf(packageName: string): ReadonlyArray<string> {
+  const knownNames = binaryNameByPackage[packageName];
+  if (knownNames !== undefined) return knownNames;
+  // An unscoped package's binary is usually its own name; a scoped one's its last segment.
+  return [packageName.slice(packageName.lastIndexOf('/') + 1)];
+}
+
+function escapeRegExp(value: string): string {
+  return value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+}
+
+/** Whether one of the package's binaries is run by a package.json script. */
+function isRunByScript(packageName: string, scripts: ReadonlyArray<string>): boolean {
+  return binaryNamesOf(packageName).some((binaryName) => {
+    const commandPattern = new RegExp(
+      String.raw`(?:^|[\s;&|(])${escapeRegExp(binaryName)}(?:$|[\s;&|)])`,
+    );
+    return scripts.some((script) => commandPattern.test(script));
+  });
+}
+
+function parseScripts(packageJsonContent: string | undefined): ReadonlyArray<string> {
+  if (packageJsonContent === undefined) return [];
+  try {
+    const { scripts } = JSON.parse(packageJsonContent) as { readonly scripts?: unknown };
+    if (typeof scripts !== 'object' || scripts === null) return [];
+    return Object.values(scripts).filter((script): script is string => typeof script === 'string');
+  } catch {
+    return [];
+  }
+}
+
 const ignoredDirectoryPatterns: ReadonlyArray<string> = [
   'dist',
   'build',
@@ -350,22 +399,29 @@ async function checkUnusedDependencies(
     return 0;
   }
 
-  const unusedProduction = depcheckResults.dependencies.toSorted((first, second) =>
-    first.localeCompare(second),
-  );
-  const unusedDevelopment = depcheckResults.devDependencies.toSorted((first, second) =>
-    first.localeCompare(second),
-  );
-  if (unusedProduction.length === 0 && unusedDevelopment.length === 0) {
-    detailLines.push('No unused dependencies detected (depcheck).');
-    return 0;
-  }
-
   let packageJsonContent: string | undefined;
   try {
     packageJsonContent = await context.readFile('package.json');
   } catch {
     // Line numbers are a nice-to-have; issues are still reported without them.
+  }
+
+  // depcheck misses packages used only through their binary when nothing is installed, and
+  // the TypeScript compiler when only tsconfig.json refers to it.
+  const scripts = parseScripts(packageJsonContent);
+  const hasTsconfig = await context.fileExists('tsconfig.json');
+  const isUnused = (packageName: string): boolean =>
+    !isRunByScript(packageName, scripts) && !(packageName === 'typescript' && hasTsconfig);
+
+  const unusedProduction = depcheckResults.dependencies
+    .filter((packageName) => isUnused(packageName))
+    .toSorted((first, second) => first.localeCompare(second));
+  const unusedDevelopment = depcheckResults.devDependencies
+    .filter((packageName) => isUnused(packageName))
+    .toSorted((first, second) => first.localeCompare(second));
+  if (unusedProduction.length === 0 && unusedDevelopment.length === 0) {
+    detailLines.push('No unused dependencies detected (depcheck).');
+    return 0;
   }
 
   const createIssue = (packageName: string, isProduction: boolean): AuditIssue => {

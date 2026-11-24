@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "generatedAt": "2026-11-01T00:00:00.000Z",
+  "outputDirectory": "web-build",
+  "totalBytes": 4050,
+  "groups": {
+    "main::assets/main-*.js": 3000,
+    "vendor::assets/vendor-*.js": 1026
+  }
+}
