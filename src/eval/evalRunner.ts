@@ -1,13 +1,16 @@
 import fastGlob from 'fast-glob';
-import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { cp, mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 import { type EvalFixture } from './evalCorpus';
 import { type FixtureMatchResult, type ReportedIssue, matchFixtureIssues } from './evalScoring';
 import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
+import { classifyIssue, loadChangedLineRanges } from '../core/DiffAwareness';
 import { type AiService } from '../services/AiService';
 import { type AspectId, type AuditIssue } from '../types';
 
@@ -20,6 +23,94 @@ export interface EvalRunOptions {
 
 export interface FixtureRunResult extends FixtureMatchResult {
   readonly fixture: string;
+}
+
+const execFileAsync = promisify(execFile);
+
+/** Branch holding a PR-mode scenario's base commit; the head commit sits on a branch off it. */
+const pullRequestBaseBranch = 'main';
+
+/** Suffix of the metrics key of an aspect evaluated in a PR-mode scenario, e.g. `secrets@pr`. */
+export const pullRequestMetricsSuffix = '@pr';
+
+async function runGit(repositoryRoot: string, gitArguments: ReadonlyArray<string>): Promise<void> {
+  await execFileAsync(
+    'git',
+    [
+      '-c',
+      'user.name=tech-audit eval',
+      '-c',
+      'user.email=eval@tech-audit.invalid',
+      '-c',
+      'commit.gpgsign=false',
+      '-c',
+      'core.hooksPath=/dev/null',
+      ...gitArguments,
+    ],
+    { cwd: repositoryRoot },
+  );
+}
+
+async function removeAllButGit(directory: string): Promise<void> {
+  for (const entry of await readdir(directory)) {
+    if (entry !== '.git') await rm(path.join(directory, entry), { recursive: true, force: true });
+  }
+}
+
+/**
+ * Turns `projectRoot` into a repository whose `main` branch holds the fixture's base and whose
+ * checked-out branch adds the fixture's project on top, as one PR commit.
+ */
+async function createPullRequestRepository(
+  fixture: EvalFixture,
+  baseDirectory: string,
+  projectRoot: string,
+): Promise<void> {
+  await cp(baseDirectory, projectRoot, { recursive: true });
+  await runGit(projectRoot, ['init', '--quiet', `--initial-branch=${pullRequestBaseBranch}`]);
+  await runGit(projectRoot, ['add', '--all']);
+  await runGit(projectRoot, ['commit', '--quiet', '--allow-empty', '--message', 'chore: base']);
+  await runGit(projectRoot, ['checkout', '--quiet', '-b', 'feature/eval']);
+  await removeAllButGit(projectRoot);
+  await cp(fixture.projectDirectory, projectRoot, { recursive: true });
+  await runGit(projectRoot, ['add', '--all']);
+  await runGit(projectRoot, ['commit', '--quiet', '--allow-empty', '--message', 'feat: change']);
+}
+
+/** Marks each PR-mode finding as on changed or untouched code, as the diff-aware gate sees it. */
+async function classifyFindings(
+  reported: ReadonlyArray<ReportedIssue>,
+  context: FileSystemAuditContext,
+): Promise<ReadonlyArray<ReportedIssue>> {
+  const ranges = await loadChangedLineRanges(context);
+  return reported.map((finding) => ({
+    ...finding,
+    classification:
+      ranges === undefined
+        ? 'pre-existing'
+        : classifyIssue(finding.issue, ranges, context.projectRoot, finding.aspect),
+  }));
+}
+
+function toPullRequestKey(aspect: AspectId): AspectId {
+  return `${aspect}${pullRequestMetricsSuffix}` as AspectId;
+}
+
+function withPullRequestKeys(result: FixtureMatchResult): FixtureMatchResult {
+  const rename = toPullRequestKey;
+  return {
+    countsByAspect: new Map(
+      [...result.countsByAspect].map(([aspect, counts]) => [rename(aspect), counts]),
+    ),
+    falsePositives: result.falsePositives.map((issue) => ({
+      ...issue,
+      aspect: rename(issue.aspect),
+    })),
+    falseNegatives: result.falseNegatives.map((issue) => ({
+      ...issue,
+      aspect: rename(issue.aspect),
+    })),
+  };
 }
 
 function toRelativePath(filePath: string, projectRoot: string): string {
@@ -78,6 +169,10 @@ async function runAspect(
  * Runs a fixture's aspects on a throw-away copy of its mini project. The copy
  * lives outside any git repository, so git-backed checks (history scans,
  * hooks) see the fixture alone instead of the repository hosting the corpus.
+ *
+ * A PR-mode scenario (a fixture with a base) runs in PR mode on a fresh repository
+ * holding the base and the PR commit; each finding is classified against the diff and
+ * the metrics are keyed `<aspect>@pr`.
  */
 export async function runFixture(
   fixture: EvalFixture,
@@ -92,7 +187,10 @@ export async function runFixture(
   const workDirectory = await mkdtemp(path.join(os.tmpdir(), 'tech-audit-eval-'));
   const projectRoot = path.join(workDirectory, fixture.name);
   try {
-    await cp(fixture.projectDirectory, projectRoot, { recursive: true });
+    const { baseDirectory } = fixture;
+    await (baseDirectory === undefined
+      ? cp(fixture.projectDirectory, projectRoot, { recursive: true })
+      : createPullRequestRepository(fixture, baseDirectory, projectRoot));
     const files = await fastGlob(['**/*'], {
       cwd: projectRoot,
       ignore: ['**/node_modules/**', '**/.git/**'],
@@ -106,6 +204,7 @@ export async function runFixture(
       options.aiService,
       projectRoot,
       config,
+      baseDirectory === undefined ? undefined : pullRequestBaseBranch,
     );
 
     const reported: Array<ReportedIssue> = [];
@@ -113,10 +212,20 @@ export async function runFixture(
       reported.push(...(await runAspect(aspect, context)));
     }
 
+    const findings =
+      baseDirectory === undefined ? reported : await classifyFindings(reported, context);
     const expected = fixture.issues.filter((issue) => aspectIds.includes(issue.aspect));
+    const result = matchFixtureIssues(
+      fixture.name,
+      aspectIds,
+      expected,
+      findings,
+      options.lineTolerance,
+      fixture.issues.length === 0,
+    );
     return {
       fixture: fixture.name,
-      ...matchFixtureIssues(fixture.name, aspectIds, expected, reported, options.lineTolerance),
+      ...(baseDirectory === undefined ? result : withPullRequestKeys(result)),
     };
   } finally {
     await rm(workDirectory, { recursive: true, force: true });
