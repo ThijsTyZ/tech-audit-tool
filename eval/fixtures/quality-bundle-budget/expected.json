@@ -1,0 +1,33 @@
+{
+  "description": "A build output whose main chunk is over its budget and grew 50% since the baseline, a total over budget, and a budget whose pattern matches no asset. The vendor chunk is within budget and unchanged and must not be flagged.",
+  "aspects": [
+    "bundle-budget"
+  ],
+  "issues": [
+    {
+      "aspect": "bundle-budget",
+      "messageIncludes": "Bundle budget exceeded: 'main'",
+      "note": "main is over its 4KB budget"
+    },
+    {
+      "aspect": "bundle-budget",
+      "messageIncludes": "Total bundle budget exceeded",
+      "note": "All assets over the 5KB total"
+    },
+    {
+      "aspect": "bundle-budget",
+      "messageIncludes": "'styles' matches no assets",
+      "note": "No CSS in the build"
+    },
+    {
+      "aspect": "bundle-budget",
+      "messageIncludes": "Bundle regression: 'main'",
+      "note": "main grew from about 3KB to 5KB"
+    },
+    {
+      "aspect": "bundle-budget",
+      "messageIncludes": "Bundle regression: total",
+      "note": "Total grew more than 10%"
+    }
+  ]
+}
