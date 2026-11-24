@@ -1,0 +1,24 @@
+{
+  "description": "PR-mode scenario: the PR removes an OpenAPI path, removes a GraphQL field and makes a nullable GraphQL argument required. Adding the optional Order.note field is not breaking and must not be flagged.",
+  "aspects": [
+    "api-contract-validation"
+  ],
+  "commitMessage": "feat!: simplify the order API (#42)",
+  "issues": [
+    {
+      "aspect": "api-contract-validation",
+      "messageIncludes": "removed path \"/refunds\"",
+      "note": "OpenAPI path removed"
+    },
+    {
+      "aspect": "api-contract-validation",
+      "messageIncludes": "field \"Order.total\" was removed",
+      "note": "GraphQL field removed"
+    },
+    {
+      "aspect": "api-contract-validation",
+      "messageIncludes": "orders(status)\" changed from nullable",
+      "note": "Argument made required"
+    }
+  ]
+}

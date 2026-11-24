@@ -74,7 +74,13 @@ async function createPullRequestRepository(
   await removeAllButGit(projectRoot);
   await cp(fixture.projectDirectory, projectRoot, { recursive: true });
   await runGit(projectRoot, ['add', '--all']);
-  await runGit(projectRoot, ['commit', '--quiet', '--allow-empty', '--message', 'feat: change']);
+  await runGit(projectRoot, [
+    'commit',
+    '--quiet',
+    '--allow-empty',
+    '--message',
+    fixture.commitMessage ?? 'feat: change',
+  ]);
 }
 
 /** Marks each PR-mode finding as on changed or untouched code, as the diff-aware gate sees it. */

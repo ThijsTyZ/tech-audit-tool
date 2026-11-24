@@ -10,6 +10,15 @@ import {
   type AspectId,
 } from '../../types';
 
+/** ` (rule-a, rule-b)` for the rules a disable comment names, without its `-- reason`. */
+function describeDisabledRules(ruleText: string): string {
+  const justificationIndex = ruleText.indexOf('--');
+  const ruleList = (
+    justificationIndex === -1 ? ruleText : ruleText.slice(0, justificationIndex)
+  ).trim();
+  return ruleList === '' ? '' : ` (${ruleList})`;
+}
+
 export class EslintOverridesAspect implements AuditAspect {
   public readonly id = 'eslint-overrides' as AspectId;
   public readonly name = 'ESLint Overrides';
@@ -159,9 +168,7 @@ export class EslintOverridesAspect implements AuditAspect {
         pattern.lastIndex = 0;
         const match = pattern.exec(line);
         if (match) {
-          // The disabled rules, without the `-- reason` justification that may follow them.
-          const ruleList = (match[1] ?? '').split(/\s*--\s/)[0]?.trim() ?? '';
-          const specificRule = ruleList === '' ? '' : ` (${ruleList})`;
+          const specificRule = describeDisabledRules(match[1] ?? '');
           const isDisableAll = type.includes('(all)');
 
           // Check if the disable comment includes a justification (-- reason syntax)
