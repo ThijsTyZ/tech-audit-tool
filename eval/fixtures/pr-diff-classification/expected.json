@@ -1,0 +1,31 @@
+{
+  "description": "PR-mode scenario: the PR replaces evaluateDiscount (an eval() sink) with parseOrder in orders.ts. The FIXME and empty catch it adds are in the diff; the TODO it leaves untouched is pre-existing. The removed eval() and the untouched legacy.ts must not be reported by aspects that scan the diff only (error-handling, code-security), while todo-comments scans whole files. error-handling and code-security currently scan the raw diff text, so they report the removed eval() and diff-offset line numbers: tracked in #361.",
+  "aspects": [
+    "todo-comments",
+    "error-handling",
+    "code-security"
+  ],
+  "issues": [
+    {
+      "aspect": "todo-comments",
+      "file": "src/orders.ts",
+      "line": 7,
+      "diff": "in-diff",
+      "note": "FIXME added by the PR"
+    },
+    {
+      "aspect": "todo-comments",
+      "file": "src/orders.ts",
+      "line": 2,
+      "diff": "pre-existing",
+      "note": "TODO on an untouched line of a changed file"
+    },
+    {
+      "aspect": "error-handling",
+      "file": "src/orders.ts",
+      "line": 10,
+      "diff": "in-diff",
+      "note": "Empty catch block added by the PR"
+    }
+  ]
+}

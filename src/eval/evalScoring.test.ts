@@ -8,6 +8,7 @@ import {
   computeMetrics,
   findImprovements,
   findRegressions,
+  formatMetricsMarkdown,
   formatMetricsTable,
   matchFixtureIssues,
   mergeAspectCounts,
@@ -33,6 +34,8 @@ function metrics(precision: number, recall: number, executionFailures = 0): Aspe
     falseNegatives: 0,
     severityMismatches: 0,
     executionFailures,
+    cleanRuns: 0,
+    cleanFalsePositives: 0,
     precision,
     recall,
     f1: 1,
@@ -168,6 +171,44 @@ describe('matchFixtureIssues', () => {
       falseNegatives: 0,
       severityMismatches: 1,
       executionFailures: 1,
+      cleanRuns: 0,
+      cleanFalsePositives: 0,
+    });
+  });
+
+  it('counts every finding on a clean fixture as a clean false positive', () => {
+    const result = matchFixtureIssues(
+      'clean',
+      [secrets, pipeline],
+      [],
+      [reported(secrets, { filePath: 'a.ts' })],
+      undefined,
+      true,
+    );
+
+    expect(result.countsByAspect.get(secrets)).toMatchObject({
+      falsePositives: 1,
+      cleanRuns: 1,
+      cleanFalsePositives: 1,
+    });
+    expect(result.countsByAspect.get(pipeline)).toMatchObject({
+      cleanRuns: 1,
+      cleanFalsePositives: 0,
+    });
+  });
+
+  it('only matches a PR-mode annotation to a finding with the same diff classification', () => {
+    const result = matchFixtureIssues(
+      'pr',
+      [secrets],
+      [expected({ file: 'a.ts', line: 3, diff: 'in-diff' })],
+      [{ ...reported(secrets, { filePath: 'a.ts', line: 3 }), classification: 'pre-existing' }],
+    );
+
+    expect(result.countsByAspect.get(secrets)).toMatchObject({
+      truePositives: 0,
+      falsePositives: 1,
+      falseNegatives: 1,
     });
   });
 
@@ -213,6 +254,8 @@ describe('computeMetrics', () => {
         falseNegatives: 1,
         severityMismatches: 0,
         executionFailures: 0,
+        cleanRuns: 0,
+        cleanFalsePositives: 0,
       }),
     ).toMatchObject({ precision: 0.6667, recall: 0.6667, f1: 0.6667 });
   });
@@ -225,6 +268,8 @@ describe('computeMetrics', () => {
         falseNegatives: 0,
         severityMismatches: 0,
         executionFailures: 0,
+        cleanRuns: 0,
+        cleanFalsePositives: 0,
       }),
     ).toMatchObject({ precision: 1, recall: 1, f1: 1 });
   });
@@ -237,6 +282,8 @@ describe('computeMetrics', () => {
         falseNegatives: 1,
         severityMismatches: 0,
         executionFailures: 0,
+        cleanRuns: 0,
+        cleanFalsePositives: 0,
       }),
     ).toMatchObject({ precision: 0, recall: 0, f1: 0 });
   });
@@ -310,5 +357,36 @@ describe('formatMetricsTable', () => {
     expect(lines[2]).toMatch(/^pipeline\s+1\s+0\s+0\s+0\.25\s+1\.00/);
     expect(lines[3]).toMatch(/^secrets\s+1\s+0\s+0\s+1\.00\s+0\.50/);
     expect(new Set(lines.map((line) => line.length)).size).toBe(1);
+  });
+
+  it('shows the clean false positives per clean run, or a dash without clean runs', () => {
+    const table = formatMetricsTable(
+      new Map([
+        [secrets, { ...metrics(1, 1), cleanRuns: 3, cleanFalsePositives: 1 }],
+        [pipeline, metrics(1, 1)],
+      ]),
+    );
+    const lines = table.split('\n');
+
+    expect(lines[2]).toMatch(/^pipeline.*\s-$/);
+    expect(lines[3]).toMatch(/^secrets.*\s1\/3$/);
+  });
+});
+
+describe('formatMetricsMarkdown', () => {
+  it('renders a Markdown table sorted by aspect', () => {
+    const markdown = formatMetricsMarkdown(
+      new Map([
+        [secrets, metrics(1, 0.5)],
+        [pipeline, metrics(0.25, 1)],
+      ]),
+    );
+
+    expect(markdown.split('\n')).toEqual([
+      '| Aspect | TP | FP | FN | Precision | Recall | F1 | Sev≠ | Err | Clean FP |',
+      '| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+      '| `pipeline` | 1 | 0 | 0 | 0.25 | 1.00 | 1.00 | 0 | 0 | - |',
+      '| `secrets` | 1 | 0 | 0 | 1.00 | 0.50 | 1.00 | 0 | 0 | - |',
+    ]);
   });
 });

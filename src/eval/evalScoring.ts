@@ -1,4 +1,5 @@
 import { type ExpectedIssue } from './evalCorpus';
+import { type IssueClassification } from '../core/DiffAwareness';
 import { type AspectId, type AuditIssue } from '../types';
 
 /** Default number of lines a reported issue may be off from its annotation and still match. */
@@ -16,6 +17,10 @@ export interface AspectCounts {
   readonly severityMismatches: number;
   /** Reported issues flagging that the aspect itself failed to run. */
   readonly executionFailures: number;
+  /** Clean fixtures (no annotated issues at all) this aspect ran on. */
+  readonly cleanRuns: number;
+  /** False positives on those clean fixtures: the aspect's false-positive rate on good code. */
+  readonly cleanFalsePositives: number;
 }
 
 export interface AspectMetrics extends AspectCounts {
@@ -41,6 +46,8 @@ export interface FixtureMatchResult {
 export interface ReportedIssue {
   readonly aspect: AspectId;
   readonly issue: AuditIssue;
+  /** PR-mode scenarios only: where the finding sits relative to the PR diff. */
+  readonly classification?: IssueClassification;
 }
 
 export interface EvalBaseline {
@@ -59,6 +66,8 @@ const emptyCounts: AspectCounts = {
   falseNegatives: 0,
   severityMismatches: 0,
   executionFailures: 0,
+  cleanRuns: 0,
+  cleanFalsePositives: 0,
 };
 
 function addCounts(left: AspectCounts, right: Partial<AspectCounts>): AspectCounts {
@@ -68,6 +77,8 @@ function addCounts(left: AspectCounts, right: Partial<AspectCounts>): AspectCoun
     falseNegatives: left.falseNegatives + (right.falseNegatives ?? 0),
     severityMismatches: left.severityMismatches + (right.severityMismatches ?? 0),
     executionFailures: left.executionFailures + (right.executionFailures ?? 0),
+    cleanRuns: left.cleanRuns + (right.cleanRuns ?? 0),
+    cleanFalsePositives: left.cleanFalsePositives + (right.cleanFalsePositives ?? 0),
   };
 }
 
@@ -78,9 +89,13 @@ function addCounts(left: AspectCounts, right: Partial<AspectCounts>): AspectCoun
  */
 function matchDistance(
   expected: ExpectedIssue,
-  issue: AuditIssue,
+  reported: ReportedIssue,
   lineTolerance: number,
 ): number | undefined {
+  const { issue } = reported;
+  if (expected.diff !== undefined && reported.classification !== expected.diff) {
+    return undefined;
+  }
   if (expected.file !== undefined && issue.filePath?.replaceAll('\\', '/') !== expected.file) {
     return undefined;
   }
@@ -127,7 +142,7 @@ function assignMatches(
     findings
       .flatMap((reported, index) => {
         if (reported.aspect !== expected.aspect) return [];
-        const distance = matchDistance(expected, reported.issue, lineTolerance);
+        const distance = matchDistance(expected, reported, lineTolerance);
         return distance === undefined ? [] : [{ index, distance }];
       })
       .toSorted((left, right) => left.distance - right.distance || left.index - right.index)
@@ -159,7 +174,8 @@ function assignMatches(
  * annotations, one-to-one with the maximum number of matches (see
  * `assignMatches`). Unconsumed reports are false positives, unmatched
  * annotations false negatives. Execution failures are counted separately and
- * never treated as findings.
+ * never treated as findings. On a clean fixture (one that annotates no issues
+ * at all) every finding is also counted as a clean false positive.
  */
 export function matchFixtureIssues(
   fixture: string,
@@ -167,8 +183,10 @@ export function matchFixtureIssues(
   expectedIssues: ReadonlyArray<ExpectedIssue>,
   reportedIssues: ReadonlyArray<ReportedIssue>,
   lineTolerance: number = defaultLineTolerance,
+  isCleanFixture = false,
 ): FixtureMatchResult {
-  const counts = new Map<AspectId, AspectCounts>(aspects.map((aspect) => [aspect, emptyCounts]));
+  const initialCounts: AspectCounts = { ...emptyCounts, cleanRuns: isCleanFixture ? 1 : 0 };
+  const counts = new Map<AspectId, AspectCounts>(aspects.map((aspect) => [aspect, initialCounts]));
   const bump = (aspect: AspectId, delta: Partial<AspectCounts>): void => {
     counts.set(aspect, addCounts(counts.get(aspect) ?? emptyCounts, delta));
   };
@@ -206,7 +224,7 @@ export function matchFixtureIssues(
   const falsePositives: Array<UnmatchedIssue> = [];
   for (const [index, reported] of findings.entries()) {
     if (consumed.has(index)) continue;
-    bump(reported.aspect, { falsePositives: 1 });
+    bump(reported.aspect, { falsePositives: 1, cleanFalsePositives: isCleanFixture ? 1 : 0 });
     falsePositives.push(toUnmatched(fixture, reported.aspect, reported.issue));
   }
 
@@ -338,10 +356,30 @@ function formatRatio(value: number): string {
   return value.toFixed(2);
 }
 
-/** Renders the per-aspect metrics as a fixed-width text table, sorted by aspect id. */
-export function formatMetricsTable(metricsByAspect: ReadonlyMap<AspectId, AspectMetrics>): string {
-  const header = ['Aspect', 'TP', 'FP', 'FN', 'Precision', 'Recall', 'F1', 'Sev≠', 'Err'];
-  const rows = [...metricsByAspect.entries()]
+const metricsTableHeader: ReadonlyArray<string> = [
+  'Aspect',
+  'TP',
+  'FP',
+  'FN',
+  'Precision',
+  'Recall',
+  'F1',
+  'Sev≠',
+  'Err',
+  'Clean FP',
+];
+
+/** False positives per clean fixture the aspect ran on, e.g. `1/3`; `-` without clean runs. */
+function formatCleanFalsePositives(metrics: AspectMetrics): string {
+  return metrics.cleanRuns === 0
+    ? '-'
+    : `${metrics.cleanFalsePositives.toString()}/${metrics.cleanRuns.toString()}`;
+}
+
+function metricsTableRows(
+  metricsByAspect: ReadonlyMap<AspectId, AspectMetrics>,
+): ReadonlyArray<ReadonlyArray<string>> {
+  return [...metricsByAspect.entries()]
     .toSorted(([a], [b]) => a.localeCompare(b))
     .map(([aspect, metrics]) => [
       aspect,
@@ -353,7 +391,33 @@ export function formatMetricsTable(metricsByAspect: ReadonlyMap<AspectId, Aspect
       formatRatio(metrics.f1),
       metrics.severityMismatches.toString(),
       metrics.executionFailures.toString(),
+      formatCleanFalsePositives(metrics),
     ]);
+}
+
+/** Renders the per-aspect metrics as a GitHub-flavoured Markdown table, e.g. for a CI job summary. */
+function renderMarkdownRow(cells: ReadonlyArray<string>): string {
+  return `| ${cells.join(' | ')} |`;
+}
+
+export function formatMetricsMarkdown(
+  metricsByAspect: ReadonlyMap<AspectId, AspectMetrics>,
+): string {
+  const renderRow = renderMarkdownRow;
+  const alignment = metricsTableHeader.map((_title, column) => (column === 0 ? ':---' : '---:'));
+  return [
+    renderRow(metricsTableHeader),
+    renderRow(alignment),
+    ...metricsTableRows(metricsByAspect).map((row) =>
+      renderRow([`\`${row[0] ?? ''}\``, ...row.slice(1)]),
+    ),
+  ].join('\n');
+}
+
+/** Renders the per-aspect metrics as a fixed-width text table, sorted by aspect id. */
+export function formatMetricsTable(metricsByAspect: ReadonlyMap<AspectId, AspectMetrics>): string {
+  const header = metricsTableHeader;
+  const rows = metricsTableRows(metricsByAspect);
 
   const widths = header.map((title, column) =>
     Math.max(title.length, ...rows.map((row) => row[column]?.length ?? 0)),
