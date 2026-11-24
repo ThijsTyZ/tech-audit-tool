@@ -37,6 +37,10 @@ export class AnthropicService implements AiService {
   private readonly client: Anthropic;
   private model: string | undefined;
   private effort: AiEffort = defaultEffort;
+  /** The model that stands in for an unavailable built-in default, once found. */
+  private defaultReplacement: string | undefined;
+  /** The in-flight lookup of that replacement, shared by concurrent calls. */
+  private defaultReplacementLookup: Promise<string | undefined> | undefined;
 
   public constructor(apiKey: string) {
     this.client = new Anthropic({
@@ -44,8 +48,14 @@ export class AnthropicService implements AiService {
     });
   }
 
+  /**
+   * Identifies the provider, model and effort for result caching. The built-in default is
+   * marked as such: it may be answered by a replacement model, so its results must not be
+   * shared with a run that explicitly pins the same model id (which never falls back).
+   */
   public describeConfiguration(): string {
-    return `anthropic:${this.configuredModel() ?? anthropicDefaultModel}:${this.effort}`;
+    const model = this.configuredModel() ?? `default(${anthropicDefaultModel})`;
+    return `anthropic:${model}:${this.effort}`;
   }
 
   public setModel(model: string): void {
@@ -79,7 +89,8 @@ export class AnthropicService implements AiService {
    * Only the built-in default falls back, and only when the API says the model is not found,
    * to the newest model of the same family; that switch is logged and the answering model is
    * recorded in the usage. Any other error, such as a 400 for a prompt that is too long, is
-   * thrown as is: sending the same request to another model would fail the same way.
+   * thrown as is: sending the same request to another model would fail the same way. Once a
+   * replacement is found it is used directly for the rest of the service's lifetime.
    */
   public async generateWithUsage(
     prompt: string,
@@ -100,21 +111,26 @@ export class AnthropicService implements AiService {
       }
     }
 
+    if (this.defaultReplacement !== undefined) {
+      return this.tryModelWithRetries(this.defaultReplacement, prompt, systemPrompt, options);
+    }
+
     try {
       return await this.tryModelWithRetries(anthropicDefaultModel, prompt, systemPrompt, options);
     } catch (error: unknown) {
       if (!isModelNotFound(error)) throw error;
-      const replacement = await this.findReplacementForDefault();
+      this.defaultReplacementLookup ??= this.findReplacementForDefault();
+      const replacement = await this.defaultReplacementLookup;
       if (replacement === undefined) {
+        // Let a later call look again, e.g. after a transient models.list() failure.
+        this.defaultReplacementLookup = undefined;
         throw new Error(
           `The default Anthropic model "${anthropicDefaultModel}" is not available and no other ` +
             `${anthropicDefaultFamily} model was found. Configure a model with --model or ANTHROPIC_MODEL.`,
           { cause: error },
         );
       }
-      console.warn(
-        `The default Anthropic model "${anthropicDefaultModel}" is not available; using "${replacement}" instead.`,
-      );
+      this.adoptDefaultReplacement(replacement);
       return this.tryModelWithRetries(replacement, prompt, systemPrompt, options);
     }
   }
@@ -131,6 +147,15 @@ export class AnthropicService implements AiService {
       .filter((model) => model.id.toLowerCase().startsWith(prefix))
       .toSorted((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
       .map((model) => model.id);
+  }
+
+  /** Remembers the replacement for later calls; warns once, however many calls found it. */
+  private adoptDefaultReplacement(replacement: string): void {
+    if (this.defaultReplacement === replacement) return;
+    this.defaultReplacement = replacement;
+    console.warn(
+      `The default Anthropic model "${anthropicDefaultModel}" is not available; using "${replacement}" instead.`,
+    );
   }
 
   private async findReplacementForDefault(): Promise<string | undefined> {

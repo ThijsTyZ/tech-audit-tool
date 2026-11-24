@@ -209,6 +209,36 @@ describe('AnthropicService', () => {
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('using "claude-sonnet-6"'));
     });
 
+    it('reuses the replacement for later calls and shares one lookup between concurrent calls', async () => {
+      const notFoundError = Object.assign(new Error('not_found_error: model'), { status: 404 });
+      mockCreate.mockImplementation(({ model }: { model: string }) =>
+        model === 'claude-sonnet-5-5'
+          ? Promise.reject(notFoundError)
+          : Promise.resolve({ content: [{ type: 'text', text: model }] }),
+      );
+      mockList.mockResolvedValue({
+        data: [{ id: 'claude-sonnet-6', created_at: '2027-01-01T00:00:00Z' }],
+      });
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const concurrent = await Promise.all([service.generate('a'), service.generate('b')]);
+      const later = await service.generate('c');
+
+      expect([...concurrent, later]).toEqual([
+        'claude-sonnet-6',
+        'claude-sonnet-6',
+        'claude-sonnet-6',
+      ]);
+      expect(mockList).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      // Two concurrent tries of the default, then the later call goes straight to the replacement.
+      const defaultTries = mockCreate.mock.calls.filter(
+        ([params]) => (params as { model: string }).model === 'claude-sonnet-5-5',
+      );
+      expect(defaultTries).toHaveLength(2);
+    });
+
     it('does not fall back from an explicitly configured model that does not exist', async () => {
       const notFoundError = Object.assign(new Error('model: claude-retired'), { status: 404 });
       mockCreate.mockRejectedValue(notFoundError);
@@ -367,6 +397,14 @@ describe('AnthropicService', () => {
       process.env['ANTHROPIC_MODEL'] = 'claude-env-model';
 
       expect(service.describeConfiguration()).toMatch(/^anthropic:claude-env-model:/);
+    });
+
+    it('distinguishes the implicit default from the same model pinned explicitly', () => {
+      const implicitDefault = service.describeConfiguration();
+      service.setModel('claude-sonnet-5-5');
+
+      expect(implicitDefault).toBe('anthropic:default(claude-sonnet-5-5):low');
+      expect(service.describeConfiguration()).toBe('anthropic:claude-sonnet-5-5:low');
     });
   });
 
