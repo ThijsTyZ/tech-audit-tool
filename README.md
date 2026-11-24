@@ -242,7 +242,7 @@ npm run audit -- . --gemini-key $GEMINI_API_KEY --provider gemini
 
 # OpenAI-compatible (OpenRouter, Mistral, Groq, LiteLLM, LM Studio, …)
 export OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1
-export OPENAI_COMPATIBLE_MODEL=openai/gpt-4o # required for non-OpenRouter endpoints
+export OPENAI_COMPATIBLE_MODEL=openai/gpt-5 # required for non-OpenRouter endpoints
 npm run audit -- . --openai-compatible-key $OPENAI_COMPATIBLE_API_KEY --provider openai-compatible
 
 # Local server without auth (e.g. LM Studio): no key needed
@@ -1016,7 +1016,9 @@ Or configure it in `.techauditrc.json`:
 | Variable                     | Description                                                                                                               |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `ANTHROPIC_API_KEY`          | API key for Anthropic Claude AI provider                                                                                  |
+| `ANTHROPIC_MODEL`            | Claude model to use (default `claude-sonnet-5-5`); see [AI Model Selection](#ai-model-selection)                          |
 | `OPENAI_API_KEY`             | API key for OpenAI GPT provider                                                                                           |
+| `OPENAI_MODEL`               | OpenAI model to use (default `gpt-5`)                                                                                     |
 | `XAI_API_KEY`                | API key for xAI Grok provider                                                                                             |
 | `XAI_MODEL`                  | Grok model to use (e.g. `grok-4.7`, `grok-4.6`)                                                                           |
 | `GEMINI_API_KEY`             | API key for Google Gemini (alias: `GOOGLE_API_KEY`)                                                                       |
@@ -1357,6 +1359,23 @@ Such an aspect looks complete while part of the PR was never analysed, so the ga
 like a [failed aspect](#failed-aspects): `gate.onAspectFailure` decides whether it warns or fails
 the run. Dropped items alone are reported but do not trigger the gate.
 
+### AI Model Selection
+
+Each provider has one default model, defined with the model capabilities (adaptive or budget
+thinking, reasoning effort) in `src/services/aiModels.ts`: `claude-sonnet-5-5` for Anthropic,
+`gpt-5` for OpenAI and `openai/gpt-5` for OpenRouter.
+
+- **A configured model is used as is.** A model chosen with `--model`/the interactive picker or
+  set through `ANTHROPIC_MODEL` is never swapped for another one. If the provider does not know
+  it, the AI call fails with a message naming the model, instead of the audit silently running
+  on a different (cheaper or more expensive) model.
+- **Only the default falls back, and only when the model is not found.** If the Anthropic
+  default is ever retired (a 404 / `not_found_error`), the newest `claude-sonnet` model the
+  API lists is used instead, with a warning. Any other error, such as a 400 for a prompt that
+  is too long, is not retried on another model: the same request would fail there too.
+- **The answering model is reported.** The AI Usage table in the report has a Models column
+  per aspect (also in the JSON `aiUsage`), and the console names the models used.
+
 ### Prompt-Injection Hardening
 
 A PR controls much of what the AI aspects read: the diff, file contents, the PR title and
@@ -1631,7 +1650,8 @@ run.
 
 When an AI provider is configured, every audit counts the tokens each aspect uses and estimates
 their cost. The console prints a one-line total, and the Markdown and JSON reports (`aiUsage`)
-show calls, input, output and cached tokens and the estimated cost per aspect.
+show the models that answered, calls, input, output and cached tokens and the estimated cost
+per aspect.
 
 Set a budget to cap the spend of one audit:
 

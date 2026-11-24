@@ -39,7 +39,7 @@ inputs:
     description: 'Base URL for the OpenAI-compatible API (e.g. https://openrouter.ai/api/v1).'
     required: false
   openai-compatible-model:
-    description: 'Model id for the OpenAI-compatible endpoint (maps to OPENAI_COMPATIBLE_MODEL). Required unless the endpoint is OpenRouter, which defaults to openai/gpt-4o.'
+    description: 'Model id for the OpenAI-compatible endpoint (maps to OPENAI_COMPATIBLE_MODEL). Required unless the endpoint is OpenRouter, which defaults to openai/gpt-5.'
     required: false
   azure-openai-api-key:
     description: 'Azure OpenAI API key. Requires azure-openai-endpoint (and optionally azure-openai-deployment).'

@@ -20,8 +20,18 @@ import { describePullRequestDiffBase } from '../utils/pullRequestDiffBase';
 import { formatCacheAge } from '../utils/resultCache';
 
 /** One table row of the AI usage section: calls, tokens and estimated cost. */
-function formatAiUsageRow(label: string, usage: AiUsageTotals, suffix = ''): string {
-  return `| ${label}${suffix} | ${formatCount(usage.callCount)} | ${formatCount(usage.inputTokens)} | ${formatCount(usage.outputTokens)} | ${formatCount(usage.cacheReadInputTokens + usage.cacheWriteInputTokens)} | ${formatUsd(usage.estimatedCostUsd)} |`;
+function formatAiUsageRow(
+  label: string,
+  usage: AiUsageTotals,
+  models: string,
+  suffix = '',
+): string {
+  return `| ${label}${suffix} | ${models} | ${formatCount(usage.callCount)} | ${formatCount(usage.inputTokens)} | ${formatCount(usage.outputTokens)} | ${formatCount(usage.cacheReadInputTokens + usage.cacheWriteInputTokens)} | ${formatUsd(usage.estimatedCostUsd)} |`;
+}
+
+/** The models that answered, as inline code; a dash when the service did not report one. */
+function formatModels(models: ReadonlyArray<string>): string {
+  return models.length === 0 ? '—' : models.map((model) => formatInlineCode(model)).join(', ');
 }
 
 export const reportGenerator = {
@@ -599,16 +609,27 @@ export const reportGenerator = {
     lines.push('## 🤖 AI Usage', '');
     if (aiUsage.aspects.length > 0) {
       lines.push(
-        '| Aspect | Calls | Input tokens | Output tokens | Cached input tokens | Estimated cost |',
-        '|---|---|---|---|---|---|',
+        '| Aspect | Models | Calls | Input tokens | Output tokens | Cached input tokens | Estimated cost |',
+        '|---|---|---|---|---|---|---|',
         ...aiUsage.aspects.map((aspect) =>
           formatAiUsageRow(
             this.escapeTableCell(aspect.aspectName),
             aspect,
+            this.escapeTableCell(formatModels(aspect.models)),
             aspect.isLimitedByBudget ? ' ⚠️' : '',
           ),
         ),
-        formatAiUsageRow('**Total**', aiUsage.total),
+        formatAiUsageRow(
+          '**Total**',
+          aiUsage.total,
+          this.escapeTableCell(
+            formatModels(
+              [...new Set(aiUsage.aspects.flatMap((aspect) => aspect.models))].toSorted(
+                (first, second) => first.localeCompare(second, 'en'),
+              ),
+            ),
+          ),
+        ),
         '',
       );
     } else {

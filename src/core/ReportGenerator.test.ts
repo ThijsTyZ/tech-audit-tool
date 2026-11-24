@@ -776,8 +776,12 @@ describe('reportGenerator AI usage section', () => {
     );
 
     expect(markdown).toContain('## 🤖 AI Usage');
-    expect(markdown).toContain('| Architecture | 3 | 45,210 | 3,100 | 1,000 | $0.31 |');
-    expect(markdown).toContain('| **Total** | 3 | 45,210 | 3,100 | 1,000 | $0.31 |');
+    expect(markdown).toContain(
+      '| Architecture | `claude-opus-5-5` | 3 | 45,210 | 3,100 | 1,000 | $0.31 |',
+    );
+    expect(markdown).toContain(
+      '| **Total** | `claude-opus-5-5` | 3 | 45,210 | 3,100 | 1,000 | $0.31 |',
+    );
     expect(markdown).toContain('**AI budget:** $0.31 of $1.00 used.');
   });
 
@@ -801,7 +805,7 @@ describe('reportGenerator AI usage section', () => {
       }),
     );
 
-    expect(markdown).toContain('| Naming ⚠️ | 0 |');
+    expect(markdown).toContain('| Naming ⚠️ | — | 0 |');
     expect(markdown).toContain(
       '⚠️ **AI budget used up:** $0.31 of $0.25 used. 4 AI calls were refused. Aspects marked ⚠️',
     );

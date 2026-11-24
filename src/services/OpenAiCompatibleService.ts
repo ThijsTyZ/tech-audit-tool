@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 
 import { defaultEffort, getOutputTokenLimit } from './aiEffort';
+import { openRouterDefaultModel } from './aiModels';
 import { firstNonBlank } from './aiProviderCredentials';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
 import {
@@ -10,8 +11,6 @@ import {
   type AiService,
 } from './AiService';
 import { optionalUsage, usageFromChatCompletion } from './aiUsage';
-
-const openRouterDefaultModel = 'openai/gpt-4o';
 
 /**
  * Model ids are provider-specific, so a default is only safe when the endpoint is known.

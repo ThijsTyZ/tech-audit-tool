@@ -15,6 +15,12 @@ export function printAiUsageSummary(aiUsage: AiUsageReport): void {
       `${formatCount(total.inputTokens + total.cacheReadInputTokens + total.cacheWriteInputTokens)} input and ` +
       `${formatCount(total.outputTokens)} output tokens, estimated ${formatUsd(total.estimatedCostUsd)}${unpricedNote}`,
   );
+  const models = [...new Set(aiUsage.aspects.flatMap((aspect) => aspect.models))].toSorted(
+    (first, second) => first.localeCompare(second, 'en'),
+  );
+  if (models.length > 0) {
+    console.log(`AI model${models.length === 1 ? '' : 's'} used: ${models.join(', ')}`);
+  }
   const pending = aiUsage.pendingCallCount ?? 0;
   if (pending > 0) {
     console.warn(
