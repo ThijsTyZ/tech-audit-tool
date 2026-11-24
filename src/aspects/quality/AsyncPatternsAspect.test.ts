@@ -40,6 +40,29 @@ describe('AsyncPatternsAspect', () => {
     ).toBe(true);
   });
 
+  it('should report one await finding per loop, however many awaits it holds', async () => {
+    const context = mockContext(['src/service.ts'], {
+      'src/service.ts': [
+        'async function loadAll(urls: Array<string>) {',
+        '  for (const url of urls) {',
+        '    const page = await fetch(url);',
+        '    bodies.push(await page.text());',
+        '  }',
+        '  for (const url of urls) {',
+        '    await fetch(url);',
+        '  }',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    const loopIssues = result.issues.filter((issue) =>
+      issue.message.includes('await used inside an iteration'),
+    );
+
+    expect(loopIssues.map((issue) => issue.line)).toEqual([3, 7]);
+  });
+
   it('should detect await inside a while-loop', async () => {
     const context = mockContext(['src/poll.ts'], {
       'src/poll.ts': [

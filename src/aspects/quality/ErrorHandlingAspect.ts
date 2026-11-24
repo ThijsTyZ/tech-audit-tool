@@ -8,13 +8,21 @@ import {
 import { createGitignoreFilter, filterSourceFiles } from '../../utils/fileFilters';
 
 const catchAnyPattern = /\bcatch\s*\(\s*\w+\s*:\s*any\s*\)/;
-const catchOpenPattern = /\bcatch\s*\(/;
+const catchOpenPattern = /\bcatch\s*[({]/;
+/** A catch clause whose body opens and closes on the same line, such as an empty one-liner. */
+const inlineCatchPattern = /\bcatch\s*(?:\([^)]*\)\s*)?\{([^{}]*)\}/;
 const consolePattern = /\bconsole\.\w+\s*\(/;
 const rethrowOrRecoverPattern = /\b(?:throw|return|reject|resolve|next)\b/;
 const promiseThenPattern = /\.then\s*\(/;
 const promiseCatchPattern = /\.catch\s*\(|\.finally\s*\(/;
 const awaitPattern = /\bawait\b/;
-const asyncFunctionPattern = /\basync\s+(?:function|\(|\w)/;
+/**
+ * An async callback handed to an API that ignores the returned promise (event emitters, timers,
+ * `forEach`, React effects, subscriptions): a rejection inside it is never handled. A named async
+ * function that lets errors propagate is fine, its caller awaits it.
+ */
+const fireAndForgetAsyncCallbackPattern =
+  /\b(?:addEventListener|on|once|setTimeout|setInterval|setImmediate|queueMicrotask|forEach|useEffect|subscribe)\s*\((?:[^()]*,)?\s*async\b/;
 const tryPattern = /\btry\s*\{/;
 
 /** Number of source files per unit used to normalise the raw deduction score. */
@@ -140,6 +148,42 @@ function finalizeCatchBlock(
   return undefined;
 }
 
+function checkUntypedCatch(
+  trimmed: string,
+  index: number,
+  filePath: string,
+): AuditIssue | undefined {
+  if (!catchAnyPattern.test(trimmed)) return undefined;
+  return {
+    severity: 'medium',
+    message: 'Untyped catch parameter: catch (e: any) bypasses TypeScript error typing.',
+    filePath,
+    line: index + 1,
+    snippet: trimmed.slice(0, 120),
+    recommendation:
+      'Use `catch (error: unknown)` and narrow the type with a type guard, or omit the type annotation.',
+  };
+}
+
+/**
+ * Whether the line starts a catch clause whose body spans more lines. A clause written on one
+ * line is judged here right away, and its issue added to `issues`.
+ */
+function opensMultiLineCatch(
+  trimmed: string,
+  index: number,
+  filePath: string,
+  issues: Array<AuditIssue>,
+): boolean {
+  const inlineCatch = inlineCatchPattern.exec(trimmed);
+  if (inlineCatch) {
+    const issue = finalizeCatchBlock([inlineCatch[1] ?? ''], index + 1, filePath);
+    if (issue) issues.push(issue);
+    return false;
+  }
+  return catchOpenPattern.test(trimmed);
+}
+
 function analyzeCatchBlocks(
   lines: ReadonlyArray<string>,
   filePath: string,
@@ -155,19 +199,10 @@ function analyzeCatchBlocks(
     const isComment = isCommentLine(trimmed);
 
     if (!isComment) {
-      if (catchAnyPattern.test(trimmed)) {
-        issues.push({
-          severity: 'medium',
-          message: 'Untyped catch parameter: catch (e: any) bypasses TypeScript error typing.',
-          filePath,
-          line: index + 1,
-          snippet: trimmed.slice(0, 120),
-          recommendation:
-            'Use `catch (error: unknown)` and narrow the type with a type guard, or omit the type annotation.',
-        });
-      }
+      const untypedCatchIssue = checkUntypedCatch(trimmed, index, filePath);
+      if (untypedCatchIssue) issues.push(untypedCatchIssue);
 
-      if (!activeCatch && catchOpenPattern.test(trimmed)) {
+      if (!activeCatch && opensMultiLineCatch(trimmed, index, filePath, issues)) {
         pendingCatch = true;
         pendingCatchLine = index + 1;
       }
@@ -262,11 +297,12 @@ function popClosedFunctions(
     if (top.hasAwait && !top.hasTryCatch) {
       issues.push({
         severity: 'low',
-        message: 'Async function uses await without a try/catch block.',
+        message:
+          'Async callback uses await without a try/catch block; the caller ignores the returned promise, so a rejection goes unhandled.',
         filePath,
         line: top.startLine,
         recommendation:
-          'Wrap await expressions in try/catch to handle potential promise rejections.',
+          'Wrap the awaited work in try/catch (or attach a .catch()), because nothing awaits this callback.',
       });
     }
   }
@@ -289,7 +325,7 @@ function analyzeAsyncWithoutTryCatch(
     if (!isComment) {
       if (functionStack.length > 0) updateFunctionState(functionStack, trimmed);
 
-      if (asyncFunctionPattern.test(trimmed)) {
+      if (fireAndForgetAsyncCallbackPattern.test(trimmed)) {
         functionStack.push({
           startLine: index + 1,
           braceDepth: braceDepth + 1,
@@ -373,7 +409,7 @@ export class ErrorHandlingAspect implements AuditAspect {
         allIssues.length > 0
           ? `Found ${allIssues.length.toString()} error handling issue(s).`
           : 'No error handling issues detected.',
-      details: `Scanned ${sourceFiles.length.toString()} files for error handling anti-patterns (empty catch blocks, log-only catches, untyped errors, missing .catch() handlers, async without try/catch).`,
+      details: `Scanned ${sourceFiles.length.toString()} files for error handling anti-patterns (empty catch blocks, log-only catches, untyped errors, missing .catch() handlers, fire-and-forget async callbacks without try/catch).`,
       issues: allIssues,
     };
   }

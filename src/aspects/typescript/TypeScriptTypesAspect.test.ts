@@ -29,6 +29,26 @@ describe('TypeScriptTypesAspect', () => {
     expect(issue?.severity).toBe('high');
   });
 
+  it('should detect "any" on a line that also holds a string literal', async () => {
+    const context = mockContext(['src/any.ts'], {
+      'src/any.ts': "function label(value: any, prefix = 'id'): string {",
+    });
+
+    const result = await aspect.run(context);
+
+    expect(result.issues.map((issue) => issue.message)).toEqual(['Usage of "any" type detected']);
+  });
+
+  it('should ignore a type annotation inside a string literal', async () => {
+    const context = mockContext(['src/doc.ts'], {
+      'src/doc.ts': "const hint = 'declare it as value: any to opt out';",
+    });
+
+    const result = await aspect.run(context);
+
+    expect(result.issues).toEqual([]);
+  });
+
   it('should detect usage of "Function" type', async () => {
     const context = mockContext(['src/func.ts'], {
       'src/func.ts': 'let f: Function;',

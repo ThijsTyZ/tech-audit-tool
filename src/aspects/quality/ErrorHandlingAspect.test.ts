@@ -218,7 +218,42 @@ describe('ErrorHandlingAspect', () => {
     expect(issue).toBeUndefined();
   });
 
-  it('should detect async function with await but no try/catch', async () => {
+  it('should detect a fire-and-forget async callback with await but no try/catch', async () => {
+    const context = mockContext(['src/widget.ts'], {
+      'src/widget.ts': [
+        "button.addEventListener('click', async () => {",
+        '  const user = await fetchUser(id);',
+        '  render(user);',
+        '});',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    const issue = result.issues.find((item) => item.message.includes('Async callback uses await'));
+    expect(issue).toBeDefined();
+    expect(issue?.severity).toBe('low');
+    expect(issue?.line).toBe(1);
+  });
+
+  it('should not flag a fire-and-forget async callback with await inside try/catch', async () => {
+    const context = mockContext(['src/widget.ts'], {
+      'src/widget.ts': [
+        'setTimeout(async () => {',
+        '  try {',
+        '    await refresh();',
+        '  } catch (error) {',
+        '    reportError(error);',
+        '  }',
+        '}, 1000);',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    const issue = result.issues.find((item) => item.message.includes('Async callback uses await'));
+    expect(issue).toBeUndefined();
+  });
+
+  it('should not flag a named async function that lets errors propagate to its caller', async () => {
     const context = mockContext(['src/fetcher.ts'], {
       'src/fetcher.ts': [
         'async function loadUser(id: string) {',
@@ -229,28 +264,40 @@ describe('ErrorHandlingAspect', () => {
     });
 
     const result = await aspect.run(context);
-    const issue = result.issues.find((item) => item.message.includes('Async function uses await'));
-    expect(issue).toBeDefined();
-    expect(issue?.severity).toBe('low');
+    expect(result.issues).toEqual([]);
   });
 
-  it('should not flag async function with await inside try/catch', async () => {
-    const context = mockContext(['src/fetcher.ts'], {
-      'src/fetcher.ts': [
-        'async function loadUser(id: string) {',
+  it.each([
+    ['with a binding', '  } catch (error) {}'],
+    ['without a binding', '  } catch {}'],
+  ])('should detect an empty catch block on one line %s', async (_label, catchLine) => {
+    const context = mockContext(['src/storage.ts'], {
+      'src/storage.ts': [
+        'export function readSetting(raw: string): unknown {',
         '  try {',
-        '    const user = await fetchUser(id);',
-        '    return user;',
-        '  } catch (error) {',
-        '    throw error;',
-        '  }',
+        '    return JSON.parse(raw);',
+        catchLine,
+        '  return undefined;',
         '}',
       ].join('\n'),
     });
 
     const result = await aspect.run(context);
-    const issue = result.issues.find((item) => item.message.includes('Async function uses await'));
-    expect(issue).toBeUndefined();
+    const issue = result.issues.find((item) => item.message.includes('Empty catch block'));
+    expect(issue?.line).toBe(4);
+  });
+
+  it('should detect a log-only catch block on one line', async () => {
+    const context = mockContext(['src/storage.ts'], {
+      'src/storage.ts': ['try {', '  save();', '} catch (error) { console.error(error); }'].join(
+        '\n',
+      ),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues.map((issue) => issue.message)).toEqual([
+      'Catch block only logs the error without re-throwing or recovering.',
+    ]);
   });
 
   it('should return score 100 for clean code with no issues', async () => {

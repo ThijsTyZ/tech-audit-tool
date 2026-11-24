@@ -53,8 +53,9 @@ const unsafeTypePatterns: ReadonlyArray<UnsafeTypePattern> = [
   },
 ];
 
-function lineContainsStringLiteral(line: string): boolean {
-  return line.includes("'") || line.includes('"') || line.includes('`');
+/** Blanks out string literal contents so `': any'` inside a string is not taken for a type. */
+function stripStringLiterals(line: string): string {
+  return line.replaceAll(/(['"`])(?:\\.|(?!\1).)*\1/g, '$1$1');
 }
 
 function checkLineForUnsafeTypes(
@@ -67,8 +68,7 @@ function checkLineForUnsafeTypes(
   readonly deduction: number;
   readonly countKey: TypeCountKey;
 }> {
-  if (lineContainsStringLiteral(line)) return [];
-
+  const code = stripStringLiterals(line);
   const results: Array<{
     readonly issue: AuditIssue;
     readonly deduction: number;
@@ -76,7 +76,7 @@ function checkLineForUnsafeTypes(
   }> = [];
 
   for (const pattern of unsafeTypePatterns) {
-    if (pattern.regex.test(line)) {
+    if (pattern.regex.test(code)) {
       results.push({
         issue: {
           severity: pattern.severity,
