@@ -1,0 +1,33 @@
+{
+  "description": "Unexplained numbers in comparisons and returns, and a status string repeated across a file. src/limits.ts names the same values as constants and must not be flagged.",
+  "aspects": [
+    "magic-values"
+  ],
+  "issues": [
+    {
+      "aspect": "magic-values",
+      "file": "src/checkout.ts",
+      "line": 8,
+      "note": "Free-shipping threshold inline"
+    },
+    {
+      "aspect": "magic-values",
+      "file": "src/checkout.ts",
+      "line": 11,
+      "note": "Flat shipping rate inline"
+    },
+    {
+      "aspect": "magic-values",
+      "file": "src/checkout.ts",
+      "line": 15,
+      "note": "Bulk-order threshold inline"
+    },
+    {
+      "aspect": "magic-values",
+      "file": "src/checkout.ts",
+      "line": 19,
+      "messageIncludes": "awaiting-payment",
+      "note": "Status string repeated three times"
+    }
+  ]
+}

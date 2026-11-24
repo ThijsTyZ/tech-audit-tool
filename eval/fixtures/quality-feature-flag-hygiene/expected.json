@@ -1,0 +1,43 @@
+{
+  "description": "A flag config with a hardcoded always-on flag, an always-off flag without rollout, a rolled-out flag without an expiry, a flag no code reads, and code reading a flag the config lacks. fastShipping is well kept and must not be flagged.",
+  "aspects": [
+    "feature-flag-hygiene"
+  ],
+  "issues": [
+    {
+      "aspect": "feature-flag-hygiene",
+      "file": "feature-flags.json",
+      "line": 2,
+      "messageIncludes": "hardcoded to always-on",
+      "note": "Boolean flag that is always on"
+    },
+    {
+      "aspect": "feature-flag-hygiene",
+      "file": "feature-flags.json",
+      "line": 3,
+      "messageIncludes": "always-off",
+      "note": "Disabled flag without rollout"
+    },
+    {
+      "aspect": "feature-flag-hygiene",
+      "file": "feature-flags.json",
+      "line": 4,
+      "messageIncludes": "no cleanup",
+      "note": "Rolled-out flag without expiry"
+    },
+    {
+      "aspect": "feature-flag-hygiene",
+      "file": "feature-flags.json",
+      "line": 5,
+      "messageIncludes": "not referenced",
+      "note": "Flag no code reads"
+    },
+    {
+      "aspect": "feature-flag-hygiene",
+      "file": "src/checkout.ts",
+      "line": 7,
+      "messageIncludes": "not defined",
+      "note": "Code reads an undefined flag"
+    }
+  ]
+}

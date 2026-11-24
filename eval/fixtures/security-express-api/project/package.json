@@ -1,0 +1,11 @@
+{
+  "name": "security-express-api",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^5.0.0",
+    "jsonwebtoken": "^9.0.0",
+    "multer": "^2.0.0"
+  }
+}

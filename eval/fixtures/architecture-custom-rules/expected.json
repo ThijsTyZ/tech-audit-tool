@@ -1,0 +1,33 @@
+{
+  "description": "Project-specific rules from .techauditrc.json: a forbidden import, a forbidden pattern, a required file that is missing and a file over its line limit. The files the rules do not match must not be flagged.",
+  "aspects": [
+    "custom-rules"
+  ],
+  "issues": [
+    {
+      "aspect": "custom-rules",
+      "file": "src/checkout.ts",
+      "line": 3,
+      "messageIncludes": "legacy module",
+      "note": "Forbidden import"
+    },
+    {
+      "aspect": "custom-rules",
+      "file": "src/checkout.ts",
+      "line": 1,
+      "messageIncludes": "moment",
+      "note": "Forbidden pattern"
+    },
+    {
+      "aspect": "custom-rules",
+      "messageIncludes": "SECURITY.md",
+      "note": "Required file missing"
+    },
+    {
+      "aspect": "custom-rules",
+      "file": "src/routes/orders.ts",
+      "messageIncludes": "under 12 lines",
+      "note": "Route file over the limit"
+    }
+  ]
+}

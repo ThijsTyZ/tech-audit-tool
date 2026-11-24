@@ -1,0 +1,43 @@
+{
+  "description": "Money and dates formatted by hand: a currency symbol concatenated to a price, toFixed() on an amount, a date assembled from getters, a hardcoded format string and the regex thousands-separator hack. src/intl.ts uses Intl and must not be flagged.",
+  "aspects": [
+    "locale-pitfalls"
+  ],
+  "issues": [
+    {
+      "aspect": "locale-pitfalls",
+      "file": "src/format.ts",
+      "line": 4,
+      "messageIncludes": "Currency symbol",
+      "note": "Euro sign concatenated"
+    },
+    {
+      "aspect": "locale-pitfalls",
+      "file": "src/format.ts",
+      "line": 8,
+      "messageIncludes": "toFixed",
+      "note": "toFixed on a money amount"
+    },
+    {
+      "aspect": "locale-pitfalls",
+      "file": "src/format.ts",
+      "line": 12,
+      "messageIncludes": "assembled manually",
+      "note": "Date built from getters"
+    },
+    {
+      "aspect": "locale-pitfalls",
+      "file": "src/format.ts",
+      "line": 16,
+      "messageIncludes": "Hardcoded date format",
+      "note": "US-only date format"
+    },
+    {
+      "aspect": "locale-pitfalls",
+      "file": "src/format.ts",
+      "line": 20,
+      "messageIncludes": "thousands separator",
+      "note": "Regex thousands separator"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+:root {
+  --layer-raised: 10;
+}
+
+.card {
+  position: relative;
+  z-index: var(--layer-raised);
+}

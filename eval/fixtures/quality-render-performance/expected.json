@@ -1,0 +1,36 @@
+{
+  "description": "React components that create new objects, arrays and handler functions in JSX props on every render. src/ProductListMemo.tsx hoists them and must not be flagged.",
+  "aspects": [
+    "render-performance"
+  ],
+  "issues": [
+    {
+      "aspect": "render-performance",
+      "file": "src/ProductList.tsx",
+      "line": 10,
+      "messageIncludes": "Inline object",
+      "note": "New style object per render"
+    },
+    {
+      "aspect": "render-performance",
+      "file": "src/ProductList.tsx",
+      "line": 12,
+      "messageIncludes": "Inline array",
+      "note": "New columns array per render"
+    },
+    {
+      "aspect": "render-performance",
+      "file": "src/ProductList.tsx",
+      "line": 13,
+      "messageIncludes": "Inline object",
+      "note": "New options object per render"
+    },
+    {
+      "aspect": "render-performance",
+      "file": "src/ProductList.tsx",
+      "line": 17,
+      "messageIncludes": "Inline function",
+      "note": "New click handler per item per render"
+    }
+  ]
+}
