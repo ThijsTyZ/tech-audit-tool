@@ -222,3 +222,28 @@ export function filterAspectsByConfig(
 
   return filtered;
 }
+
+/**
+ * Drops the aspects that need the project's own tooling, printing which ones, when the review runs
+ * on a clone without `--install-deps`; returns `aspects` unchanged otherwise.
+ */
+export function excludeLocalToolingAspects(
+  aspects: ReadonlyArray<AspectMetadata>,
+  isRemoteReview: boolean,
+  isInstallingDependencies: boolean,
+): ReadonlyArray<AspectMetadata> {
+  if (!isRemoteReview || isInstallingDependencies) return aspects;
+  const toolingAspects = aspects.filter((aspect) => aspect.isLocalToolingRequired);
+  if (toolingAspects.length === 0) return aspects;
+
+  console.log(
+    chalk.yellow(
+      `\nNote: ${String(toolingAspects.length)} aspect(s) require local tooling and are excluded ` +
+        'in remote mode without --install-deps:',
+    ),
+  );
+  for (const aspect of toolingAspects) {
+    console.log(chalk.yellow(`  - ${aspect.name}`));
+  }
+  return aspects.filter((aspect) => !aspect.isLocalToolingRequired);
+}
