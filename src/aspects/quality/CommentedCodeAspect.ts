@@ -102,8 +102,9 @@ export class CommentedCodeAspect implements AuditAspect {
     let index = 0;
     while (index < lines.length) {
       const line = lines[index];
+      const isLineComment = line?.trim().startsWith('//') === true;
+      if (!isLineComment) isInFlaggedLineComment = false;
       if (!line?.trim()) {
-        isInFlaggedLineComment = false;
         index++;
         continue;
       }
@@ -129,12 +130,8 @@ export class CommentedCodeAspect implements AuditAspect {
         continue;
       }
 
-      if (line.trim().startsWith('//')) {
-        if (!isInFlaggedLineComment) {
-          isInFlaggedLineComment = this.processLine(filePath, line, index + 1, issues);
-        }
-      } else {
-        isInFlaggedLineComment = false;
+      if (isLineComment && !isInFlaggedLineComment) {
+        isInFlaggedLineComment = this.processLine(filePath, line, index + 1, issues);
       }
       index++;
     }

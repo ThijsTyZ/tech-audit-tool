@@ -23,30 +23,81 @@ interface PrivacyPattern {
    * kept), so a message that merely mentions "email" is not taken for logged PII.
    */
   readonly isMatchedOnCodeOnly?: boolean;
-  /** Not reported when a consent check appears on the line or the few lines before it. */
+  /** Not reported when the line only runs with consent (see `isConsentGuarded`). */
   readonly isSkippedWhenConsentChecked?: boolean;
 }
 
-/** Lines above a tracking call or cookie write searched for a consent check. */
+/** Lines above a tracking call or cookie write searched for a consent guard. */
 const consentLookbackLines = 4;
-const consentCheckPattern = /consent/i;
-const quotedStringPattern = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g;
-const templateLiteralPattern = /`(?:\\.|[^`\\])*`/g;
+/** A string literal or template literal, whichever starts first. */
+const stringLiteralPattern = /`(?:\\.|[^`\\])*`|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g;
 const templateInterpolationPattern = /\$\{[^}]*\}/g;
+const computedPropertyOpeningPattern = /\[\s*$/;
+const computedPropertyClosingPattern = /^\s*\]/;
+/** An early return when consent is missing: everything after the guard runs with consent. */
+const consentEarlyReturnPattern = /\bif\s*\(\s*!.*consent.*\)\s*\{?\s*return\b/i;
+/** An `if` whose condition checks consent without negating it. */
+const consentConditionPattern = /\bif\s*\(\s*[^!\s].*consent/i;
+/** `hasConsent() && gtag(...)` or `consent ? gtag(...) : ...` on the call's own line. */
+const consentInlineGuardPattern = /consent\w*(?:\([^)]*\))?\s*(?:&&|\?)/i;
 
+/**
+ * Removes the text of string literals while keeping what is code: template interpolations and
+ * computed property names (`user["email"]`), so a message that merely mentions "email" is not
+ * taken for logged PII but `user["email"]` still is.
+ */
 function stripStringLiteralText(line: string): string {
-  return line
-    .replaceAll(quotedStringPattern, "''")
-    .replaceAll(
-      templateLiteralPattern,
-      (template) => `\`${(template.match(templateInterpolationPattern) ?? []).join('')}\``,
-    );
+  return line.replaceAll(stringLiteralPattern, (literal: string, offset: number) => {
+    if (literal.startsWith('`')) {
+      return `\`${(literal.match(templateInterpolationPattern) ?? []).join('')}\``;
+    }
+    const isComputedProperty =
+      computedPropertyOpeningPattern.test(line.slice(0, offset)) &&
+      computedPropertyClosingPattern.test(line.slice(offset + literal.length));
+    return isComputedProperty ? literal : "''";
+  });
 }
 
-function hasConsentCheckNearby(lines: ReadonlyArray<string>, index: number): boolean {
-  return lines
-    .slice(Math.max(0, index - consentLookbackLines), index + 1)
-    .some((line) => consentCheckPattern.test(line));
+/** Whether the braced block a consent condition opens on `conditionIndex` is still open at `index`. */
+function isInsideConditionBlock(
+  lines: ReadonlyArray<string>,
+  conditionIndex: number,
+  index: number,
+): boolean {
+  if (!(lines[conditionIndex] ?? '').includes('{')) return index === conditionIndex + 1;
+  let depth = 0;
+  for (const line of lines.slice(conditionIndex, index)) {
+    for (const character of line) {
+      if (character === '{') depth++;
+      if (character === '}') depth--;
+      if (character === '}' && depth <= 0) return false;
+    }
+  }
+  return depth > 0;
+}
+
+/**
+ * Whether the tracking call or cookie write on `index` only runs with consent: it is guarded on
+ * its own line, sits inside a block opened by a positive consent condition, or follows an early
+ * return when consent is missing. A mere mention of consent (an import, a comment, a variable)
+ * does not count.
+ */
+function isConsentGuarded(lines: ReadonlyArray<string>, index: number): boolean {
+  const line = lines[index] ?? '';
+  if (consentInlineGuardPattern.test(line) || consentConditionPattern.test(line)) return true;
+  for (
+    let lineIndex = index - 1;
+    lineIndex >= Math.max(0, index - consentLookbackLines);
+    lineIndex--
+  ) {
+    const previous = (lines[lineIndex] ?? '').trim();
+    if (previous.startsWith('//')) continue;
+    if (consentEarlyReturnPattern.test(previous)) return true;
+    if (consentConditionPattern.test(previous) && isInsideConditionBlock(lines, lineIndex, index)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const privacyPatterns: ReadonlyArray<PrivacyPattern> = [
@@ -127,7 +178,7 @@ function scanFileForPrivacy(
     for (const pattern of privacyPatterns) {
       const target = pattern.isMatchedOnCodeOnly === true ? codeOnly : trimmed;
       if (!pattern.regex.test(target)) continue;
-      if (pattern.isSkippedWhenConsentChecked === true && hasConsentCheckNearby(lines, index)) {
+      if (pattern.isSkippedWhenConsentChecked === true && isConsentGuarded(lines, index)) {
         continue;
       }
       findings.push({

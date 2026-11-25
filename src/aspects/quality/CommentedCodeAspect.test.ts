@@ -47,6 +47,22 @@ describe('CommentedCodeAspect', () => {
     expect(result.issues.map((issue) => issue.line)).toEqual([2, 7]);
   });
 
+  it('should report line comments separated by a block comment as separate findings', async () => {
+    const context = mockContext(['src/code.ts'], {
+      'src/code.ts': ['// const first = 1;', '/* explanation */', '// const second = 2;'].join(
+        '\n',
+      ),
+    });
+
+    const result = await aspect.run(context);
+
+    expect(
+      result.issues
+        .filter((issue) => issue.message === 'Commented-out code detected')
+        .map((issue) => issue.line),
+    ).toEqual([1, 3]);
+  });
+
   it('should detect block commented code', async () => {
     const context = mockContext(['src/code.ts'], {
       'src/code.ts': '/*\n  function test() {\n    return true;\n  }\n*/',
