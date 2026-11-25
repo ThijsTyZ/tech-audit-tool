@@ -1,0 +1,33 @@
+{
+  "description": "A migration with an unindexed foreign key and two writes outside a transaction, a DROP TABLE without a down path, and SELECT * in application code. migrations/003_add_status.sql wraps its writes in a transaction and indexes its foreign key, so it must not be flagged.",
+  "aspects": [
+    "sql-migration-quality"
+  ],
+  "issues": [
+    {
+      "aspect": "sql-migration-quality",
+      "file": "migrations/001_create_orders.sql",
+      "messageIncludes": "customer_id",
+      "note": "Foreign key without index"
+    },
+    {
+      "aspect": "sql-migration-quality",
+      "file": "migrations/001_create_orders.sql",
+      "messageIncludes": "transaction",
+      "note": "Two inserts without a transaction"
+    },
+    {
+      "aspect": "sql-migration-quality",
+      "file": "migrations/002_drop_legacy_orders.sql",
+      "messageIncludes": "Destructive migration",
+      "note": "DROP TABLE without a down path"
+    },
+    {
+      "aspect": "sql-migration-quality",
+      "file": "src/reports.ts",
+      "line": 4,
+      "messageIncludes": "SELECT *",
+      "note": "SELECT * in application code"
+    }
+  ]
+}

@@ -15,8 +15,11 @@ const callbackLoopPattern = /\.(?:forEach|map|filter|reduce|flatMap|some|every|f
 const emptyFindPattern = /\.find\s*\(\s*\{\s*\}\s*\)/;
 const findAllPattern = /\.findAll\s*\(\s*\)/;
 const selectAllPattern = /SELECT\s+\*\s+FROM\s+(?!.*\bLIMIT\b)/i;
-const syncFsPattern =
-  /fs\.(?:readFileSync|writeFileSync|appendFileSync|mkdirSync|readdirSync)\s*\(/;
+// Also matches a named import called directly, not only a call through the fs module.
+const syncFsPattern = /\b(?:readFileSync|writeFileSync|appendFileSync|mkdirSync|readdirSync)\s*\(/;
+/** The rest of a declaration after the variable name, when it initialises or types a string. */
+const stringDeclarationRestPattern = /^\s*(?:=\s*['"`]|:\s*string\b)/;
+const stringLiteralStartPattern = /^['"`]/;
 const chattyApiPattern = /(?:fetch|axios\.(?:get|post|put|patch|delete))\s*\(/;
 
 interface LoopContext {
@@ -59,10 +62,32 @@ function checkJsonClone(trimmed: string, index: number, filePath: string): Audit
   return undefined;
 }
 
+/**
+ * Whether the declaration of `name` closest above `index` declares a string. The closest
+ * declaration approximates the variable's scope, so a same-named string in another function
+ * does not turn a numeric accumulator into a string.
+ */
+function isDeclaredAsString(lines: ReadonlyArray<string>, index: number, name: string): boolean {
+  const declarationPattern = new RegExp(String.raw`\b(?:let|var)\s+${name}\b`);
+  for (let lineIndex = index; lineIndex >= 0; lineIndex--) {
+    const line = lines[lineIndex] ?? '';
+    const match = declarationPattern.exec(line);
+    if (match !== null) {
+      return stringDeclarationRestPattern.test(line.slice(match.index + match[0].length));
+    }
+  }
+  return false;
+}
+
+/**
+ * Flags `x += ...` in a loop only when it builds a string: `x` was declared as a string, or the
+ * appended value is a string literal. Numeric accumulation (`count += items.length`) is fine.
+ */
 function checkStringConcatInLoop(
   trimmed: string,
   index: number,
   isInsideLoop: boolean,
+  lines: ReadonlyArray<string>,
   filePath: string,
 ): AuditIssue | undefined {
   if (!isInsideLoop || !trimmed.includes('+=')) return undefined;
@@ -71,8 +96,10 @@ function checkStringConcatInLoop(
   if (!concatMatch) return undefined;
 
   const afterOperator = trimmed.slice(trimmed.indexOf('+=') + 2).trim();
-  const isLikelyNumeric = /^\d+(?:\s*;)?\s*$/.test(afterOperator);
-  if (isLikelyNumeric) return undefined;
+  const isStringConcatenation =
+    stringLiteralStartPattern.test(afterOperator) ||
+    isDeclaredAsString(lines, index, concatMatch[1] ?? '');
+  if (!isStringConcatenation) return undefined;
 
   return {
     severity: 'low',
@@ -142,7 +169,7 @@ function analyzeFile(content: string, filePath: string): ReadonlyArray<AuditIssu
     const jsonIssue = checkJsonClone(trimmed, index, filePath);
     if (jsonIssue) issues.push(jsonIssue);
 
-    const concatIssue = checkStringConcatInLoop(trimmed, index, isInsideLoop, filePath);
+    const concatIssue = checkStringConcatInLoop(trimmed, index, isInsideLoop, lines, filePath);
     if (concatIssue) issues.push(concatIssue);
 
     // Fetch-all without pagination

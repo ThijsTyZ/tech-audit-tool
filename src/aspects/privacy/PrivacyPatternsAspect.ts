@@ -18,6 +18,86 @@ interface PrivacyPattern {
   readonly severity: Severity;
   readonly recommendation: string;
   readonly scoreDeduction: number;
+  /**
+   * Tests the line with the text of its string literals removed (template interpolations
+   * kept), so a message that merely mentions "email" is not taken for logged PII.
+   */
+  readonly isMatchedOnCodeOnly?: boolean;
+  /** Not reported when the line only runs with consent (see `isConsentGuarded`). */
+  readonly isSkippedWhenConsentChecked?: boolean;
+}
+
+/** Lines above a tracking call or cookie write searched for a consent guard. */
+const consentLookbackLines = 4;
+/** A string literal or template literal, whichever starts first. */
+const stringLiteralPattern = /`(?:\\.|[^`\\])*`|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g;
+const templateInterpolationPattern = /\$\{[^}]*\}/g;
+const computedPropertyOpeningPattern = /\[\s*$/;
+const computedPropertyClosingPattern = /^\s*\]/;
+/** An early return when consent is missing: everything after the guard runs with consent. */
+const consentEarlyReturnPattern = /\bif\s*\(\s*!.*consent.*\)\s*\{?\s*return\b/i;
+/** An `if` whose condition checks consent without negating it. */
+const consentConditionPattern = /\bif\s*\(\s*[^!\s].*consent/i;
+/** `hasConsent() && gtag(...)` or `consent ? gtag(...) : ...` on the call's own line. */
+const consentInlineGuardPattern = /consent\w*(?:\([^)]*\))?\s*(?:&&|\?)/i;
+
+/**
+ * Removes the text of string literals while keeping what is code: template interpolations and
+ * computed property names (`user["email"]`), so a message that merely mentions "email" is not
+ * taken for logged PII but `user["email"]` still is.
+ */
+function stripStringLiteralText(line: string): string {
+  return line.replaceAll(stringLiteralPattern, (literal: string, offset: number) => {
+    if (literal.startsWith('`')) {
+      return `\`${(literal.match(templateInterpolationPattern) ?? []).join('')}\``;
+    }
+    const isComputedProperty =
+      computedPropertyOpeningPattern.test(line.slice(0, offset)) &&
+      computedPropertyClosingPattern.test(line.slice(offset + literal.length));
+    return isComputedProperty ? literal : "''";
+  });
+}
+
+/** Whether the braced block a consent condition opens on `conditionIndex` is still open at `index`. */
+function isInsideConditionBlock(
+  lines: ReadonlyArray<string>,
+  conditionIndex: number,
+  index: number,
+): boolean {
+  if (!(lines[conditionIndex] ?? '').includes('{')) return index === conditionIndex + 1;
+  let depth = 0;
+  for (const line of lines.slice(conditionIndex, index)) {
+    for (const character of line) {
+      if (character === '{') depth++;
+      if (character === '}') depth--;
+      if (character === '}' && depth <= 0) return false;
+    }
+  }
+  return depth > 0;
+}
+
+/**
+ * Whether the tracking call or cookie write on `index` only runs with consent: it is guarded on
+ * its own line, sits inside a block opened by a positive consent condition, or follows an early
+ * return when consent is missing. A mere mention of consent (an import, a comment, a variable)
+ * does not count.
+ */
+function isConsentGuarded(lines: ReadonlyArray<string>, index: number): boolean {
+  const line = lines[index] ?? '';
+  if (consentInlineGuardPattern.test(line) || consentConditionPattern.test(line)) return true;
+  for (
+    let lineIndex = index - 1;
+    lineIndex >= Math.max(0, index - consentLookbackLines);
+    lineIndex--
+  ) {
+    const previous = (lines[lineIndex] ?? '').trim();
+    if (previous.startsWith('//')) continue;
+    if (consentEarlyReturnPattern.test(previous)) return true;
+    if (consentConditionPattern.test(previous) && isInsideConditionBlock(lines, lineIndex, index)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const privacyPatterns: ReadonlyArray<PrivacyPattern> = [
@@ -25,6 +105,7 @@ const privacyPatterns: ReadonlyArray<PrivacyPattern> = [
     name: 'PII in console.log',
     regex:
       /console\.(?:log|info|debug|warn|error)\s*\(.*(?:email|password|ssn|creditCard|credit_card|phone|phoneNumber|phone_number|socialSecurity|dateOfBirth|date_of_birth)/i,
+    isMatchedOnCodeOnly: true,
     severity: 'high',
     recommendation:
       'Never log personally identifiable information (PII). Remove PII from log statements or use a structured logger with PII redaction.',
@@ -43,6 +124,7 @@ const privacyPatterns: ReadonlyArray<PrivacyPattern> = [
     name: 'Tracking without consent check',
     regex:
       /(?:ga\s*\(|gtag\s*\(|fbq\s*\(|_paq\.push\s*\(|analytics\.track\s*\(|mixpanel\.track\s*\()/,
+    isSkippedWhenConsentChecked: true,
     severity: 'medium',
     recommendation:
       'Ensure tracking/analytics calls are gated behind user consent. Check for consent management before sending analytics events.',
@@ -51,6 +133,7 @@ const privacyPatterns: ReadonlyArray<PrivacyPattern> = [
   {
     name: 'Cookie set without consent',
     regex: /document\.cookie\s*=/,
+    isSkippedWhenConsentChecked: true,
     severity: 'medium',
     recommendation:
       'Check for user consent before setting cookies, especially for tracking purposes. Use a cookie consent library.',
@@ -60,6 +143,7 @@ const privacyPatterns: ReadonlyArray<PrivacyPattern> = [
     name: 'PII in error messages',
     regex:
       /(?:throw\s+new\s+Error|reject)\s*\(.*(?:email|password|phone|ssn|creditCard|credit_card)/i,
+    isMatchedOnCodeOnly: true,
     severity: 'medium',
     recommendation:
       'Avoid including PII in error messages. Use generic error messages and log details separately with PII redaction.',
@@ -90,20 +174,24 @@ function scanFileForPrivacy(
       continue;
     }
 
+    const codeOnly = stripStringLiteralText(trimmed);
     for (const pattern of privacyPatterns) {
-      if (pattern.regex.test(trimmed)) {
-        findings.push({
-          issue: {
-            severity: pattern.severity,
-            message: `${pattern.name} detected`,
-            filePath: relativePath,
-            line: index + 1,
-            snippet: trimmed.slice(0, 120),
-            recommendation: pattern.recommendation,
-          },
-          deduction: pattern.scoreDeduction,
-        });
+      const target = pattern.isMatchedOnCodeOnly === true ? codeOnly : trimmed;
+      if (!pattern.regex.test(target)) continue;
+      if (pattern.isSkippedWhenConsentChecked === true && isConsentGuarded(lines, index)) {
+        continue;
       }
+      findings.push({
+        issue: {
+          severity: pattern.severity,
+          message: `${pattern.name} detected`,
+          filePath: relativePath,
+          line: index + 1,
+          snippet: trimmed.slice(0, 120),
+          recommendation: pattern.recommendation,
+        },
+        deduction: pattern.scoreDeduction,
+      });
     }
   }
 

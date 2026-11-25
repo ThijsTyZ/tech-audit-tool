@@ -32,6 +32,34 @@ describe('CodeSecurityAspect', () => {
     expect(result.issues[0]?.message).toContain('exec() with string interpolation');
   });
 
+  it.each(['authToken', 'access_token', 'app.jwt', 'auth', 'session'])(
+    'should detect an auth token stored in localStorage under "%s"',
+    async (key) => {
+      const context = mockContext(['src/session.ts'], {
+        'src/session.ts': `localStorage.setItem('${key}', token);`,
+      });
+
+      const result = await aspect.run(context);
+
+      expect(result.issues.map((issue) => issue.message)).toEqual([
+        expect.stringContaining('Token stored in localStorage'),
+      ]);
+    },
+  );
+
+  it.each(['authorName', 'theme', 'sessionCount'])(
+    'should not flag a non-credential localStorage key "%s"',
+    async (key) => {
+      const context = mockContext(['src/prefs.ts'], {
+        'src/prefs.ts': `localStorage.setItem('${key}', value);`,
+      });
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toEqual([]);
+    },
+  );
+
   it('should detect exec() with variable argument', async () => {
     const context = mockContext(['src/runner.ts'], {
       'src/runner.ts': 'exec(command)',

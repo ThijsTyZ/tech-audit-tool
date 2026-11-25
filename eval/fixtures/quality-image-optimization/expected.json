@@ -1,0 +1,34 @@
+{
+  "description": "Images rendered without a loading attribute, and raster images (tiny placeholders, so the size rule stays out of scope) with no WebP/AVIF variant anywhere. src/Hero.tsx marks its images explicitly and must not be flagged.",
+  "aspects": [
+    "image-optimization"
+  ],
+  "issues": [
+    {
+      "aspect": "image-optimization",
+      "file": "src/Gallery.tsx",
+      "line": 4,
+      "messageIncludes": "without loading",
+      "note": "No loading attribute"
+    },
+    {
+      "aspect": "image-optimization",
+      "file": "src/Gallery.tsx",
+      "line": 5,
+      "messageIncludes": "without loading",
+      "note": "No loading attribute"
+    },
+    {
+      "aspect": "image-optimization",
+      "file": "src/Gallery.tsx",
+      "line": 6,
+      "messageIncludes": "without loading",
+      "note": "No loading attribute"
+    },
+    {
+      "aspect": "image-optimization",
+      "messageIncludes": "No modern image formats",
+      "note": "Only JPEG/PNG assets"
+    }
+  ]
+}

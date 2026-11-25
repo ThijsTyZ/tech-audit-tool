@@ -120,7 +120,7 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
   {
     name: 'Token stored in localStorage',
     regex:
-      /localStorage\.setItem\s*\(\s*['"](?:token|auth|jwt|access_token|refresh_token|session)['"]/,
+      /localStorage\.setItem\s*\(\s*['"`](?:[\w.-]*(?:token|jwt|bearer)[\w.-]*|auth|session)['"`]/i,
     severity: 'high',
     recommendation:
       'Do not store authentication tokens in localStorage. Use httpOnly cookies or a secure token storage mechanism instead, as localStorage is vulnerable to XSS attacks.',
@@ -129,7 +129,7 @@ const securityPatterns: ReadonlyArray<SecurityPattern> = [
   {
     name: 'Token stored in sessionStorage',
     regex:
-      /sessionStorage\.setItem\s*\(\s*['"](?:token|auth|jwt|access_token|refresh_token|session)['"]/,
+      /sessionStorage\.setItem\s*\(\s*['"`](?:[\w.-]*(?:token|jwt|bearer)[\w.-]*|auth|session)['"`]/i,
     severity: 'medium',
     recommendation:
       'Avoid storing authentication tokens in sessionStorage. Prefer httpOnly cookies for secure token storage.',

@@ -2,7 +2,7 @@
 import chalk from 'chalk';
 import { Command } from 'commander';
 import dotenv from 'dotenv';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { type CliOptions, selectAiProvider } from './shared';
@@ -17,6 +17,7 @@ import {
   defaultLineTolerance,
   findImprovements,
   findRegressions,
+  formatMetricsMarkdown,
   formatMetricsTable,
   mergeAspectCounts,
   parseBaseline,
@@ -87,6 +88,32 @@ function printMismatches(results: ReadonlyArray<FixtureRunResult>): void {
     console.log(chalk.yellow('\nFalse negatives (annotated, not reported):'));
     for (const issue of falseNegatives) console.log(formatUnmatched(issue));
   }
+}
+
+/**
+ * Appends the metrics table to the GitHub Actions job summary when running in Actions
+ * (`GITHUB_STEP_SUMMARY` is set), so the per-aspect numbers show up on the run page.
+ */
+async function writeJobSummary(
+  metrics: ReadonlyMap<AspectId, AspectMetrics>,
+  isAiMode: boolean,
+): Promise<void> {
+  const summaryPath = process.env['GITHUB_STEP_SUMMARY'];
+  if (summaryPath === undefined || summaryPath === '') return;
+  const cleanRuns = [...metrics.values()].reduce((sum, metric) => sum + metric.cleanRuns, 0);
+  const cleanFalsePositives = [...metrics.values()].reduce(
+    (sum, metric) => sum + metric.cleanFalsePositives,
+    0,
+  );
+  const lines = [
+    `## Eval corpus (${isAiMode ? 'AI' : 'static'} mode)`,
+    '',
+    `${metrics.size.toString()} aspect(s) evaluated. Clean FP: false positives on clean projects / clean projects the aspect ran on (${cleanFalsePositives.toString()} over ${cleanRuns.toString()} runs in total). \`@pr\`: PR-mode scenarios.`,
+    '',
+    formatMetricsMarkdown(metrics),
+    '',
+  ];
+  await appendFile(summaryPath, `${lines.join('\n')}\n`, 'utf8');
 }
 
 async function resolveAiService(options: EvalCliOptions): Promise<AiService | undefined> {
@@ -192,6 +219,7 @@ async function runEval(options: EvalCliOptions): Promise<void> {
     console.log(`\n${formatMetricsTable(metrics)}`);
     if (options.verbose === true) printMismatches(results);
   }
+  await writeJobSummary(metrics, isAiMode);
 
   if (options.updateBaseline === true) {
     await mkdir(path.dirname(baselinePath), { recursive: true });

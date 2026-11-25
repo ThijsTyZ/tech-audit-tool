@@ -84,6 +84,38 @@ describe('DependencyHygieneAspect', () => {
     expect(unusedIssues[0]?.severity).toBe('low');
   });
 
+  it('should treat packages run by a script as used, also without node_modules', async () => {
+    const projectRoot = await createProject({
+      'package.json': JSON.stringify({
+        name: 'fixture',
+        scripts: { build: 'tsc -p .', e2e: 'playwright test', check: 'biome check && echo done' },
+        devDependencies: {
+          typescript: '^5.7.0',
+          '@playwright/test': '^1.50.0',
+          '@biomejs/biome': '^1.9.0',
+          nodemon: '^3.1.0',
+        },
+      }),
+      'src/index.ts': 'export const nothing = 0;\n',
+    });
+
+    const result = await aspect.run(contextFor(projectRoot));
+
+    expect(result.issues.map((issue) => issue.message)).toEqual(["Unused devDependency 'nodemon'"]);
+  });
+
+  it('should treat typescript as used when the project has a tsconfig.json', async () => {
+    const projectRoot = await createProject({
+      'package.json': packageJson({}, { typescript: '^5.7.0' }),
+      'tsconfig.json': '{ "compilerOptions": { "strict": true } }',
+      'src/index.ts': 'export const nothing = 0;\n',
+    });
+
+    const result = await aspect.run(contextFor(projectRoot));
+
+    expect(result.issues).toEqual([]);
+  });
+
   it('should pass when all dependencies are imported', async () => {
     const projectRoot = await createProject({
       'package.json': packageJson({ react: '^18.2.0' }, { lodash: '^4.17.21' }),

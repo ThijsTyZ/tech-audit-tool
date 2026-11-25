@@ -34,6 +34,38 @@ describe('parseFixtureManifest', () => {
     });
   });
 
+  it('accepts a diff classification in a PR-mode scenario', () => {
+    const fixture = parseFixtureManifest(
+      'pr',
+      '/p/project',
+      { aspects: ['secrets'], issues: [{ aspect: 'secrets', file: 'a.ts', diff: 'pre-existing' }] },
+      '/p/base',
+    );
+
+    expect(fixture.baseDirectory).toBe('/p/base');
+    expect(fixture.issues).toEqual([{ aspect: 'secrets', file: 'a.ts', diff: 'pre-existing' }]);
+  });
+
+  it('accepts a commit message only in a PR-mode scenario', () => {
+    const manifest = { aspects: ['secrets'], commitMessage: 'wip' };
+
+    expect(parseFixtureManifest('pr', '/p/project', manifest, '/p/base').commitMessage).toBe('wip');
+    expect(() => parseFixtureManifest('static', '/p/project', manifest)).toThrow(
+      /"commitMessage" requires a base\/ directory/,
+    );
+  });
+
+  it('rejects an unknown diff classification', () => {
+    expect(() =>
+      parseFixtureManifest(
+        'pr',
+        '/p/project',
+        { aspects: ['secrets'], issues: [{ aspect: 'secrets', file: 'a.ts', diff: 'changed' }] },
+        '/p/base',
+      ),
+    ).toThrow(/"diff" must be "in-diff" or "pre-existing"/);
+  });
+
   it('treats a missing issues list as a clean fixture', () => {
     expect(parseFixtureManifest('clean', '/p', { aspects: ['secrets'] }).issues).toEqual([]);
   });
@@ -59,6 +91,10 @@ describe('parseFixtureManifest', () => {
     ['a line without file', { aspects: ['secrets'], issues: [{ aspect: 'secrets', line: 2 }] }],
     ['an unmatchable issue', { aspects: ['secrets'], issues: [{ aspect: 'secrets' }] }],
     ['an empty file string', { aspects: ['secrets'], issues: [{ aspect: 'secrets', file: ' ' }] }],
+    [
+      'a diff classification outside a PR-mode scenario',
+      { aspects: ['secrets'], issues: [{ aspect: 'secrets', file: 'a.ts', diff: 'in-diff' }] },
+    ],
   ])('rejects %s', (_label, manifest) => {
     expect(() => parseFixtureManifest('broken', '/p', manifest)).toThrow(/fixture "broken"/);
   });
@@ -89,6 +125,15 @@ describe('loadEvalFixtures', () => {
 
     expect(fixtures.map((fixture) => fixture.name)).toEqual(['a-fixture', 'b-fixture']);
     expect(fixtures[0]?.projectDirectory).toBe(path.join(corpusDirectory, 'a-fixture', 'project'));
+  });
+
+  it('marks a fixture with a base directory as a PR-mode scenario', async () => {
+    await addFixture('pr-fixture', { aspects: ['secrets'] });
+    await mkdir(path.join(corpusDirectory, 'pr-fixture', 'base'));
+
+    const fixtures = await loadEvalFixtures(corpusDirectory);
+
+    expect(fixtures[0]?.baseDirectory).toBe(path.join(corpusDirectory, 'pr-fixture', 'base'));
   });
 
   it('fails when a fixture has no project directory', async () => {

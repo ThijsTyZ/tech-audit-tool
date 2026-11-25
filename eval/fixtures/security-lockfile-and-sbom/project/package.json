@@ -1,0 +1,11 @@
+{
+  "name": "security-lockfile-and-sbom",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "chalk": "*",
+    "express": "^5.0.0",
+    "lodash": "^4.17.21",
+    "zod": ">=3.0.0"
+  }
+}

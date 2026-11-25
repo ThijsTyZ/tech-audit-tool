@@ -1,0 +1,72 @@
+{
+  "description": "An Express API without rate limiting, helmet or a validation library; it decodes JWTs without verifying them, allows any CORS origin with credentials, uses request input unvalidated and accepts unrestricted uploads. src/safeRoutes.ts verifies tokens, pins origins and parses input through a schema, and must not be flagged.",
+  "aspects": [
+    "auth-security",
+    "input-validation"
+  ],
+  "issues": [
+    {
+      "aspect": "auth-security",
+      "messageIncludes": "No rate limiting",
+      "note": "Express server without rate limiting"
+    },
+    {
+      "aspect": "auth-security",
+      "messageIncludes": "helmet",
+      "note": "No security headers"
+    },
+    {
+      "aspect": "auth-security",
+      "file": "src/server.ts",
+      "line": 13,
+      "messageIncludes": "jwt.decode",
+      "note": "Token decoded without verification"
+    },
+    {
+      "aspect": "auth-security",
+      "file": "src/server.ts",
+      "line": 8,
+      "messageIncludes": "CORS wildcard origin",
+      "note": "Any origin allowed"
+    },
+    {
+      "aspect": "auth-security",
+      "file": "src/server.ts",
+      "messageIncludes": "credentials and wildcard",
+      "note": "Credentials with a wildcard origin"
+    },
+    {
+      "aspect": "input-validation",
+      "messageIncludes": "No input validation library",
+      "note": "No zod/joi/yup"
+    },
+    {
+      "aspect": "input-validation",
+      "file": "src/server.ts",
+      "line": 18,
+      "messageIncludes": "req.body",
+      "note": "Body used unvalidated"
+    },
+    {
+      "aspect": "input-validation",
+      "file": "src/server.ts",
+      "line": 23,
+      "messageIncludes": "req.query",
+      "note": "Query used unvalidated"
+    },
+    {
+      "aspect": "input-validation",
+      "file": "src/server.ts",
+      "line": 27,
+      "messageIncludes": "req.params",
+      "note": "Route param used unvalidated"
+    },
+    {
+      "aspect": "input-validation",
+      "file": "src/server.ts",
+      "line": 10,
+      "messageIncludes": "File upload",
+      "note": "Upload without limits or fileFilter"
+    }
+  ]
+}

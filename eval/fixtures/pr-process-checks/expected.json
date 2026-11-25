@@ -1,0 +1,51 @@
+{
+  "description": "PR-mode scenario for the PR-process aspects. The PR commit \"wip\" edits a generated client, changes the gate configuration, adds a 1,500-line untested catalog module and has no linked issue. The new formatPrice in orders.ts comes with a test and must not be reported by test-adequacy.",
+  "aspects": [
+    "pr-size",
+    "generated-file-edits",
+    "gate-config-changes",
+    "test-adequacy",
+    "commit-message-quality",
+    "branch-hygiene"
+  ],
+  "commitMessage": "wip",
+  "issues": [
+    {
+      "aspect": "pr-size",
+      "messageIncludes": "large/complex",
+      "note": "1,500-line module in one PR"
+    },
+    {
+      "aspect": "generated-file-edits",
+      "file": "src/generated/client.ts",
+      "messageIncludes": "Generated file was modified",
+      "note": "Hand edit of codegen output"
+    },
+    {
+      "aspect": "gate-config-changes",
+      "file": ".techauditrc.json",
+      "note": "Gate threshold lowered"
+    },
+    {
+      "aspect": "test-adequacy",
+      "file": "src/catalog.ts",
+      "messageIncludes": "productCatalog",
+      "note": "New module without a test"
+    },
+    {
+      "aspect": "commit-message-quality",
+      "messageIncludes": "Conventional Commits",
+      "note": "\"wip\" is not a Conventional Commit"
+    },
+    {
+      "aspect": "commit-message-quality",
+      "messageIncludes": "non-descriptive",
+      "note": "\"wip\" says nothing"
+    },
+    {
+      "aspect": "branch-hygiene",
+      "messageIncludes": "no linked issue",
+      "note": "No issue reference anywhere"
+    }
+  ]
+}

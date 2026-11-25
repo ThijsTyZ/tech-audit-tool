@@ -63,7 +63,7 @@ Pre-push (all files): format:check + type-check + eslint
 
 **Services** (`src/services/`): `AiService` interface with `AnthropicService` and `OpenAiService` implementations. AI is optional — aspects degrade gracefully when unavailable.
 
-**Evaluation** (`src/eval/`, `src/bin/eval.ts`): runs aspects on the annotated fixtures in `eval/fixtures/<scenario>/` (`expected.json` + `project/`) and compares per-aspect precision/recall with `eval/baseline.json`. Fixture code is deliberately flawed and excluded from Prettier/ESLint/self-audit.
+**Evaluation** (`src/eval/`, `src/bin/eval.ts`): runs aspects on the annotated fixtures in `eval/fixtures/<scenario>/` (`expected.json` + `project/`, plus `base/` for a PR-mode scenario, keyed `<aspect>@pr`) and compares per-aspect precision/recall with `eval/baseline.json`. Fixtures without annotations are clean projects (false-positive rate). `src/eval/evalCoverage.consistency.test.ts` fails when a PR-relevant aspect the eval can run has no fixture. Fixture code is deliberately flawed and excluded from Prettier/ESLint/self-audit.
 
 **Reporters** (`src/reporters/`): `GithubPrReporter` (posts to PR), `HtmlReporter`, `PromptReporter`, `ReviewReporter` (AI review output).
 

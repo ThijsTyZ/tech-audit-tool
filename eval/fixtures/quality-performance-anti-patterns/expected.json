@@ -1,0 +1,38 @@
+{
+  "description": "Deep clone through JSON, a RegExp compiled per loop iteration, string building with += in a loop, a synchronous file read and an unpaginated findAll(). src/fast.ts does the same work the efficient way and must not be flagged.",
+  "aspects": [
+    "performance-anti-patterns"
+  ],
+  "issues": [
+    {
+      "aspect": "performance-anti-patterns",
+      "file": "src/report.ts",
+      "line": 6,
+      "note": "JSON round-trip deep clone"
+    },
+    {
+      "aspect": "performance-anti-patterns",
+      "file": "src/report.ts",
+      "line": 12,
+      "note": "RegExp compiled inside a loop"
+    },
+    {
+      "aspect": "performance-anti-patterns",
+      "file": "src/report.ts",
+      "line": 21,
+      "note": "String built with += in a loop"
+    },
+    {
+      "aspect": "performance-anti-patterns",
+      "file": "src/report.ts",
+      "line": 27,
+      "note": "Synchronous file read"
+    },
+    {
+      "aspect": "performance-anti-patterns",
+      "file": "src/report.ts",
+      "line": 31,
+      "note": "findAll() without pagination"
+    }
+  ]
+}

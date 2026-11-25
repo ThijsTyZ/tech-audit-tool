@@ -1,0 +1,27 @@
+{
+  "description": "A table component with too many props and a boolean-prop explosion, and a user prop drilled unchanged through two layers. src/components/Badge.tsx has a small, focused API and must not be flagged.",
+  "aspects": [
+    "component-api-design-quality"
+  ],
+  "issues": [
+    {
+      "aspect": "component-api-design-quality",
+      "file": "src/components/DataTable.tsx",
+      "line": 13,
+      "messageIncludes": "has 9 props",
+      "note": "Too many props"
+    },
+    {
+      "aspect": "component-api-design-quality",
+      "file": "src/components/DataTable.tsx",
+      "line": 13,
+      "messageIncludes": "boolean props",
+      "note": "Four boolean props"
+    },
+    {
+      "aspect": "component-api-design-quality",
+      "messageIncludes": "Prop 'user' is drilled",
+      "note": "user passed unchanged through Layout and Sidebar"
+    }
+  ]
+}

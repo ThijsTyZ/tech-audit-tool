@@ -1,0 +1,62 @@
+{
+  "description": "An !important override, an extreme and three ad-hoc z-index values (four distinct values, so no shared scale), a CSS class nothing uses, and an inline style. styles/tokens.css stacks with custom properties and its class is used, so it must not be flagged.",
+  "aspects": [
+    "css-styling-quality"
+  ],
+  "issues": [
+    {
+      "aspect": "css-styling-quality",
+      "file": "styles/app.css",
+      "line": 2,
+      "messageIncludes": "!important",
+      "note": "!important override"
+    },
+    {
+      "aspect": "css-styling-quality",
+      "file": "styles/app.css",
+      "line": 6,
+      "messageIncludes": "Extreme z-index",
+      "note": "z-index 9999"
+    },
+    {
+      "aspect": "css-styling-quality",
+      "file": "styles/app.css",
+      "line": 10,
+      "messageIncludes": "Magic z-index",
+      "note": "Ad-hoc z-index 50"
+    },
+    {
+      "aspect": "css-styling-quality",
+      "file": "styles/app.css",
+      "line": 14,
+      "messageIncludes": "Magic z-index",
+      "note": "Ad-hoc z-index 60"
+    },
+    {
+      "aspect": "css-styling-quality",
+      "file": "styles/app.css",
+      "line": 18,
+      "messageIncludes": "Magic z-index",
+      "note": "Ad-hoc z-index 70"
+    },
+    {
+      "aspect": "css-styling-quality",
+      "messageIncludes": "different raw z-index values",
+      "note": "Four raw z-index values with no shared scale"
+    },
+    {
+      "aspect": "css-styling-quality",
+      "file": "styles/app.css",
+      "line": 21,
+      "messageIncludes": "legacy-card",
+      "note": "Unused class"
+    },
+    {
+      "aspect": "css-styling-quality",
+      "file": "src/Panel.tsx",
+      "line": 6,
+      "messageIncludes": "Inline style",
+      "note": "Inline style object"
+    }
+  ]
+}

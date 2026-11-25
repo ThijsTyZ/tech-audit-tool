@@ -1,0 +1,40 @@
+{
+  "description": "An OpenAPI contract without info.version and with an operation that has no responses, drifted from the Express routes in both directions, and a GraphQL schema field without a resolver plus a resolver for a field the schema lacks. The documented, implemented GET /orders and Query.orders must not be flagged.",
+  "aspects": [
+    "api-contract-validation"
+  ],
+  "issues": [
+    {
+      "aspect": "api-contract-validation",
+      "file": "openapi.yaml",
+      "messageIncludes": "info.title\" or \"info.version",
+      "note": "No info.version"
+    },
+    {
+      "aspect": "api-contract-validation",
+      "file": "openapi.yaml",
+      "messageIncludes": "POST /refunds\" has no responses",
+      "note": "Operation without responses"
+    },
+    {
+      "aspect": "api-contract-validation",
+      "messageIncludes": "DELETE /orders/:id\" is implemented but missing",
+      "note": "Route missing from the contract"
+    },
+    {
+      "aspect": "api-contract-validation",
+      "messageIncludes": "GET /orders/{id}\" but no matching route",
+      "note": "Documented route not implemented"
+    },
+    {
+      "aspect": "api-contract-validation",
+      "messageIncludes": "Query.customer\" but no matching resolver",
+      "note": "Schema field without resolver"
+    },
+    {
+      "aspect": "api-contract-validation",
+      "messageIncludes": "Query.invoices\" which is not present",
+      "note": "Resolver for an unknown field"
+    }
+  ]
+}

@@ -108,6 +108,29 @@ describe('SqlMigrationQualityAspect', () => {
       expect(result.issues.some((issue) => issue.message.includes('user_id'))).toBe(true);
     });
 
+    it('does not take a FOREIGN KEY or CONSTRAINT table constraint for a column', async () => {
+      const context = mockContext(['migrations/003_create_shipments.sql'], {
+        'migrations/003_create_shipments.sql': `
+          CREATE TABLE shipments (
+            id INT PRIMARY KEY,
+            order_id INT,
+            carrier_id INT,
+            FOREIGN KEY (order_id) REFERENCES orders(id),
+            CONSTRAINT shipments_carrier_fk FOREIGN KEY (carrier_id) REFERENCES carriers(id)
+          );
+        `,
+      });
+
+      const result = await aspect.run(context);
+      const foreignKeyIssues = result.issues.filter((issue) =>
+        issue.message.startsWith('Foreign key column'),
+      );
+      expect(foreignKeyIssues.map((issue) => issue.message)).toEqual([
+        'Foreign key column "order_id" has no apparent index in migrations/003_create_shipments.sql',
+        'Foreign key column "carrier_id" has no apparent index in migrations/003_create_shipments.sql',
+      ]);
+    });
+
     it('does not flag a raw SQL foreign key column that has an index', async () => {
       const context = mockContext(['migrations/002_create_orders.sql'], {
         'migrations/002_create_orders.sql': `

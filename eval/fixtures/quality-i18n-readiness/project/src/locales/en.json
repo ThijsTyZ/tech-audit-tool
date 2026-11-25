@@ -1,0 +1,5 @@
+{
+  "header": { "title": "Shop", "search": "Search products" },
+  "cart": { "empty": "Your cart is empty" },
+  "legacy": { "banner": "Old banner" }
+}

@@ -96,10 +96,14 @@ export class CommentedCodeAspect implements AuditAspect {
     const lines = content.split('\n');
     const issues: Array<AuditIssue> = [];
     let state = { isInBlock: false, start: 0, lines: [] as Array<string> };
+    // Consecutive `//` lines form one comment: report a commented-out block once, not per line.
+    let isInFlaggedLineComment = false;
 
     let index = 0;
     while (index < lines.length) {
       const line = lines[index];
+      const isLineComment = line?.trim().startsWith('//') === true;
+      if (!isLineComment) isInFlaggedLineComment = false;
       if (!line?.trim()) {
         index++;
         continue;
@@ -126,8 +130,8 @@ export class CommentedCodeAspect implements AuditAspect {
         continue;
       }
 
-      if (line.trim().startsWith('//')) {
-        this.processLine(filePath, line, index + 1, issues);
+      if (isLineComment && !isInFlaggedLineComment) {
+        isInFlaggedLineComment = this.processLine(filePath, line, index + 1, issues);
       }
       index++;
     }
@@ -170,9 +174,10 @@ export class CommentedCodeAspect implements AuditAspect {
     line: string,
     lineNumber: number,
     issues: Array<AuditIssue>,
-  ): void {
+  ): boolean {
     const comment = line.trim().slice(2).trim();
-    if (!this.isDocumentation(comment) && this.looksLikeCode(comment)) {
+    const isCode = !this.isDocumentation(comment) && this.looksLikeCode(comment);
+    if (isCode) {
       issues.push({
         severity: 'low',
         message: 'Commented-out code detected',
@@ -182,6 +187,7 @@ export class CommentedCodeAspect implements AuditAspect {
         recommendation: 'Remove commented-out code.',
       });
     }
+    return isCode;
   }
 
   private looksLikeCode(text: string): boolean {
