@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 
 import { selectProjectDirectory } from './monorepo';
@@ -79,9 +79,11 @@ function useResolvedBranches(
     options.pullRequestDescription = branches.description;
   }
 
-  // Fetch remote refs so we have up-to-date origin/<branch>
+  // Fetch remote refs so we have up-to-date origin/<branch>. Branch names come from the platform
+  // (the head branch is chosen by the PR author), so pass them as arguments without a shell and
+  // after `--`, so they can be neither shell syntax nor git options.
   try {
-    execSync(`git fetch origin ${branches.headBranch} ${branches.baseBranch}`, {
+    execFileSync('git', ['fetch', 'origin', '--', branches.headBranch, branches.baseBranch], {
       cwd: localPath,
       encoding: 'utf8',
       stdio: 'pipe',

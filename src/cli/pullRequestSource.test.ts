@@ -12,16 +12,16 @@ import {
 import { findPlatformUrl, resolvePullRequestSource } from './pullRequestSource';
 import { type GenericPullRequestInfo } from '../utils/repoCloner';
 
-const { mockExecSync, mockClone, mockSelectBaseBranch, mockSaveLastBaseBranch } = vi.hoisted(
+const { mockExecFileSync, mockClone, mockSelectBaseBranch, mockSaveLastBaseBranch } = vi.hoisted(
   () => ({
-    mockExecSync: vi.fn(),
+    mockExecFileSync: vi.fn(),
     mockClone: vi.fn(),
     mockSelectBaseBranch: vi.fn(),
     mockSaveLastBaseBranch: vi.fn(),
   }),
 );
 
-vi.mock('node:child_process', () => ({ execSync: mockExecSync }));
+vi.mock('node:child_process', () => ({ execFileSync: mockExecFileSync }));
 vi.mock('../utils/repoCloner', () => ({ cloneForPullRequestReview: mockClone }));
 vi.mock('./pullRequestPrompts', () => ({ selectBaseBranch: mockSelectBaseBranch }));
 vi.mock('../utils/projectHistory', () => ({ saveLastBaseBranch: mockSaveLastBaseBranch }));
@@ -146,9 +146,25 @@ describe('resolvePullRequestSource', () => {
       pullRequestNumber: '7',
       pullRequestTitle: 'Add feature',
     });
-    expect(mockExecSync).toHaveBeenCalledWith(
-      'git fetch origin feature main',
+    expect(mockExecFileSync).toHaveBeenCalledWith(
+      'git',
+      ['fetch', 'origin', '--', 'feature', 'main'],
       expect.objectContaining({ cwd: '/work/widgets' }),
+    );
+  });
+
+  it('passes branch names to git as arguments, not through a shell', async () => {
+    const platform = createPlatform('forge', {
+      localPath: '/work/widgets',
+      branches: { baseBranch: 'main', headBranch: 'feature;touch$IFS/tmp/pwned' },
+    });
+
+    await resolvePullRequestSource('https://forge.test/7', {}, createRegistry(platform));
+
+    expect(mockExecFileSync).toHaveBeenCalledWith(
+      'git',
+      ['fetch', 'origin', '--', 'feature;touch$IFS/tmp/pwned', 'main'],
+      expect.not.objectContaining({ shell: true }),
     );
   });
 
