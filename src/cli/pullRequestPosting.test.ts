@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type CliOptions } from './options';
 import {
@@ -8,11 +8,19 @@ import {
 } from './pullRequestPlatform';
 import { configurePullRequestPosting, selectPullRequestReportFormat } from './pullRequestPosting';
 
-function createPlatform(id: string, credentialKey: keyof CliOptions): PullRequestPlatform {
+const { mockPrompt } = vi.hoisted(() => ({ mockPrompt: vi.fn() }));
+
+vi.mock('inquirer', () => ({ default: { prompt: mockPrompt } }));
+
+function createPlatform(
+  id: string,
+  credentialKey: keyof CliOptions,
+  noun: 'MR' | 'PR' = 'PR',
+): PullRequestPlatform {
   return {
     id,
     displayName: id,
-    noun: 'PR',
+    noun,
     branchSources: `${id} API`,
     missingPostingCredentialsWarning: `no ${id} credentials`,
     matchesPullRequestUrl: (url) => url.startsWith(`https://${id}.test/pull/`),
@@ -31,7 +39,7 @@ function createPlatform(id: string, credentialKey: keyof CliOptions): PullReques
   };
 }
 
-const forge = createPlatform('forge', 'azureToken');
+const forge = createPlatform('forge', 'azureToken', 'MR');
 const fallback: FallbackPullRequestPlatform = {
   ...createPlatform('hub', 'githubToken'),
   resolveFlagSelectedPullRequest: (): never => {
@@ -98,9 +106,24 @@ describe('configurePullRequestPosting', () => {
   });
 });
 
+interface PromptChoice {
+  readonly name: string;
+  readonly value: string;
+}
+
+function promptedChoices(): ReadonlyArray<PromptChoice> {
+  const questions = mockPrompt.mock.calls[0]?.[0] as ReadonlyArray<{
+    readonly choices: ReadonlyArray<PromptChoice>;
+  }>;
+  return questions[0]?.choices ?? [];
+}
+
 describe('selectPullRequestReportFormat', () => {
+  let logSpy: MockInstance<(...data: Array<unknown>) => void>;
+
   beforeEach(() => {
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    mockPrompt.mockReset();
+    logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
@@ -146,6 +169,75 @@ describe('selectPullRequestReportFormat', () => {
       },
       options,
     );
+    expect(options.report).toBe('html');
+  });
+
+  it("offers the pull request platform's inline formats with its noun", async () => {
+    mockPrompt.mockResolvedValue({ format: 'forge-inline-select' });
+    const options: CliOptions = {};
+
+    await selectPullRequestReportFormat(
+      {
+        platform: forge,
+        postingPlatform: forge,
+        pullRequestNumber: '3',
+        credentials: new Map([[forge, { storeIn: (): void => undefined }]]),
+      },
+      options,
+    );
+
+    expect(promptedChoices()).toEqual([
+      { name: 'Markdown', value: 'markdown' },
+      { name: 'HTML', value: 'html' },
+      { name: 'AI Prompt', value: 'prompt' },
+      { name: 'Create MR comment for all issues', value: 'forge-inline-all' },
+      { name: 'Create MR comment for selected issues', value: 'forge-inline-select' },
+    ]);
+    expect(options.report).toBe('forge-inline-select');
+    expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('no forge credentials'));
+  });
+
+  it('offers the detected platform, not the fallback it posts to, and warns about its credential', async () => {
+    mockPrompt.mockResolvedValue({ format: 'forge-inline-all' });
+    const options: CliOptions = {};
+
+    await selectPullRequestReportFormat(
+      {
+        platform: forge,
+        postingPlatform: fallback,
+        pullRequestNumber: '3',
+        credentials: new Map<PullRequestPlatform, undefined | { storeIn: () => void }>([
+          [forge, undefined],
+          [fallback, { storeIn: (): void => undefined }],
+        ]),
+      },
+      options,
+    );
+
+    const inlineValues = promptedChoices()
+      .map((choice) => choice.value)
+      .filter((value) => value.includes('-inline-'));
+    expect(inlineValues).toEqual(['forge-inline-all', 'forge-inline-select']);
+    expect(options.report).toBe('forge-inline-all');
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('no forge credentials'));
+    expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('no hub credentials'));
+  });
+
+  it('offers no inline formats without a pull request number', async () => {
+    mockPrompt.mockResolvedValue({ format: 'html' });
+    const options: CliOptions = {};
+
+    await selectPullRequestReportFormat(
+      {
+        platform: fallback,
+        postingPlatform: undefined,
+        pullRequestNumber: undefined,
+        credentials: new Map(),
+      },
+      options,
+    );
+
+    expect(promptedChoices().map((choice) => choice.value)).toEqual(['markdown', 'html', 'prompt']);
     expect(options.report).toBe('html');
   });
 });
