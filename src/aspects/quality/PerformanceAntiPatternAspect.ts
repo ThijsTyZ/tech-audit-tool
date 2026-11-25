@@ -17,10 +17,8 @@ const findAllPattern = /\.findAll\s*\(\s*\)/;
 const selectAllPattern = /SELECT\s+\*\s+FROM\s+(?!.*\bLIMIT\b)/i;
 // Also matches a named import called directly, not only a call through the fs module.
 const syncFsPattern = /\b(?:readFileSync|writeFileSync|appendFileSync|mkdirSync|readdirSync)\s*\(/;
-/** A variable initialised with a string literal. */
-const stringInitializedVariablePattern = /\b(?:let|var)\s+(\w+)\s*=\s*['"`]/g;
-/** A variable annotated as a string. */
-const stringTypedVariablePattern = /\b(?:let|var)\s+(\w+)\s*:\s*string\b/g;
+/** The rest of a declaration after the variable name, when it initialises or types a string. */
+const stringDeclarationRestPattern = /^\s*(?:=\s*['"`]|:\s*string\b)/;
 const stringLiteralStartPattern = /^['"`]/;
 const chattyApiPattern = /(?:fetch|axios\.(?:get|post|put|patch|delete))\s*\(/;
 
@@ -64,15 +62,21 @@ function checkJsonClone(trimmed: string, index: number, filePath: string): Audit
   return undefined;
 }
 
-/** Names of the variables a file declares as strings. */
-function collectStringVariables(content: string): ReadonlySet<string> {
-  const names = new Set<string>();
-  for (const pattern of [stringInitializedVariablePattern, stringTypedVariablePattern]) {
-    for (const match of content.matchAll(pattern)) {
-      if (match[1] !== undefined) names.add(match[1]);
+/**
+ * Whether the declaration of `name` closest above `index` declares a string. The closest
+ * declaration approximates the variable's scope, so a same-named string in another function
+ * does not turn a numeric accumulator into a string.
+ */
+function isDeclaredAsString(lines: ReadonlyArray<string>, index: number, name: string): boolean {
+  const declarationPattern = new RegExp(String.raw`\b(?:let|var)\s+${name}\b`);
+  for (let lineIndex = index; lineIndex >= 0; lineIndex--) {
+    const line = lines[lineIndex] ?? '';
+    const match = declarationPattern.exec(line);
+    if (match !== null) {
+      return stringDeclarationRestPattern.test(line.slice(match.index + match[0].length));
     }
   }
-  return names;
+  return false;
 }
 
 /**
@@ -83,7 +87,7 @@ function checkStringConcatInLoop(
   trimmed: string,
   index: number,
   isInsideLoop: boolean,
-  stringVariables: ReadonlySet<string>,
+  lines: ReadonlyArray<string>,
   filePath: string,
 ): AuditIssue | undefined {
   if (!isInsideLoop || !trimmed.includes('+=')) return undefined;
@@ -93,7 +97,8 @@ function checkStringConcatInLoop(
 
   const afterOperator = trimmed.slice(trimmed.indexOf('+=') + 2).trim();
   const isStringConcatenation =
-    stringVariables.has(concatMatch[1] ?? '') || stringLiteralStartPattern.test(afterOperator);
+    stringLiteralStartPattern.test(afterOperator) ||
+    isDeclaredAsString(lines, index, concatMatch[1] ?? '');
   if (!isStringConcatenation) return undefined;
 
   return {
@@ -148,7 +153,6 @@ function analyzeFile(content: string, filePath: string): ReadonlyArray<AuditIssu
   const lines = content.split('\n');
   let overallBraceDepth = 0;
   const loopStack: Array<LoopContext> = [];
-  const stringVariables = collectStringVariables(content);
 
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
@@ -165,13 +169,7 @@ function analyzeFile(content: string, filePath: string): ReadonlyArray<AuditIssu
     const jsonIssue = checkJsonClone(trimmed, index, filePath);
     if (jsonIssue) issues.push(jsonIssue);
 
-    const concatIssue = checkStringConcatInLoop(
-      trimmed,
-      index,
-      isInsideLoop,
-      stringVariables,
-      filePath,
-    );
+    const concatIssue = checkStringConcatInLoop(trimmed, index, isInsideLoop, lines, filePath);
     if (concatIssue) issues.push(concatIssue);
 
     // Fetch-all without pagination

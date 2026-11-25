@@ -55,6 +55,29 @@ describe('PrivacyPatternsAspect', () => {
     expect(result.issues.map((issue) => issue.message)).toEqual(['PII in error messages detected']);
   });
 
+  it('should detect PII interpolated into a quoted part of a template literal', async () => {
+    const context = mockContext(['src/account.ts'], {
+      // eslint-disable-next-line no-template-curly-in-string
+      'src/account.ts': 'console.log(`Email: "${account.email}"`);',
+    });
+    const result = await aspect.run(context);
+    expect(result.issues.map((issue) => issue.message)).toEqual(['PII in console.log detected']);
+  });
+
+  it('should detect PII read through a computed property name', async () => {
+    const context = mockContext(['src/account.ts'], {
+      'src/account.ts': [
+        'console.log(account["email"]);',
+        "throw new Error(account['password']);",
+      ].join('\n'),
+    });
+    const result = await aspect.run(context);
+    expect(result.issues.map((issue) => issue.message)).toEqual([
+      'PII in console.log detected',
+      'PII in error messages detected',
+    ]);
+  });
+
   it('should not flag an error message that only names a field', async () => {
     const context = mockContext(['src/account.ts'], {
       'src/account.ts': "throw new Error('Invalid email address');",
@@ -74,6 +97,38 @@ describe('PrivacyPatternsAspect', () => {
     });
     const result = await aspect.run(context);
     expect(result.issues).toEqual([]);
+  });
+
+  it('should not flag tracking guarded inline or by an early return', async () => {
+    const context = mockContext(['src/analytics.ts'], {
+      'src/analytics.ts': [
+        "hasConsent('analytics') && gtag('event', 'view');",
+        "if (hasConsent('analytics')) fbq('track', 'Lead');",
+        'function track() {',
+        "  if (!hasConsent('analytics')) return;",
+        "  mixpanel.track('signup');",
+        '}',
+      ].join('\n'),
+    });
+    const result = await aspect.run(context);
+    expect(result.issues).toEqual([]);
+  });
+
+  it('should flag tracking that only sits near a mention of consent', async () => {
+    const context = mockContext(['src/analytics.ts'], {
+      'src/analytics.ts': [
+        "import { hasConsent } from './consent';",
+        '// consent is handled elsewhere',
+        'const consent = false;',
+        "gtag('event', 'view');",
+        "if (hasConsent('analytics')) {",
+        "  gtag('event', 'sign_up');",
+        '}',
+        "document.cookie = 'returning=1';",
+      ].join('\n'),
+    });
+    const result = await aspect.run(context);
+    expect(result.issues.map((issue) => issue.line)).toEqual([4, 8]);
   });
 
   it('should detect sensitive data in localStorage', async () => {
