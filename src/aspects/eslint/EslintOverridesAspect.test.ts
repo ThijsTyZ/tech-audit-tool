@@ -63,6 +63,23 @@ describe('EslintOverridesAspect', () => {
     expect(result.issues).toHaveLength(0);
   });
 
+  it('should name the disabled rules, without the justification', async () => {
+    const context = mockContext(['src/rules.ts'], {
+      'src/rules.ts': [
+        'const x: any = 1; // eslint-disable-line @typescript-eslint/no-explicit-any',
+        '// eslint-disable-next-line no-console, no-alert -- CLI output',
+        'console.log(x);',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+
+    expect(result.issues.map((issue) => issue.message)).toEqual([
+      'ESLint override detected: eslint-disable-line (@typescript-eslint/no-explicit-any)',
+      'ESLint override detected: eslint-disable-next-line (no-console, no-alert)',
+    ]);
+  });
+
   it('should downgrade severity and penalty for justified eslint-disable-next-line overrides', async () => {
     const context = mockContext(['src/justified.ts'], {
       'src/justified.ts':

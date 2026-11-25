@@ -32,8 +32,10 @@ const scriptWritePattern = /\.(?:insert|update|del|delete)\s*\(/g;
 const scriptTransactionPattern = /\.transaction\s*\(/i;
 
 const sqlForeignKeyPattern = /FOREIGN\s+KEY\s*\(\s*["`]?(\w+)["`]?\s*\)\s*REFERENCES/gi;
+// A column definition with an inline REFERENCES; table constraints (`FOREIGN KEY (...)`,
+// `CONSTRAINT name ...`) are not columns and are matched by sqlForeignKeyPattern instead.
 const sqlInlineReferencesPattern =
-  /^\s*["`]?(\w+)["`]?\s+\w+(?:\([^)]*\))?[^,\n]*\bREFERENCES\s+/gim;
+  /^\s*(?!(?:FOREIGN|CONSTRAINT)\b)["`]?(\w+)["`]?\s+\w+(?:\([^)]*\))?[^,\n]*\bREFERENCES\s+/gim;
 const sqlIndexPattern = /CREATE\s+(?:UNIQUE\s+)?INDEX\s+\S+\s+ON\s+\S+\s*\(\s*["`]?(\w+)["`]?/gi;
 const sqlInlineIndexPattern = /\b(?:INDEX|UNIQUE)\s*\(\s*["`]?(\w+)["`]?\s*\)/gi;
 // Excludes "FOREIGN KEY (col)" so a foreign-key declaration isn't mistaken for its own index.

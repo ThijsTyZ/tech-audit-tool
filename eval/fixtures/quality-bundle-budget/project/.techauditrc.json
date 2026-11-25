@@ -1,0 +1,25 @@
+{
+  "bundleBudget": {
+    "outputDirectories": [
+      "web-build"
+    ],
+    "totalMaxKb": 5,
+    "budgets": [
+      {
+        "name": "main",
+        "pattern": "assets/main-*.js",
+        "maxKb": 4
+      },
+      {
+        "name": "vendor",
+        "pattern": "assets/vendor-*.js",
+        "maxKb": 2
+      },
+      {
+        "name": "styles",
+        "pattern": "assets/*.css",
+        "maxKb": 1
+      }
+    ]
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "description": "ESLint disabled for a whole file, for a next line and inline without a reason, and once with a justification (reported at low severity). src/clean.ts has no overrides and must not be flagged.",
+  "aspects": [
+    "eslint-overrides"
+  ],
+  "issues": [
+    {
+      "aspect": "eslint-overrides",
+      "file": "src/legacy.ts",
+      "line": 1,
+      "note": "Whole-file disable"
+    },
+    {
+      "aspect": "eslint-overrides",
+      "file": "src/legacy.ts",
+      "line": 3,
+      "messageIncludes": "no-unsafe-return",
+      "note": "Unjustified next-line disable"
+    },
+    {
+      "aspect": "eslint-overrides",
+      "file": "src/legacy.ts",
+      "line": 7,
+      "messageIncludes": "no-explicit-any",
+      "note": "Unjustified inline disable"
+    },
+    {
+      "aspect": "eslint-overrides",
+      "file": "src/legacy.ts",
+      "line": 9,
+      "severity": "low",
+      "messageIncludes": "no-console",
+      "note": "Justified disable, downgraded"
+    }
+  ]
+}

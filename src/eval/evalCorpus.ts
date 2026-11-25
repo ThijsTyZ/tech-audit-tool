@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
+import { type IssueClassification } from '../core/DiffAwareness';
 import { type AspectId, type Severity } from '../types';
 
 /** Name of the annotation file inside each fixture directory. */
@@ -9,6 +10,16 @@ export const fixtureManifestFileName = 'expected.json';
 /** Sub-directory of a fixture that holds the mini project the aspects run on. */
 export const fixtureProjectDirectoryName = 'project';
 
+/**
+ * Optional sub-directory holding the PR's base state. A fixture with one is a PR-mode
+ * scenario: `base/` is committed first, `project/` on top of it as the PR's head.
+ */
+export const fixtureBaseDirectoryName = 'base';
+
+const diffClassifications: ReadonlySet<string> = new Set<IssueClassification>([
+  'in-diff',
+  'pre-existing',
+]);
 const severities: ReadonlySet<string> = new Set<Severity>([
   'info',
   'low',
@@ -28,14 +39,20 @@ export interface ExpectedIssue {
   readonly line?: number;
   readonly severity?: Severity;
   readonly messageIncludes?: string;
+  /** PR-mode scenarios only: whether the finding must sit on changed or untouched code. */
+  readonly diff?: IssueClassification;
   readonly note?: string;
 }
 
 export interface EvalFixture {
   readonly name: string;
   readonly description: string;
-  /** Absolute path of the fixture's mini project. */
+  /** Absolute path of the fixture's mini project (the PR's head in a PR-mode scenario). */
   readonly projectDirectory: string;
+  /** Absolute path of the PR's base state; set for PR-mode scenarios only. */
+  readonly baseDirectory?: string;
+  /** PR-mode scenarios only: message of the PR commit (default `feat: change`). */
+  readonly commitMessage?: string;
   /** Aspects evaluated on this fixture; issues they report beyond `issues` are false positives. */
   readonly aspects: ReadonlyArray<AspectId>;
   readonly issues: ReadonlyArray<ExpectedIssue>;
@@ -61,6 +78,7 @@ function readOptionalString(
 function parseExpectedIssue(
   value: unknown,
   aspects: ReadonlySet<string>,
+  isPullRequestScenario: boolean,
   where: string,
 ): ExpectedIssue {
   if (!isRecord(value)) throw new Error(`${where}: must be an object`);
@@ -77,6 +95,13 @@ function parseExpectedIssue(
   const severity = readOptionalString(value, 'severity', where);
   if (severity !== undefined && !severities.has(severity)) {
     throw new Error(`${where}: unknown severity "${severity}"`);
+  }
+  const diff = readOptionalString(value, 'diff', where);
+  if (diff !== undefined && !diffClassifications.has(diff)) {
+    throw new Error(`${where}: "diff" must be "in-diff" or "pre-existing"`);
+  }
+  if (diff !== undefined && !isPullRequestScenario) {
+    throw new Error(`${where}: "diff" requires a ${fixtureBaseDirectoryName}/ directory`);
   }
 
   const { line } = value;
@@ -96,6 +121,7 @@ function parseExpectedIssue(
     ...(typeof line === 'number' ? { line } : {}),
     ...(severity === undefined ? {} : { severity: severity as Severity }),
     ...(messageIncludes === undefined ? {} : { messageIncludes }),
+    ...(diff === undefined ? {} : { diff: diff as IssueClassification }),
     ...(note === undefined ? {} : { note }),
   };
 }
@@ -109,6 +135,7 @@ export function parseFixtureManifest(
   name: string,
   projectDirectory: string,
   value: unknown,
+  baseDirectory?: string,
 ): EvalFixture {
   const where = `fixture "${name}"`;
   if (!isRecord(value)) throw new Error(`${where}: ${fixtureManifestFileName} must be an object`);
@@ -125,16 +152,28 @@ export function parseFixtureManifest(
   }
   const aspectSet = new Set(rawAspects);
 
+  const commitMessage = readOptionalString(value, 'commitMessage', where);
+  if (commitMessage !== undefined && baseDirectory === undefined) {
+    throw new Error(`${where}: "commitMessage" requires a ${fixtureBaseDirectoryName}/ directory`);
+  }
+
   const rawIssues = value['issues'] ?? [];
   if (!Array.isArray(rawIssues)) throw new Error(`${where}: "issues" must be an array`);
   const issues = rawIssues.map((issue: unknown, index) =>
-    parseExpectedIssue(issue, aspectSet, `${where}, issues[${index.toString()}]`),
+    parseExpectedIssue(
+      issue,
+      aspectSet,
+      baseDirectory !== undefined,
+      `${where}, issues[${index.toString()}]`,
+    ),
   );
 
   return {
     name,
     description,
     projectDirectory,
+    ...(baseDirectory === undefined ? {} : { baseDirectory }),
+    ...(commitMessage === undefined ? {} : { commitMessage }),
     aspects: [...aspectSet] as Array<AspectId>,
     issues,
   };
@@ -151,7 +190,8 @@ async function isDirectory(directory: string): Promise<boolean> {
 
 /**
  * Loads every fixture under `corpusDirectory` (one sub-directory per fixture,
- * each with an `expected.json` and a `project/` directory), sorted by name.
+ * each with an `expected.json`, a `project/` directory and, for a PR-mode
+ * scenario, a `base/` directory), sorted by name.
  */
 export async function loadEvalFixtures(
   corpusDirectory: string,
@@ -169,9 +209,17 @@ export async function loadEvalFixtures(
     if (!(await isDirectory(projectDirectory))) {
       throw new Error(`fixture "${name}": missing ${fixtureProjectDirectoryName}/ directory`);
     }
+    const baseDirectory = path.join(fixtureDirectory, fixtureBaseDirectoryName);
     const manifestPath = path.join(fixtureDirectory, fixtureManifestFileName);
     const raw = await readFile(manifestPath, 'utf8');
-    fixtures.push(parseFixtureManifest(name, projectDirectory, JSON.parse(raw) as unknown));
+    fixtures.push(
+      parseFixtureManifest(
+        name,
+        projectDirectory,
+        JSON.parse(raw) as unknown,
+        (await isDirectory(baseDirectory)) ? baseDirectory : undefined,
+      ),
+    );
   }
   return fixtures;
 }

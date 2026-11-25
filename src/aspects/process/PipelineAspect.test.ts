@@ -33,6 +33,32 @@ describe('PipelineAspect', () => {
     expect(result.summary).toContain('GitHub Actions');
   });
 
+  it('should not take the ubuntu-latest runner label for a test step', async () => {
+    const context = mockContext(['.github/workflows/ci.yml'], {
+      '.github/workflows/ci.yml':
+        'on: pull_request\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm run lint\n      - run: npm run build',
+    });
+
+    const result = await aspect.run(context);
+
+    expect(result.issues.map((issue) => issue.message)).toContain(
+      'No test step detected in CI pipeline',
+    );
+  });
+
+  it.each(['npm test', 'npm run test:unit', 'npx vitest run', 'yarn e2e-tests'])(
+    'should recognise "%s" as a test step',
+    async (command) => {
+      const context = mockContext(['.github/workflows/ci.yml'], {
+        '.github/workflows/ci.yml': `on: pull_request\njobs:\n  ci:\n    steps:\n      - run: npm run lint\n      - run: ${command}\n      - run: npm run build`,
+      });
+
+      const result = await aspect.run(context);
+
+      expect(result.issues).toEqual([]);
+    },
+  );
+
   it('should return 0 score if no pipeline found', async () => {
     const context = mockContext([]);
     const result = await aspect.run(context);

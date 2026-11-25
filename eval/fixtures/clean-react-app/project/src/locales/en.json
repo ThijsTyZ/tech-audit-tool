@@ -1,0 +1,8 @@
+{
+  "products": {
+    "title": "Products",
+    "empty": "No products yet",
+    "add": "Add to cart",
+    "imageAlt": "Product photo"
+  }
+}

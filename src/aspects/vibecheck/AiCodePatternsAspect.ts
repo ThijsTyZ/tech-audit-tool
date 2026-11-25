@@ -199,6 +199,8 @@ function checkHallucinatedImports(
 const placeholderPatterns: ReadonlyArray<{
   readonly pattern: RegExp;
   readonly check: PatternCheck;
+  /** Matches comment text, so it is also checked on lines that are only a comment. */
+  readonly isCommentPattern?: boolean;
 }> = [
   {
     pattern:
@@ -223,6 +225,7 @@ const placeholderPatterns: ReadonlyArray<{
   },
   {
     pattern: /(?:\/\/|\/\*)\s*(?:AI\s+generated|generated\s+by\s+(?:chatgpt|copilot|claude|gpt))/i,
+    isCommentPattern: true,
     check: {
       name: 'Unreviewed AI-generated code marker',
       severity: 'info',
@@ -252,13 +255,12 @@ function scanFileForAiPatterns(
   const lines = content.split('\n');
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
-    if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) {
-      // Still check for overly generic AI-style comments
-      continue;
-    }
+    const isCommentLine =
+      trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*');
 
-    // Check placeholder patterns
-    for (const { pattern, check } of placeholderPatterns) {
+    // Check placeholder patterns; a comment-only line is checked for comment markers only.
+    for (const { pattern, check, isCommentPattern } of placeholderPatterns) {
+      if (isCommentLine && isCommentPattern !== true) continue;
       if (pattern.test(trimmed)) {
         findings.push({
           issue: {
@@ -273,6 +275,8 @@ function scanFileForAiPatterns(
         });
       }
     }
+
+    if (isCommentLine) continue;
 
     // Check for fake security checks
     if (

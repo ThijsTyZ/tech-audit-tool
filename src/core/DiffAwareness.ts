@@ -10,7 +10,11 @@ import {
 } from '../types';
 import { extractChangedLineRangesByFile, type LineRange } from '../utils/unifiedDiff';
 
-type IssueClassification = 'in-diff' | 'pre-existing';
+/** Whether a PR-mode finding sits on code the PR changed, or on code it left untouched. */
+export type IssueClassification = 'in-diff' | 'pre-existing';
+
+/** Changed line ranges of a PR diff, keyed by absolute file path. */
+export type ChangedLineRanges = ReadonlyMap<string, ReadonlyArray<LineRange>>;
 
 const demotedSeverities: Readonly<Record<Severity, Severity>> = {
   critical: 'high',
@@ -28,9 +32,14 @@ const prProcessAspectIds = new Set<string>([
   'generated-file-edits',
 ]);
 
-function classifyIssue(
+/**
+ * Classifies one finding against the PR's changed lines: findings on changed lines, on a
+ * changed file without a line, or of the PR-process aspects are `in-diff`; the rest is
+ * `pre-existing`.
+ */
+export function classifyIssue(
   issue: AuditIssue,
-  rangesByAbsolutePath: ReadonlyMap<string, ReadonlyArray<LineRange>>,
+  rangesByAbsolutePath: ChangedLineRanges,
   projectRoot: string,
   aspectId?: AspectId,
 ): IssueClassification {
@@ -84,7 +93,7 @@ function demoteIssue(issue: AuditIssue): AuditIssue {
 function processAspectResult(
   result: AspectResult,
   mode: DiffAwareMode,
-  rangesByAbsolutePath: ReadonlyMap<string, ReadonlyArray<LineRange>>,
+  rangesByAbsolutePath: ChangedLineRanges,
   projectRoot: string,
 ): AspectResult {
   let preExistingCount = 0;
@@ -124,6 +133,35 @@ function processAspectResult(
 }
 
 /**
+ * Reads the PR diff and returns its changed line ranges by absolute path, or `undefined` when
+ * there is no diff to classify against (no PR mode, an empty diff, or a git error).
+ */
+export async function loadChangedLineRanges(
+  context: AuditContext,
+): Promise<ChangedLineRanges | undefined> {
+  let diffText: string;
+  try {
+    diffText = await context.getDiff();
+  } catch {
+    // Without a diff nothing can be classified.
+    return undefined;
+  }
+  if (diffText.trim() === '') {
+    return undefined;
+  }
+
+  // Diff paths are relative to the git root (the monorepo root when auditing a
+  // workspace); issue paths are relative to the project root. Normalize both to
+  // absolute paths so they can be compared.
+  const gitRoot = context.monorepoRoot ?? context.projectRoot;
+  const rangesByAbsolutePath = new Map<string, ReadonlyArray<LineRange>>();
+  for (const [filePath, ranges] of extractChangedLineRangesByFile(diffText)) {
+    rangesByAbsolutePath.set(path.resolve(gitRoot, filePath), ranges);
+  }
+  return rangesByAbsolutePath;
+}
+
+/**
  * Applies diff-aware severity weighting to PR-mode results: issues on lines the
  * PR actually changed keep their full severity, while issues on untouched code
  * are demoted one severity step (default) or suppressed, per
@@ -142,24 +180,9 @@ export async function applyDiffAwareness(
     return results;
   }
 
-  let diffText: string;
-  try {
-    diffText = await context.getDiff();
-  } catch {
-    // Without a diff nothing can be classified; leave results untouched.
+  const rangesByAbsolutePath = await loadChangedLineRanges(context);
+  if (rangesByAbsolutePath === undefined) {
     return results;
-  }
-  if (diffText.trim() === '') {
-    return results;
-  }
-
-  // Diff paths are relative to the git root (the monorepo root when auditing a
-  // workspace); issue paths are relative to the project root. Normalize both to
-  // absolute paths so they can be compared.
-  const gitRoot = context.monorepoRoot ?? context.projectRoot;
-  const rangesByAbsolutePath = new Map<string, ReadonlyArray<LineRange>>();
-  for (const [filePath, ranges] of extractChangedLineRangesByFile(diffText)) {
-    rangesByAbsolutePath.set(path.resolve(gitRoot, filePath), ranges);
   }
 
   return results.map((result) =>

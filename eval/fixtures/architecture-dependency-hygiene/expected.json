@@ -1,0 +1,23 @@
+{
+  "description": "An unused production dependency, an unused devDependency and a package resolved to two versions in the lockfile. zod and typescript are used and resolved once, so they must not be flagged.",
+  "aspects": [
+    "dependency-hygiene"
+  ],
+  "issues": [
+    {
+      "aspect": "dependency-hygiene",
+      "messageIncludes": "production dependency 'left-pad'",
+      "note": "left-pad is never imported"
+    },
+    {
+      "aspect": "dependency-hygiene",
+      "messageIncludes": "devDependency 'nodemon'",
+      "note": "nodemon is in no script or config"
+    },
+    {
+      "aspect": "dependency-hygiene",
+      "messageIncludes": "Package 'semver' is resolved to 2",
+      "note": "semver 7 and 6"
+    }
+  ]
+}

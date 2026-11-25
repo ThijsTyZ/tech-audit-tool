@@ -1,0 +1,50 @@
+{
+  "description": "Typical unreviewed AI output: imports of packages that are not installed, a not-implemented placeholder, a placeholder return value, an auth check that always passes and an AI-generated marker. src/billing.ts imports only installed and built-in modules and must not be flagged.",
+  "aspects": [
+    "ai-code-patterns"
+  ],
+  "issues": [
+    {
+      "aspect": "ai-code-patterns",
+      "file": "src/invoices.ts",
+      "line": 2,
+      "messageIncludes": "currency-formatter-pro",
+      "note": "Package not in package.json"
+    },
+    {
+      "aspect": "ai-code-patterns",
+      "file": "src/invoices.ts",
+      "line": 5,
+      "messageIncludes": "easy-pdf-maker",
+      "note": "Required package not in package.json"
+    },
+    {
+      "aspect": "ai-code-patterns",
+      "file": "src/invoices.ts",
+      "line": 14,
+      "messageIncludes": "Placeholder implementation",
+      "note": "throw not implemented"
+    },
+    {
+      "aspect": "ai-code-patterns",
+      "file": "src/invoices.ts",
+      "line": 18,
+      "messageIncludes": "Placeholder return",
+      "note": "Placeholder return value"
+    },
+    {
+      "aspect": "ai-code-patterns",
+      "file": "src/invoices.ts",
+      "line": 21,
+      "messageIncludes": "always returns true",
+      "note": "Auth check that always passes"
+    },
+    {
+      "aspect": "ai-code-patterns",
+      "file": "src/invoices.ts",
+      "line": 1,
+      "messageIncludes": "AI-generated",
+      "note": "Generated-by marker"
+    }
+  ]
+}

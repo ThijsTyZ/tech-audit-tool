@@ -120,6 +120,91 @@ describe('PerformanceAntiPatternAspect', () => {
     expect(result.issues).toHaveLength(0);
   });
 
+  it('should not flag numeric accumulation with a computed value in loops', async () => {
+    const context = mockContext(['src/math.ts'], {
+      'src/math.ts': [
+        'function countMatches(words, inputs) {',
+        '  let count = 0;',
+        '  for (const word of words) {',
+        '    count += inputs.filter((input) => input === word).length;',
+        '  }',
+        '  return count;',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should not take a numeric accumulator for a string because another function has a same-named string', async () => {
+    const context = mockContext(['src/report.ts'], {
+      'src/report.ts': [
+        'function label(parts) {',
+        "  let total = '';",
+        '  return total;',
+        '}',
+        'function sum(values) {',
+        '  let total = 0;',
+        '  for (const value of values) {',
+        '    total += value;',
+        '  }',
+        '  return total;',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('should flag += to a variable declared as a string in its own function', async () => {
+    const context = mockContext(['src/report.ts'], {
+      'src/report.ts': [
+        'function render(rows) {',
+        '  let html: string;',
+        "  html = '';",
+        '  for (const row of rows) {',
+        '    html += row.name;',
+        '  }',
+        '  return html;',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues.map((issue) => issue.line)).toEqual([5]);
+  });
+
+  it('should flag += of a string literal to a variable of unknown type in loops', async () => {
+    const context = mockContext(['src/builder.ts'], {
+      'src/builder.ts': [
+        'function render(items, output) {',
+        '  for (const item of items) {',
+        "    output += '<br>';",
+        '  }',
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues.map((issue) => issue.line)).toEqual([3]);
+  });
+
+  it('should detect a synchronous fs call through a named import', async () => {
+    const context = mockContext(['src/template.ts'], {
+      'src/template.ts': [
+        "import { readFileSync } from 'node:fs';",
+        'export function load(path: string): string {',
+        "  return readFileSync(path, 'utf8');",
+        '}',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues.map((issue) => issue.line)).toEqual([3]);
+  });
+
   it('should return score 100 for clean code', async () => {
     const context = mockContext(['src/clean.ts'], {
       'src/clean.ts': [

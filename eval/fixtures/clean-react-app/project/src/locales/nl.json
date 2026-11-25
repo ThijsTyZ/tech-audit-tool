@@ -1,0 +1,8 @@
+{
+  "products": {
+    "title": "Producten",
+    "empty": "Nog geen producten",
+    "add": "In winkelwagen",
+    "imageAlt": "Productfoto"
+  }
+}

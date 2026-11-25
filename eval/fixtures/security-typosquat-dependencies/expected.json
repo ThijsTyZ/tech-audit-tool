@@ -1,0 +1,18 @@
+{
+  "description": "Dependencies whose names are one or two edits away from well-known packages. Only devDependencies, so the registry-backed depth and maintainer checks stay offline and out of scope. The correctly spelled packages must not be flagged.",
+  "aspects": [
+    "transitive-vulnerability-depth"
+  ],
+  "issues": [
+    {
+      "aspect": "transitive-vulnerability-depth",
+      "messageIncludes": "'lodahs' closely resembles",
+      "note": "lodahs vs lodash"
+    },
+    {
+      "aspect": "transitive-vulnerability-depth",
+      "messageIncludes": "'expresss' closely resembles",
+      "note": "expresss vs express"
+    }
+  ]
+}

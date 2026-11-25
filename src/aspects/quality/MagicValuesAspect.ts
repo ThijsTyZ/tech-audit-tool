@@ -61,11 +61,35 @@ function isWithinEnumMember(node: Node): boolean {
   return node.getFirstAncestorByKind(SyntaxKind.EnumMember) !== undefined;
 }
 
+/** Expressions that compute a returned value from the literal, rather than embed it in a structure. */
+const returnValueExpressionKinds: ReadonlySet<SyntaxKind> = new Set([
+  SyntaxKind.ParenthesizedExpression,
+  SyntaxKind.BinaryExpression,
+  SyntaxKind.ConditionalExpression,
+  SyntaxKind.PrefixUnaryExpression,
+  SyntaxKind.AsExpression,
+]);
+
+/**
+ * Whether the literal is (part of) the value a return statement computes. A literal nested in
+ * a returned object, array, call or JSX element (`width={320}`) is not: it is a property of
+ * that structure, not an unexplained result.
+ */
+function isReturnedValue(node: Node): boolean {
+  let current = node.getParent();
+  while (current !== undefined) {
+    if (current.getKind() === SyntaxKind.ReturnStatement) return true;
+    if (!returnValueExpressionKinds.has(current.getKind())) return false;
+    current = current.getParent();
+  }
+  return false;
+}
+
 /**
  * A numeric literal is treated as "magic" only when it appears in a
- * comparison or return statement — array literal elements, index access,
- * function-call arguments, and default parameter values are common,
- * legitimate uses that don't benefit from being named constants.
+ * comparison or is a returned value — array literal elements, index access,
+ * function-call arguments, JSX attributes and default parameter values are
+ * common, legitimate uses that don't benefit from being named constants.
  */
 function isInComparisonOrReturnContext(node: NumericLiteral): boolean {
   const binaryExpression = node.getFirstAncestorByKind(SyntaxKind.BinaryExpression);
@@ -76,7 +100,7 @@ function isInComparisonOrReturnContext(node: NumericLiteral): boolean {
     }
   }
 
-  return node.getFirstAncestorByKind(SyntaxKind.ReturnStatement) !== undefined;
+  return isReturnedValue(node);
 }
 
 function detectMagicNumbers(

@@ -117,6 +117,8 @@ function countBraces(line: string): { readonly open: number; readonly close: num
 interface LoopContext {
   readonly depth: number;
   readonly isCallbackStyle: boolean;
+  /** One finding per loop: every further await in the same (outer) loop is the same problem. */
+  hasReportedAwait: boolean;
 }
 
 function isInPromiseCombinatorContext(lines: ReadonlyArray<string>, currentIndex: number): boolean {
@@ -140,7 +142,7 @@ function updateLoopStack(
   const braces = countBraces(trimmed);
 
   if (loopStartPattern.test(trimmed) || (hasCallbackLoop && !isCallbackLoopExempt)) {
-    loopStack.push({ depth, isCallbackStyle: hasCallbackLoop });
+    loopStack.push({ depth, isCallbackStyle: hasCallbackLoop, hasReportedAwait: false });
   }
 
   depth += braces.open;
@@ -387,14 +389,18 @@ function analyzeFile(content: string, filePath: string): Array<AuditIssue> {
     );
     state.braceDepth = loopResult.depth;
 
+    const isAwaitAlreadyReported = state.loopStack.some((loop) => loop.hasReportedAwait);
     const awaitInLoopIssue = checkAwaitInLoop(
       codeOnly,
       trimmed,
       index,
-      state.loopStack.length > 0,
+      state.loopStack.length > 0 && !isAwaitAlreadyReported,
       filePath,
     );
-    if (awaitInLoopIssue) issues.push(awaitInLoopIssue);
+    if (awaitInLoopIssue) {
+      issues.push(awaitInLoopIssue);
+      for (const loop of state.loopStack) loop.hasReportedAwait = true;
+    }
 
     const promiseAntiIssue = checkPromiseConstructorAntiPattern(codeOnly, trimmed, index, filePath);
     if (promiseAntiIssue) issues.push(promiseAntiIssue);

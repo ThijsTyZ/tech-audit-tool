@@ -110,10 +110,11 @@ async function checkAzurePipelines(context: AuditContext): Promise<PipelineCheck
 }
 
 function checkPipelineQuality(content: string, issues: Array<AuditIssue>, filePath: string): void {
-  // Check for build/test/lint steps
-  const hasLint = /lint|eslint|prettier/i.test(content);
-  const hasTest = /test|jest|vitest|mocha|cypress|playwright/i.test(content);
-  const hasBuild = /build|compile|tsc/i.test(content);
+  // Check for build/test/lint steps. Word boundaries keep e.g. `runs-on: ubuntu-latest`
+  // from passing as a test step.
+  const hasLint = /\b(?:lint|eslint|prettier|stylelint|biome|oxlint)/i.test(content);
+  const hasTest = /\b(?:tests?|jest|vitest|mocha|cypress|playwright|karma)\b/i.test(content);
+  const hasBuild = /\b(?:build|compile|tsc)/i.test(content);
 
   if (!hasLint) {
     issues.push({

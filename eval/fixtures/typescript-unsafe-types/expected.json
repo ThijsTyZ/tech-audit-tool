@@ -1,5 +1,5 @@
 {
-  "description": "Double cast through unknown, cast to any and an explicit any return type.",
+  "description": "Double cast through unknown, cast to any and an explicit any return type. A cast to any is typescript-casting's finding only; typescript-types covers type annotations, so it does not report the cast a second time.",
   "aspects": [
     "typescript-casting",
     "typescript-types"
@@ -22,12 +22,6 @@
       "file": "src/user.ts",
       "line": 10,
       "note": "any return type"
-    },
-    {
-      "aspect": "typescript-types",
-      "file": "src/user.ts",
-      "line": 11,
-      "note": "any in a cast"
     }
   ]
 }

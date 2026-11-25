@@ -1,0 +1,12 @@
+{
+  "name": "security-typosquat-dependencies",
+  "version": "1.0.0",
+  "private": true,
+  "devDependencies": {
+    "lodahs": "^4.17.21",
+    "expresss": "^5.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "description": "PII logged and put in an error message, a user profile in localStorage, tracking and a cookie without a consent check, and a password copied from the request. src/consented.ts gates tracking and cookies on consent and logs only IDs; it must not be flagged, also not for log text that merely mentions an e-mail.",
+  "aspects": [
+    "privacy-patterns"
+  ],
+  "issues": [
+    {
+      "aspect": "privacy-patterns",
+      "file": "src/account.ts",
+      "line": 7,
+      "messageIncludes": "PII in console.log",
+      "note": "E-mail address logged"
+    },
+    {
+      "aspect": "privacy-patterns",
+      "file": "src/account.ts",
+      "line": 8,
+      "messageIncludes": "localStorage",
+      "note": "Profile in localStorage"
+    },
+    {
+      "aspect": "privacy-patterns",
+      "file": "src/account.ts",
+      "line": 9,
+      "messageIncludes": "password",
+      "note": "Plain password taken from the request"
+    },
+    {
+      "aspect": "privacy-patterns",
+      "file": "src/account.ts",
+      "line": 10,
+      "messageIncludes": "error messages",
+      "note": "E-mail address in an error message"
+    },
+    {
+      "aspect": "privacy-patterns",
+      "file": "src/account.ts",
+      "line": 14,
+      "messageIncludes": "Tracking",
+      "note": "Tracking without consent"
+    },
+    {
+      "aspect": "privacy-patterns",
+      "file": "src/account.ts",
+      "line": 15,
+      "messageIncludes": "Cookie",
+      "note": "Cookie without consent"
+    }
+  ]
+}

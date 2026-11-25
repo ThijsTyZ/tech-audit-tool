@@ -1,0 +1,29 @@
+{
+  "description": "A lockfile that misses a dependency from package.json, production dependencies with loose ranges, and lockfile entries without license metadata in the generated SBOM. express is pinned, locked and licensed and must not be flagged.",
+  "aspects": [
+    "lockfile-integrity",
+    "sbom"
+  ],
+  "issues": [
+    {
+      "aspect": "lockfile-integrity",
+      "messageIncludes": "out of sync",
+      "note": "lodash is in package.json but not in the lockfile"
+    },
+    {
+      "aspect": "lockfile-integrity",
+      "messageIncludes": "'chalk' uses loose version range",
+      "note": "chalk: *"
+    },
+    {
+      "aspect": "lockfile-integrity",
+      "messageIncludes": "'zod' uses loose version range",
+      "note": "zod: >=3.0.0"
+    },
+    {
+      "aspect": "sbom",
+      "messageIncludes": "have no license",
+      "note": "chalk has no license metadata in the lockfile"
+    }
+  ]
+}
