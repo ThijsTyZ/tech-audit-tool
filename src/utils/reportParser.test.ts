@@ -65,6 +65,22 @@ describe('parseAuditReport', () => {
     expect(parsed.aspects).toHaveLength(2);
   });
 
+  describe('report header', () => {
+    it.each([
+      ['# Tech Audit Report: my-app', 'my-app', false],
+      ['# Tech Audit Report: my-app **[PR Review Mode]**', 'my-app', true],
+      ['# Tech Audit Report: my app  **[PR Review Mode]**', 'my app', true],
+      ['# Tech Audit Report: my-app**[PR Review Mode]**', 'my-app**[PR Review Mode]**', true],
+      ['# Tech Audit Report: ', 'Unknown', false],
+      ['# Something else', 'Unknown', false],
+    ])('parses %j', (header, projectName, isPullRequestMode) => {
+      const parsed = parseAuditReport(`${header}\n`);
+
+      expect(parsed.projectName).toBe(projectName);
+      expect(parsed.isPullRequestMode === true).toBe(isPullRequestMode);
+    });
+  });
+
   it('should parse aspect names and scores correctly', () => {
     const markdown = reportGenerator.generateMarkdown(sampleResult);
     const parsed = parseAuditReport(markdown);

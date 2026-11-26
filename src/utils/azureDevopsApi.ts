@@ -151,15 +151,18 @@ const azureDevOpsOldPrUrlRegex =
 const azureRefHeadsPrefix = /^refs\/heads\//;
 
 const azureDevOpsHttpsRemoteRegex =
+  // eslint-disable-next-line sonarjs/super-linear-regex -- matched against one git remote URL
   /(?:https?:\/\/)?(?:[^@/]+@)?dev\.azure\.com\/([^/]+)\/([^/]+)\/_git\/([^/]+?)(?:\.git)?$/;
 
 const visualStudioHttpsRemoteRegex =
+  // eslint-disable-next-line sonarjs/super-linear-regex -- matched against one git remote URL
   /(?:https?:\/\/)?(?:[^@/]+@)?([^./]+)\.visualstudio\.com\/(?:DefaultCollection\/)?([^/]+)\/_git\/([^/]+?)(?:\.git)?$/;
 
 const azureDevOpsSshRemoteRegex =
   /ssh\.dev\.azure\.com[:/]v3\/([^/]+)\/([^/]+)\/([^/]+?)(?:\.git)?$/;
 
 const visualStudioSshRemoteRegex =
+  // eslint-disable-next-line sonarjs/super-linear-regex -- matched against one git remote URL
   /(?:ssh:\/\/)?(?:[^@/]+@)?vs-ssh\.visualstudio\.com[:/]v3\/([^/]+)\/([^/]+)\/([^/]+?)(?:\.git)?$/;
 
 /**
@@ -357,7 +360,6 @@ export function resolveAzureDevOpsToken(explicitToken?: string): string | undefi
   if (environmentToken) return environmentToken;
 
   try {
-    // eslint-disable-next-line sonarjs/no-os-command-from-path
     const stdout = execFileSync(
       'az',
       ['account', 'get-access-token', '--resource', '499b84ac-1321-427f-aa17-267ca6975798'],

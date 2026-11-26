@@ -14,6 +14,7 @@ const loopStartPattern = /\b(?:for|while|do)\s*[({]/;
 const callbackLoopPattern = /\.(?:forEach|map|filter|reduce|flatMap|some|every|find)\s*\(/;
 const emptyFindPattern = /\.find\s*\(\s*\{\s*\}\s*\)/;
 const findAllPattern = /\.findAll\s*\(\s*\)/;
+// eslint-disable-next-line sonarjs/super-linear-regex -- matched against one source line, so the input stays short
 const selectAllPattern = /SELECT\s+\*\s+FROM\s+(?!.*\bLIMIT\b)/i;
 // Also matches a named import called directly, not only a call through the fs module.
 const syncFsPattern = /\b(?:readFileSync|writeFileSync|appendFileSync|mkdirSync|readdirSync)\s*\(/;
@@ -92,7 +93,7 @@ function checkStringConcatInLoop(
 ): AuditIssue | undefined {
   if (!isInsideLoop || !trimmed.includes('+=')) return undefined;
 
-  const concatMatch = /(\w+)\s*\+=/.exec(trimmed);
+  const concatMatch = /\b(\w+)\s*\+=/.exec(trimmed);
   if (!concatMatch) return undefined;
 
   const afterOperator = trimmed.slice(trimmed.indexOf('+=') + 2).trim();

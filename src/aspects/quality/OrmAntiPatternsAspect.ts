@@ -29,6 +29,7 @@ const loopStartPattern = /\b(?:for|while|do)\s*[({]/;
 const callbackLoopPattern = /\.(?:forEach|map|filter|reduce|flatMap|some|every)\s*\(/;
 
 const forOfInVariablePattern = /\bfor\s*\(\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s+(?:of|in)\s+/;
+// eslint-disable-next-line sonarjs/super-linear-regex -- matched against one source line, so the input stays short
 const callbackParameterNamePattern = /\(?\s*([A-Za-z_$][\w$]*)\s*\)?\s*(?:,|=>)/;
 
 interface LoopContext {

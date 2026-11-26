@@ -23,7 +23,7 @@ const rollbackMarkerPattern = /--\s*(?:down|rollback|undo)\b/i;
 
 const selectStarPatterns: ReadonlyArray<RegExp> = [
   /SELECT\s+\*\s+FROM\b/i,
-  /\.select\(\s*\[?\s*['"]\*['"]\s*\]?\s*\)/i,
+  /\.select\(\s*(?:\[\s*)?['"]\*['"]\s*(?:\]\s*)?\)/i,
 ];
 
 const sqlWritePattern = /\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/gi;
@@ -35,6 +35,7 @@ const sqlForeignKeyPattern = /FOREIGN\s+KEY\s*\(\s*["`]?(\w+)["`]?\s*\)\s*REFERE
 // A column definition with an inline REFERENCES; table constraints (`FOREIGN KEY (...)`,
 // `CONSTRAINT name ...`) are not columns and are matched by sqlForeignKeyPattern instead.
 const sqlInlineReferencesPattern =
+  // eslint-disable-next-line sonarjs/super-linear-regex -- line-anchored (m flag) and never crosses a newline
   /^\s*(?!(?:FOREIGN|CONSTRAINT)\b)["`]?(\w+)["`]?\s+\w+(?:\([^)]*\))?[^,\n]*\bREFERENCES\s+/gim;
 const sqlIndexPattern = /CREATE\s+(?:UNIQUE\s+)?INDEX\s+\S+\s+ON\s+\S+\s*\(\s*["`]?(\w+)["`]?/gi;
 const sqlInlineIndexPattern = /\b(?:INDEX|UNIQUE)\s*\(\s*["`]?(\w+)["`]?\s*\)/gi;
@@ -98,6 +99,7 @@ function extractFunctionBody(content: string, functionName: string): string | un
 function isTrivialBody(body: string): boolean {
   const stripped = body
     .replaceAll(/\/\*[\s\S]*?\*\//g, '')
+    // eslint-disable-next-line sonarjs/super-linear-regex -- each match ends at its line end
     .replaceAll(/\/\/.*$/gm, '')
     .trim();
   return stripped === '' || /^return\s*(?:Promise\.resolve\(\)\s*)?;?$/.test(stripped);

@@ -15,6 +15,7 @@ function cliOptionNames(): ReadonlySet<string> {
   const source = fs.readFileSync(path.join(__dirname, 'options.ts'), 'utf8');
   const start = source.indexOf('export interface CliOptions');
   const body = source.slice(start, source.indexOf('\n}', start));
+  // eslint-disable-next-line sonarjs/super-linear-regex -- test over our own source file
   return new Set([...body.matchAll(/^\s+(\w+)\??:/gmu)].map((match) => match[1] ?? ''));
 }
 
