@@ -20,6 +20,17 @@ describe('AiCodePatternsAspect', () => {
       getDiff: async () => '',
     }) as unknown as AuditContext;
 
+  it('scans an import line with a long whitespace run in linear time', async () => {
+    // The previous import regex backtracked cubically here (~35s for 4000 spaces).
+    const context = mockContext(['src/app.ts'], {
+      'package.json': JSON.stringify({ dependencies: {} }),
+      'src/app.ts': `import${' '.repeat(20_000)}x`,
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toEqual([]);
+  });
+
   it('should return score 100 for clean project', async () => {
     const context = mockContext(['src/app.ts'], {
       'package.json': JSON.stringify({ dependencies: { express: '4.18.0' } }),
