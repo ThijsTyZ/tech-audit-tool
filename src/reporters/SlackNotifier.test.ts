@@ -130,7 +130,7 @@ describe('slackNotifier', () => {
           status: 200,
           statusText: 'OK',
           text: vi.fn<() => Promise<string>>().mockResolvedValue(''),
-        } as unknown as Response),
+        }),
       );
     });
 
@@ -169,7 +169,7 @@ describe('slackNotifier', () => {
           status: 400,
           statusText: 'Bad Request',
           text: vi.fn<() => Promise<string>>().mockResolvedValue('invalid_payload'),
-        } as unknown as Response),
+        }),
       );
 
       await expect(

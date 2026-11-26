@@ -96,6 +96,7 @@ export class OpenAiCompatibleService implements AiService {
           model,
           // Compatible endpoints (Mistral, LM Studio, vLLM, ...) implement the classic
           // `max_tokens` field; the newer `max_completion_tokens` is OpenAI-specific.
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- deprecated only on OpenAI itself
           max_tokens: maxTokens,
           messages: [
             { role: 'system', content: systemPrompt ?? 'You are a helpful assistant.' },

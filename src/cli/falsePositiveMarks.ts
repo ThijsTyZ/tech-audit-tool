@@ -131,14 +131,12 @@ export async function ingestFalsePositiveMarksFromPr(
 
   const { addFalsePositive } = await import('../core/FalsePositives');
   const markedAt = new Date().toISOString();
-  const entries = collected.marks.map(
-    (mark): FalsePositiveEntry => ({
-      fingerprint: mark.fingerprint,
-      reason: mark.reason,
-      markedBy: mark.markedBy,
-      markedAt,
-    }),
-  );
+  const entries = collected.marks.map((mark): FalsePositiveEntry => ({
+    fingerprint: mark.fingerprint,
+    reason: mark.reason,
+    markedBy: mark.markedBy,
+    markedAt,
+  }));
   for (const entry of entries) {
     await addFalsePositive(project.path, entry, falsePositivesPath);
   }

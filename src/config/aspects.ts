@@ -959,7 +959,7 @@ export const getAvailableAspects = (aiService?: unknown): Array<AspectMetadata> 
       name: 'Naming Conventions (AI)',
       description: 'AI-powered analysis of naming patterns and consistency',
       value: 'naming-analysis',
-      category: 'quality' as AuditCategory,
+      category: 'quality',
       isPullRequestRelevant: true,
       create: () => new NamingAnalysisAspect(),
     });

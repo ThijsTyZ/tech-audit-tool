@@ -89,7 +89,7 @@ async function runQuery(
     return;
   }
 
-  for (let question = await promptQuestion(); question !== ''; ) {
+  for (let question = await promptQuestion(); question !== '';) {
     await askAndPrint(question);
     question = await promptQuestion();
   }

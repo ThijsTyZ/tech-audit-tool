@@ -94,6 +94,9 @@ export default [
       '@typescript-eslint/no-unsafe-argument': 'error',
       '@typescript-eslint/no-unsafe-assignment': 'error',
       '@typescript-eslint/no-unsafe-call': 'error',
+      // Flags every ts-morph `Node` narrowed via `Node.isX()` and SDK response objects parsed
+      // from JSON: library classes whose instances are never created by our code.
+      '@typescript-eslint/no-unsafe-class-instance-assignment': 'off',
       '@typescript-eslint/no-unsafe-member-access': 'error',
       '@typescript-eslint/no-unsafe-return': 'error',
       '@typescript-eslint/strict-boolean-expressions': 'off', // Disabled - Too strict, requires explicit handling of every nullable in conditionals
@@ -349,7 +352,7 @@ export default [
       'sonarjs/no-clear-text-protocols': 'warn',
       'sonarjs/os-command': 'warn',
       'sonarjs/no-os-command-from-path': 'warn',
-      'sonarjs/slow-regex': 'warn',
+      'sonarjs/super-linear-regex': 'warn',
       'sonarjs/duplicates-in-character-class': 'warn',
       'sonarjs/prefer-regexp-exec': 'warn',
       'sonarjs/function-return-type': 'warn',
@@ -371,6 +374,8 @@ export default [
       '@typescript-eslint/require-await': 'off',
       'no-empty-function': 'off',
       'unicorn/consistent-function-scoping': 'off',
+      // Separate `it` blocks with descriptive names are the convention here, not `it.each`.
+      'sonarjs/parameterized-tests': 'off',
     },
   },
   {

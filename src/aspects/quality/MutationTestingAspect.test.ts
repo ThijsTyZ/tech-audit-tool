@@ -147,7 +147,7 @@ describe('MutationTestingAspect', () => {
     await aspect.run(
       mockContext(vitestPackageJson, {
         config: { aspectTimeouts: { 'mutation-testing': 1_800_000 } },
-      } as Partial<AuditContext>),
+      }),
     );
 
     expect(dockerUtilities.runDockerContainer).toHaveBeenCalledWith(
@@ -167,7 +167,7 @@ describe('MutationTestingAspect', () => {
       mockContext(vitestPackageJson, {
         projectRoot: '/repo/packages/app',
         monorepoRoot: '/repo',
-      } as Partial<AuditContext>),
+      }),
     );
 
     expect(dockerUtilities.runDockerContainer).toHaveBeenCalledWith(

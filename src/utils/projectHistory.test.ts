@@ -554,7 +554,7 @@ describe('projectHistory', () => {
 
     beforeEach(() => {
       mocks.detectRepoFromGitRemote.mockReset();
-      cwdSpy = vi.spyOn(process, 'cwd') as unknown as ReturnType<typeof vi.fn>;
+      cwdSpy = vi.spyOn(process, 'cwd');
     });
 
     afterEach(() => {
@@ -648,7 +648,7 @@ describe('projectHistory', () => {
 
     beforeEach(() => {
       mocks.execFileSync.mockReset();
-      cwdSpy = vi.spyOn(process, 'cwd') as unknown as ReturnType<typeof vi.fn>;
+      cwdSpy = vi.spyOn(process, 'cwd');
     });
 
     afterEach(() => {
@@ -702,7 +702,7 @@ describe('projectHistory', () => {
 
     beforeEach(() => {
       mocks.execFileSync.mockReset();
-      cwdSpy = vi.spyOn(process, 'cwd') as unknown as ReturnType<typeof vi.fn>;
+      cwdSpy = vi.spyOn(process, 'cwd');
     });
 
     afterEach(() => {

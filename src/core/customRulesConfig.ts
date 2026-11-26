@@ -35,7 +35,7 @@ function readGlobList(value: unknown): GlobList {
   if (value === undefined) return { isValid: true };
   if (isNonEmptyString(value)) return { isValid: true, globs: [value] };
   if (Array.isArray(value) && value.length > 0 && value.every((entry) => isNonEmptyString(entry))) {
-    return { isValid: true, globs: value as ReadonlyArray<string> };
+    return { isValid: true, globs: value };
   }
   return { isValid: false };
 }

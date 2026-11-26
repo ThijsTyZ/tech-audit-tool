@@ -18,11 +18,6 @@
     "noPropertyAccessFromIndexSignature": true,
     "noEmit": true
   },
-  "ts-node": {
-    "compilerOptions": {
-      "module": "commonjs"
-    }
-  },
   "include": [
     "src/**/*",
     "vitest.config.ts",

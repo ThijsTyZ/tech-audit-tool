@@ -13,7 +13,7 @@ export interface TeamsMessageCardSection {
 
 export interface TeamsMessageCard {
   readonly '@type': 'MessageCard';
-  // eslint-disable-next-line sonarjs/no-clear-text-protocols -- fixed schema URL required by the MessageCard spec
+
   readonly '@context': 'http://schema.org/extensions';
   readonly summary: string;
   readonly themeColor: string;
@@ -73,7 +73,7 @@ export const teamsNotifier = {
 
     const card: TeamsMessageCard = {
       '@type': 'MessageCard',
-      // eslint-disable-next-line sonarjs/no-clear-text-protocols -- fixed schema URL required by the MessageCard spec
+
       '@context': 'http://schema.org/extensions',
       summary: `${title} — Overall Score: ${result.overallScore.toString()}/100`,
       themeColor: getThemeColor(result.overallScore),
