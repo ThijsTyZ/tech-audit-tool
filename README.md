@@ -1478,6 +1478,18 @@ to the score history, badge or benchmark. Instead it is listed with the reason:
 An AI aspect that fails with an error is retried once (within the same timeout) before it counts
 as failed.
 
+### SARIF and Code Scanning
+
+The `sarif` report (SARIF 2.1.0) is meant for GitHub Code Scanning and other SARIF viewers:
+
+- Each result has `partialFingerprints["techAudit/v1"]`: the same line-independent fingerprint
+  the baseline and the false-positive marks use. An alert keeps its identity, and a dismissal
+  stays, when code above it moves.
+- `rank` reflects the issue's confidence: `90` for high, `60` for medium (also when an aspect
+  reports no confidence), `30` for low.
+- Each rule of a built-in aspect has a `helpUri` pointing to that aspect's page on the
+  documentation site. Plugin and custom-rule aspects have no `helpUri`.
+
 When aspects failed and **none** produced a result, the run has no score at all: `--fail-under` is
 not applied, badge, scorecard, benchmark, notifications and score history are left untouched, and
 the run always fails with exit code 3, whatever `gate.onAspectFailure` says. `tech-audit-precommit`
