@@ -159,9 +159,9 @@ jobs:
       contents: read
       security-events: write
     steps:
-      # upload-sarif computes alert fingerprints from the source files (the SARIF report has no
-      # partialFingerprints). Nothing from the repository is executed in this job. Checkout runs
-      # first so its cleanup does not remove the downloaded report.
+      # The SARIF report carries partialFingerprints (techAudit/v1); upload-sarif adds its own
+      # source-based fingerprints next to them. Nothing from the repository is executed in this
+      # job. Checkout runs first so its cleanup does not remove the downloaded report.
       - uses: actions/checkout@v4
         with:
           persist-credentials: false

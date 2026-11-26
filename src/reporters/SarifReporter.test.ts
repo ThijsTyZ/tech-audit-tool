@@ -1,7 +1,12 @@
+import Ajv from 'ajv';
+import addFormats from 'ajv-formats';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { type AspectId, type AuditResult } from '../types';
+import { type AspectId, type AuditIssue, type AuditResult } from '../types';
 import { sarifReporter } from './SarifReporter';
+import { computeIssueFingerprint } from '../utils/issueFingerprint';
 
 interface SarifResult {
   ruleId: string;
@@ -13,6 +18,8 @@ interface SarifResult {
       region?: { startLine: number };
     };
   }>;
+  partialFingerprints: Record<string, string>;
+  rank: number;
 }
 
 interface SarifLog {
@@ -28,6 +35,7 @@ interface SarifLog {
           id: string;
           name: string;
           shortDescription: { text: string };
+          helpUri?: string;
         }>;
       };
     };
@@ -348,6 +356,124 @@ describe('sarifReporter', () => {
       const parsed = JSON.parse(output) as SarifLog;
       expect(parsed.runs[0]?.tool.driver.rules).toHaveLength(0);
       expect(parsed.runs[0]?.results).toHaveLength(0);
+    });
+  });
+
+  describe('generateSarif identity and metadata', () => {
+    function auditResultWith(issue: AuditIssue, aspectId = 'typescript'): AuditResult {
+      return {
+        ...mockAuditResult,
+        aspects: [
+          {
+            aspectId: aspectId as AspectId,
+            aspectName: 'TypeScript',
+            score: 80,
+            summary: 'Summary.',
+            details: '',
+            issues: [issue],
+          },
+        ],
+      };
+    }
+
+    function firstResult(result: AuditResult): SarifResult | undefined {
+      return (JSON.parse(sarifReporter.generateSarif(result)) as SarifLog).runs[0]?.results[0];
+    }
+
+    const shiftableIssue: AuditIssue = {
+      severity: 'high',
+      message: 'Unsafe cast to any',
+      filePath: 'src/feature.ts',
+      line: 12,
+      snippet: 'const value = input as any;',
+    };
+
+    it('emits the baseline fingerprint as a partial fingerprint for every result', () => {
+      const output = JSON.parse(sarifReporter.generateSarif(mockAuditResult)) as SarifLog;
+      const results = output.runs[0]?.results ?? [];
+      const issues = mockAuditResult.aspects[0]?.issues ?? [];
+
+      expect(results).toHaveLength(issues.length);
+      for (const [index, result] of results.entries()) {
+        const issue = issues[index];
+        expect(issue).toBeDefined();
+        if (issue === undefined) continue;
+        expect(result.partialFingerprints).toEqual({
+          'techAudit/v1': computeIssueFingerprint('code-quality' as AspectId, issue),
+        });
+      }
+    });
+
+    it('keeps the fingerprint when lines are inserted above the issue', () => {
+      const before = firstResult(auditResultWith(shiftableIssue));
+      const after = firstResult(auditResultWith({ ...shiftableIssue, line: 27 }));
+
+      expect(after?.locations[0]?.physicalLocation?.region?.startLine).toBe(27);
+      expect(after?.partialFingerprints).toEqual(before?.partialFingerprints);
+    });
+
+    it('gives different issues different fingerprints', () => {
+      const first = firstResult(auditResultWith(shiftableIssue));
+      const other = firstResult(
+        auditResultWith({ ...shiftableIssue, snippet: 'const other = input as any;' }),
+      );
+
+      expect(other?.partialFingerprints).not.toEqual(first?.partialFingerprints);
+    });
+
+    it('maps confidence to rank, treating a missing confidence as medium', () => {
+      expect(firstResult(auditResultWith({ ...shiftableIssue, confidence: 'high' }))?.rank).toBe(
+        90,
+      );
+      expect(firstResult(auditResultWith({ ...shiftableIssue, confidence: 'low' }))?.rank).toBe(30);
+      expect(firstResult(auditResultWith(shiftableIssue))?.rank).toBe(60);
+    });
+
+    it('links registered aspects to their documentation page', () => {
+      const output = JSON.parse(
+        sarifReporter.generateSarif(auditResultWith(shiftableIssue)),
+      ) as SarifLog;
+
+      expect(output.runs[0]?.tool.driver.rules[0]?.helpUri).toBe(
+        'https://thijstyz.github.io/tech-audit-tool/aspects/typescript',
+      );
+    });
+
+    it('omits helpUri for aspects without a documentation page', () => {
+      const output = JSON.parse(
+        sarifReporter.generateSarif(auditResultWith(shiftableIssue, 'my-plugin-aspect')),
+      ) as SarifLog;
+
+      expect(output.runs[0]?.tool.driver.rules[0]).not.toHaveProperty('helpUri');
+    });
+
+    it('validates against the SARIF 2.1.0 schema', () => {
+      const schema = JSON.parse(
+        readFileSync(path.join(__dirname, 'fixtures', 'sarif-schema-2.1.0.json'), 'utf8'),
+      ) as Record<string, unknown>;
+      const ajv = new Ajv({ strict: false, allErrors: true });
+      addFormats(ajv);
+      const validate = ajv.compile(schema);
+
+      for (const result of [
+        mockAuditResult,
+        auditResultWith({ ...shiftableIssue, confidence: 'low' }),
+        {
+          ...mockAuditResult,
+          failedAspects: [
+            {
+              aspectId: 'secrets' as AspectId,
+              aspectName: 'Secrets',
+              reason: 'Timed out after 180s',
+              isTimeout: true,
+            },
+          ],
+        },
+      ]) {
+        const isValid = validate(JSON.parse(sarifReporter.generateSarif(result)));
+        expect(validate.errors ?? []).toEqual([]);
+        expect(isValid).toBe(true);
+      }
     });
   });
 });
