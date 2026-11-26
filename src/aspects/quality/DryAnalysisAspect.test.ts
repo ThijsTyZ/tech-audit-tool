@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 
 import { DryAnalysisAspect } from './DryAnalysisAspect';
-import { type AuditContext } from '../../types';
+import { type AspectId, type AuditContext } from '../../types';
+import { computeIssueFingerprint } from '../../utils/issueFingerprint';
 
 describe('DryAnalysisAspect', () => {
   const aspect = new DryAnalysisAspect();
@@ -137,6 +138,44 @@ describe('DryAnalysisAspect', () => {
       expect(result.issues.some((issue) => issue.message.includes('Structurally similar'))).toBe(
         true,
       );
+    });
+
+    it('keeps the issue fingerprint when lines are inserted above the functions', async () => {
+      const code = [
+        'function extractNames(items) {',
+        '  const results = [];',
+        '  for (const item of items) {',
+        '    if (item.name) {',
+        '      results.push(item.name);',
+        '    }',
+        '  }',
+        '  return results;',
+        '}',
+        '',
+        'function extractValues(entries) {',
+        '  const output = [];',
+        '  for (const entry of entries) {',
+        '    if (entry.value) {',
+        '      output.push(entry.value);',
+        '    }',
+        '  }',
+        '  return output;',
+        '}',
+      ].join('\n');
+      const similarityFingerprints = async (content: string): Promise<Array<string>> => {
+        const result = await aspect.run(
+          mockContext(['src/extract.ts'], { 'src/extract.ts': content }),
+        );
+        return result.issues
+          .filter((issue) => issue.message.includes('Structurally similar'))
+          .map((issue) => computeIssueFingerprint('dry-analysis' as AspectId, issue));
+      };
+
+      const before = await similarityFingerprints(code);
+      const after = await similarityFingerprints(`// header\n// another line\n\n${code}`);
+
+      expect(before).toHaveLength(1);
+      expect(after).toEqual(before);
     });
 
     it('should not flag genuinely different functions', async () => {
