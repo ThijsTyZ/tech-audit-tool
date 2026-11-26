@@ -231,6 +231,7 @@ describe('MCP server', () => {
     expect(summary.failedAspects).toBeUndefined();
   });
 
+  // Builds a real codebase index twice (about 1.3s alone): the 5s default is too tight on a busy machine.
   it('rebuilds the codebase index on request and after an audit', async () => {
     const generate = vi
       .fn<AiService['generate']>()
@@ -332,5 +333,5 @@ describe('MCP server', () => {
     expect(audit).toHaveBeenCalledWith(
       expect.objectContaining({ projectPath, shouldUseCache: true, aiService }),
     );
-  });
+  }, 20_000);
 });

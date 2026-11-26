@@ -28,10 +28,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Audit production dependencies (fails on high/critical)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Dev scripts smoke test (tsx, no build)
+        run: npm run dev -- --version
+
       - name: Check Formatting
         run: npm run format:check
 
-      - name: Lint
+      - name: Lint (warning count is capped by --max-warnings in package.json; lower it as warnings get fixed)
         run: npm run lint
 
       - name: Type Check
