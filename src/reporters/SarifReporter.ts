@@ -1,13 +1,33 @@
 import path from 'node:path';
 
+import { getAvailableAspects } from '../config/aspects';
 import {
+  type AspectId,
   type AuditResult,
+  type Confidence,
   type FailedAspect,
   type AuditIssue,
   type AspectResult,
   type Severity,
 } from '../types';
+import { computeIssueFingerprint } from '../utils/issueFingerprint';
 import { toolVersion } from '../version';
+
+/** Base URL of the documentation site; every registered aspect has a page under `aspects/`. */
+const documentationBaseUrl = 'https://thijstyz.github.io/tech-audit-tool/';
+
+/**
+ * Key of the line-independent fingerprint in `partialFingerprints`. Bump the version suffix only
+ * when the fingerprint algorithm changes, so Code Scanning treats the new values as new alerts.
+ */
+const fingerprintKey = 'techAudit/v1';
+
+/** SARIF `rank` (0–100, higher is more relevant) per confidence; absent confidence counts as medium. */
+const confidenceRanks: Readonly<Record<Confidence, number>> = {
+  low: 30,
+  medium: 60,
+  high: 90,
+};
 
 interface SarifArtifactLocation {
   readonly uri: string;
@@ -31,6 +51,9 @@ interface SarifResult {
     readonly text: string;
   };
   readonly locations: ReadonlyArray<SarifLocation>;
+  /** Line-independent identity, so Code Scanning keeps an alert (and its dismissal) when code moves. */
+  readonly partialFingerprints: Readonly<Record<string, string>>;
+  readonly rank: number;
 }
 
 interface SarifReportingDescriptor {
@@ -39,6 +62,7 @@ interface SarifReportingDescriptor {
   readonly shortDescription: {
     readonly text: string;
   };
+  readonly helpUri?: string;
 }
 
 interface SarifToolDriver {
@@ -86,7 +110,7 @@ function mapSeverityToLevel(severity: Severity): 'error' | 'warning' | 'note' {
   return 'note';
 }
 
-function mapIssueToSarifResult(issue: AuditIssue, aspectId: string): SarifResult {
+function mapIssueToSarifResult(issue: AuditIssue, aspectId: AspectId): SarifResult {
   const locations: Array<SarifLocation> = [];
 
   if (issue.filePath) {
@@ -107,14 +131,31 @@ function mapIssueToSarifResult(issue: AuditIssue, aspectId: string): SarifResult
     level: mapSeverityToLevel(issue.severity),
     message: { text: issue.message },
     locations,
+    // The same fingerprint as the baseline and the false-positive marks, so an issue has one
+    // identity across baseline, PR comments and Code Scanning.
+    partialFingerprints: { [fingerprintKey]: computeIssueFingerprint(aspectId, issue) },
+    rank: confidenceRanks[issue.confidence ?? 'medium'],
   };
 }
 
+let registeredAspectIds: ReadonlySet<string> | undefined;
+
+/** Ids of the built-in aspects (including AI-only ones), each of which has a documentation page. */
+function getRegisteredAspectIds(): ReadonlySet<string> {
+  registeredAspectIds ??= new Set(getAvailableAspects({}).map((aspect) => aspect.id));
+  return registeredAspectIds;
+}
+
 function mapAspectToRule(aspect: AspectResult): SarifReportingDescriptor {
+  // Plugin and custom-rule aspects have no page on the documentation site.
+  const isDocumented = getRegisteredAspectIds().has(aspect.aspectId);
   return {
     id: aspect.aspectId,
     name: aspect.aspectName,
     shortDescription: { text: aspect.summary },
+    ...(isDocumented && {
+      helpUri: `${documentationBaseUrl}aspects/${encodeURIComponent(aspect.aspectId)}`,
+    }),
   };
 }
 
