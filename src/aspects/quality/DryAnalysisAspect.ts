@@ -378,9 +378,12 @@ export class DryAnalysisAspect implements AuditAspect {
               deduction += 3;
               issues.push({
                 severity: 'low',
-                message: `Structurally similar functions "${functionA.name}" (line ${functionA.startLine.toString()}) and "${functionB.name}" (line ${functionB.startLine.toString()}) in ${file}`,
+                // Line numbers stay out of the message: it feeds the issue fingerprint, which must
+                // survive code moving above the functions (baseline, Code Scanning).
+                message: `Structurally similar functions "${functionA.name}" and "${functionB.name}" in ${file}`,
                 filePath: file,
                 line: functionA.startLine,
+                details: `"${functionA.name}" starts at line ${functionA.startLine.toString()}, "${functionB.name}" at line ${functionB.startLine.toString()}.`,
                 recommendation:
                   'These functions have very similar structure. Consider extracting the common logic into a shared helper to reduce duplication.',
               });
