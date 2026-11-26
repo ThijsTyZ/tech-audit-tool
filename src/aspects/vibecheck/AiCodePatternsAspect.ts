@@ -167,6 +167,7 @@ function checkHallucinatedImports(
   installedPackages: ReadonlySet<string>,
 ): ReadonlyArray<{ readonly issue: AuditIssue; readonly deduction: number }> {
   const findings: Array<{ readonly issue: AuditIssue; readonly deduction: number }> = [];
+  // eslint-disable-next-line sonarjs/super-linear-regex -- matched against one source line, so the input stays short
   const importFromRegex = /import\s+.*\s+from\s+['"]([^./][^'"]*?)['"]/g;
   const requireRegex = /require\s*\(\s*['"]([^./][^'"]*?)['"]\s*\)/g;
   const lines = content.split('\n');
@@ -238,6 +239,7 @@ const placeholderPatterns: ReadonlyArray<{
 
 const authFunctionNamePattern = /(?:isAuthenticated|isAuthorized|isAdmin|checkAuth|verifyAuth)/;
 const arrowTruePattern = /[=]\s*\(\s*\)\s*=>\s*true/;
+// eslint-disable-next-line sonarjs/super-linear-regex -- matched against one source line, so the input stays short
 const blockReturnTruePattern = /\{\s*return\s+true\s*;?\s*\}/;
 
 function scanFileForAiPatterns(

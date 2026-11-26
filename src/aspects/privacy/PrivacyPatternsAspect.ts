@@ -35,6 +35,7 @@ const templateInterpolationPattern = /\$\{[^}]*\}/g;
 const computedPropertyOpeningPattern = /\[\s*$/;
 const computedPropertyClosingPattern = /^\s*\]/;
 /** An early return when consent is missing: everything after the guard runs with consent. */
+// eslint-disable-next-line sonarjs/super-linear-regex -- matched against one source line, so the input stays short
 const consentEarlyReturnPattern = /\bif\s*\(\s*!.*consent.*\)\s*\{?\s*return\b/i;
 /** An `if` whose condition checks consent without negating it. */
 const consentConditionPattern = /\bif\s*\(\s*[^!\s].*consent/i;

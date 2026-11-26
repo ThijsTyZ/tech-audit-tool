@@ -12,6 +12,7 @@ import {
 } from '../../types';
 import { coverageOf, requestAiJson, scoreSchema } from '../../utils/aiStructuredResponse';
 import { withUntrustedDataPolicy, wrapUntrustedData } from '../../utils/promptContext';
+import { trimTrailing } from '../../utils/trimTrailing';
 
 /** How many commits to pull from history when not reviewing a specific PR. */
 const recentCommitLimit = 20;
@@ -23,6 +24,7 @@ const aiMeaningfulnessThreshold = 70;
 const conventionalCommitPattern =
   /^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([a-z0-9 ./_-]+\))?!?:\s+\S/i;
 const exemptCommitPattern = /^(merge\b|revert\s+"|fixup!|squash!|initial commit$)/i;
+// eslint-disable-next-line sonarjs/super-linear-regex -- anchored and matched against one commit subject line
 const conventionalPrefixPattern = /^[a-z]+(\([^)]*\))?!?:\s*(.+)$/i;
 
 const meaninglessDescriptions = new Set([
@@ -102,10 +104,7 @@ function extractDescription(subject: string): string {
 }
 
 function isMeaninglessDescription(subject: string): boolean {
-  const description = extractDescription(subject)
-    .toLowerCase()
-    .replace(/[.!]+$/, '')
-    .trim();
+  const description = trimTrailing(extractDescription(subject).toLowerCase(), '.!').trim();
   return (
     description.length < 4 || /^\.+$/.test(description) || meaninglessDescriptions.has(description)
   );

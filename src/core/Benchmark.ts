@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { type AuditResult, type BenchmarkComparison } from '../types';
 import { type ProjectProfile } from './ProjectProfileDetector';
+import { trimTrailing } from '../utils/trimTrailing';
 
 /**
  * Shared contract between the audit CLI (which submits) and the self-hostable
@@ -87,14 +88,14 @@ export function formatCohort(cohort: BenchmarkCohort): string {
  * `https://token@github.com/org/repo` map to the same project.
  */
 export function normalizeProjectIdentity(remoteUrl: string): string {
-  return remoteUrl
+  const identity = remoteUrl
     .trim()
     .toLowerCase()
     .replace(/^[a-z+]+:\/\//, '')
     .replace(/^[^@/]+@/, '')
     .replace(':', '/')
-    .replace(/\.git$/, '')
-    .replace(/\/+$/, '');
+    .replace(/\.git$/, '');
+  return trimTrailing(identity, '/');
 }
 
 /**

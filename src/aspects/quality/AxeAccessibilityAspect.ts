@@ -43,6 +43,7 @@ const scriptTagPattern = /<script\b[^>]*>[\s\S]*?<\/script>/gi;
 // open, silently swallowing every sibling that follows as its children.
 // Rewriting to an explicit open/close pair keeps the DOM shape jsdom builds
 // aligned with what the JSX/template actually intended.
+// eslint-disable-next-line sonarjs/super-linear-regex -- only starts at "<" and cannot cross the next ">"
 const selfClosingTagPattern = /<([A-Za-z][\w.:-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)\/>/g;
 
 function normalizeMarkupForJsdom(rawHtml: string): string {

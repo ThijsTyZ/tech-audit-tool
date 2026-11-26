@@ -31,6 +31,7 @@ export class EslintOverridesAspect implements AuditAspect {
       penalty: 10,
     },
     {
+      // eslint-disable-next-line sonarjs/super-linear-regex -- only starts at "/* eslint-disable" and stops at the next "*"
       pattern: /\/\*\s*eslint-disable\s+([^*]*)\*\//g,
       type: 'eslint-disable',
       severity: 'high' as const,
