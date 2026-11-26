@@ -169,15 +169,13 @@ Keep explanations concise to avoid response truncation.`;
 
   private mergeResults(chunkResults: ReadonlyArray<PrDescriptionResult>): AspectResult {
     const issues: Array<AuditIssue> = chunkResults.flatMap((result) =>
-      (result.issues ?? []).map(
-        (issue): AuditIssue => ({
-          severity: issue.severity ?? 'medium',
-          message: issue.message ?? 'PR description issue',
-          ...(issue.details === undefined ? {} : { details: issue.details }),
-          recommendation:
-            issue.recommendation ?? 'Improve the PR title and description to reflect the changes.',
-        }),
-      ),
+      (result.issues ?? []).map((issue): AuditIssue => ({
+        severity: issue.severity ?? 'medium',
+        message: issue.message ?? 'PR description issue',
+        ...(issue.details === undefined ? {} : { details: issue.details }),
+        recommendation:
+          issue.recommendation ?? 'Improve the PR title and description to reflect the changes.',
+      })),
     );
 
     const scores = chunkResults.map((result) => result.score ?? 50);

@@ -65,7 +65,7 @@ describe('AzureDevOpsPrReporter', () => {
         statusText: 'OK',
         json: vi.fn().mockResolvedValue({ value: [] }),
         text: vi.fn<() => Promise<string>>().mockResolvedValue(''),
-      } as unknown as Response),
+      }),
     );
   });
 
@@ -310,7 +310,7 @@ describe('AzureDevOpsPrReporter', () => {
           ok: true,
           status: 200,
           json: vi.fn().mockResolvedValue(mockPrInfo),
-        } as unknown as Response),
+        }),
       );
 
       const diffCommandsRun: Array<string> = [];

@@ -76,13 +76,11 @@ function configuredGateFiles(config: AuditConfig): ReadonlyArray<ConfiguredGateF
       role: 'the false-positive file: issues listed in it are suppressed',
       severity: 'medium',
     },
-    ...localPlugins.map(
-      (specifier): ConfiguredGateFile => ({
-        matches: (changedFile) => isPluginFile(changedFile, specifier),
-        role: `part of the plugin '${specifier}' configured in .techauditrc.json: its code runs during the audit`,
-        severity: 'high',
-      }),
-    ),
+    ...localPlugins.map((specifier): ConfiguredGateFile => ({
+      matches: (changedFile) => isPluginFile(changedFile, specifier),
+      role: `part of the plugin '${specifier}' configured in .techauditrc.json: its code runs during the audit`,
+      severity: 'high',
+    })),
   ];
 }
 
@@ -129,16 +127,14 @@ export class GateConfigChangesAspect implements AuditAspect {
       );
     }
 
-    const issues = gateFiles.map(
-      (gateFile): AuditIssue => ({
-        severity: gateFile.severity,
-        message: `Gate configuration changed: '${normalizePath(gateFile.filePath)}'`,
-        details: `This file is ${gateFile.role}. The change applies to every PR after this one is merged. This PR itself is gated with the base branch's version (unless the review runs with --config-from-head).`,
-        filePath: gateFile.filePath,
-        recommendation:
-          'Review this change as a change to the quality gate: check that it does not hide issues or loosen thresholds without agreement, and have someone other than the author approve it.',
-      }),
-    );
+    const issues = gateFiles.map((gateFile): AuditIssue => ({
+      severity: gateFile.severity,
+      message: `Gate configuration changed: '${normalizePath(gateFile.filePath)}'`,
+      details: `This file is ${gateFile.role}. The change applies to every PR after this one is merged. This PR itself is gated with the base branch's version (unless the review runs with --config-from-head).`,
+      filePath: gateFile.filePath,
+      recommendation:
+        'Review this change as a change to the quality gate: check that it does not hide issues or loosen thresholds without agreement, and have someone other than the author approve it.',
+    }));
     const plural = gateFiles.length === 1 ? '' : 's';
     return this.result(
       Math.max(50, 100 - gateFiles.length * 10),
