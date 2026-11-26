@@ -41,6 +41,16 @@ describe('OrmAntiPatternsAspect', () => {
     expect(n1Issue?.line).toBe(4);
   });
 
+  it('scans a long callback line in linear time', async () => {
+    // The previous callback-parameter regex backtracked quadratically here (~30s at this size).
+    const context = mockContext(['src/orders.ts'], {
+      'src/orders.ts': `orderIds.forEach(${'a'.repeat(50_000)}`,
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toEqual([]);
+  });
+
   it('should detect a Sequelize query inside a .forEach loop (N+1)', async () => {
     const context = mockContext(['src/orders.ts'], {
       'src/orders.ts': [

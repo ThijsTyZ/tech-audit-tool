@@ -112,8 +112,7 @@ function detectPositiveTabIndex(
   const lines = content.split('\n');
 
   for (const [index, line] of lines.entries()) {
-    // eslint-disable-next-line sonarjs/super-linear-regex -- matched against one source line, so the input stays short
-    const tabIndexMatch = /\btab[Ii]ndex\s*=\s*(?:\{?\s*(\d+)\s*\}?|["'](\d+)["'])/.exec(line);
+    const tabIndexMatch = /\btab[Ii]ndex\s*=\s*(?:(?:\{\s*)?(\d+)|["'](\d+)["'])/.exec(line);
     if (tabIndexMatch) {
       const value = Number(tabIndexMatch[1] ?? tabIndexMatch[2]);
       if (value > 0) {

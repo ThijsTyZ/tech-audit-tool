@@ -63,8 +63,7 @@ function extractImportedNames(content: string): ReadonlyArray<string> {
     for (const item of names.split(',')) {
       // Strip optional leading `type` keyword for inline type imports: `import { type Foo }`
       const specifier = item.trim().replace(/^type\s+/, '');
-      // eslint-disable-next-line sonarjs/super-linear-regex -- matched against one import specifier
-      const originalName = specifier.split(/\s+as\s+/)[0]?.trim();
+      const originalName = specifier.split(/\sas\s/)[0]?.trim();
       if (originalName !== undefined && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(originalName)) {
         result.push(originalName);
       }
@@ -125,8 +124,7 @@ function extractImportedPackages(content: string): ReadonlyArray<string> {
  * (i.e. ends with a semicolon), making subsequent sibling code unreachable.
  */
 function isTerminalStatement(trimmed: string): boolean {
-  // eslint-disable-next-line sonarjs/super-linear-regex -- anchored and matched against one trimmed line
-  return /^return(?:\s+.+)?;$/.test(trimmed) || /^throw\s+.+;$/.test(trimmed);
+  return /^return(?:\s.+)?;$/.test(trimmed) || /^throw\s.+;$/.test(trimmed);
 }
 
 /**

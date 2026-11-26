@@ -14,8 +14,7 @@ const loopStartPattern = /\b(?:for|while|do)\s*[({]/;
 const callbackLoopPattern = /\.(?:forEach|map|filter|reduce|flatMap|some|every|find)\s*\(/;
 const emptyFindPattern = /\.find\s*\(\s*\{\s*\}\s*\)/;
 const findAllPattern = /\.findAll\s*\(\s*\)/;
-// eslint-disable-next-line sonarjs/super-linear-regex -- matched against one source line, so the input stays short
-const selectAllPattern = /SELECT\s+\*\s+FROM\s+(?!.*\bLIMIT\b)/i;
+const selectAllPattern = /SELECT\s+\*\s+FROM\s(?!.*\bLIMIT\b)/i;
 // Also matches a named import called directly, not only a call through the fs module.
 const syncFsPattern = /\b(?:readFileSync|writeFileSync|appendFileSync|mkdirSync|readdirSync)\s*\(/;
 /** The rest of a declaration after the variable name, when it initialises or types a string. */
