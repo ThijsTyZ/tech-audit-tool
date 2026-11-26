@@ -34,6 +34,8 @@ export const sonarJsRules: Record<string, unknown> = {
   'sonarjs/no-os-command-from-path': 'error',
 
   // Regex and Collections
+  // Runs in Docker against docker/package.json (eslint-plugin-sonarjs ^3), which only knows the
+  // old name; v4 renamed it to `super-linear-regex` but still accepts `slow-regex`.
   'sonarjs/slow-regex': 'error',
   'sonarjs/duplicates-in-character-class': 'error',
   'sonarjs/prefer-regexp-exec': 'error',
