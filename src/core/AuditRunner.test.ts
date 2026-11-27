@@ -14,7 +14,7 @@ import {
 } from './AuditRunner';
 import { createHistoryEntry } from './ScoreHistory';
 import { getAvailableAspects } from '../config/aspects';
-import { type AiService } from '../services/AiService';
+import { type AiGenerationOptions, type AiService } from '../services/AiService';
 import { parseSourceFile } from '../utils/astParser';
 import { ResultCache } from '../utils/resultCache';
 
@@ -1627,6 +1627,72 @@ describe('AuditRunner AI usage and budget', () => {
     ]);
     expect(result.aiUsage?.total.estimatedCostUsd).toBeCloseTo(1.2);
     expect(result.aiUsage?.budget).toBeUndefined();
+  });
+
+  /** Answers like a provider with a prompt cache: a shared context seen before is a cache read. */
+  function makeCachingAiService(): AiService & { readonly sharedContexts: Array<unknown> } {
+    const cached = new Set<string>();
+    const sharedContexts: Array<unknown> = [];
+    return {
+      sharedContexts,
+      generate: vi.fn().mockResolvedValue('{}'),
+      generateWithUsage: vi
+        .fn()
+        .mockImplementation(
+          async (_prompt: string, _system?: string, options?: AiGenerationOptions) => {
+            const sharedContext = options?.sharedContext;
+            sharedContexts.push(sharedContext);
+            const isHit = sharedContext !== undefined && cached.has(sharedContext);
+            if (sharedContext !== undefined) cached.add(sharedContext);
+            return {
+              text: '{}',
+              usage: {
+                model: 'claude-opus-5-5',
+                inputTokens: 100,
+                outputTokens: 10,
+                cacheReadInputTokens: isHit ? 2000 : 0,
+                cacheWriteInputTokens: isHit || sharedContext === undefined ? 0 : 2000,
+              },
+            };
+          },
+        ),
+      setModel: vi.fn(),
+      setEffort: vi.fn(),
+      getAvailableModels: vi.fn().mockResolvedValue([]),
+    };
+  }
+
+  it('sends every AI aspect the same project context, so a later aspect reads it from the cache', async () => {
+    const runner = new AuditRunner();
+    runner.registerAspect(makeSpendingAiAspect('architecture', 'required'), 'architecture');
+    runner.registerAspect(makeSpendingAiAspect('naming', 'required'), 'quality');
+    const aiService = makeCachingAiService();
+
+    const result = await runner.run({
+      ...makeContext({ concurrency: 1 }, ['src/index.ts', 'README.md']),
+      aiService,
+    });
+
+    expect(aiService.sharedContexts).toHaveLength(2);
+    expect(aiService.sharedContexts[0]).toContain('Files: 2');
+    expect(aiService.sharedContexts[1]).toBe(aiService.sharedContexts[0]);
+    expect(result.aiUsage?.aspects).toEqual([
+      expect.objectContaining({ aspectId: 'architecture', cacheWriteInputTokens: 2000 }),
+      expect.objectContaining({ aspectId: 'naming', cacheReadInputTokens: 2000 }),
+    ]);
+  });
+
+  it('sends no shared project context when the config turns it off', async () => {
+    const runner = new AuditRunner();
+    runner.registerAspect(makeSpendingAiAspect('architecture', 'required'), 'architecture');
+    const aiService = makeCachingAiService();
+
+    await runner.run({
+      ...makeContext({ concurrency: 1, aiCost: { shouldShareProjectContext: false } }),
+      aiService,
+    });
+
+    expect(aiService.sharedContexts).toEqual([undefined]);
   });
 
   it('has no AI usage report without an AI service', async () => {

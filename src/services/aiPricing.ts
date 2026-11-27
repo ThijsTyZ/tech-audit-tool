@@ -16,6 +16,8 @@ const defaultCacheReadFactor = 0.1;
 /** Cache writes (5-minute TTL) cost 1.25 times the input price. */
 const defaultCacheWriteFactor = 1.25;
 const tokensPerMillion = 1_000_000;
+/** Batch API calls cost half of every token price, cache reads and writes included. */
+const batchDiscountFactor = 0.5;
 
 /**
  * Anthropic first-party API prices in USD per million tokens, as published in October 2026.
@@ -100,7 +102,7 @@ export function findModelPrice(
 
 /**
  * Estimated cost of one call in USD, or undefined when the model's price is unknown.
- * Local models cost nothing.
+ * Local models cost nothing; batch API calls cost half.
  */
 export function estimateCallCostUsd(
   usage: AiTokenUsage,
@@ -121,11 +123,11 @@ export function estimateCallCostUsd(
   const cacheReadPrice = price.cacheReadPerMillionUsd ?? inputPrice * defaultCacheReadFactor;
   const cacheWritePrice = price.cacheWritePerMillionUsd ?? inputPrice * defaultCacheWriteFactor;
 
-  return (
+  const cost =
     (usage.inputTokens * inputPrice +
       usage.outputTokens * outputPrice +
       cacheReadTokens * cacheReadPrice +
       cacheWriteTokens * cacheWritePrice) /
-    tokensPerMillion
-  );
+    tokensPerMillion;
+  return usage.isBatch === true ? cost * batchDiscountFactor : cost;
 }

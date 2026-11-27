@@ -165,6 +165,18 @@ export function applyAiBudgetOption(config: AuditConfig, options: CliOptions): A
   return { ...config, aiCost: { ...config.aiCost, budgetUsd } };
 }
 
+/** The AI aspect timeout in batch mode, when the config sets none: batches can take an hour. */
+export const batchAiAspectTimeoutMs = 3_600_000;
+
+/**
+ * Applies `--ai-batch`: AI calls then wait for their batch to end, which can take far longer
+ * than the default AI aspect timeout, so that timeout is raised unless the config sets one.
+ */
+export function applyAiBatchOption(config: AuditConfig, options: CliOptions): AuditConfig {
+  if (options.aiBatch !== true || config.aiAspectTimeoutMs !== undefined) return config;
+  return { ...config, aiAspectTimeoutMs: batchAiAspectTimeoutMs };
+}
+
 async function buildAuditContext(
   project: ProjectInfo,
   allProjects: ReadonlyArray<ProjectInfo>,
@@ -386,9 +398,12 @@ export async function auditProject(
   // In a PR review: the base's configuration, baseline and false positives (see configSource).
   const readConfigFile = await resolveConfigFileReader(project.path, options);
   const rawConfig = await loadConfig(project.path, undefined, readConfigFile);
-  const config = applyAiBudgetOption(
-    applyConcurrencyOption(
-      applyDiffAwareToConfig(rawConfig, options, Boolean(options.pullRequestBase)),
+  const config = applyAiBatchOption(
+    applyAiBudgetOption(
+      applyConcurrencyOption(
+        applyDiffAwareToConfig(rawConfig, options, Boolean(options.pullRequestBase)),
+        options,
+      ),
       options,
     ),
     options,

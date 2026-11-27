@@ -15,6 +15,7 @@ import {
   type AiService,
 } from './AiService';
 import { optionalUsage, usageFromAnthropicMessage } from './aiUsage';
+import { AnthropicBatchQueue, type AnthropicBatchQueueOptions } from './anthropicBatchQueue';
 
 type ThinkingMode = 'adaptive' | 'enabled' | 'disabled';
 
@@ -26,6 +27,25 @@ function isModelNotFound(error: unknown): boolean {
 
 function errorMessageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * The system prompt with the shared context in front, both as cache breakpoints: the shared
+ * context is reused by every aspect, and the shared context plus an aspect's own system prompt
+ * by that aspect's later calls (such as further chunks).
+ */
+function buildCachedSystem(
+  sharedContext: string,
+  systemPrompt: string | undefined,
+): ReadonlyArray<Anthropic.TextBlockParam> {
+  const cacheControl: Anthropic.CacheControlEphemeral = { type: 'ephemeral' };
+  const blocks: Array<Anthropic.TextBlockParam> = [
+    { type: 'text', text: sharedContext, cache_control: cacheControl },
+  ];
+  if (systemPrompt !== undefined && systemPrompt !== '') {
+    blocks.push({ type: 'text', text: systemPrompt, cache_control: cacheControl });
+  }
+  return blocks;
 }
 
 /** A 400 caused by the structured-output format (an older model, or an unsupported schema). */
@@ -41,11 +61,24 @@ export class AnthropicService implements AiService {
   private defaultReplacement: string | undefined;
   /** The in-flight lookup of that replacement, shared by concurrent calls. */
   private defaultReplacementLookup: Promise<string | undefined> | undefined;
+  /** Set once batch mode is on: requests then go through the Message Batches API. */
+  private batchQueue: AnthropicBatchQueue | undefined;
 
-  public constructor(apiKey: string) {
+  public constructor(
+    apiKey: string,
+    private readonly batchQueueOptions: AnthropicBatchQueueOptions = {},
+  ) {
     this.client = new Anthropic({
       apiKey,
     });
+  }
+
+  /**
+   * Sends later calls through the Message Batches API: half price, but each call waits until
+   * its batch has ended (usually within an hour, at most 24 hours).
+   */
+  public enableBatchMode(): void {
+    this.batchQueue ??= new AnthropicBatchQueue(this.client, this.batchQueueOptions);
   }
 
   /**
@@ -188,8 +221,12 @@ export class AnthropicService implements AiService {
           model,
           max_tokens: maxTokens,
           messages: [{ role: 'user', content: prompt }],
-          ...(systemPrompt ? { system: systemPrompt } : {}),
         };
+        if (options.sharedContext !== undefined) {
+          createParams['system'] = buildCachedSystem(options.sharedContext, systemPrompt);
+        } else if (systemPrompt) {
+          createParams['system'] = systemPrompt;
+        }
 
         const outputConfig: Record<string, unknown> = {};
         if (thinkingMode === 'adaptive') {
@@ -208,14 +245,18 @@ export class AnthropicService implements AiService {
           createParams['output_config'] = outputConfig;
         }
 
-        const message = (await this.client.messages.create(
-          createParams as unknown as Anthropic.MessageCreateParamsNonStreaming,
-        )) as Anthropic.Message;
+        const params = createParams as unknown as Anthropic.MessageCreateParamsNonStreaming;
+        const isBatch = this.batchQueue !== undefined;
+        const message =
+          this.batchQueue === undefined
+            ? ((await this.client.messages.create(params)) as Anthropic.Message)
+            : await this.batchQueue.submit(params);
 
         const textContent = message.content.find((block) => block.type === 'text');
+        const usage = usageFromAnthropicMessage(message);
         return {
           text: textContent ? textContent.text : '',
-          ...optionalUsage(usageFromAnthropicMessage(message)),
+          ...optionalUsage(usage === undefined || !isBatch ? usage : { ...usage, isBatch }),
           isTruncated: message.stop_reason === 'max_tokens',
         };
       } catch (error: unknown) {

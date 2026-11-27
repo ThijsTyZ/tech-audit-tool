@@ -2,7 +2,7 @@
  * Re-export barrel for the CLI entry points. The implementation lives in focused modules
  * under `src/cli/`; add new CLI logic there.
  */
-export { getAiService, selectAiProvider } from '../cli/aiSetup';
+export { applyAiBatchMode, getAiService, selectAiProvider } from '../cli/aiSetup';
 export {
   filterAspectsByConfig,
   selectAspectIds,

@@ -110,6 +110,22 @@ describe('OpenAiService', () => {
       expect(systemMessage?.content).toBe('Be helpful.');
     });
 
+    it('puts the shared context first in the system message, for prefix caching', async () => {
+      mockCreate.mockResolvedValue({
+        choices: [{ message: { content: 'ok' } }],
+      });
+
+      await service.generateWithUsage('user prompt', 'Be helpful.', {
+        sharedContext: 'Project overview',
+      });
+
+      const callArgument = mockCreate.mock.calls[0]?.[0] as {
+        messages: Array<{ role: string; content: string }>;
+      };
+      const systemMessage = callArgument.messages.find((m) => m.role === 'system');
+      expect(systemMessage?.content).toBe('Project overview\n\nBe helpful.');
+    });
+
     it('uses default system prompt when no system prompt provided', async () => {
       mockCreate.mockResolvedValue({
         choices: [{ message: { content: 'ok' } }],

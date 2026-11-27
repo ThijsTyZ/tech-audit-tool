@@ -11,7 +11,7 @@ import {
   type AuditCategory,
   type TechDebtEstimate,
 } from '../types';
-import { formatCount, formatUsd } from './AiUsageTracker';
+import { describeCacheReuse, formatCount, formatUsd } from './AiUsageTracker';
 import { type AspectDelta, type ScoreComparison } from './ScoreHistory';
 import { formatCost } from './TechDebt';
 import { describeCoverageGaps, isCoverageIncomplete } from '../utils/aiStructuredResponse';
@@ -26,7 +26,7 @@ function formatAiUsageRow(
   models: string,
   suffix = '',
 ): string {
-  return `| ${label}${suffix} | ${models} | ${formatCount(usage.callCount)} | ${formatCount(usage.inputTokens)} | ${formatCount(usage.outputTokens)} | ${formatCount(usage.cacheReadInputTokens + usage.cacheWriteInputTokens)} | ${formatUsd(usage.estimatedCostUsd)} |`;
+  return `| ${label}${suffix} | ${models} | ${formatCount(usage.callCount)} | ${formatCount(usage.inputTokens)} | ${formatCount(usage.outputTokens)} | ${formatCount(usage.cacheReadInputTokens)} / ${formatCount(usage.cacheWriteInputTokens)} | ${formatUsd(usage.estimatedCostUsd)} |`;
 }
 
 /** The models that answered, as inline code; a dash when the service did not report one. */
@@ -609,7 +609,7 @@ export const reportGenerator = {
     lines.push('## 🤖 AI Usage', '');
     if (aiUsage.aspects.length > 0) {
       lines.push(
-        '| Aspect | Models | Calls | Input tokens | Output tokens | Cached input tokens | Estimated cost |',
+        '| Aspect | Models | Calls | Input tokens | Output tokens | Cache read / write tokens | Estimated cost |',
         '|---|---|---|---|---|---|---|',
         ...aiUsage.aspects.map((aspect) =>
           formatAiUsageRow(
@@ -632,6 +632,8 @@ export const reportGenerator = {
         ),
         '',
       );
+      const cacheReuse = describeCacheReuse(aiUsage.total);
+      if (cacheReuse !== undefined) lines.push(`**Prompt cache:** ${cacheReuse}.`, '');
     } else {
       lines.push('No aspect made AI calls.', '');
     }

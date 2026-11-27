@@ -60,6 +60,19 @@ describe('findModelPrice', () => {
 });
 
 describe('estimateCallCostUsd', () => {
+  it('prices a batch API call at half of every token price', () => {
+    const usage = {
+      model: 'claude-opus-5-5',
+      inputTokens: 1_000_000,
+      outputTokens: 100_000,
+      cacheReadInputTokens: 1_000_000,
+    };
+
+    expect(estimateCallCostUsd({ ...usage, isBatch: true })).toBeCloseTo(
+      (estimateCallCostUsd(usage) ?? 0) / 2,
+    );
+  });
+
   it('prices input and output tokens per million', () => {
     const cost = estimateCallCostUsd({
       model: 'claude-opus-5-5',

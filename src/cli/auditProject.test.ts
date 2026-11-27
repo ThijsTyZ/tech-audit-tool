@@ -7,7 +7,9 @@ import { getAvailableAspects } from '../config/aspects';
 import { defaultBaselineFileName } from '../core/Baseline';
 import { type AspectId, type AuditResult, type FailedAspect } from '../types';
 import {
+  applyAiBatchOption,
   applyAiBudgetOption,
+  batchAiAspectTimeoutMs,
   applyConcurrencyOption,
   forkToolingSkipReason,
   skipForkProjectTooling,
@@ -163,6 +165,23 @@ describe('applyConcurrencyOption', () => {
 
     expect(applyConcurrencyOption(config, { concurrency: value })).toBe(config);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(`"${value}"`));
+  });
+});
+
+describe('applyAiBatchOption', () => {
+  it('raises the AI aspect timeout in batch mode', () => {
+    expect(applyAiBatchOption({ concurrency: 2 }, { aiBatch: true })).toEqual({
+      concurrency: 2,
+      aiAspectTimeoutMs: batchAiAspectTimeoutMs,
+    });
+  });
+
+  it('keeps a configured AI aspect timeout and the config without batch mode', () => {
+    const configured = { aiAspectTimeoutMs: 600_000 };
+    const plain = {};
+
+    expect(applyAiBatchOption(configured, { aiBatch: true })).toBe(configured);
+    expect(applyAiBatchOption(plain, {})).toBe(plain);
   });
 });
 
