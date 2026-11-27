@@ -17,10 +17,10 @@ jobs:
         node-version: [20, 22, 24]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
           cache: 'npm'
@@ -68,7 +68,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -109,13 +109,13 @@ jobs:
       SELF_AUDIT_FAIL_UNDER: ${{ vars.SELF_AUDIT_FAIL_UNDER || '70' }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # git-history aspects (risk hotspots, commit messages, secrets) need full history
           persist-credentials: false
 
       - name: Use Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: 'npm'
@@ -144,7 +144,7 @@ jobs:
 
       - name: Upload self-audit results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: self-audit
           path: self-audit/
@@ -168,14 +168,14 @@ jobs:
       # The SARIF report carries partialFingerprints (techAudit/v1); upload-sarif adds its own
       # source-based fingerprints next to them. Nothing from the repository is executed in this
       # job. Checkout runs first so its cleanup does not remove the downloaded report.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Download self-audit results
         # The artifact is missing when the audit crashed before writing anything.
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: self-audit
           path: self-audit
@@ -202,7 +202,7 @@ jobs:
       - name: Download self-audit results
         # The artifact is missing when the audit crashed before writing anything.
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: self-audit
           path: self-audit
