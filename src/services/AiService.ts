@@ -89,6 +89,11 @@ export interface AiService {
    * leave it out and keep calling directly.
    */
   enableBatchMode?: () => void;
+  /**
+   * Ends the service's background work at the end of a run, such as polling batches that an
+   * aspect which timed out still waits for. Optional; services without such work leave it out.
+   */
+  shutdown?: () => Promise<void>;
   setModel: (model: string) => void;
   setEffort: (effort: AiEffort) => void;
   getAvailableModels: () => Promise<ReadonlyArray<string>>;

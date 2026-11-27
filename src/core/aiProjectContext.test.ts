@@ -41,17 +41,20 @@ describe('buildAiProjectContext', () => {
   });
 
   it('describes the project in a fixed order, wrapped as untrusted data', async () => {
-    const context = makeContext(['/project/src/b.ts', '/project/src/a.tsx', 'README.md'], {
-      'package.json': manifest,
-      'README.md': '# Shop\n\nSells things.',
-    });
+    const context = makeContext(
+      ['/project/src/b.ts', '/project/src/a.tsx', 'README.md', 'package.json'],
+      {
+        'package.json': manifest,
+        'README.md': '# Shop\n\nSells things.',
+      },
+    );
 
     const projectContext = await buildAiProjectContext(context);
 
     expect(projectContext).toContain('<untrusted_data label="project overview">');
     expect(projectContext).toContain('Name: shop\nDescription: An online shop');
-    expect(projectContext).toContain('Files: 3 (.md 1, .ts 1, .tsx 1)');
-    expect(projectContext).toContain('Top-level directories (file counts): (root) (1), src (2)');
+    expect(projectContext).toContain('Files: 4 (.json 1, .md 1, .ts 1, .tsx 1)');
+    expect(projectContext).toContain('Top-level directories (file counts): (root) (2), src (2)');
     expect(projectContext).toContain('Scripts: build, test');
     expect(projectContext).toContain('Dependencies: axios@^1.7.0, react@^19.0.0');
     expect(projectContext).toContain('Dev dependencies: vitest@^4.0.0');
@@ -60,8 +63,12 @@ describe('buildAiProjectContext', () => {
 
   it('gives the same bytes whatever order the files are listed in', async () => {
     const contents = { 'package.json': manifest };
-    const first = await buildAiProjectContext(makeContext(['a.ts', 'lib/b.js'], contents));
-    const second = await buildAiProjectContext(makeContext(['lib/b.js', 'a.ts'], contents));
+    const first = await buildAiProjectContext(
+      makeContext(['a.ts', 'lib/b.js', 'package.json'], contents),
+    );
+    const second = await buildAiProjectContext(
+      makeContext(['package.json', 'lib/b.js', 'a.ts'], contents),
+    );
 
     expect(second).toBe(first);
   });
@@ -72,6 +79,15 @@ describe('buildAiProjectContext', () => {
     expect(projectContext).toContain('Files: 1 (.go 1)');
     expect(projectContext).not.toContain('README excerpt');
     expect(projectContext).not.toContain('Name:');
+  });
+
+  it('leaves out a package.json that is not in the scanned file set', async () => {
+    const projectContext = await buildAiProjectContext(
+      makeContext(['src/index.ts'], { 'package.json': manifest }),
+    );
+
+    expect(projectContext).not.toContain('Name: shop');
+    expect(projectContext).not.toContain('Dependencies:');
   });
 });
 

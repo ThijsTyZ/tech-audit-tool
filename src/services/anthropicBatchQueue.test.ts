@@ -11,6 +11,7 @@ interface FakeBatches {
   readonly create: ReturnType<typeof vi.fn>;
   readonly retrieve: ReturnType<typeof vi.fn>;
   readonly results: ReturnType<typeof vi.fn>;
+  readonly cancel: ReturnType<typeof vi.fn>;
 }
 
 function paramsFor(prompt: string): Anthropic.MessageCreateParamsNonStreaming {
@@ -35,7 +36,7 @@ describe('AnthropicBatchQueue', () => {
 
   beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    batches = { create: vi.fn(), retrieve: vi.fn(), results: vi.fn() };
+    batches = { create: vi.fn(), retrieve: vi.fn(), results: vi.fn(), cancel: vi.fn() };
     client = { messages: { batches } } as unknown as AnthropicBatchClient;
   });
 
@@ -140,5 +141,63 @@ describe('AnthropicBatchQueue', () => {
       { status: 'rejected', reason: rateLimit },
       { status: 'rejected', reason: rateLimit },
     ]);
+  });
+
+  it('keeps monitoring an accepted batch when a status check fails', async () => {
+    const rateLimit = Object.assign(new Error('rate limited'), { status: 429 });
+    batches.create.mockResolvedValue({ id: 'batch_1', processing_status: 'in_progress' });
+    batches.retrieve
+      .mockRejectedValueOnce(rateLimit)
+      .mockResolvedValueOnce({ id: 'batch_1', processing_status: 'ended' });
+    batches.results
+      .mockRejectedValueOnce(new Error('connection reset'))
+      .mockResolvedValueOnce(
+        resultsOf([
+          { custom_id: 'request-1', result: { type: 'succeeded', message: messageWith('a') } },
+        ]),
+      );
+    const queue = new AnthropicBatchQueue(client, { collectWindowMs: 0, pollIntervalMs: 0 });
+
+    await expect(queue.submit(paramsFor('a'))).resolves.toEqual(messageWith('a'));
+    expect(batches.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up on an accepted batch without a status, so callers do not resubmit it', async () => {
+    const rateLimit = Object.assign(new Error('rate limited'), { status: 429 });
+    batches.create.mockResolvedValue({ id: 'batch_1', processing_status: 'in_progress' });
+    batches.retrieve.mockRejectedValue(rateLimit);
+    const queue = new AnthropicBatchQueue(client, {
+      collectWindowMs: 0,
+      pollIntervalMs: 0,
+      maxMonitoringFailures: 3,
+    });
+
+    const rejection: unknown = await queue.submit(paramsFor('a')).catch((error: unknown) => error);
+
+    expect(rejection).toBeInstanceOf(AnthropicBatchRequestError);
+    expect((rejection as AnthropicBatchRequestError).status).toBeUndefined();
+    expect((rejection as AnthropicBatchRequestError).message).toBe(
+      'Lost track of AI batch batch_1: rate limited',
+    );
+    expect(batches.retrieve).toHaveBeenCalledTimes(3);
+    expect(batches.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops polling and cancels running batches when closed', async () => {
+    batches.create.mockResolvedValue({ id: 'batch_1', processing_status: 'in_progress' });
+    const queue = new AnthropicBatchQueue(client, { collectWindowMs: 0, pollIntervalMs: 60_000 });
+    const waiting = queue.submit(paramsFor('a')).catch((error: unknown) => error);
+    await vi.waitFor(() => {
+      expect(batches.create).toHaveBeenCalledTimes(1);
+    });
+
+    await queue.close();
+
+    expect(batches.cancel).toHaveBeenCalledWith('batch_1');
+    expect(await waiting).toEqual(
+      new AnthropicBatchRequestError('AI batch batch_1 was abandoned at the end of the run'),
+    );
+    expect(batches.retrieve).not.toHaveBeenCalled();
+    await expect(queue.submit(paramsFor('b'))).rejects.toThrow('The AI batch queue is closed');
   });
 });

@@ -81,6 +81,11 @@ export class AnthropicService implements AiService {
     this.batchQueue ??= new AnthropicBatchQueue(this.client, this.batchQueueOptions);
   }
 
+  /** Stops polling and cancels batches that have not ended; a no-op without batch mode. */
+  public async shutdown(): Promise<void> {
+    await this.batchQueue?.close();
+  }
+
   /**
    * Identifies the provider, model and effort for result caching. The built-in default is
    * marked as such: it may be answered by a replacement model, so its results must not be

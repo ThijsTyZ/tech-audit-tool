@@ -22,7 +22,15 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * The root `package.json`, read only when it is in the scanned file set: the result cache hashes
+ * that set, so a manifest left out of it must not change the prompt either.
+ */
 async function readManifest(context: AuditContext): Promise<PackageManifest | undefined> {
+  const isScanned = context.files.some(
+    (file) => toRelativePosixPath(file, context.projectRoot) === 'package.json',
+  );
+  if (!isScanned) return undefined;
   try {
     const content = await context.readFile('package.json');
     const parsed: unknown = JSON.parse(content);
