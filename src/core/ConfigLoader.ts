@@ -105,7 +105,7 @@ function validateCategoryWeights(config: AuditConfig, configPath: string): Audit
     'Weight must be a positive finite number. Using default.',
   );
 
-  return hasInvalid ? (result as AuditConfig['weights']) : config.weights;
+  return hasInvalid ? result : config.weights;
 }
 
 function validateAspectWeights(
@@ -135,7 +135,7 @@ function validateAspectWeights(
     return config.aspectWeights;
   }
 
-  return Object.fromEntries(validatedEntries) as AuditConfig['aspectWeights'];
+  return Object.fromEntries(validatedEntries);
 }
 
 function validatePositiveInteger(
@@ -203,7 +203,7 @@ function validateAspectTimeouts(
     return undefined;
   }
 
-  return Object.fromEntries(validatedEntries) as AuditConfig['aspectTimeouts'];
+  return Object.fromEntries(validatedEntries);
 }
 
 function validateAspectsConfig(config: AuditConfig, configPath: string): AuditConfig['aspects'] {
@@ -236,7 +236,7 @@ function validateAspectsConfig(config: AuditConfig, configPath: string): AuditCo
       );
       return { isValid: false, result: undefined };
     }
-    return { isValid: true, result: value as ReadonlyArray<string> };
+    return { isValid: true, result: value };
   };
 
   const enabledValidation = validateStringArray(aspects.enabled, 'enabled');
@@ -430,7 +430,7 @@ function validatePrSizeFileTypeWeights(
     return undefined;
   }
 
-  return Object.fromEntries(validatedEntries) as PrSizeFileTypeWeights;
+  return Object.fromEntries(validatedEntries);
 }
 
 function validatePrSizeConfig(config: AuditConfig, configPath: string): PrSizeConfig | undefined {

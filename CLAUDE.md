@@ -10,7 +10,7 @@ Tech Audit Tool is a TypeScript CLI that performs comprehensive code quality aud
 
 ```bash
 npm run build          # Compile TS → dist/ (CommonJS), copies configs and docker files
-npm run dev            # Run CLI via ts-node (no build needed)
+npm run dev            # Run CLI via tsx (no build needed)
 npm run lint           # ESLint check on src/
 npm run lint:fix       # Auto-fix ESLint issues
 npm run format         # Prettier auto-format
@@ -19,9 +19,9 @@ npm run type-check     # TypeScript type-check without emit
 npm run test           # Vitest with coverage (vitest run --coverage); fails below the coverage floor in vitest.config.ts
 npm run audit          # Run compiled audit CLI
 npm run review-pr      # Run compiled PR review CLI
-npm run dev:review-pr  # PR review via ts-node
+npm run dev:review-pr  # PR review via tsx
 npm run review-report  # Run compiled report review CLI
-npm run dev:review-report # Report review via ts-node
+npm run dev:review-report # Report review via tsx
 npm run docs:api       # typedoc API reference of the public entry point (src/index.ts) into docs/public/api; fails on warnings
 npm run docs:build     # Generate per-aspect docs pages + API reference and build the VitePress site in docs/ (run `npm --prefix docs install` once)
 npm run eval           # Build + per-aspect precision/recall on eval/fixtures; non-zero exit on regression vs eval/baseline.json

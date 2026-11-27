@@ -64,7 +64,7 @@ describe('GitlabMrReporter', () => {
         statusText: 'OK',
         json: vi.fn().mockResolvedValue([]),
         text: vi.fn<() => Promise<string>>().mockResolvedValue(''),
-      } as unknown as Response),
+      }),
     );
   });
 

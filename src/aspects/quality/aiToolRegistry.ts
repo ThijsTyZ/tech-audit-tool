@@ -8,11 +8,7 @@ export interface AiToolFilePattern {
 }
 
 export type ContentCheck =
-  | 'minLength'
-  | 'hasHeadings'
-  | 'hasCodeBlocks'
-  | 'hasKeyPhrases'
-  | 'isNotStub';
+  'minLength' | 'hasHeadings' | 'hasCodeBlocks' | 'hasKeyPhrases' | 'isNotStub';
 
 export interface ContentQualityRule {
   readonly name: string;

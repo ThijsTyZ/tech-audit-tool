@@ -161,7 +161,7 @@ async function resolveRecursive(
     merged = deepMerge(merged, baseResolved as Readonly<Record<string, unknown>>);
   }
 
-  return deepMerge(merged, ownConfig as Readonly<Record<string, unknown>>) as AuditConfig;
+  return deepMerge(merged, ownConfig);
 }
 
 /**

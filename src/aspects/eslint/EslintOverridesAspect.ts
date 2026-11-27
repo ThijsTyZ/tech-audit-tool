@@ -31,7 +31,7 @@ export class EslintOverridesAspect implements AuditAspect {
       penalty: 10,
     },
     {
-      pattern: /\/\*\s*eslint-disable\s+([^*]*)\*\//g,
+      pattern: /\/\*\s*eslint-disable\s([^*]*)\*\//g,
       type: 'eslint-disable',
       severity: 'high' as const,
       penalty: 5,

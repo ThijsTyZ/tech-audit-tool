@@ -13,7 +13,7 @@ import {
 
 const inlineObjectInJsxPattern = /(?:style|className|options|config|data)\s*=\s*\{\s*\{/;
 const inlineFunctionInJsxPattern =
-  /(?:onClick|onChange|onSubmit|onBlur|onFocus|onKeyDown|onKeyUp|onMouseEnter|onMouseLeave)\s*=\s*\{\s*\(\s*(?:\)|[^)]*\))\s*=>/;
+  /(?:onClick|onChange|onSubmit|onBlur|onFocus|onKeyDown|onKeyUp|onMouseEnter|onMouseLeave)\s*=\s*\{\s*\([^)]*\)\s*=>/;
 const inlineArrayPattern = /(?:items|options|columns|data|children)\s*=\s*\{\s*\[/;
 
 function scanFileForRenderPerformance(

@@ -322,6 +322,22 @@ function parseAspectSection(
   };
 }
 
+const reportHeaderPrefix = '# Tech Audit Report: ';
+const pullRequestModeMarker = '**[PR Review Mode]**';
+
+/**
+ * The project name of a report header, without the PR-mode marker that follows it after
+ * whitespace. String operations instead of a regex, which backtracks on long whitespace runs.
+ */
+function parseHeaderProjectName(title: string): string {
+  if (!title.endsWith(pullRequestModeMarker)) return title;
+  const beforeMarker = title.slice(0, -pullRequestModeMarker.length);
+  const projectName = beforeMarker.trimEnd();
+  const isMarkerAfterWhitespace =
+    projectName.length > 0 && projectName.length < beforeMarker.length;
+  return isMarkerAfterWhitespace ? projectName : title;
+}
+
 function parseReportHeader(lines: ReadonlyArray<string>): {
   projectName: string;
   timestamp: string;
@@ -333,12 +349,10 @@ function parseReportHeader(lines: ReadonlyArray<string>): {
   let overallScore = 0;
   let isPullRequestMode = false;
 
-  const headerMatch = /^# Tech Audit Report: (.+?)(?:\s+\*\*\[PR Review Mode]\*\*)?$/.exec(
-    lines[0] ?? '',
-  );
-  if (headerMatch) {
-    projectName = headerMatch[1] ?? 'Unknown';
-    isPullRequestMode = (lines[0] ?? '').includes('[PR Review Mode]');
+  const header = lines[0] ?? '';
+  if (header.startsWith(reportHeaderPrefix) && header.length > reportHeaderPrefix.length) {
+    projectName = parseHeaderProjectName(header.slice(reportHeaderPrefix.length));
+    isPullRequestMode = header.includes('[PR Review Mode]');
   }
 
   for (const line of lines.slice(1, 10)) {

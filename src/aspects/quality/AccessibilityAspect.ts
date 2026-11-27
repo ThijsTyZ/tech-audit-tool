@@ -4,7 +4,6 @@ import {
   type AuditAspect,
   type AuditContext,
   type AuditIssue,
-  type Severity,
 } from '../../types';
 import {
   createGitignoreFilter,
@@ -38,7 +37,7 @@ function detectImgWithoutAlt(
       const line = getLineNumber(lineIndex, match.index);
       findings.push({
         issue: {
-          severity: 'high' as Severity,
+          severity: 'high',
           message: '<img> element without alt attribute',
           filePath,
           line,
@@ -84,7 +83,7 @@ function detectClickableNonInteractive(
       const line = getLineNumber(lineIndex, match.index);
       findings.push({
         issue: {
-          severity: 'medium' as Severity,
+          severity: 'medium',
           message: `Clickable <${tagName}> without role or keyboard handler`,
           filePath,
           line,
@@ -113,13 +112,13 @@ function detectPositiveTabIndex(
   const lines = content.split('\n');
 
   for (const [index, line] of lines.entries()) {
-    const tabIndexMatch = /\btab[Ii]ndex\s*=\s*(?:\{?\s*(\d+)\s*\}?|["'](\d+)["'])/.exec(line);
+    const tabIndexMatch = /\btab[Ii]ndex\s*=\s*(?:(?:\{\s*)?(\d+)|["'](\d+)["'])/.exec(line);
     if (tabIndexMatch) {
       const value = Number(tabIndexMatch[1] ?? tabIndexMatch[2]);
       if (value > 0) {
         findings.push({
           issue: {
-            severity: 'medium' as Severity,
+            severity: 'medium',
             message: `Positive tabIndex value (${String(value)})`,
             filePath,
             line: index + 1,
@@ -167,7 +166,7 @@ function detectAnchorWithoutHref(
       const line = getLineNumber(lineIndex, match.index);
       findings.push({
         issue: {
-          severity: 'medium' as Severity,
+          severity: 'medium',
           message: '<a> with onClick but missing or empty href',
           filePath,
           line,
@@ -212,7 +211,7 @@ function detectFormInputWithoutLabel(
         const line = getLineNumber(lineIndex, match.index);
         findings.push({
           issue: {
-            severity: 'medium' as Severity,
+            severity: 'medium',
             message: `<input type="${type}"> without associated label`,
             filePath,
             line,
@@ -252,7 +251,7 @@ function detectHeadingHierarchy(
     if (current !== undefined && previous !== undefined && current.level > previous.level + 1) {
       findings.push({
         issue: {
-          severity: 'medium' as Severity,
+          severity: 'medium',
           message: `Heading hierarchy skip: h${previous.level.toString()} to h${current.level.toString()}`,
           filePath,
           line: current.line,
@@ -285,7 +284,7 @@ function detectMissingFocusStyles(
       if (!hasReplacementStyle) {
         findings.push({
           issue: {
-            severity: 'medium' as Severity,
+            severity: 'medium',
             message: 'Focus outline removed without replacement',
             filePath,
             line: index + 1,

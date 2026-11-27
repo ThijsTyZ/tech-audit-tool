@@ -81,10 +81,7 @@ const correlationIdPattern =
   /\b(?:requestId|request_id|correlationId|correlation_id|traceId|trace_id|x-request-id)\b|\breq(?:uest)?\.id\b/i;
 
 type FunctionLikeNode =
-  | ArrowFunction
-  | FunctionDeclaration
-  | FunctionExpression
-  | MethodDeclaration;
+  ArrowFunction | FunctionDeclaration | FunctionExpression | MethodDeclaration;
 
 interface LoggingCallInfo {
   readonly callExpression: CallExpression;

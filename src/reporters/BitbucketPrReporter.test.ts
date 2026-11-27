@@ -64,7 +64,7 @@ describe('BitbucketPrReporter', () => {
         statusText: 'OK',
         json: vi.fn().mockResolvedValue({ values: [] }),
         text: vi.fn<() => Promise<string>>().mockResolvedValue(''),
-      } as unknown as Response),
+      }),
     );
   });
 

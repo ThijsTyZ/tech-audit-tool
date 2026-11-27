@@ -42,8 +42,11 @@ const scriptTagPattern = /<script\b[^>]*>[\s\S]*?<\/script>/gi;
 // HTML5 — a spec-compliant parser ignores the trailing "/" and keeps the tag
 // open, silently swallowing every sibling that follows as its children.
 // Rewriting to an explicit open/close pair keeps the DOM shape jsdom builds
-// aligned with what the JSX/template actually intended.
-const selfClosingTagPattern = /<([A-Za-z][\w.:-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)\/>/g;
+// aligned with what the JSX/template actually intended. Attributes must start with whitespace,
+// so the tag name and the attributes cannot trade characters (that overlap backtracked
+// quadratically on a long tag name without "/>").
+// eslint-disable-next-line sonarjs/regex-complexity -- 21 of 20, the extra point is that whitespace guard
+const selfClosingTagPattern = /<([A-Za-z][\w.:-]*)((?:\s(?:[^>"']|"[^"]*"|'[^']*')*?)?)\/>/g;
 
 function normalizeMarkupForJsdom(rawHtml: string): string {
   return rawHtml

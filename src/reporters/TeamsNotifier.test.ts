@@ -78,7 +78,7 @@ describe('teamsNotifier', () => {
           status: 200,
           statusText: 'OK',
           text: vi.fn<() => Promise<string>>().mockResolvedValue(''),
-        } as unknown as Response),
+        }),
       );
     });
 
@@ -117,7 +117,7 @@ describe('teamsNotifier', () => {
           status: 400,
           statusText: 'Bad Request',
           text: vi.fn<() => Promise<string>>().mockResolvedValue('invalid_payload'),
-        } as unknown as Response),
+        }),
       );
 
       await expect(

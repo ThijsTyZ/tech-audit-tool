@@ -278,13 +278,11 @@ describe('selectRemediableSuggestions', () => {
 
 describe('runVerification', () => {
   it('stops at the first failing command', () => {
-    const run = vi.fn(
-      (command: string): VerificationCommandResult => ({
-        command,
-        isSuccess: command !== 'npm run lint',
-        output: '',
-      }),
-    );
+    const run = vi.fn((command: string): VerificationCommandResult => ({
+      command,
+      isSuccess: command !== 'npm run lint',
+      output: '',
+    }));
 
     const verification = runVerification(['npm run lint', 'npm run test'], projectRoot, { run });
 

@@ -15,6 +15,7 @@ import {
   type GitignoreFilter,
 } from '../../utils/fileFilters';
 import { buildLineIndex, getLineNumber } from '../../utils/lineIndex';
+import { trimTrailing } from '../../utils/trimTrailing';
 import { extractAddedLines } from '../../utils/unifiedDiff';
 
 const openApiFileNamePattern = /(?:^|\/)(?:openapi|swagger)(?:[-.][^/]*)?\.(?:ya?ml|json)$/i;
@@ -458,12 +459,12 @@ const expressStyleRoutePattern = new RegExp(
   String.raw`\b(?:app|router|server|api|fastify)\.(${httpMethods.join('|')})\s*\(\s*(['"\`])([^'"\`]*)\2`,
   'g',
 );
-const nestControllerPattern = /@Controller\(\s*(?:(['"`])([^'"`]*)\1)?\s*\)/g;
+const nestControllerPattern = /@Controller\(\s*(?:(['"`])([^'"`]*)\1\s*)?\)/g;
 const nestMethodDecoratorPattern =
-  /@(Get|Post|Put|Patch|Delete|Head|Options)\(\s*(?:(['"`])([^'"`]*)\2)?\s*\)/g;
+  /@(Get|Post|Put|Patch|Delete|Head|Options)\(\s*(?:(['"`])([^'"`]*)\2\s*)?\)/g;
 
 function joinRoutePaths(prefix: string, suffix: string): string {
-  const cleanedPrefix = prefix.replace(/\/+$/, '');
+  const cleanedPrefix = trimTrailing(prefix, '/');
   let cleanedSuffix = suffix;
   if (cleanedSuffix !== '' && !cleanedSuffix.startsWith('/')) {
     cleanedSuffix = `/${cleanedSuffix}`;
@@ -799,7 +800,7 @@ interface GraphQlDiffLine {
 }
 
 const graphQlBlockDeclPattern = /^\s*(?:extend\s+)?(type|input)\s+(\w+)\s*\{/;
-const graphQlFieldLinePattern = /^\s*([A-Za-z_]\w*)\s*(?:\(([^)]*)\))?\s*:\s*([\w[\]!]+)/;
+const graphQlFieldLinePattern = /^\s*([A-Za-z_]\w*)\s*(?:\(([^)]*)\)\s*)?:\s*([\w[\]!]+)/;
 const graphQlArgumentPattern = /^\s*([A-Za-z_]\w*)\s*:\s*([\w[\]!]+)/;
 
 /**

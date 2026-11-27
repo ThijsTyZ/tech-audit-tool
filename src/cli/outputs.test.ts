@@ -58,7 +58,7 @@ describe('writeBadgeFile', () => {
   });
 
   it('writes nothing when no badge path is set', async () => {
-    await writeBadgeFile(result, project, 1, {} as CliOptions);
+    await writeBadgeFile(result, project, 1, {});
 
     await expect(fs.readdir(outputDirectory)).resolves.toEqual([]);
   });

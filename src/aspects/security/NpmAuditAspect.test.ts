@@ -264,8 +264,7 @@ describe('NpmAuditAspect', () => {
       await aspect.run(context);
 
       const options = (spawn as unknown as Mock).mock.lastCall?.[2] as
-        | { readonly env?: NodeJS.ProcessEnv }
-        | undefined;
+        { readonly env?: NodeJS.ProcessEnv } | undefined;
       expect(options?.env?.['YARN_NPM_AUTH_TOKEN']).toBe('private-registry');
       expect(options?.env).not.toHaveProperty('YARN_NPM_REGISTRY_SERVER');
       expect(options?.env).not.toHaveProperty('GITHUB_TOKEN');

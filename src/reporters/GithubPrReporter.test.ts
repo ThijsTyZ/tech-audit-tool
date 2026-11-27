@@ -54,7 +54,7 @@ describe('GithubPrReporter', () => {
         status: 200,
         statusText: 'OK',
         text: vi.fn<() => Promise<string>>().mockResolvedValue(''),
-      } as unknown as Response),
+      }),
     );
   });
 
@@ -241,7 +241,7 @@ describe('GithubPrReporter', () => {
             status: 403,
             statusText: 'Forbidden',
             text: vi.fn<() => Promise<string>>().mockResolvedValue('Access denied'),
-          } as unknown as Response),
+          }),
         );
 
         await expect(
@@ -961,7 +961,7 @@ describe('GithubPrReporter', () => {
     });
 
     it('returns an empty array when listing comments fails', async () => {
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false } as unknown as Response));
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }));
 
       const marks = await collectFalsePositiveMarks('owner', 'repo', '42', mockToken);
 

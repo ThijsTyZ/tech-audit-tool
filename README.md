@@ -1903,7 +1903,19 @@ Before contributing:
 npm run lint        # Check for lint errors
 npm run lint:fix    # Auto-fix lint issues
 npm run build       # Verify TypeScript compilation
+npm run dev -- --version   # Run the CLI from source via tsx (all dev:* scripts work without a build)
 ```
+
+`npm run lint` caps the number of ESLint warnings (`--max-warnings` in `package.json`), so a
+change that adds warnings fails CI. When you fix warnings, lower the cap to the new count.
+
+### Dependency Hygiene
+
+- CI runs `npm audit --omit=dev --audit-level=high` and fails on high or critical
+  vulnerabilities in production dependencies.
+- Dependabot (`.github/dependabot.yml`) opens weekly update PRs for npm in `/`, `/docs` and
+  `/extension` (minor and patch updates grouped into one PR per directory, majors separately)
+  and one grouped PR for GitHub Actions.
 
 ### AI Tool Integration
 
