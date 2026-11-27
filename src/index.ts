@@ -50,6 +50,7 @@ export {
   type AiTokenUsage,
 } from './services/AiService';
 export { AnthropicService } from './services/AnthropicService';
+export { type AnthropicBatchQueueOptions } from './services/anthropicBatchQueue';
 export { AzureOpenAiService } from './services/AzureOpenAiService';
 export { GeminiService } from './services/GeminiService';
 export { GrokService } from './services/GrokService';
