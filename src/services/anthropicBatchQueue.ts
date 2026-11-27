@@ -9,6 +9,11 @@ export interface AnthropicBatchQueueOptions {
   readonly pollIntervalMs?: number;
   /** Requests per batch; a full queue is submitted at once. */
   readonly maxBatchSize?: number;
+  /**
+   * Failed status or result checks in a row after which an accepted batch is given up on.
+   * Monitoring failures never resubmit the batch: it may still run and be billed.
+   */
+  readonly maxMonitoringFailures?: number;
 }
 
 /** The Message Batches part of the Anthropic client that the queue uses. */
@@ -18,6 +23,7 @@ const defaultCollectWindowMs = 2000;
 const defaultPollIntervalMs = 15_000;
 /** Well below the API limit of 100,000 requests (and 256 MB) per batch. */
 const defaultMaxBatchSize = 1000;
+const defaultMaxMonitoringFailures = 5;
 
 /** HTTP status of each API error type, so batch errors are handled like direct-call errors. */
 const statusByErrorType: Readonly<Record<string, number>> = {
@@ -55,6 +61,14 @@ interface QueuedRequest {
   readonly reject: (error: unknown) => void;
 }
 
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
+}
+
 function errorFromResult(result: Anthropic.Messages.MessageBatchResult): Error {
   if (result.type === 'errored') {
     const { type, message } = result.error.error;
@@ -76,9 +90,14 @@ export class AnthropicBatchQueue {
   private readonly collectWindowMs: number;
   private readonly pollIntervalMs: number;
   private readonly maxBatchSize: number;
+  private readonly maxMonitoringFailures: number;
   private pending: Array<QueuedRequest> = [];
   private collectTimer: ReturnType<typeof setTimeout> | undefined;
   private requestCount = 0;
+  /** Aborts the polling waits of running batches when the queue is closed. */
+  private readonly closing = new AbortController();
+  /** Batches that were accepted and have not ended yet, to cancel on close. */
+  private readonly activeBatchIds = new Set<string>();
 
   public constructor(
     private readonly client: AnthropicBatchClient,
@@ -87,10 +106,34 @@ export class AnthropicBatchQueue {
     this.collectWindowMs = options.collectWindowMs ?? defaultCollectWindowMs;
     this.pollIntervalMs = options.pollIntervalMs ?? defaultPollIntervalMs;
     this.maxBatchSize = options.maxBatchSize ?? defaultMaxBatchSize;
+    this.maxMonitoringFailures = options.maxMonitoringFailures ?? defaultMaxMonitoringFailures;
+  }
+
+  /**
+   * Stops the queue at the end of a run: requests still queued or waiting fail, polling stops so
+   * it no longer keeps the process alive, and batches that have not ended are canceled, so work
+   * nobody waits for any more (an aspect that timed out) is not billed in full. Later submits
+   * fail at once.
+   */
+  public async close(): Promise<void> {
+    if (this.closing.signal.aborted) return;
+    this.closing.abort();
+    this.flush();
+    const cancellations = [...this.activeBatchIds].map(async (batchId) => {
+      try {
+        await this.client.messages.batches.cancel(batchId);
+      } catch (error: unknown) {
+        console.warn(`Could not cancel AI batch ${batchId}: ${describeError(error)}`);
+      }
+    });
+    await Promise.all(cancellations);
   }
 
   /** Queues one request and resolves with its message once its batch has ended. */
   public submit(params: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message> {
+    if (this.closing.signal.aborted) {
+      return Promise.reject(new AnthropicBatchRequestError('The AI batch queue is closed'));
+    }
     return new Promise<Anthropic.Message>((resolve, reject) => {
       this.requestCount += 1;
       this.pending.push({
@@ -115,6 +158,11 @@ export class AnthropicBatchQueue {
     const requests = this.pending;
     this.pending = [];
     if (requests.length === 0) return;
+    if (this.closing.signal.aborted) {
+      const closed = new AnthropicBatchRequestError('The AI batch queue is closed');
+      for (const request of requests) request.reject(closed);
+      return;
+    }
     // runBatch settles every request itself; this only guards against a bug escaping it.
     this.runBatch(requests).catch((error: unknown) => {
       for (const request of requests) request.reject(error);
@@ -122,40 +170,90 @@ export class AnthropicBatchQueue {
   }
 
   private async runBatch(requests: ReadonlyArray<QueuedRequest>): Promise<void> {
-    const byCustomId = new Map(requests.map((request) => [request.customId, request]));
+    let batch: Anthropic.Messages.MessageBatch;
     try {
-      const batch = await this.client.messages.batches.create({
+      batch = await this.client.messages.batches.create({
         requests: requests.map(({ customId, params }) => ({ custom_id: customId, params })),
       });
-      console.warn(
-        `AI batch ${batch.id} submitted with ${requests.length.toString()} request(s); waiting for it to end...`,
-      );
-      let status = batch.processing_status;
-      while (status !== 'ended') {
-        await delay(this.pollIntervalMs);
-        const current = await this.client.messages.batches.retrieve(batch.id);
-        status = current.processing_status;
-      }
-      // Results arrive in any order: match them by custom_id, never by position.
-      for await (const entry of await this.client.messages.batches.results(batch.id)) {
-        const request = byCustomId.get(entry.custom_id);
-        if (request === undefined) continue;
-        byCustomId.delete(entry.custom_id);
-        if (entry.result.type === 'succeeded') {
-          request.resolve(entry.result.message);
-        } else {
-          request.reject(errorFromResult(entry.result));
-        }
-      }
+    } catch (error: unknown) {
+      // Nothing was accepted: every request fails with the error, keeping its status so a 429
+      // is retried like on a direct call.
+      for (const request of requests) request.reject(error);
+      return;
+    }
+
+    const byCustomId = new Map(requests.map((request) => [request.customId, request]));
+    this.activeBatchIds.add(batch.id);
+    console.warn(
+      `AI batch ${batch.id} submitted with ${requests.length.toString()} request(s); waiting for it to end...`,
+    );
+    try {
+      await this.waitUntilEnded(batch);
+      await this.monitored(batch.id, () => this.settleFromResults(batch.id, byCustomId));
       for (const request of byCustomId.values()) {
         request.reject(
           new AnthropicBatchRequestError(`No result for batch request in ${batch.id}`),
         );
       }
     } catch (error: unknown) {
-      // Submitting or polling failed: every request still waiting fails the same way, keeping
-      // the error's status so a 429 is retried like on a direct call.
-      for (const request of byCustomId.values()) request.reject(error);
+      // The batch was accepted and may still run and be billed, so the error carries no status:
+      // callers must not resubmit the same prompts in a new batch.
+      const reason = this.closing.signal.aborted
+        ? new AnthropicBatchRequestError(`AI batch ${batch.id} was abandoned at the end of the run`)
+        : new AnthropicBatchRequestError(
+            `Lost track of AI batch ${batch.id}: ${describeError(error)}`,
+          );
+      for (const request of byCustomId.values()) request.reject(reason);
+    } finally {
+      this.activeBatchIds.delete(batch.id);
+    }
+  }
+
+  private async waitUntilEnded(batch: Anthropic.Messages.MessageBatch): Promise<void> {
+    let status = batch.processing_status;
+    while (status !== 'ended') {
+      await delay(this.pollIntervalMs, undefined, { signal: this.closing.signal });
+      const current = await this.monitored(batch.id, () =>
+        this.client.messages.batches.retrieve(batch.id),
+      );
+      status = current.processing_status;
+    }
+  }
+
+  /** Settles the waiting requests from the batch results, matched by custom_id. */
+  private async settleFromResults(
+    batchId: string,
+    byCustomId: Map<string, QueuedRequest>,
+  ): Promise<void> {
+    // Results arrive in any order: match them by custom_id, never by position. A retry after a
+    // failure part-way skips the requests already settled.
+    for await (const entry of await this.client.messages.batches.results(batchId)) {
+      const request = byCustomId.get(entry.custom_id);
+      if (request === undefined) continue;
+      byCustomId.delete(entry.custom_id);
+      if (entry.result.type === 'succeeded') {
+        request.resolve(entry.result.message);
+      } else {
+        request.reject(errorFromResult(entry.result));
+      }
+    }
+  }
+
+  /**
+   * Runs one status or result check of an accepted batch, retrying failures (a 429, a dropped
+   * connection) after the poll interval, up to `maxMonitoringFailures` in a row.
+   */
+  private async monitored<T>(batchId: string, check: () => Promise<T>): Promise<T> {
+    for (let failures = 1; ; failures += 1) {
+      try {
+        return await check();
+      } catch (error: unknown) {
+        if (isAbortError(error) || failures >= this.maxMonitoringFailures) throw error;
+        console.warn(
+          `Checking AI batch ${batchId} failed (${describeError(error)}); retrying (${failures.toString()}/${this.maxMonitoringFailures.toString()})...`,
+        );
+        await delay(this.pollIntervalMs, undefined, { signal: this.closing.signal });
+      }
     }
   }
 }

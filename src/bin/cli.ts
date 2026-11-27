@@ -383,16 +383,21 @@ Examples:
       options.issuesOnly = await selectIssuesOnly(options.report);
     }
 
-    for (const project of selectedProjects) {
-      await auditProject(
-        project,
-        allDiscoveredProjects,
-        [...selectedAspectIds, ...plugins.failures.map((failure) => failure.id)],
-        [...availableAspects, ...plugins.failures],
-        aiService,
-        rootDirectory,
-        options,
-      );
+    try {
+      for (const project of selectedProjects) {
+        await auditProject(
+          project,
+          allDiscoveredProjects,
+          [...selectedAspectIds, ...plugins.failures.map((failure) => failure.id)],
+          [...availableAspects, ...plugins.failures],
+          aiService,
+          rootDirectory,
+          options,
+        );
+      }
+    } finally {
+      // Work of aspects that timed out (a batch still polling) must not keep the CLI running.
+      await aiService?.shutdown?.();
     }
   });
 

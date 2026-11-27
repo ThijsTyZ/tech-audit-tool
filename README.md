@@ -1719,8 +1719,9 @@ Calls made around the same time are collected into one batch, and each aspect wa
 batch has ended, which usually takes minutes and can take up to 24 hours. The results have the
 same structure as direct calls, and the cost estimate counts the batch discount. Because aspects
 wait for their batch, batch mode raises the default `aiAspectTimeoutMs` to one hour; a
-configured `aiAspectTimeoutMs` is kept. Other providers ignore `--ai-batch` with a warning and
-call directly.
+configured `aiAspectTimeoutMs` is kept. When the run ends, batches that an aspect which timed out
+was still waiting for are canceled, so they do not keep the CLI running. Other providers ignore
+`--ai-batch` with a warning and call directly.
 
 ### SBOM Generation
 
