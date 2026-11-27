@@ -37,11 +37,9 @@ interface GitHubPullResponse {
   };
 }
 
-// eslint-disable-next-line @typescript-eslint/naming-convention -- Regex constant
 const githubPrUrlRegex =
   /^https?:\/\/github\.com\/([a-zA-Z0-9._-]+)\/([a-zA-Z0-9._-]+)\/pull\/(\d+)/;
 
-// eslint-disable-next-line @typescript-eslint/naming-convention -- Regex constant
 const gitRemoteRegex = /github\.com[/:]([a-zA-Z0-9._-]+)\/([a-zA-Z0-9._-]+?)(?:\.git)?$/;
 
 export function parseGithubPrUrl(input: string): {
@@ -243,7 +241,7 @@ export async function createCommitStatus(options: CommitStatusOptions): Promise<
       state,
       description,
       context: context ?? 'tech-audit',
-      // eslint-disable-next-line @typescript-eslint/naming-convention -- GitHub API field
+
       ...(targetUrl ? { target_url: targetUrl } : {}),
     }),
   });

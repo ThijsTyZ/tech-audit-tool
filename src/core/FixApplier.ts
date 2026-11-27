@@ -12,11 +12,7 @@ import { type FixSuggestion, type FixSuggestionsResult } from '../types';
  *   be an unreviewable rewrite rather than a targeted fix.
  */
 export type FixSkipReason =
-  | 'file-not-found'
-  | 'code-not-found'
-  | 'ambiguous-match'
-  | 'no-op'
-  | 'whole-file-rewrite';
+  'file-not-found' | 'code-not-found' | 'ambiguous-match' | 'no-op' | 'whole-file-rewrite';
 
 export interface AppliedFix {
   readonly filePath: string;

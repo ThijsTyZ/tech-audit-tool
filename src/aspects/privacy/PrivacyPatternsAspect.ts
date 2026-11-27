@@ -34,8 +34,10 @@ const stringLiteralPattern = /`(?:\\.|[^`\\])*`|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\]
 const templateInterpolationPattern = /\$\{[^}]*\}/g;
 const computedPropertyOpeningPattern = /\[\s*$/;
 const computedPropertyClosingPattern = /^\s*\]/;
-/** An early return when consent is missing: everything after the guard runs with consent. */
-const consentEarlyReturnPattern = /\bif\s*\(\s*!.*consent.*\)\s*\{?\s*return\b/i;
+/** The start of a negated `if` condition. */
+const negatedConditionStartPattern = /\bif\s*\(\s*!/i;
+/** The closing parenthesis of a condition, followed by a return (optionally inside a block). */
+const conditionReturnPattern = /\)\s*(?:\{\s*)?return\b/i;
 /** An `if` whose condition checks consent without negating it. */
 const consentConditionPattern = /\bif\s*\(\s*[^!\s].*consent/i;
 /** `hasConsent() && gtag(...)` or `consent ? gtag(...) : ...` on the call's own line. */
@@ -77,6 +79,21 @@ function isInsideConditionBlock(
 }
 
 /**
+ * An early return when consent is missing, guarding a call: everything after the guard runs
+ * with consent. Checked in steps instead of one regex, which backtracked quadratically on
+ * lines with many "consent" occurrences. The first negated condition leaves the longest rest of
+ * the line, so a later one can only match when the first one does.
+ */
+function isConsentEarlyReturn(line: string): boolean {
+  const conditionStart = negatedConditionStartPattern.exec(line);
+  if (conditionStart === null) return false;
+  const afterConditionStart = line.slice(conditionStart.index + conditionStart[0].length);
+  const consentIndex = afterConditionStart.toLowerCase().indexOf('consent');
+  if (consentIndex === -1) return false;
+  return conditionReturnPattern.test(afterConditionStart.slice(consentIndex + 'consent'.length));
+}
+
+/**
  * Whether the tracking call or cookie write on `index` only runs with consent: it is guarded on
  * its own line, sits inside a block opened by a positive consent condition, or follows an early
  * return when consent is missing. A mere mention of consent (an import, a comment, a variable)
@@ -92,7 +109,7 @@ function isConsentGuarded(lines: ReadonlyArray<string>, index: number): boolean 
   ) {
     const previous = (lines[lineIndex] ?? '').trim();
     if (previous.startsWith('//')) continue;
-    if (consentEarlyReturnPattern.test(previous)) return true;
+    if (isConsentEarlyReturn(previous)) return true;
     if (consentConditionPattern.test(previous) && isInsideConditionBlock(lines, lineIndex, index)) {
       return true;
     }

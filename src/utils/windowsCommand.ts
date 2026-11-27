@@ -5,7 +5,18 @@ const commandShellMetaCharacters = /([()\][%!^"`<>&|;, *?])/gu;
 function escapeArgument(argument: string): string {
   // Backslashes before a double quote, and at the end, are doubled so that the program's
   // own argument parsing keeps them; then the whole argument is quoted for that parser.
-  const quoted = `"${argument.replaceAll(/(\\*)"/gu, String.raw`$1$1\"`).replace(/(\\*)$/u, '$1$1')}"`;
+  let quoted = '"';
+  let pendingBackslashes = 0;
+  for (const character of argument) {
+    if (character === '\\') {
+      pendingBackslashes++;
+      continue;
+    }
+    const isQuote = character === '"';
+    quoted += '\\'.repeat(isQuote ? pendingBackslashes * 2 + 1 : pendingBackslashes) + character;
+    pendingBackslashes = 0;
+  }
+  quoted += `${'\\'.repeat(pendingBackslashes * 2)}"`;
   return quoted.replaceAll(commandShellMetaCharacters, '^$1');
 }
 

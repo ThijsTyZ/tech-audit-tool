@@ -32,7 +32,7 @@ const staticPatterns: ReadonlyArray<QualityPattern> = [
   {
     name: 'AI output rendered without sanitization',
     regex:
-      /(?:dangerouslySetInnerHTML|innerHTML)\s*[=:]\s*\{?\s*(?:__html\s*:\s*)?(?:response|result|output|completion|aiResponse|generated)/,
+      /(?:dangerouslySetInnerHTML|innerHTML)\s*[=:]\s*(?:\{\s*)?(?:__html\s*:\s*)?(?:response|result|output|completion|aiResponse|generated)/,
     severity: 'high',
     recommendation:
       'Sanitize AI-generated content before rendering as HTML. AI output may contain executable scripts or malicious markup.',

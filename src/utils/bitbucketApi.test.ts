@@ -154,6 +154,7 @@ describe('bitbucketApi', () => {
       expect(resolveBitbucketToken()).toEqual({
         kind: 'basic',
         username: 'my-user@example.com',
+        // eslint-disable-next-line sonarjs/no-hardcoded-passwords -- fake test credential
         password: 'my-api-token',
       });
     });

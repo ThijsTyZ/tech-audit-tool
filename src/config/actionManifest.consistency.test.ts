@@ -12,7 +12,6 @@ interface ActionManifest {
   readonly outputs?: Record<string, ManifestEntry>;
 }
 
-// eslint-disable-next-line no-template-curly-in-string -- GitHub Actions expression, not a JS template
 const expressionStart = '${{';
 
 function namesWithExpressions(

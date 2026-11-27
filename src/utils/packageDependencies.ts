@@ -29,7 +29,7 @@ export async function readPackageJson(
 ): Promise<PackageJsonWithDependencies | undefined> {
   try {
     const parsed: unknown = JSON.parse(await context.readFile('package.json'));
-    return isPlainObject(parsed) ? (parsed as PackageJsonWithDependencies) : undefined;
+    return isPlainObject(parsed) ? parsed : undefined;
   } catch {
     return undefined;
   }

@@ -594,10 +594,7 @@ export interface MaxFileLinesRule extends CustomRuleBase, CustomRuleFileScope {
 
 /** A declarative rule configured under `customRules` in `.techauditrc.json`. */
 export type CustomRule =
-  | ForbiddenImportRule
-  | ForbiddenPatternRule
-  | RequiredFileRule
-  | MaxFileLinesRule;
+  ForbiddenImportRule | ForbiddenPatternRule | RequiredFileRule | MaxFileLinesRule;
 
 /**
  * Guardrails for agentic remediation (`--apply-fixes` / `--fix-pr`): which AI

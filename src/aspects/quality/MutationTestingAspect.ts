@@ -58,7 +58,7 @@ function isRunnerResult(value: unknown): value is RunnerResult {
     typeof value === 'object' &&
     value !== null &&
     'status' in value &&
-    typeof (value as { status: unknown }).status === 'string'
+    typeof value.status === 'string'
   );
 }
 

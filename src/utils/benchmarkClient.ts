@@ -13,6 +13,7 @@ import {
 } from '../core/Benchmark';
 import { detectProjectProfile } from '../core/ProjectProfileDetector';
 import { type AuditResult, type BenchmarkComparison } from '../types';
+import { trimTrailing } from './trimTrailing';
 
 const execFileAsync = promisify(execFile);
 
@@ -32,7 +33,7 @@ export interface BenchmarkRequestOptions {
 export async function requestBenchmark(
   options: BenchmarkRequestOptions,
 ): Promise<BenchmarkComparison | undefined> {
-  const endpoint = `${options.serverUrl.replace(/\/+$/, '')}/v1/submissions`;
+  const endpoint = `${trimTrailing(options.serverUrl, '/')}/v1/submissions`;
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (options.token !== undefined) {
     headers['authorization'] = `Bearer ${options.token}`;

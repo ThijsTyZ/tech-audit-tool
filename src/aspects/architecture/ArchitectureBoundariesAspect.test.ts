@@ -74,8 +74,7 @@ describe('ArchitectureBoundariesAspect', () => {
     await aspect.run(context);
 
     const environmentVariables = (dockerUtilities.runDockerContainer as Mock).mock.calls[0]?.[2] as
-      | Record<string, string>
-      | undefined;
+      Record<string, string> | undefined;
     const settings = JSON.parse(environmentVariables?.['ESLINT_SETTINGS'] ?? '{}') as Record<
       string,
       ReadonlyArray<{ readonly type: string }>

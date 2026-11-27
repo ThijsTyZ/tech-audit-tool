@@ -161,13 +161,49 @@ function isImportInsideString(line: string): boolean {
   return !isActualImportOrRequireStatement(stripped);
 }
 
+/** The `import` keyword that opens an `import ... from '<package>'` statement. */
+const importKeywordPattern = /import\s/g;
+/** The `from '<package>'` clause of an import, capturing a bare (non-relative) package name. */
+const fromClausePattern = /\sfrom\s+['"]([^./][^'"]*?)['"]/g;
+
+/**
+ * The bare package names of the `import ... from '<package>'` statements on `line`. For each
+ * `import`, the last `from` clause after it counts (as a greedy `import\s.*\sfrom` would pick).
+ * Scanned in steps instead of one regex, which backtracked quadratically on lines with many
+ * `import` tokens (for example inside a comment).
+ */
+function findImportedPackages(line: string): ReadonlyArray<string> {
+  const packages: Array<string> = [];
+  let searchStart = 0;
+  for (;;) {
+    importKeywordPattern.lastIndex = searchStart;
+    const keyword = importKeywordPattern.exec(line);
+    if (keyword === null) break;
+    fromClausePattern.lastIndex = keyword.index + keyword[0].length;
+    let lastClause: RegExpExecArray | null = null;
+    for (
+      let clause = fromClausePattern.exec(line);
+      clause !== null;
+      clause = fromClausePattern.exec(line)
+    ) {
+      lastClause = clause;
+      // Clauses can overlap (`from 'a from 'b'`), so resume right after this clause's start.
+      fromClausePattern.lastIndex = clause.index + 1;
+    }
+    // A later `import` sees a subset of these clauses, so without one there is nothing more.
+    if (lastClause === null) break;
+    packages.push(lastClause[1] ?? '');
+    searchStart = lastClause.index + lastClause[0].length;
+  }
+  return packages;
+}
+
 function checkHallucinatedImports(
   content: string,
   filePath: string,
   installedPackages: ReadonlySet<string>,
 ): ReadonlyArray<{ readonly issue: AuditIssue; readonly deduction: number }> {
   const findings: Array<{ readonly issue: AuditIssue; readonly deduction: number }> = [];
-  const importFromRegex = /import\s+.*\s+from\s+['"]([^./][^'"]*?)['"]/g;
   const requireRegex = /require\s*\(\s*['"]([^./][^'"]*?)['"]\s*\)/g;
   const lines = content.split('\n');
 
@@ -179,7 +215,6 @@ function checkHallucinatedImports(
     if (isImportInsideString(trimmed)) continue;
 
     let match: RegExpExecArray | null;
-    importFromRegex.lastIndex = 0;
     requireRegex.lastIndex = 0;
 
     const matchImport = (regex: RegExp): void => {
@@ -189,7 +224,9 @@ function checkHallucinatedImports(
       }
     };
 
-    matchImport(importFromRegex);
+    for (const packageName of findImportedPackages(line)) {
+      processPackageMatch(packageName, index, trimmed, filePath, installedPackages, findings);
+    }
     matchImport(requireRegex);
   }
 
@@ -238,7 +275,7 @@ const placeholderPatterns: ReadonlyArray<{
 
 const authFunctionNamePattern = /(?:isAuthenticated|isAuthorized|isAdmin|checkAuth|verifyAuth)/;
 const arrowTruePattern = /[=]\s*\(\s*\)\s*=>\s*true/;
-const blockReturnTruePattern = /\{\s*return\s+true\s*;?\s*\}/;
+const blockReturnTruePattern = /\{\s*return\s+true\s*(?:;\s*)?\}/;
 
 function scanFileForAiPatterns(
   content: string,

@@ -30,6 +30,5 @@ export function computeIssueFingerprint(aspectId: AspectId, issue: AuditIssue): 
     issue.snippet === undefined ? '' : normalizeText(issue.snippet),
   ];
 
-  // eslint-disable-next-line sonarjs/hashing -- non-cryptographic use: stable dedupe fingerprint
   return createHash('sha1').update(parts.join('|')).digest('hex').slice(0, fingerprintLength);
 }

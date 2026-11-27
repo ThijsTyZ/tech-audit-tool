@@ -20,6 +20,38 @@ describe('AiCodePatternsAspect', () => {
       getDiff: async () => '',
     }) as unknown as AuditContext;
 
+  it('scans an import line with a long whitespace run in linear time', async () => {
+    // The previous import regex backtracked cubically here (~35s for 4000 spaces).
+    const context = mockContext(['src/app.ts'], {
+      'package.json': JSON.stringify({ dependencies: {} }),
+      'src/app.ts': `import${' '.repeat(20_000)}x`,
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toEqual([]);
+  });
+
+  it('scans an import line with many repeated import tokens in linear time', async () => {
+    // The previous import regex backtracked quadratically on every `import` start here.
+    const context = mockContext(['src/app.ts'], {
+      'package.json': JSON.stringify({ dependencies: {} }),
+      'src/app.ts': `import /* ${'import '.repeat(50_000)} */ 'pkg';`,
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues).toEqual([]);
+  });
+
+  it('reports the last from clause of an import statement', async () => {
+    const context = mockContext(['src/app.ts'], {
+      'package.json': JSON.stringify({ dependencies: {} }),
+      'src/app.ts': "import { from } from 'ghost-package';",
+    });
+
+    const result = await aspect.run(context);
+    expect(result.issues.map((issue) => issue.message).join('\n')).toContain('ghost-package');
+  });
+
   it('should return score 100 for clean project', async () => {
     const context = mockContext(['src/app.ts'], {
       'package.json': JSON.stringify({ dependencies: { express: '4.18.0' } }),

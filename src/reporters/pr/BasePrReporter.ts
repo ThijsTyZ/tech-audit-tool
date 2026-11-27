@@ -94,7 +94,6 @@ const markerHashLength = 12;
  * repeated runs can recognize and skip issues that were already posted.
  */
 export function buildIssueMarker(issue: AuditIssue): string {
-  // eslint-disable-next-line sonarjs/hashing -- non-cryptographic use: stable dedupe fingerprint
   const hash = createHash('sha1')
     .update(
       `${issue.filePath ?? ''}|${issue.line === undefined ? '' : String(issue.line)}|${issue.message}`,
@@ -113,7 +112,7 @@ function buildSkippedAspectsMarker(skippedAspects: ReadonlyArray<SkippedAspect>)
   const sortedEntries = skippedAspects
     .map((aspect) => `${aspect.aspectId}:${aspect.reason}`)
     .toSorted((first, second) => first.localeCompare(second, 'en'));
-  // eslint-disable-next-line sonarjs/hashing -- non-cryptographic use: stable dedupe fingerprint
+
   const hash = createHash('sha1')
     .update(`skipped-aspects|${sortedEntries.join('|')}`)
     .digest('hex')
