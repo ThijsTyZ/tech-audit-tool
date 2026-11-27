@@ -142,6 +142,11 @@ export interface AiCostConfig {
   readonly budgetUsd?: number;
   /** Prices per model id; override or extend the built-in Anthropic prices. */
   readonly pricing?: Readonly<Record<string, AiModelPrice>>;
+  /**
+   * Send every AI aspect the same project overview ahead of its own prompt, so the provider
+   * serves it from its prompt cache after the first call. Defaults to true.
+   */
+  readonly shouldShareProjectContext?: boolean;
 }
 
 /** Token counts and estimated cost of a set of AI calls. */

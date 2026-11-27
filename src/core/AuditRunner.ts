@@ -16,6 +16,7 @@ import {
   type FailedAspect,
   type SkippedAspect,
 } from '../types';
+import { buildAiProjectContext, withSharedAiContext } from './aiProjectContext';
 import { AiUsageTracker, formatUsd } from './AiUsageTracker';
 import { cachedAspectTiming, startAspectProfile, withAiService } from './AspectProfiler';
 import { AspectSkippedError } from './AspectSkippedError';
@@ -285,11 +286,25 @@ export class AuditRunner {
     // Counts AI tokens and cost per aspect, and enforces the AI budget.
     const aiUsageTracker =
       context.aiService === undefined ? undefined : new AiUsageTracker(context.config.aiCost);
+    // Every AI aspect gets the same project overview first, so the provider can cache it.
+    const aspectContext =
+      context.aiService === undefined || context.config.aiCost?.shouldShareProjectContext === false
+        ? context
+        : withAiService(
+            context,
+            withSharedAiContext(context.aiService, () => buildAiProjectContext(context)),
+          );
     // Aspects that parse the same files share one AST per file for the length of the run.
     const {
       result: { results: rawResults, skipped: skippedAspects, failed: failedAspects },
     } = await runWithSharedParseCache(() =>
-      this.runAspectsParallel(context, concurrency, cacheContext, timingSlots, aiUsageTracker),
+      this.runAspectsParallel(
+        aspectContext,
+        concurrency,
+        cacheContext,
+        timingSlots,
+        aiUsageTracker,
+      ),
     );
     const aiUsage = aiUsageTracker?.report();
     const cachedAspects =

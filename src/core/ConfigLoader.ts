@@ -1032,8 +1032,19 @@ function validateAiCostConfig(config: AuditConfig, configPath: string): AiCostCo
     }
   }
 
+  const rawSharedProjectContext = rawAiCost['shouldShareProjectContext'];
+  let shouldShareProjectContext: boolean | undefined;
+  if (typeof rawSharedProjectContext === 'boolean') {
+    shouldShareProjectContext = rawSharedProjectContext;
+  } else if (rawSharedProjectContext !== undefined) {
+    console.warn(
+      `Warning: Invalid value for "aiCost.shouldShareProjectContext" in ${configPath}. Expected a boolean. Ignoring.`,
+    );
+  }
+
   const sanitized: AiCostConfig = {
     ...(budgetUsd === undefined ? {} : { budgetUsd }),
+    ...(shouldShareProjectContext === undefined ? {} : { shouldShareProjectContext }),
     ...(pricing === undefined || Object.keys(pricing).length === 0 ? {} : { pricing }),
   };
   return Object.keys(sanitized).length === 0 ? undefined : sanitized;

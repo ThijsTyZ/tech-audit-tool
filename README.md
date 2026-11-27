@@ -1662,8 +1662,8 @@ run.
 
 When an AI provider is configured, every audit counts the tokens each aspect uses and estimates
 their cost. The console prints a one-line total, and the Markdown and JSON reports (`aiUsage`)
-show the models that answered, calls, input, output and cached tokens and the estimated cost
-per aspect.
+show the models that answered, calls, input, output and cache read/write tokens and the
+estimated cost per aspect, plus the share of input tokens that was read from the prompt cache.
 
 Set a budget to cap the spend of one audit:
 
@@ -1694,6 +1694,33 @@ Prices for Anthropic's Claude models are built in. For other providers, add each
 without a price are counted but left out of the cost and the budget, with a warning. Ollama runs
 locally, so its calls cost nothing. The cost covers the audit aspects; the AI report review
 (`--review`) is not included.
+
+### Prompt Caching and Batch Mode
+
+Every AI aspect gets the same project overview ahead of its own prompt: the package name and
+description, file counts per top-level directory and file type, the scripts, the dependencies
+and a README excerpt. It is built once per audit, from data that does not change during the run,
+so every call sends the same bytes. Anthropic calls mark it (and each aspect's system prompt) as
+a prompt-cache breakpoint; OpenAI, Azure OpenAI, xAI and Gemini cache such a prefix
+automatically. After the first AI call, later aspects read the overview from the cache at about a
+tenth of the input price, which the AI usage section shows as cache reads. A very small project
+can give an overview below the provider's minimum cacheable size; it is then sent uncached. Turn
+the overview off with `"aiCost": { "shouldShareProjectContext": false }`. Ollama does not use it.
+
+For non-interactive full audits (for example a nightly CI run), `--ai-batch` sends the Anthropic
+calls through the [Message Batches API](https://docs.claude.com/en/docs/build-with-claude/batch-processing)
+at half price:
+
+```bash
+npm run audit -- --non-interactive --all-aspects --ai-batch
+```
+
+Calls made around the same time are collected into one batch, and each aspect waits until its
+batch has ended, which usually takes minutes and can take up to 24 hours. The results have the
+same structure as direct calls, and the cost estimate counts the batch discount. Because aspects
+wait for their batch, batch mode raises the default `aiAspectTimeoutMs` to one hour; a
+configured `aiAspectTimeoutMs` is kept. Other providers ignore `--ai-batch` with a warning and
+call directly.
 
 ### SBOM Generation
 

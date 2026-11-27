@@ -777,10 +777,13 @@ describe('reportGenerator AI usage section', () => {
 
     expect(markdown).toContain('## 🤖 AI Usage');
     expect(markdown).toContain(
-      '| Architecture | `claude-opus-5-5` | 3 | 45,210 | 3,100 | 1,000 | $0.31 |',
+      '| Architecture | `claude-opus-5-5` | 3 | 45,210 | 3,100 | 1,000 / 0 | $0.31 |',
     );
     expect(markdown).toContain(
-      '| **Total** | `claude-opus-5-5` | 3 | 45,210 | 3,100 | 1,000 | $0.31 |',
+      '| **Total** | `claude-opus-5-5` | 3 | 45,210 | 3,100 | 1,000 / 0 | $0.31 |',
+    );
+    expect(markdown).toContain(
+      '**Prompt cache:** 2% of input tokens (1,000) were read from the prompt cache.',
     );
     expect(markdown).toContain('**AI budget:** $0.31 of $1.00 used.');
   });

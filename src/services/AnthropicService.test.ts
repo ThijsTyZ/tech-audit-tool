@@ -2,18 +2,33 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AnthropicService } from './AnthropicService';
 
-const { mockCreate, mockList } = vi.hoisted(() => ({
-  mockCreate: vi.fn(),
-  mockList: vi.fn(),
-}));
+const { mockCreate, mockList, mockBatchCreate, mockBatchRetrieve, mockBatchResults } = vi.hoisted(
+  () => ({
+    mockCreate: vi.fn(),
+    mockList: vi.fn(),
+    mockBatchCreate: vi.fn(),
+    mockBatchRetrieve: vi.fn(),
+    mockBatchResults: vi.fn(),
+  }),
+);
 
 vi.mock('@anthropic-ai/sdk', () => ({
   default: vi.fn(function makeAnthropicClient(): {
-    messages: { create: ReturnType<typeof vi.fn> };
+    messages: {
+      create: ReturnType<typeof vi.fn>;
+      batches: Record<string, ReturnType<typeof vi.fn>>;
+    };
     models: { list: ReturnType<typeof vi.fn> };
   } {
     return {
-      messages: { create: mockCreate },
+      messages: {
+        create: mockCreate,
+        batches: {
+          create: mockBatchCreate,
+          retrieve: mockBatchRetrieve,
+          results: mockBatchResults,
+        },
+      },
       models: { list: mockList },
     };
   }),
@@ -515,5 +530,116 @@ describe('AnthropicService structured output and truncation', () => {
     expect(generation.text).toBe('{}');
     expect(mockCreate).toHaveBeenCalledTimes(2);
     expect(mockCreate.mock.calls[1]?.[0]).not.toHaveProperty('output_config');
+  });
+});
+
+async function* batchResultsOf(entries: ReadonlyArray<unknown>): AsyncGenerator {
+  for (const entry of entries) yield await Promise.resolve(entry);
+}
+
+describe('AnthropicService prompt caching and batch mode', () => {
+  const message = {
+    model: 'claude-opus-5-5',
+    content: [{ type: 'text', text: 'answer' }],
+    stop_reason: 'end_turn',
+    usage: {
+      input_tokens: 100,
+      output_tokens: 20,
+      cache_read_input_tokens: 900,
+      cache_creation_input_tokens: 0,
+    },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('marks the shared context and the system prompt as cache breakpoints', async () => {
+    mockCreate.mockResolvedValue(message);
+
+    await new AnthropicService('key').generateWithUsage('prompt', 'system', {
+      sharedContext: 'project overview',
+    });
+
+    const params = mockCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(params['system']).toEqual([
+      { type: 'text', text: 'project overview', cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: 'system', cache_control: { type: 'ephemeral' } },
+    ]);
+  });
+
+  it('keeps a plain system prompt without shared context', async () => {
+    mockCreate.mockResolvedValue(message);
+
+    await new AnthropicService('key').generateWithUsage('prompt', 'system');
+
+    const params = mockCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(params['system']).toBe('system');
+  });
+
+  it('returns the same generation through the batch API, marked as a batch call', async () => {
+    mockCreate.mockResolvedValue(message);
+    const direct = await new AnthropicService('key').generateWithUsage('prompt', 'system');
+
+    mockBatchCreate.mockResolvedValue({ id: 'batch_1', processing_status: 'in_progress' });
+    mockBatchRetrieve.mockResolvedValue({ id: 'batch_1', processing_status: 'ended' });
+    mockBatchResults.mockResolvedValue(
+      batchResultsOf([{ custom_id: 'request-1', result: { type: 'succeeded', message } }]),
+    );
+    const service = new AnthropicService('key', { collectWindowMs: 0, pollIntervalMs: 0 });
+    service.enableBatchMode();
+    const batched = await service.generateWithUsage('prompt', 'system');
+
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    const batchRequests = (mockBatchCreate.mock.calls[0]?.[0] as { requests: Array<unknown> })
+      .requests;
+    expect(batchRequests).toEqual([
+      { custom_id: 'request-1', params: mockCreate.mock.calls[0]?.[0] as unknown },
+    ]);
+    expect(batched).toEqual({
+      ...direct,
+      ...(direct.usage === undefined ? {} : { usage: { ...direct.usage, isBatch: true } }),
+    });
+  });
+
+  it('adapts to a 400 from a batch request like on a direct call', async () => {
+    mockBatchCreate
+      .mockResolvedValueOnce({ id: 'batch_1', processing_status: 'ended' })
+      .mockResolvedValueOnce({ id: 'batch_2', processing_status: 'ended' });
+    mockBatchResults
+      .mockResolvedValueOnce(
+        batchResultsOf([
+          {
+            custom_id: 'request-1',
+            result: {
+              type: 'errored',
+              error: {
+                type: 'error',
+                error: { type: 'invalid_request_error', message: 'output_config.format: bad' },
+              },
+            },
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        batchResultsOf([{ custom_id: 'request-2', result: { type: 'succeeded', message } }]),
+      );
+    const service = new AnthropicService('key', { collectWindowMs: 0, pollIntervalMs: 0 });
+    service.enableBatchMode();
+
+    const generation = await service.generateWithUsage('prompt', 'system', {
+      responseFormat: {
+        name: 'findings',
+        jsonSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+      },
+    });
+
+    expect(generation.text).toBe('answer');
+    const retried = (
+      mockBatchCreate.mock.calls[1]?.[0] as {
+        requests: Array<{ params: Record<string, unknown> }>;
+      }
+    ).requests[0]?.params;
+    expect(retried?.['output_config']).toBeUndefined();
   });
 });

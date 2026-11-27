@@ -10,6 +10,7 @@ import {
   type AiService,
 } from './AiService';
 import { optionalUsage, usageFromChatCompletion } from './aiUsage';
+import { composeSystemPrompt } from './sharedContext';
 
 const defaultAzureDeployment = 'gpt-4o';
 
@@ -66,7 +67,7 @@ export class AzureOpenAiService implements AiService {
           model: this.model,
           max_completion_tokens: maxTokens,
           messages: [
-            { role: 'system', content: systemPrompt ?? 'You are a helpful assistant.' },
+            { role: 'system', content: composeSystemPrompt(systemPrompt, options.sharedContext) },
             { role: 'user', content: prompt },
           ],
         });
