@@ -46,11 +46,17 @@ const statusByErrorType: Readonly<Record<string, number>> = {
  */
 export class AnthropicBatchRequestError extends Error {
   public readonly status: number | undefined;
+  /**
+   * False when the request sat in a batch that was accepted and may still run: retrying would
+   * pay for the same prompts twice. Read through `isNonRetryableAiFailure`.
+   */
+  public readonly isRetryable: boolean;
 
-  public constructor(message: string, status?: number) {
+  public constructor(message: string, status?: number, isRetryable = true) {
     super(message);
     this.name = 'AnthropicBatchRequestError';
     this.status = status;
+    this.isRetryable = isRetryable;
   }
 }
 
@@ -78,6 +84,32 @@ function errorFromResult(result: Anthropic.Messages.MessageBatchResult): Error {
     return new AnthropicBatchRequestError('Batch request succeeded without a message');
   }
   return new AnthropicBatchRequestError(`Batch request ${result.type} before it was processed`);
+}
+
+function rejectAbandoned(batchId: string, byCustomId: ReadonlyMap<string, QueuedRequest>): void {
+  const reason = new AnthropicBatchRequestError(
+    `AI batch ${batchId} was abandoned at the end of the run`,
+    undefined,
+    false,
+  );
+  for (const request of byCustomId.values()) request.reject(reason);
+}
+
+/**
+ * Fails the requests of an accepted batch that could not be followed. The error has no status
+ * and is not retryable: callers must not resubmit the same prompts in a new batch.
+ */
+function rejectUnmonitored(
+  batchId: string,
+  byCustomId: ReadonlyMap<string, QueuedRequest>,
+  error: unknown,
+): void {
+  const reason = new AnthropicBatchRequestError(
+    `Lost track of AI batch ${batchId}: ${describeError(error)}`,
+    undefined,
+    false,
+  );
+  for (const request of byCustomId.values()) request.reject(reason);
 }
 
 /**
@@ -119,14 +151,7 @@ export class AnthropicBatchQueue {
     if (this.closing.signal.aborted) return;
     this.closing.abort();
     this.flush();
-    const cancellations = [...this.activeBatchIds].map(async (batchId) => {
-      try {
-        await this.client.messages.batches.cancel(batchId);
-      } catch (error: unknown) {
-        console.warn(`Could not cancel AI batch ${batchId}: ${describeError(error)}`);
-      }
-    });
-    await Promise.all(cancellations);
+    await Promise.all([...this.activeBatchIds].map((batchId) => this.cancelBatch(batchId)));
   }
 
   /** Queues one request and resolves with its message once its batch has ended. */
@@ -183,30 +208,52 @@ export class AnthropicBatchQueue {
     }
 
     const byCustomId = new Map(requests.map((request) => [request.customId, request]));
+    // Kept until the batch has ended, also after a monitoring failure: close() cancels every
+    // batch in it that may still run.
     this.activeBatchIds.add(batch.id);
+    if (this.isClosed()) {
+      // close() ran while the batch was being created, so its cancellations missed this one.
+      await this.cancelBatch(batch.id);
+      rejectAbandoned(batch.id, byCustomId);
+      return;
+    }
     console.warn(
       `AI batch ${batch.id} submitted with ${requests.length.toString()} request(s); waiting for it to end...`,
     );
     try {
       await this.waitUntilEnded(batch);
-      await this.monitored(batch.id, () => this.settleFromResults(batch.id, byCustomId));
-      for (const request of byCustomId.values()) {
-        request.reject(
-          new AnthropicBatchRequestError(`No result for batch request in ${batch.id}`),
-        );
-      }
     } catch (error: unknown) {
-      // The batch was accepted and may still run and be billed, so the error carries no status:
-      // callers must not resubmit the same prompts in a new batch.
-      const reason = this.closing.signal.aborted
-        ? new AnthropicBatchRequestError(`AI batch ${batch.id} was abandoned at the end of the run`)
-        : new AnthropicBatchRequestError(
-            `Lost track of AI batch ${batch.id}: ${describeError(error)}`,
-          );
-      for (const request of byCustomId.values()) request.reject(reason);
-    } finally {
-      this.activeBatchIds.delete(batch.id);
+      if (this.isClosed()) {
+        rejectAbandoned(batch.id, byCustomId);
+      } else {
+        rejectUnmonitored(batch.id, byCustomId, error);
+      }
+      return;
     }
+    this.activeBatchIds.delete(batch.id);
+    try {
+      await this.monitored(batch.id, () => this.settleFromResults(batch.id, byCustomId));
+    } catch (error: unknown) {
+      // The batch has ended and was billed: its prompts must not be sent again either.
+      rejectUnmonitored(batch.id, byCustomId, error);
+      return;
+    }
+    for (const request of byCustomId.values()) {
+      request.reject(new AnthropicBatchRequestError(`No result for batch request in ${batch.id}`));
+    }
+  }
+
+  private async cancelBatch(batchId: string): Promise<void> {
+    try {
+      await this.client.messages.batches.cancel(batchId);
+    } catch (error: unknown) {
+      console.warn(`Could not cancel AI batch ${batchId}: ${describeError(error)}`);
+    }
+  }
+
+  /** A method, not a field read: the queue can close while a batch is awaited. */
+  private isClosed(): boolean {
+    return this.closing.signal.aborted;
   }
 
   private async waitUntilEnded(batch: Anthropic.Messages.MessageBatch): Promise<void> {

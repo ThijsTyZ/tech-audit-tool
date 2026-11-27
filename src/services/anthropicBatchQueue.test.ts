@@ -195,9 +195,56 @@ describe('AnthropicBatchQueue', () => {
 
     expect(batches.cancel).toHaveBeenCalledWith('batch_1');
     expect(await waiting).toEqual(
-      new AnthropicBatchRequestError('AI batch batch_1 was abandoned at the end of the run'),
+      new AnthropicBatchRequestError(
+        'AI batch batch_1 was abandoned at the end of the run',
+        undefined,
+        false,
+      ),
     );
     expect(batches.retrieve).not.toHaveBeenCalled();
     await expect(queue.submit(paramsFor('b'))).rejects.toThrow('The AI batch queue is closed');
+  });
+
+  it('marks a lost batch as not retryable and still cancels it on close', async () => {
+    batches.create.mockResolvedValue({ id: 'batch_1', processing_status: 'in_progress' });
+    batches.retrieve.mockRejectedValue(new Error('connection reset'));
+    const queue = new AnthropicBatchQueue(client, {
+      collectWindowMs: 0,
+      pollIntervalMs: 0,
+      maxMonitoringFailures: 1,
+    });
+
+    const rejection: unknown = await queue.submit(paramsFor('a')).catch((error: unknown) => error);
+    await queue.close();
+
+    expect((rejection as AnthropicBatchRequestError).isRetryable).toBe(false);
+    expect(batches.cancel).toHaveBeenCalledWith('batch_1');
+  });
+
+  it('cancels a batch that was still being created when the queue closed', async () => {
+    let finishCreate: ((batch: unknown) => void) | undefined;
+    batches.create.mockReturnValue(
+      new Promise((resolve) => {
+        finishCreate = resolve;
+      }),
+    );
+    const queue = new AnthropicBatchQueue(client, { collectWindowMs: 0, pollIntervalMs: 0 });
+    const waiting = queue.submit(paramsFor('a')).catch((error: unknown) => error);
+    await vi.waitFor(() => {
+      expect(batches.create).toHaveBeenCalledTimes(1);
+    });
+
+    await queue.close();
+    finishCreate?.({ id: 'batch_1', processing_status: 'in_progress' });
+
+    expect(await waiting).toEqual(
+      new AnthropicBatchRequestError(
+        'AI batch batch_1 was abandoned at the end of the run',
+        undefined,
+        false,
+      ),
+    );
+    expect(batches.cancel).toHaveBeenCalledWith('batch_1');
+    expect(batches.retrieve).not.toHaveBeenCalled();
   });
 });

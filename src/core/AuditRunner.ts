@@ -23,6 +23,7 @@ import { AspectSkippedError } from './AspectSkippedError';
 import { applyDiffAwareness } from './DiffAwareness';
 import { computeProductionReadiness } from './ProductionReadinessCalculator';
 import { computeQualityDebt } from './QualityDebt';
+import { isNonRetryableAiFailure } from '../services/AiService';
 import { isCoverageIncomplete } from '../utils/aiStructuredResponse';
 import { runWithSharedParseCache } from '../utils/astParser';
 import {
@@ -206,6 +207,8 @@ function toFailedAspect(aspect: AuditAspect, error: unknown, timeoutMs: number):
  */
 function isRetryableAiFailure(aspect: AuditAspect, context: AuditContext, error: unknown): boolean {
   if (error instanceof AspectTimeoutError || error instanceof AspectSkippedError) return false;
+  // A batch the provider accepted may still run and be billed: don't send its prompts again.
+  if (isNonRetryableAiFailure(error)) return false;
   return aspect.aiMode !== undefined && context.aiService !== undefined;
 }
 

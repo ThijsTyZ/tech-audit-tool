@@ -3,6 +3,23 @@ export type AiEffort = 'low' | 'medium' | 'high';
 export const aiEffortLevels: ReadonlyArray<AiEffort> = ['low', 'medium', 'high'];
 
 /** Tokens one AI call used, as the provider reported them. */
+/** Most `cause` links followed when looking for the non-retryable marker. */
+const maxCauseDepth = 5;
+
+/**
+ * Whether an AI failure, or an error it was wrapped in as `cause`, says it must not be retried
+ * (`isRetryable: false`): retrying would send the same prompts again while the first request may
+ * still run and be billed, as with a batch the provider accepted.
+ */
+export function isNonRetryableAiFailure(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < maxCauseDepth && current instanceof Error; depth += 1) {
+    if ((current as { readonly isRetryable?: unknown }).isRetryable === false) return true;
+    current = current.cause;
+  }
+  return false;
+}
+
 export interface AiTokenUsage {
   /** The model that answered, which can differ from the requested one after a fallback. */
   readonly model: string;

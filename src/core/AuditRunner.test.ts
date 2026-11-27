@@ -413,6 +413,25 @@ describe('AuditRunner', () => {
       expect(result.failedAspects?.[0]?.reason).toBe('overloaded');
     });
 
+    it('does not retry an AI aspect whose failure is marked as not retryable', async () => {
+      const runner = new AuditRunner();
+      const batchLost = Object.assign(new Error('Lost track of AI batch batch_1'), {
+        isRetryable: false,
+      });
+      // Wrapped by the aspect: the marker is found through `cause`.
+      const run = vi.fn().mockRejectedValue(new Error('AI analysis failed', { cause: batchLost }));
+      runner.registerAspect(
+        { id: makeAspectId('ai-aspect'), name: 'AI Aspect', aiMode: 'required', run },
+        'quality',
+      );
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const result = await runner.run({ ...makeContext(), aiService: makeIdleAiService() });
+
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(result.failedAspects?.[0]?.reason).toBe('AI analysis failed');
+    });
+
     it('does not retry an aspect that is not using AI', async () => {
       const runner = new AuditRunner();
       const run = vi.fn().mockRejectedValue(new Error('broken'));
