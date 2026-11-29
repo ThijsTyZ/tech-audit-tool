@@ -90,7 +90,7 @@
     "tech-audit-tool": "file:.."
   },
   "devDependencies": {
-    "@types/node": "^22.10.2",
+    "@types/node": "^26.6.11",
     "@types/vscode": "^1.146.0",
     "typescript": "^5.9.3"
   }
