@@ -1,10 +1,11 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type EvalFixture } from './evalCorpus';
 import { runEvalCorpus, runFixture } from './evalRunner';
+import { type AiService } from '../services/AiService';
 import { type AspectId } from '../types';
 
 const todoComments = 'todo-comments' as AspectId;
@@ -43,6 +44,38 @@ describe('evalRunner', () => {
       ...overrides,
     };
   }
+
+  it('records the model that answered each AI aspect', async () => {
+    await writeFile(
+      path.join(projectDirectory, 'README.md'),
+      '# Orders\n\nRun `npm install` and `npm test`.\n',
+    );
+    const answer = JSON.stringify({ score: 90, summary: 'ok', findings: [], recommendations: [] });
+    const aiService: AiService = {
+      generate: vi.fn().mockResolvedValue(answer),
+      generateWithUsage: vi.fn().mockResolvedValue({
+        text: answer,
+        usage: { model: 'claude-opus-5-5', inputTokens: 10, outputTokens: 10 },
+      }),
+      setModel: vi.fn(),
+      setEffort: vi.fn(),
+      getAvailableModels: vi.fn().mockResolvedValue([]),
+    };
+    const documentation = 'documentation' as AspectId;
+
+    const result = await runFixture(fixture({ aspects: [documentation], issues: [] }), {
+      aiService,
+    });
+
+    expect(aiService.generateWithUsage).toHaveBeenCalled();
+    expect(result.modelsByAspect).toEqual(new Map([[documentation, ['claude-opus-5-5']]]));
+  });
+
+  it('records no models without an AI service', async () => {
+    const result = await runFixture(fixture());
+
+    expect(result.modelsByAspect).toBeUndefined();
+  });
 
   it('runs the aspects on a copy of the project and matches relative paths', async () => {
     const result = await runFixture(fixture());

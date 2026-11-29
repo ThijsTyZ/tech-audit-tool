@@ -23,6 +23,7 @@ import { AspectSkippedError } from './AspectSkippedError';
 import { applyDiffAwareness } from './DiffAwareness';
 import { computeProductionReadiness } from './ProductionReadinessCalculator';
 import { computeQualityDebt } from './QualityDebt';
+import { aiPromptVersionOf } from '../prompts/promptVersions';
 import { isNonRetryableAiFailure } from '../services/AiService';
 import { isCoverageIncomplete } from '../utils/aiStructuredResponse';
 import { runWithSharedParseCache } from '../utils/astParser';
@@ -73,6 +74,9 @@ async function cacheKeyFor(
   for (const input of inputs) {
     values[input] = await cacheContext.resolveInput(input);
   }
+  // A new prompt version gives a different AI result for the same files and model.
+  const promptVersion = aiPromptVersionOf(aspect.id);
+  if (promptVersion !== undefined) values['ai-prompt-version'] = promptVersion.toString();
   return {
     fileSetHash: cacheContext.fileSetHash,
     configHash: cacheContext.configHash,

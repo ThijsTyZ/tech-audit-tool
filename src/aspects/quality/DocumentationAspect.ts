@@ -1,6 +1,11 @@
 import { z } from 'zod';
 
 import {
+  buildDocumentationDiffSection,
+  buildDocumentationPrompt,
+  documentationSystemPrompt,
+} from '../../prompts/documentationPrompt';
+import {
   type AuditAspect,
   type AuditContext,
   type AspectResult,
@@ -14,7 +19,6 @@ import {
   severitySchema,
 } from '../../utils/aiStructuredResponse';
 import { splitDiffByFile } from '../../utils/diffContext';
-import { withUntrustedDataPolicy, wrapUntrustedData } from '../../utils/promptContext';
 
 const maxDiffContextLength = 6000;
 
@@ -93,30 +97,17 @@ export class DocumentationAspect implements AuditAspect {
     const isTruncated = readmeContent.length > 15_000;
     const documentationDiffSection = await this.gatherDocumentationDiffSection(context);
 
-    const prompt = `You are an expert technical writer. Review the provided README for a frontend project.
-Evaluate clarity, installation, usage, and completeness.
-Keep your response CONCISE.
-Do not flag optional AI/LLM integration as a critical documentation gap if API keys and environment variables are already documented.
-${isTruncated ? 'Note: The README content below has been truncated for analysis. Do not report truncation as a finding.' : ''}
-Return a STRICT JSON object (no markdown, no trailing commas):
-{
-  "score": number,
-  "summary": "Short summary",
-  "findings": ["Finding 1", "Finding 2"],
-  "recommendations": [
-     { "severity": "low"|"medium"|"high", "title": "Issue title", "description": "Fix instructions" }
-  ]
-}
-
-README Content:
-${wrapUntrustedData('README', truncatedContent)}
-${documentationDiffSection}`;
+    const prompt = buildDocumentationPrompt(
+      truncatedContent,
+      isTruncated,
+      documentationDiffSection,
+    );
 
     // An AI call or response that fails is not caught here: the runner retries the aspect
     // once and then lists it under failedAspects, instead of scoring the code 0 for it.
     const response = await requestAiJson(context.aiService, {
       prompt,
-      systemPrompt: withUntrustedDataPolicy('Output only valid JSON. No markdown code blocks.'),
+      systemPrompt: documentationSystemPrompt,
       schema: documentationResponseSchema,
       schemaName: 'documentation_analysis',
     });
@@ -191,7 +182,7 @@ ${documentationDiffSection}`;
         ? `${documentationDiff.slice(0, maxDiffContextLength)}\n... (diff truncated)`
         : documentationDiff;
 
-    return `\nDocumentation changes in this PR:\n${wrapUntrustedData('documentation diff', truncated)}\n\nJudge whether these changes to the documentation are consistent, complete, and correctly reflect the rest of the project.`;
+    return buildDocumentationDiffSection(truncated);
   }
 
   private runStaticChecks(context: AuditContext): ReadonlyArray<AuditIssue> {

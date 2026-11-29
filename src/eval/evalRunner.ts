@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 
 import { type EvalFixture } from './evalCorpus';
 import { type FixtureMatchResult, type ReportedIssue, matchFixtureIssues } from './evalScoring';
+import { ModelRecorder } from './modelRecorder';
 import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
@@ -23,6 +24,8 @@ export interface EvalRunOptions {
 
 export interface FixtureRunResult extends FixtureMatchResult {
   readonly fixture: string;
+  /** AI mode: the models that answered each aspect's calls, keyed like `countsByAspect`. */
+  readonly modelsByAspect?: ReadonlyMap<AspectId, ReadonlyArray<string>>;
 }
 
 const execFileAsync = promisify(execFile);
@@ -203,11 +206,13 @@ export async function runFixture(
       dot: true,
     });
     const config = await loadConfig(projectRoot);
+    const recorder =
+      options.aiService === undefined ? undefined : new ModelRecorder(options.aiService);
     const context = new FileSystemAuditContext(
       projectRoot,
       files,
       undefined,
-      options.aiService,
+      recorder?.service,
       projectRoot,
       config,
       baseDirectory === undefined ? undefined : pullRequestBaseBranch,
@@ -215,6 +220,7 @@ export async function runFixture(
 
     const reported: Array<ReportedIssue> = [];
     for (const aspect of aspects) {
+      recorder?.startAspect(aspect.id);
       reported.push(...(await runAspect(aspect, context)));
     }
 
@@ -229,9 +235,15 @@ export async function runFixture(
       options.lineTolerance,
       fixture.issues.length === 0,
     );
+    const toKey =
+      baseDirectory === undefined ? (aspect: AspectId): AspectId => aspect : toPullRequestKey;
+    const modelsByAspect = new Map(
+      [...(recorder?.models() ?? [])].map(([aspect, models]) => [toKey(aspect), models]),
+    );
     return {
       fixture: fixture.name,
       ...(baseDirectory === undefined ? result : withPullRequestKeys(result)),
+      ...(recorder === undefined ? {} : { modelsByAspect }),
     };
   } finally {
     await rm(workDirectory, { recursive: true, force: true });
