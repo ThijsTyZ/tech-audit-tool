@@ -2,8 +2,14 @@ import OpenAI from 'openai';
 
 import { defaultEffort, getEffortSettings } from './aiEffort';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
-import { type AiEffort, type AiGeneration, type AiService } from './AiService';
+import {
+  type AiEffort,
+  type AiGeneration,
+  type AiGenerationOptions,
+  type AiService,
+} from './AiService';
 import { optionalUsage, usageFromResponse } from './aiUsage';
+import { composeSystemPrompt } from './sharedContext';
 
 const xAiBaseUrl = 'https://api.x.ai/v1';
 
@@ -68,10 +74,14 @@ export class GrokService implements AiService {
     return text;
   }
 
-  public async generateWithUsage(prompt: string, systemPrompt?: string): Promise<AiGeneration> {
+  public async generateWithUsage(
+    prompt: string,
+    systemPrompt?: string,
+    options: AiGenerationOptions = {},
+  ): Promise<AiGeneration> {
     const { maxTokens, reasoningEffort } = getEffortSettings(this.effort);
     const input: Array<{ role: 'system' | 'user'; content: string }> = [
-      { role: 'system', content: systemPrompt ?? 'You are a helpful assistant.' },
+      { role: 'system', content: composeSystemPrompt(systemPrompt, options.sharedContext) },
       { role: 'user', content: prompt },
     ];
 

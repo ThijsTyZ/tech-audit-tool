@@ -114,6 +114,8 @@ export interface CliOptions {
   cachePath?: string;
   concurrency?: string;
   aiBudget?: string;
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --ai-batch flag
+  aiBatch?: boolean;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --profile-timings flag
   profileTimings?: boolean;
   slackWebhook?: string;

@@ -3,6 +3,23 @@ export type AiEffort = 'low' | 'medium' | 'high';
 export const aiEffortLevels: ReadonlyArray<AiEffort> = ['low', 'medium', 'high'];
 
 /** Tokens one AI call used, as the provider reported them. */
+/** Most `cause` links followed when looking for the non-retryable marker. */
+const maxCauseDepth = 5;
+
+/**
+ * Whether an AI failure, or an error it was wrapped in as `cause`, says it must not be retried
+ * (`isRetryable: false`): retrying would send the same prompts again while the first request may
+ * still run and be billed, as with a batch the provider accepted.
+ */
+export function isNonRetryableAiFailure(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < maxCauseDepth && current instanceof Error; depth += 1) {
+    if ((current as { readonly isRetryable?: unknown }).isRetryable === false) return true;
+    current = current.cause;
+  }
+  return false;
+}
+
 export interface AiTokenUsage {
   /** The model that answered, which can differ from the requested one after a fallback. */
   readonly model: string;
@@ -16,6 +33,8 @@ export interface AiTokenUsage {
   readonly cacheWriteInputTokens?: number;
   /** The model runs locally (e.g. Ollama), so its calls cost nothing. */
   readonly isLocalModel?: boolean;
+  /** The call went through the provider's batch API, which bills it at half price. */
+  readonly isBatch?: boolean;
 }
 
 /** An AI response together with the tokens it used, when the provider reports them. */
@@ -52,6 +71,13 @@ export interface AiGenerationOptions {
    * retry a truncated response with more room.
    */
   readonly outputTokenFactor?: number;
+  /**
+   * Context that stays the same across the calls of a run (such as the project overview every
+   * aspect gets), sent ahead of the system prompt so providers can serve it from their prompt
+   * cache. Providers with explicit cache markers mark it; others rely on automatic prefix
+   * caching, which needs it to come first.
+   */
+  readonly sharedContext?: string;
 }
 
 export interface AiService {
@@ -74,6 +100,17 @@ export interface AiService {
    * name, which does not notice a model switch.
    */
   describeConfiguration?: () => string;
+  /**
+   * Sends later calls through the provider's batch API: half price, but answered
+   * asynchronously, so only for non-interactive runs. Optional; providers without a batch API
+   * leave it out and keep calling directly.
+   */
+  enableBatchMode?: () => void;
+  /**
+   * Ends the service's background work at the end of a run, such as polling batches that an
+   * aspect which timed out still waits for. Optional; services without such work leave it out.
+   */
+  shutdown?: () => Promise<void>;
   setModel: (model: string) => void;
   setEffort: (effort: AiEffort) => void;
   getAvailableModels: () => Promise<ReadonlyArray<string>>;

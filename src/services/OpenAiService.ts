@@ -10,6 +10,7 @@ import {
   type AiService,
 } from './AiService';
 import { optionalUsage, usageFromChatCompletion } from './aiUsage';
+import { composeSystemPrompt } from './sharedContext';
 
 export class OpenAiService implements AiService {
   private readonly client: OpenAI;
@@ -72,7 +73,7 @@ export class OpenAiService implements AiService {
           model: this.model,
           max_completion_tokens: maxTokens,
           messages: [
-            { role: 'system', content: systemPrompt ?? 'You are a helpful assistant.' },
+            { role: 'system', content: composeSystemPrompt(systemPrompt, options.sharedContext) },
             { role: 'user', content: prompt },
           ],
           ...(isOpenAiReasoningModel(this.model) ? { reasoning_effort: reasoningEffort } : {}),

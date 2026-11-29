@@ -28,9 +28,19 @@ describe('printAiUsageSummary', () => {
     });
 
     expect(log).toHaveBeenCalledWith(
-      'AI usage: 2 calls, 45,000 input and 2,000 output tokens, estimated $0.25',
+      'AI usage: 2 calls, 45,000 input and 2,000 output tokens, estimated $0.25; 11% of input tokens (5,000) were read from the prompt cache',
     );
     expect(log).toHaveBeenCalledWith('AI budget: $0.25 of $1.00 used.');
+  });
+
+  it('leaves the prompt cache out when nothing was read from it', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    printAiUsageSummary({ aspects: [], total: { ...total, cacheReadInputTokens: 0 } });
+
+    expect(log).toHaveBeenCalledWith(
+      'AI usage: 2 calls, 40,000 input and 2,000 output tokens, estimated $0.25',
+    );
   });
 
   it('names the models that answered', () => {
