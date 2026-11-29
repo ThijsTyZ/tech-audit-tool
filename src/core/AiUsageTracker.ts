@@ -24,6 +24,31 @@ export function formatCount(count: number): string {
   return count.toLocaleString('en-US');
 }
 
+/**
+ * The share of input tokens served from the provider's prompt cache (0–1), or undefined when
+ * no input tokens were counted.
+ */
+export function cacheHitRate(
+  totals: Pick<AiUsageTotals, 'inputTokens' | 'cacheReadInputTokens' | 'cacheWriteInputTokens'>,
+): number | undefined {
+  const promptTokens =
+    totals.inputTokens + totals.cacheReadInputTokens + totals.cacheWriteInputTokens;
+  return promptTokens === 0 ? undefined : totals.cacheReadInputTokens / promptTokens;
+}
+
+/** A 0–1 share as a whole percentage, with `<1%` for a small but non-zero share. */
+export function formatShare(share: number): string {
+  const percent = Math.round(share * 100);
+  return percent === 0 && share > 0 ? '<1%' : `${percent.toString()}%`;
+}
+
+/** One line on prompt-cache reuse, or undefined when nothing was read from the cache. */
+export function describeCacheReuse(totals: AiUsageTotals): string | undefined {
+  const hitRate = cacheHitRate(totals);
+  if (hitRate === undefined || totals.cacheReadInputTokens === 0) return undefined;
+  return `${formatShare(hitRate)} of input tokens (${formatCount(totals.cacheReadInputTokens)}) were read from the prompt cache`;
+}
+
 /** Thrown by a tracked AI service once the AI budget has run out; aspects treat it as an AI failure. */
 export class AiBudgetExceededError extends Error {
   public constructor(limitUsd: number) {

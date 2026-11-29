@@ -2,8 +2,14 @@ import { GoogleGenAI } from '@google/genai';
 
 import { defaultEffort, getEffortSettings } from './aiEffort';
 import { delay, getRetryDelayMs, maxRateLimitRetries } from './aiRetry';
-import { type AiEffort, type AiGeneration, type AiService } from './AiService';
+import {
+  type AiEffort,
+  type AiGeneration,
+  type AiGenerationOptions,
+  type AiService,
+} from './AiService';
 import { optionalUsage, usageFromGemini } from './aiUsage';
+import { composeSystemPrompt } from './sharedContext';
 
 const staticGeminiModels: ReadonlyArray<string> = ['gemini-2.5-pro', 'gemini-2.5-flash'];
 
@@ -41,7 +47,11 @@ export class GeminiService implements AiService {
     return text;
   }
 
-  public async generateWithUsage(prompt: string, systemPrompt?: string): Promise<AiGeneration> {
+  public async generateWithUsage(
+    prompt: string,
+    systemPrompt?: string,
+    options: AiGenerationOptions = {},
+  ): Promise<AiGeneration> {
     const { maxTokens } = getEffortSettings(this.effort);
 
     for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
@@ -50,7 +60,7 @@ export class GeminiService implements AiService {
           model: this.model,
           contents: prompt,
           config: {
-            systemInstruction: systemPrompt ?? 'You are a helpful assistant.',
+            systemInstruction: composeSystemPrompt(systemPrompt, options.sharedContext),
             maxOutputTokens: maxTokens,
           },
         });

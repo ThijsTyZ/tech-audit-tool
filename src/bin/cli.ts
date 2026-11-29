@@ -6,6 +6,7 @@ import path from 'node:path';
 
 import {
   type CliOptions,
+  applyAiBatchMode,
   applyCommanderOptionAliases,
   auditProject,
   discoverProjects,
@@ -277,6 +278,10 @@ program
     'Stop making AI calls once their estimated cost reaches this many USD (overrides config aiCost.budgetUsd)',
   )
   .option(
+    '--ai-batch',
+    'Send AI calls through the Anthropic Message Batches API: half price, but answers can take up to 24 hours (for non-interactive runs)',
+  )
+  .option(
     '--profile-timings',
     'Print per-aspect duration, AI time and peak heap, and add them to the JSON report',
   )
@@ -362,6 +367,7 @@ Examples:
     saveSelectedAspects(rootDirectory, selectedAspectIds);
 
     const aiService = await initializeAiService(options, selectedAspectIds, availableAspects);
+    applyAiBatchMode(aiService, options);
 
     const allDiscoveredProjects = await discoverProjects(rootDirectory);
     const selectedProjects = await selectProjectsToAudit(allDiscoveredProjects, options.projects);
@@ -377,16 +383,21 @@ Examples:
       options.issuesOnly = await selectIssuesOnly(options.report);
     }
 
-    for (const project of selectedProjects) {
-      await auditProject(
-        project,
-        allDiscoveredProjects,
-        [...selectedAspectIds, ...plugins.failures.map((failure) => failure.id)],
-        [...availableAspects, ...plugins.failures],
-        aiService,
-        rootDirectory,
-        options,
-      );
+    try {
+      for (const project of selectedProjects) {
+        await auditProject(
+          project,
+          allDiscoveredProjects,
+          [...selectedAspectIds, ...plugins.failures.map((failure) => failure.id)],
+          [...availableAspects, ...plugins.failures],
+          aiService,
+          rootDirectory,
+          options,
+        );
+      }
+    } finally {
+      // Work of aspects that timed out (a batch still polling) must not keep the CLI running.
+      await aiService?.shutdown?.();
     }
   });
 

@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 
-import { formatCount, formatUsd } from '../core/AiUsageTracker';
+import { describeCacheReuse, formatCount, formatUsd } from '../core/AiUsageTracker';
 import { type AiUsageReport } from '../types';
 
 /** One-line summary of the run's AI usage, plus a warning when the AI budget ran out. */
@@ -10,10 +10,12 @@ export function printAiUsageSummary(aiUsage: AiUsageReport): void {
     total.unpricedCallCount > 0
       ? ` (${formatCount(total.unpricedCallCount)} without a known price)`
       : '';
+  const cacheReuse = describeCacheReuse(total);
+  const cacheNote = cacheReuse === undefined ? '' : `; ${cacheReuse}`;
   console.log(
     `AI usage: ${formatCount(total.callCount)} call${total.callCount === 1 ? '' : 's'}, ` +
       `${formatCount(total.inputTokens + total.cacheReadInputTokens + total.cacheWriteInputTokens)} input and ` +
-      `${formatCount(total.outputTokens)} output tokens, estimated ${formatUsd(total.estimatedCostUsd)}${unpricedNote}`,
+      `${formatCount(total.outputTokens)} output tokens, estimated ${formatUsd(total.estimatedCostUsd)}${unpricedNote}${cacheNote}`,
   );
   const models = [...new Set(aiUsage.aspects.flatMap((aspect) => aspect.models))].toSorted(
     (first, second) => first.localeCompare(second, 'en'),

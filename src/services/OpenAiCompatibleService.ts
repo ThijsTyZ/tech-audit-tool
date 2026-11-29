@@ -11,6 +11,7 @@ import {
   type AiService,
 } from './AiService';
 import { optionalUsage, usageFromChatCompletion } from './aiUsage';
+import { composeSystemPrompt } from './sharedContext';
 
 /**
  * Model ids are provider-specific, so a default is only safe when the endpoint is known.
@@ -99,7 +100,7 @@ export class OpenAiCompatibleService implements AiService {
           // eslint-disable-next-line @typescript-eslint/no-deprecated -- deprecated only on OpenAI itself
           max_tokens: maxTokens,
           messages: [
-            { role: 'system', content: systemPrompt ?? 'You are a helpful assistant.' },
+            { role: 'system', content: composeSystemPrompt(systemPrompt, options.sharedContext) },
             { role: 'user', content: prompt },
           ],
         });

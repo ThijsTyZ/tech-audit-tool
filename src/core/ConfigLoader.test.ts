@@ -850,6 +850,27 @@ describe('loadConfig', () => {
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('aiCost.pricing.notAnObject'));
     });
 
+    it('accepts shouldShareProjectContext and ignores a non-boolean value', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValueOnce(
+        Buffer.from(JSON.stringify({ aiCost: { shouldShareProjectContext: false } })),
+      );
+
+      const disabled = await loadConfig('/project');
+      expect(disabled.aiCost).toEqual({ shouldShareProjectContext: false });
+
+      mockFs.readFile.mockResolvedValueOnce(
+        Buffer.from(JSON.stringify({ aiCost: { budgetUsd: 1, shouldShareProjectContext: 'no' } })),
+      );
+
+      const invalid = await loadConfig('/project');
+      expect(invalid.aiCost).toEqual({ budgetUsd: 1 });
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('aiCost.shouldShareProjectContext'),
+      );
+    });
+
     it('ignores an aiCost value that is not an object', async () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       mockFs.access.mockResolvedValue(undefined);

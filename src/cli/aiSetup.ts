@@ -288,3 +288,29 @@ export async function selectAiProvider(options: CliOptions): Promise<AiService |
   await selectAiEffort(aiService);
   return aiService;
 }
+
+/**
+ * Applies `--ai-batch`: switches the AI service to its provider's batch API (half price, but
+ * answers can take up to 24 hours). Providers without one keep calling directly, with a
+ * warning, and the flag is cleared so the batch timeouts do not apply either.
+ */
+export function applyAiBatchMode(aiService: AiService | undefined, options: CliOptions): void {
+  if (options.aiBatch !== true) return;
+  if (aiService?.enableBatchMode === undefined) {
+    console.warn(
+      chalk.yellow(
+        aiService === undefined
+          ? 'Warning: --ai-batch has no effect without an AI provider.'
+          : 'Warning: --ai-batch is only supported with the Anthropic provider; AI calls are made directly.',
+      ),
+    );
+    options.aiBatch = false;
+    return;
+  }
+  aiService.enableBatchMode();
+  console.warn(
+    chalk.blue(
+      'AI batch mode: AI calls go through the Message Batches API at half price; answers can take up to 24 hours.',
+    ),
+  );
+}
