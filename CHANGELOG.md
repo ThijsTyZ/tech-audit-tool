@@ -1,5 +1,49 @@
 # Changelog
 
+## [2.1.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v2.0.0...v2.1.0) (2026-11-27)
+
+
+### Features
+
+* clean projects, PR-process scenarios and an eval coverage gate ([b2b3b30](https://github.com/ThijsTyZ/tech-audit-tool/commit/b2b3b302a0ecefb94367ae4da7229fcca3cdafe1)), closes [#340](https://github.com/ThijsTyZ/tech-audit-tool/issues/340)
+* emit SARIF partialFingerprints for stable Code Scanning alerts ([#364](https://github.com/ThijsTyZ/tech-audit-tool/issues/364)) ([a74ba3d](https://github.com/ThijsTyZ/tech-audit-tool/commit/a74ba3d9f2bb226245e20de5fd0bb03ac63da9c7))
+* emit SARIF partialFingerprints, rank and helpUri for stable Code Scanning alerts ([400d411](https://github.com/ThijsTyZ/tech-audit-tool/commit/400d41186caffa7ec836e9a9382fce3749c4457d)), closes [#342](https://github.com/ThijsTyZ/tech-audit-tool/issues/342)
+* eval fixtures for 20 more static aspects, fixing what they exposed ([11f3756](https://github.com/ThijsTyZ/tech-audit-tool/commit/11f37567c7deac8731808ef8336cf6b4647f1d9c)), closes [#340](https://github.com/ThijsTyZ/tech-audit-tool/issues/340)
+* eval fixtures for the dependency and bundle aspects ([d15a6d2](https://github.com/ThijsTyZ/tech-audit-tool/commit/d15a6d26c891c69dd6b3c894ff8fbfff3000db95)), closes [#340](https://github.com/ThijsTyZ/tech-audit-tool/issues/340)
+* grow the eval corpus to every PR-relevant static aspect ([#362](https://github.com/ThijsTyZ/tech-audit-tool/issues/362)) ([a74cb99](https://github.com/ThijsTyZ/tech-audit-tool/commit/a74cb99106959ffe1fd4f4436699868724f9942a))
+* harden AI aspects against prompt injection in PR review ([963ed90](https://github.com/ThijsTyZ/tech-audit-tool/commit/963ed901ad944122765b5c0a92d824bf9f780485)), closes [#339](https://github.com/ThijsTyZ/tech-audit-tool/issues/339)
+* harden AI aspects against prompt injection in PR review ([#357](https://github.com/ThijsTyZ/tech-audit-tool/issues/357)) ([64ab952](https://github.com/ThijsTyZ/tech-audit-tool/commit/64ab9522c85f810b75eda07a3166fad19e53e83a))
+* PR-mode scenarios, clean false-positive rate and CI summary for the eval ([34e8ced](https://github.com/ThijsTyZ/tech-audit-tool/commit/34e8cedb548740a4448a827782c1073ed616c9b7)), closes [#340](https://github.com/ThijsTyZ/tech-audit-tool/issues/340)
+* validate AI responses with a schema and surface partial AI analysis ([c733d42](https://github.com/ThijsTyZ/tech-audit-tool/commit/c733d42ed1512296c5879248c40b02a99920bae1)), closes [#337](https://github.com/ThijsTyZ/tech-audit-tool/issues/337)
+* validate AI responses with a schema and surface partial AI analysis ([#359](https://github.com/ThijsTyZ/tech-audit-tool/issues/359)) ([cfab06a](https://github.com/ThijsTyZ/tech-audit-tool/commit/cfab06aee59b714c24682d1486e5bdd8e716bd14))
+
+
+### Bug Fixes
+
+* address Copilot review feedback on AI model fallback ([3d14b81](https://github.com/ThijsTyZ/tech-audit-tool/commit/3d14b81b7fcbea20b4fa9a997b2cee9021ae15cc))
+* address Copilot review feedback on AI response validation ([58f3bc3](https://github.com/ThijsTyZ/tech-audit-tool/commit/58f3bc3344c7ffb7d54782801903a16ab710f975))
+* address Copilot review feedback on code delimiters in PR comments ([f878ff1](https://github.com/ThijsTyZ/tech-audit-tool/commit/f878ff1851256c04e7f98b1ee83948638d2b8c01))
+* address Copilot review feedback on DRY issue fingerprints ([16ff9e4](https://github.com/ThijsTyZ/tech-audit-tool/commit/16ff9e4d868b9d2e22ff24ead6c78fc45bc9098e))
+* address Copilot review feedback on indented fences in PR comments ([55f7ce9](https://github.com/ThijsTyZ/tech-audit-tool/commit/55f7ce992ab769a29c1cc49610920336af78d97b))
+* address Copilot review feedback on interactive report-format tests ([3552cc9](https://github.com/ThijsTyZ/tech-audit-tool/commit/3552cc9fde5fe06fe6cb7bcfc1c5b6be2e657bb5))
+* address Copilot review feedback on privacy, commented-code and perf checks ([4e7f4cf](https://github.com/ThijsTyZ/tech-audit-tool/commit/4e7f4cf5adab078aa50d2dd3202c2f591e730caf))
+* address Copilot review feedback on prompt-injection hardening ([6653a45](https://github.com/ThijsTyZ/tech-audit-tool/commit/6653a457e3a21944aa31c2be66ea41bf3ee32d79))
+* address Copilot review feedback on super-linear regexes ([9b90a6f](https://github.com/ThijsTyZ/tech-audit-tool/commit/9b90a6fed1e9a9dec39f51b3bf49ccd7b6a66abf))
+* address Copilot review feedback on the git fetch of PR branches ([2d8d166](https://github.com/ThijsTyZ/tech-audit-tool/commit/2d8d1661f1cb368d986cd36d48587de3d689471f))
+* close the six known gaps in the eval baseline ([53d409c](https://github.com/ThijsTyZ/tech-audit-tool/commit/53d409caeec2377dfc855f0b5cc150f1acff21c4)), closes [#340](https://github.com/ThijsTyZ/tech-audit-tool/issues/340)
+* rewrite super-linear regexes or justify them ([b67ceb3](https://github.com/ThijsTyZ/tech-audit-tool/commit/b67ceb3c5ba5be392030eb9ee41fb03fc22beeba)), closes [#343](https://github.com/ThijsTyZ/tech-audit-tool/issues/343)
+* scan import statements linearly in AiCodePatternsAspect ([d9f69e0](https://github.com/ThijsTyZ/tech-audit-tool/commit/d9f69e08f321fb16c131200a7983a6526db3da3f))
+* stop silent AI model switching and drop retired model ids ([5dfa6fc](https://github.com/ThijsTyZ/tech-audit-tool/commit/5dfa6fc9ab88e9c4cfcd4ae00c86f8312d7ac3b5)), closes [#338](https://github.com/ThijsTyZ/tech-audit-tool/issues/338)
+* stop silent AI model switching and drop retired model ids ([#360](https://github.com/ThijsTyZ/tech-audit-tool/issues/360)) ([f98ded6](https://github.com/ThijsTyZ/tech-audit-tool/commit/f98ded61cf8bb526446a3e9fa3095689b982bfad))
+
+
+### Code Refactoring
+
+* add a PullRequestPlatform abstraction with one module per platform ([cf13d11](https://github.com/ThijsTyZ/tech-audit-tool/commit/cf13d11d5504672846951ae0c375957650aeac5c)), closes [#341](https://github.com/ThijsTyZ/tech-audit-tool/issues/341)
+* extract a platform abstraction from reviewPr.ts ([#363](https://github.com/ThijsTyZ/tech-audit-tool/issues/363)) ([941c00d](https://github.com/ThijsTyZ/tech-audit-tool/commit/941c00df692e35fae2e5d7216f3ad856a93ee9e5))
+* move the shared PR source flow into src/cli/pullRequestSource.ts ([fd35796](https://github.com/ThijsTyZ/tech-audit-tool/commit/fd35796fe75ebda4e2588586382df95a93294fd0)), closes [#341](https://github.com/ThijsTyZ/tech-audit-tool/issues/341)
+* reduce reviewPr.ts to option parsing over the platform modules ([d2dc213](https://github.com/ThijsTyZ/tech-audit-tool/commit/d2dc21332bf61322a9574c3223ddfd30fa49c04f)), closes [#341](https://github.com/ThijsTyZ/tech-audit-tool/issues/341)
+
 ## [2.0.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v1.8.2...v2.0.0) (2026-11-19)
 
 
