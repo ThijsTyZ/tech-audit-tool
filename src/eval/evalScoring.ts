@@ -53,6 +53,16 @@ export interface ReportedIssue {
 export interface EvalBaseline {
   readonly mode: 'static' | 'ai';
   readonly aspects: Readonly<Record<string, AspectMetrics>>;
+  /** AI mode: the prompt version each AI aspect ran with, keyed like `aspects`. */
+  readonly promptVersions?: Readonly<Record<string, number>>;
+  /** AI mode: the models that answered each aspect's calls, keyed like `aspects`. */
+  readonly models?: Readonly<Record<string, ReadonlyArray<string>>>;
+}
+
+/** What an AI-mode run records next to the metrics, so prompt versions can be compared. */
+export interface EvalAiRunInfo {
+  readonly promptVersions: Readonly<Record<string, number>>;
+  readonly models: Readonly<Record<string, ReadonlyArray<string>>>;
 }
 
 export interface EvalRegression {
@@ -270,13 +280,27 @@ export function computeMetrics(counts: AspectCounts): AspectMetrics {
 export function buildBaseline(
   mode: EvalBaseline['mode'],
   metricsByAspect: ReadonlyMap<AspectId, AspectMetrics>,
+  aiRunInfo?: EvalAiRunInfo,
 ): EvalBaseline {
   const aspects: Record<string, AspectMetrics> = {};
   for (const aspect of [...metricsByAspect.keys()].toSorted((a, b) => a.localeCompare(b))) {
     const metrics = metricsByAspect.get(aspect);
     if (metrics !== undefined) aspects[aspect] = metrics;
   }
-  return { mode, aspects };
+  return aiRunInfo === undefined ? { mode, aspects } : { mode, aspects, ...aiRunInfo };
+}
+
+function isRecordOf(value: unknown, isEntry: (entry: unknown) => boolean): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.values(value).every((entry) => isEntry(entry))
+  );
+}
+
+function isStringArray(value: unknown): boolean {
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
 }
 
 /**
@@ -349,7 +373,22 @@ export function parseBaseline(value: unknown): EvalBaseline | undefined {
         (key) => typeof (metrics as Readonly<Record<string, unknown>>)[key] === 'number',
       ),
   );
-  return isValid ? { mode, aspects: aspects as EvalBaseline['aspects'] } : undefined;
+  if (!isValid) return undefined;
+  // Baselines written before prompt versioning have neither field; they still parse.
+  const { promptVersions, models } = value as {
+    readonly promptVersions?: unknown;
+    readonly models?: unknown;
+  };
+  const hasPromptVersions = isRecordOf(promptVersions, (entry) => typeof entry === 'number');
+  const hasModels = isRecordOf(models, isStringArray);
+  return {
+    mode,
+    aspects: aspects as EvalBaseline['aspects'],
+    ...(hasPromptVersions
+      ? { promptVersions: promptVersions as NonNullable<EvalBaseline['promptVersions']> }
+      : {}),
+    ...(hasModels ? { models: models as NonNullable<EvalBaseline['models']> } : {}),
+  };
 }
 
 function formatRatio(value: number): string {

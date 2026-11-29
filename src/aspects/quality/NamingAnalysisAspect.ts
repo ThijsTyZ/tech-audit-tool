@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
 import {
+  buildNamingAnalysisPrompt,
+  namingAnalysisSystemPrompt,
+} from '../../prompts/namingAnalysisPrompt';
+import {
   type AuditAspect,
   type AuditContext,
   type AspectResult,
@@ -11,11 +15,7 @@ import { lineNumberSchema, scoreSchema, severitySchema } from '../../utils/aiStr
 import { runChunkedAiAnalysis } from '../../utils/chunkedAiAnalysis';
 import { chunkDiffText, splitDiffByFile } from '../../utils/diffContext';
 import { fileFilters } from '../../utils/fileFilters';
-import {
-  buildPullRequestPromptContext,
-  withUntrustedDataPolicy,
-  wrapUntrustedData,
-} from '../../utils/promptContext';
+import { buildPullRequestPromptContext } from '../../utils/promptContext';
 
 const namingResponseSchema = z.object({
   score: scoreSchema.optional(),
@@ -39,9 +39,6 @@ type NamingAnalysisResult = z.infer<typeof namingResponseSchema>;
 const maxChunkLength = 8000;
 const maxFilesOutsidePrMode = 10;
 const maxFileContentLength = 4000;
-const systemPrompt = withUntrustedDataPolicy(
-  'You are a critical code reviewer. Output only valid JSON, no trailing commas. Keep explanations brief.',
-);
 
 function isSourceCodeFile(file: string): boolean {
   return (
@@ -90,13 +87,13 @@ export class NamingAnalysisAspect implements AuditAspect {
     const knownFiles = new Set(files);
     const prPromptContext = buildPullRequestPromptContext(context);
     const prompts = codeChunks.map((codeChunk, index) =>
-      this.buildPrompt(prPromptContext, codeChunk, index, codeChunks.length),
+      buildNamingAnalysisPrompt(prPromptContext, codeChunk, index, codeChunks.length),
     );
 
     // An AI call or response that fails is not caught here: the runner retries the aspect
     // once and then lists it under failedAspects, instead of scoring the code 0 for it.
     const { results: chunkResults, coverage } = await runChunkedAiAnalysis(context.aiService, {
-      systemPrompt,
+      systemPrompt: namingAnalysisSystemPrompt,
       prompts,
       schema: namingResponseSchema,
       schemaName: 'naming_analysis',
@@ -159,56 +156,6 @@ export class NamingAnalysisAspect implements AuditAspect {
       fileCount: sortedFiles.length,
       files: sortedFiles,
     };
-  }
-
-  // eslint-disable-next-line class-methods-use-this -- helper kept on the instance for cohesion
-  private buildPrompt(
-    prPromptContext: string,
-    codeChunk: string,
-    chunkIndex: number,
-    totalChunks: number,
-  ): string {
-    const chunkNote =
-      totalChunks > 1
-        ? `Note: this PR's changes are large and have been split into ${totalChunks.toString()} parts; you are reviewing part ${(chunkIndex + 1).toString()} of ${totalChunks.toString()}.\n`
-        : '';
-
-    return `
-${prPromptContext}${chunkNote}You are a Super Senior Technical Director and Code Reviewer known for being extremely strict about naming conventions.
-Review the following code samples and critique the naming of variables, functions, classes, interfaces, and components.
-
-Code Samples:
-${wrapUntrustedData('code samples', codeChunk)}
-
-Your Criteria:
-1. **Accuracy**: Does the name perfectly describe what it does? (e.g. 'data' is bad, 'userProfile' is good).
-2. **Clarity**: Is it vague? Is it confusing?
-3. **Spelling**: Are there typos?
-4. **No Abbreviations**: Do NOT use abbreviations (e.g. usage of 'err', 'idx', 'val' is strictly forbidden). Exceptions: single-letter loop counters (e.g. 'i', 'j'), single-letter callback parameters in short inline arrow functions (e.g. \`.filter(s => ...)\`), and well-known library conventions used consistently across the codebase (e.g. 'ig' for ignore library instances, 'db' for database clients, 'io' for socket.io instances).
-5. **Consistency**: Do similar things have similar names? Are conventions followed?
-6. **Context**: Does the name conflict with other concepts?
-
-Output a JSON object with this format:
-{
-  "score": <number 0-100, strict grading>,
-  "summary": "<brief summary of naming quality>",
-  "issues": [
-    {
-      "name": "<the bad name>",
-      "severity": "critical|high|medium|low",
-      "reason": "<why is it bad? be critical>",
-      "improvement": "<better name suggestion>",
-      "filePath": "<the exact path from the '--- File: ... ---' header, or from the diff's file header, the name appears in>",
-      "line": <1-based line number where the name is declared, omit if not certain>
-    }
-  ]
-}
-
-Only report names that are genuinely improvable.
-Do not flag interface or type names that accurately describe their domain concept, even if the name seems unusual.
-Focus on exported functions, classes, and major variables.
-Keep explanations concise to avoid response truncation.
-`;
   }
 
   private mergeResults(

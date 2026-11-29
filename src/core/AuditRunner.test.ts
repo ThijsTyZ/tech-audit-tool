@@ -14,6 +14,7 @@ import {
 } from './AuditRunner';
 import { createHistoryEntry } from './ScoreHistory';
 import { getAvailableAspects } from '../config/aspects';
+import { type AiPromptVersion, aiPromptVersions } from '../prompts/promptVersions';
 import { type AiGenerationOptions, type AiService } from '../services/AiService';
 import { parseSourceFile } from '../utils/astParser';
 import { ResultCache } from '../utils/resultCache';
@@ -997,6 +998,33 @@ describe('AuditRunner', () => {
       const result = await runner.run(context, { cache });
       expect(aspect.run).toHaveBeenCalledTimes(1);
       expect(result.aspects[0]?.score).toBe(80);
+    });
+
+    it('re-runs an AI aspect when its prompt version changes', async () => {
+      const runner = new AuditRunner();
+      const run = vi.fn().mockResolvedValue(makeAspectResult('naming-analysis', 70));
+      runner.registerAspect(
+        { id: makeAspectId('naming-analysis'), name: 'Naming', aiMode: 'optional', run },
+        'quality',
+      );
+      const context = { ...makeContext({}, ['src/a.ts']), aiService: makeIdleAiService() };
+      (context.readFile as ReturnType<typeof vi.fn>).mockResolvedValue('content');
+      const cache = await ResultCache.load('/nonexistent/cache.json');
+      const versions = aiPromptVersions as Record<string, AiPromptVersion>;
+      const recorded = versions['naming-analysis'];
+      if (recorded === undefined) throw new Error('naming-analysis has no prompt version');
+
+      await runner.run(context, { cache });
+      await runner.run(context, { cache });
+      expect(run).toHaveBeenCalledTimes(1);
+
+      try {
+        versions['naming-analysis'] = { ...recorded, version: recorded.version + 1 };
+        await runner.run(context, { cache });
+      } finally {
+        versions['naming-analysis'] = recorded;
+      }
+      expect(run).toHaveBeenCalledTimes(2);
     });
 
     it('does not cache a result whose AI analysis is incomplete', async () => {

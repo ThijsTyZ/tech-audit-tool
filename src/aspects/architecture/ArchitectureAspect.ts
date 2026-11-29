@@ -3,6 +3,10 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import {
+  buildArchitecturePrompt,
+  architectureSystemPrompt,
+} from '../../prompts/architecturePrompt';
+import {
   type AuditAspect,
   type AuditContext,
   type AspectResult,
@@ -12,11 +16,6 @@ import {
 import { lineNumberSchema, scoreSchema, severitySchema } from '../../utils/aiStructuredResponse';
 import { runChunkedAiAnalysis } from '../../utils/chunkedAiAnalysis';
 import { chunkDiffText, filterDiffToSourceFiles } from '../../utils/diffContext';
-import {
-  buildPullRequestPromptContext,
-  withUntrustedDataPolicy,
-  wrapUntrustedData,
-} from '../../utils/promptContext';
 
 const optionalStrings = z.array(z.string()).optional();
 
@@ -81,9 +80,6 @@ type DetailedAnalysis = NonNullable<ArchitectureAnalysisResult['detailedAnalysis
 const maxChunkLength = 8000;
 /** Sequential AI calls — cap the count so a very large branch cannot time the aspect out. */
 const maxDiffChunks = 10;
-const systemPrompt = withUntrustedDataPolicy(
-  'You are an automated code analysis tool. You must output ONLY RAW JSON. Do not use Markdown formatting. Do not explain your output.',
-);
 
 export class ArchitectureAspect implements AuditAspect {
   public readonly id = 'architecture-analysis' as AspectId;
@@ -111,7 +107,7 @@ export class ArchitectureAspect implements AuditAspect {
     const prompts =
       diffChunks.length > 0
         ? diffChunks.map((diffChunk, index) =>
-            this.constructPrompt(
+            buildArchitecturePrompt(
               fileTree,
               configContent,
               context,
@@ -120,10 +116,10 @@ export class ArchitectureAspect implements AuditAspect {
               diffChunks.length,
             ),
           )
-        : [this.constructPrompt(fileTree, configContent, context)];
+        : [buildArchitecturePrompt(fileTree, configContent, context)];
 
     const { results: chunkResults, coverage } = await runChunkedAiAnalysis(context.aiService, {
-      systemPrompt,
+      systemPrompt: architectureSystemPrompt,
       prompts,
       schema: architectureResponseSchema,
       schemaName: 'architecture_analysis',
@@ -247,63 +243,6 @@ export class ArchitectureAspect implements AuditAspect {
 
     const sourceDiff = filterDiffToSourceFiles(diff);
     return sourceDiff.trim() === '' ? [] : chunkDiffText(sourceDiff, maxChunkLength, maxDiffChunks);
-  }
-
-  private constructPrompt(
-    fileTree: string,
-    configContent: string,
-    context: AuditContext,
-    diffChunk?: string,
-    chunkIndex?: number,
-    totalChunks?: number,
-  ): string {
-    const chunkNote =
-      totalChunks !== undefined && totalChunks > 1 && chunkIndex !== undefined
-        ? `\nNote: this PR's diff is large and has been split into ${totalChunks.toString()} parts; you are reviewing part ${(chunkIndex + 1).toString()} of ${totalChunks.toString()}.\n`
-        : '';
-    const diffSection =
-      diffChunk === undefined
-        ? ''
-        : `\nPULL REQUEST DIFF:\n${wrapUntrustedData('pull request diff', diffChunk)}\n\nJudge the architectural impact of the diff above in the context of the overall project structure below.\n`;
-
-    return `${buildPullRequestPromptContext(context)}${chunkNote}Analyze this project structure and evidence.
-IMPORTANT: Output ONLY valid JSON. No markdown, no conversational text, no preambles.
-FILES:
-${wrapUntrustedData('files', fileTree)}
-CONFIGS:
-${wrapUntrustedData('configs', configContent)}
-${diffSection}
-Pay special attention to these architectural anti-patterns and include them in recommendations if found:
-1. Inconsistent import strategies: files mixing static imports (top-level) with dynamic imports (inside functions) for similar modules. Flag when both patterns coexist without clear justification (e.g. lazy loading).
-2. Unnecessary wrapper objects: functions returning single-property objects like { context } that are immediately destructured by callers. The wrapper adds no value.
-3. Single-responsibility violations: files or functions that handle multiple unrelated concerns.
-4. Inconsistent error handling: mixing try/catch, .catch(), and unhandled promises within the same module.
-5. Overly complex module boundaries: circular or deeply nested import chains.
-6. Mixed concerns: API calls (fetch, axios) directly inside UI component files instead of in dedicated hooks or service modules.
-7. Business logic in frontend only: complex calculations, validation rules, or authorization logic implemented only in .tsx/.vue files without backend equivalents.
-8. Inconsistent state management: mixing multiple state management approaches (Redux + Context + Zustand) without clear boundaries.
-9. "God components": oversized components (300+ lines) that handle routing, state, API calls, and rendering in a single file.
-
-Expected JSON Structure:
-{
-  "score": <number 0-100>,
-  "summary": "<string summary>",
-  "architecturalStyle": "<string style>",
-  "detailedAnalysis": {
-    "techStack": { "frontend": [], "backend": [], "database": [], "buildTools": [] },
-    "designPatterns": [{ "pattern": "...", "assessment": "..." }],
-    "architecturalLayers": [],
-    "keyObservations": []
-  },
-  "recommendations": [{ "severity": "medium", "message": "...", "details": "...", "filePath": "...", "line": 1, "recommendation": "..." }]
-}
-
-Rules for recommendations:
-- "filePath" MUST be one of the exact paths from FILES above (repo-relative). Omit it if the issue is not tied to a specific file.
-- "line" is the 1-based line number the issue applies to. Only include it when you are confident (e.g. a line you saw in CONFIGS). Omit it otherwise.
-- For project-wide issues, point at the most relevant config file (e.g. tsconfig.json for compiler settings, package.json for dependency issues).
-- "recommendation" is a concrete, actionable fix instruction (what to change and to what value), not a restatement of the problem.
-`;
   }
 
   private mapRecommendationsToIssues(

@@ -2,6 +2,10 @@ import { Node, SyntaxKind, type MethodDeclaration, type VariableDeclaration } fr
 import { z } from 'zod';
 
 import {
+  buildOnboardingReadinessPrompt,
+  onboardingReadinessSystemPrompt,
+} from '../../prompts/onboardingReadinessPrompt';
+import {
   type AiAnalysisCoverage,
   type AspectCacheInput,
   type AspectId,
@@ -19,7 +23,6 @@ import {
   filterSourceFiles,
   toRelativePosixPath,
 } from '../../utils/fileFilters';
-import { withUntrustedDataPolicy, wrapUntrustedData } from '../../utils/promptContext';
 import { timeDependentCacheTtlMs } from '../../utils/resultCache';
 
 const sourceExtensions = ['.ts', '.tsx', '.js', '.jsx'];
@@ -636,29 +639,6 @@ function buildDetails(
   return `${intro}\n\n${renderFactorsTable(factors)}${truncationNote}`;
 }
 
-function buildOnboardingPrompt(
-  readmeContent: string,
-  contributingContent: string,
-  scripts: ReadonlyArray<string>,
-): string {
-  return `You are evaluating whether a new developer, with no prior context, could successfully clone this repository and get it running using ONLY the documentation below.
-
-README:
-${wrapUntrustedData('README', readmeContent)}
-${contributingContent ? `\nCONTRIBUTING guide:\n${wrapUntrustedData('CONTRIBUTING guide', contributingContent)}\n` : ''}
-Available package.json scripts:
-${wrapUntrustedData('package.json scripts', scripts.length > 0 ? scripts.join(', ') : 'none found')}
-
-Judge strictly: are prerequisites, install steps, how to run the project, and how to run tests all clearly documented? Identify concrete, specific gaps (e.g. "no Node version specified", "no instructions for running tests", "required environment variables aren't documented").
-
-Output a JSON object with this exact format:
-{
-  "score": <number 0-100, 100 = a newcomer could set up and run the project with zero friction>,
-  "gaps": ["<specific gap 1>", "<specific gap 2>"]
-}
-Only list genuine, concrete gaps. If the docs are sufficient, return a high score and an empty gaps array.`;
-}
-
 function severityForAiScore(score: number): Severity {
   if (score < 40) return 'high';
   if (score < 70) return 'medium';
@@ -868,14 +848,12 @@ export class OnboardingReadinessAspect implements AuditAspect {
 
     try {
       const response = await requestAiJson(context.aiService, {
-        prompt: buildOnboardingPrompt(
+        prompt: buildOnboardingReadinessPrompt(
           readmeContent.slice(0, maxReadmeLength),
           contributingContent.slice(0, maxContributingLength),
           Object.keys(scripts),
         ),
-        systemPrompt: withUntrustedDataPolicy(
-          'You are an automated code analysis tool. Output only valid JSON. No markdown code blocks.',
-        ),
+        systemPrompt: onboardingReadinessSystemPrompt,
         schema: onboardingJudgementSchema,
         schemaName: 'onboarding_judgement',
       });
