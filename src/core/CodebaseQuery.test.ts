@@ -101,6 +101,36 @@ describe('rankModulesForQuestion', () => {
     const ranked = rankModulesForQuestion('Which exports are unused?', index);
     expect(ranked[0]?.module.filePath).toBe('src/utils/format.ts');
   });
+
+  it('finds a module that shares no words with the question through semantic similarity', () => {
+    const question = 'Where do we charge customers?';
+    expect(rankModulesForQuestion(question, index)).toEqual([]);
+
+    const ranked = rankModulesForQuestion(
+      question,
+      index,
+      new Map([
+        ['src/billing/invoice.ts', 0.82],
+        ['src/utils/format.ts', 0.41],
+        ['src/components/UserList.tsx', -0.1],
+      ]),
+    );
+
+    expect(ranked.map((entry) => [entry.module.filePath, entry.score])).toEqual([
+      ['src/billing/invoice.ts', 8],
+      ['src/utils/format.ts', 4],
+    ]);
+  });
+
+  it('adds semantic boosts on top of keyword and fact scores', () => {
+    const ranked = rankModulesForQuestion(
+      'Which components call APIs without error handling?',
+      index,
+      new Map([['src/components/SafeList.tsx', 0.9]]),
+    );
+
+    expect(ranked[0]?.module.filePath).toBe('src/components/SafeList.tsx');
+  });
 });
 
 describe('answerCodebaseQuestion', () => {
@@ -197,6 +227,21 @@ describe('answerCodebaseQuestion', () => {
     expect(result.answer).toBe('I could not determine that.');
     expect(result.confidence).toBe('low');
     expect(result.references).toEqual([]);
+  });
+
+  it('sends the source of semantically similar files', async () => {
+    const { aiService, prompts } = createMockAiService('{"answer": "In invoice.ts."}');
+
+    const result = await answerCodebaseQuestion(
+      'Where do we charge customers?',
+      index,
+      aiService,
+      readFile,
+      { semanticSimilarities: new Map([['src/billing/invoice.ts', 0.8]]) },
+    );
+
+    expect(result.inspectedFiles).toEqual(['src/billing/invoice.ts']);
+    expect(prompts[0]).toContain('export const createInvoice');
   });
 
   it('caps the number of source files sent to the AI', async () => {
