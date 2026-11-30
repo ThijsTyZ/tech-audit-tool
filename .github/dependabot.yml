@@ -18,6 +18,16 @@ updates:
       # it); the CLI still supports Node 20.19+. Remove this when Node 20 support is dropped.
       - dependency-name: chalk
         update-types: [version-update:semver-major]
+      # unicorn 66+ requires Node.js 22 and ESLint 10.4; it is a runtime dependency (the tool
+      # lints audited projects with it). Remove when Node 20 support is dropped.
+      - dependency-name: eslint-plugin-unicorn
+        update-types: [version-update:semver-major]
+      # ESLint 10 needs a migration first (eslint-plugin-import and eslint-plugin-deprecate do
+      # not support it): #380. Remove these when that is done.
+      - dependency-name: eslint
+        update-types: [version-update:semver-major]
+      - dependency-name: '@eslint/js'
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: npm
     directory: /docs
