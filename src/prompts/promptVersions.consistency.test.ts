@@ -3,13 +3,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { aiPromptVersionOf, aiPromptVersions, aspectsWithoutAiPrompt } from './promptVersions';
+import {
+  aiPromptVersionOf,
+  aiPromptVersions,
+  aspectsWithoutAiPrompt,
+  sharedPromptSources,
+} from './promptVersions';
 import { getAvailableAspects } from '../config/aspects';
 
-/** The fingerprint `promptVersions.ts` records for a prompt module. */
-function fingerprintOf(filePath: string): string {
-  const content = fs.readFileSync(filePath, 'utf8').replaceAll('\r\n', '\n');
-  return createHash('sha256').update(content).digest('hex').slice(0, 16);
+const sourceDirectory = path.resolve(__dirname, '..');
+
+/** The fingerprint `promptVersions.ts` records: the prompt module plus the shared sources. */
+function fingerprintOf(module: string): string {
+  const hash = createHash('sha256');
+  for (const file of [path.join('prompts', module), ...sharedPromptSources]) {
+    hash.update(fs.readFileSync(path.join(sourceDirectory, file), 'utf8').replaceAll('\r\n', '\n'));
+    hash.update('\0');
+  }
+  return hash.digest('hex').slice(0, 16);
 }
 
 /**
@@ -51,11 +62,11 @@ describe('AI prompt versions', () => {
   it.each(Object.entries(aiPromptVersions))(
     'matches the recorded fingerprint of the %s prompt',
     (aspectId, { module, fingerprint, version }) => {
-      const actual = fingerprintOf(path.join(promptsDirectory, module));
+      const actual = fingerprintOf(module);
 
       expect(
         actual,
-        `src/prompts/${module} changed. If the prompt text changed, raise the ${aspectId} version to ${(version + 1).toString()} and add the \`npm run eval -- --ai\` delta to the PR; in any case set its fingerprint to '${actual}' in promptVersions.ts.`,
+        `src/prompts/${module} or a shared prompt source (${sharedPromptSources.join(', ')}) changed. If the prompt text changed, raise the ${aspectId} version to ${(version + 1).toString()} and add the \`npm run eval -- --ai\` delta to the PR; in any case set its fingerprint to '${actual}' in promptVersions.ts.`,
       ).toBe(fingerprint);
     },
   );
