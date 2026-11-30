@@ -29,6 +29,8 @@ export interface AiConsensusOptions {
   readonly verifier: AiService;
   /** Severities of AI findings that need a second opinion. */
   readonly severities?: ReadonlyArray<Severity>;
+  /** Longest wait for one verification; a slower one is recorded as unverified. */
+  readonly timeoutMs?: number;
 }
 
 export interface AiConsensusResult {
@@ -69,7 +71,7 @@ const verificationSystemPrompt = withUntrustedDataPolicy(
   [
     'You are a second, independent code reviewer. Another AI model reported the finding below during a code audit, and it is severe enough to block a pull request.',
     'Decide from the evidence given whether the finding is real and as severe as reported.',
-    'Answer "confirmed" only when the code and details support the finding. Answer "disputed" when they contradict it, when the finding misreads the code, or when nothing shown supports it.',
+    'Answer "confirmed" when the code and details support the finding. Answer "disputed" only when the code shown contradicts it or the finding misreads that code.',
     'Respond with JSON only: {"verdict": "confirmed" | "disputed", "reason": "<one sentence>"}.',
   ].join('\n'),
 );
@@ -95,12 +97,8 @@ function buildVerificationPrompt(aspectName: string, issue: AuditIssue): string 
   return [
     'The finding to verify:',
     wrapUntrustedData('finding', describeFinding(aspectName, issue)),
-    ...(codeLines === undefined || codeLines.length === 0
-      ? ['No code context is available for this finding.']
-      : [
-          'The code around the reported line (marked with >):',
-          wrapUntrustedData('code context', codeLines.join('\n')),
-        ]),
+    'The code around the reported line (marked with >):',
+    wrapUntrustedData('code context', (codeLines ?? []).join('\n')),
   ].join('\n\n');
 }
 
@@ -108,21 +106,52 @@ function describeVerifier(verifier: AiService): string {
   return verifier.describeConfiguration?.() ?? `custom:${verifier.constructor.name}`;
 }
 
+/** Rejects after `timeoutMs`, so a stalled verifier cannot block reporting and gating. */
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number | undefined): Promise<T> {
+  if (timeoutMs === undefined) return promise;
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`verification timed out after ${timeoutMs.toString()} ms`));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function verifyIssue(
   aspectName: string,
   issue: AuditIssue,
-  verifier: AiService,
+  options: AiConsensusOptions,
   enrich: (issue: AuditIssue) => Promise<AuditIssue>,
 ): Promise<IssueConsensus> {
+  const { verifier } = options;
   const verifierName = describeVerifier(verifier);
   try {
     const withContext = issue.codeContext === undefined ? await enrich(issue) : issue;
-    const { value } = await requestAiJson(verifier, {
-      prompt: buildVerificationPrompt(aspectName, withContext),
-      systemPrompt: verificationSystemPrompt,
-      schema: verdictSchema,
-      schemaName: 'consensus_verdict',
-    });
+    // Without the code there is no evidence to verify against, and a second model that sees
+    // none must not be able to exempt a genuine finding from the gate.
+    if (withContext.codeContext === undefined || withContext.codeContext.lines.length === 0) {
+      return {
+        status: 'unverified',
+        verifier: verifierName,
+        reason: 'no code context to verify the finding against',
+      };
+    }
+    const { value, isTruncated } = await withTimeout(
+      requestAiJson(verifier, {
+        prompt: buildVerificationPrompt(aspectName, withContext),
+        systemPrompt: verificationSystemPrompt,
+        schema: verdictSchema,
+        schemaName: 'consensus_verdict',
+      }),
+      options.timeoutMs,
+    );
+    // A cut-off or repaired answer is not a completed verification.
+    if (isTruncated) throw new Error('the verdict was truncated');
     return {
       status: value.verdict,
       verifier: verifierName,
@@ -175,7 +204,7 @@ export async function applyAiConsensus(
       }
       // Sequential: only a handful of findings qualify, and it keeps the provider's rate
       // limits out of the picture.
-      const consensus = await verifyIssue(result.aspectName, issue, options.verifier, enrich);
+      const consensus = await verifyIssue(result.aspectName, issue, options, enrich);
       counts[consensus.status] += 1;
       issues.push({
         ...issue,

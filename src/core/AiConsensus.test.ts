@@ -117,6 +117,61 @@ describe('applyAiConsensus', () => {
     expect(summary).toEqual({ confirmed: 0, disputed: 0, unverified: 1 });
   });
 
+  it('marks a finding unverified without asking when there is no code to verify against', async () => {
+    const verifier = makeVerifier(verdict('disputed'));
+    const withoutLocation: AuditIssue = { severity: 'critical', message: 'The PR has no tests' };
+
+    const { results, summary } = await applyAiConsensus(
+      [resultWith(documentation, [withoutLocation])],
+      aiAspects,
+      { verifier },
+      readFile,
+    );
+
+    expect(verifier.generateWithUsage).not.toHaveBeenCalled();
+    expect(results[0]?.issues[0]?.consensus).toEqual({
+      status: 'unverified',
+      verifier: 'openai:gpt-5:medium',
+      reason: 'no code context to verify the finding against',
+    });
+    expect(summary.unverified).toBe(1);
+  });
+
+  it('marks a finding unverified when the verdict was truncated', async () => {
+    const verifier = makeVerifier('{"verdict": "disputed", "reason": "The code');
+
+    const { results } = await applyAiConsensus(
+      [resultWith(documentation, [critical])],
+      aiAspects,
+      { verifier },
+      readFile,
+    );
+
+    expect(results[0]?.issues[0]?.consensus?.status).toBe('unverified');
+    expect(results[0]?.issues[0]?.confidence).toBe('high');
+  });
+
+  it('marks a finding unverified when the second model does not answer in time', async () => {
+    const verifier = makeVerifier(verdict('disputed'));
+    vi.mocked(verifier.generateWithUsage)?.mockReturnValue(
+      new Promise(() => {
+        // never answers
+      }),
+    );
+
+    const { results } = await applyAiConsensus(
+      [resultWith(documentation, [critical])],
+      aiAspects,
+      { verifier, timeoutMs: 10 },
+      readFile,
+    );
+
+    expect(results[0]?.issues[0]?.consensus).toMatchObject({
+      status: 'unverified',
+      reason: 'verification timed out after 10 ms',
+    });
+  });
+
   it('marks a finding unverified when the answer does not match the schema', async () => {
     const verifier = makeVerifier(JSON.stringify({ verdict: 'maybe' }));
 

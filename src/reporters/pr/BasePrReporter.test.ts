@@ -307,6 +307,37 @@ describe('sanitising AI-generated comment text', () => {
     expect(body).toContain('`@maintainer` &lt;b>now');
   });
 
+  it("sanitises the second model's verdict in the full report", () => {
+    const sanitized = sanitizeResultForComment({
+      projectName: 'demo',
+      timestamp: '2026-01-01T00:00:00',
+      overallScore: 50,
+      aspects: [
+        {
+          aspectId: 'documentation' as AspectId,
+          aspectName: 'Documentation',
+          score: 50,
+          summary: '',
+          details: '',
+          issues: [
+            {
+              ...issue,
+              consensus: {
+                status: 'disputed',
+                verifier: 'openai:gpt-5:medium',
+                reason: 'Ask @maintainer <img src=x>',
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(sanitized.aspects[0]?.issues[0]?.consensus?.reason).toBe(
+      'Ask `@maintainer` &lt;img src=x>',
+    );
+  });
+
   it('should escape HTML, neutralise mentions and limit length in inline comments', () => {
     const body = formatInlineCommentBody(issue, format);
 
