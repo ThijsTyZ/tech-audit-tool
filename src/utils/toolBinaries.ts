@@ -15,7 +15,6 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 function readBinPath(packageDirectory: string, binName: string): string | undefined {
   try {
     const manifest: unknown = JSON.parse(
-      // eslint-disable-next-line unicorn/prefer-json-parse-buffer -- JSON.parse takes a string
       fs.readFileSync(path.join(packageDirectory, 'package.json'), 'utf8'),
     );
     if (!isRecord(manifest)) return undefined;

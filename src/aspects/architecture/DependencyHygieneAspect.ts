@@ -187,7 +187,7 @@ async function runDepcheck(projectRoot: string): Promise<DepcheckResult> {
         maxBuffer: depcheckMaxBuffer,
       },
     );
-    // eslint-disable-next-line unicorn/prefer-json-parse-buffer -- JSON.parse takes a string
+
     const parsed: unknown = JSON.parse(await fs.readFile(resultPath, 'utf8'));
     const error = depcheckError(parsed);
     if (error !== undefined) {

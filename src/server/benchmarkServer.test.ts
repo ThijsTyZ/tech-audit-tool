@@ -170,7 +170,7 @@ describe('benchmark server', () => {
         socket.write('GET http://[ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
       });
       socket.once('data', (data: Buffer) => {
-        resolve(data.toString('utf8').split('\r\n')[0] ?? '');
+        resolve(data.toString('utf8').split('\r\n', 1)[0] ?? '');
         socket.destroy();
       });
       socket.once('error', reject);

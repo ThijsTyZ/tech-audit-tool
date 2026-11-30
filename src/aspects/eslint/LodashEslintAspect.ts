@@ -276,7 +276,6 @@ export class LodashEslintAspect implements AuditAspect {
             .then(() => true)
             .catch(() => false)
         ) {
-          // eslint-disable-next-line unicorn/prefer-json-parse-buffer
           const content = await fs.promises.readFile(filePath, 'utf8');
           const packageData = JSON.parse(content) as {
             dependencies?: Record<string, string>;

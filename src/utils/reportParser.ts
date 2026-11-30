@@ -56,7 +56,7 @@ function parseDetailsBlock(
   let index = startIndex;
   while (index < lines.length) {
     const detailLine = lines[index];
-    if (!detailLine?.startsWith('    ')) {
+    if (!detailLine?.startsWith(' '.repeat(4))) {
       break;
     }
     detailLines.push(detailLine.slice(4));

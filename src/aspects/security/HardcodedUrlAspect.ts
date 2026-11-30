@@ -1,3 +1,4 @@
+/* eslint-disable unicorn/prefer-https -- this aspect detects insecure http:// URLs, so they are its data */
 import {
   type AuditAspect,
   type AuditContext,
