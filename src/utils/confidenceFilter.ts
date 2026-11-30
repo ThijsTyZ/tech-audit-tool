@@ -1,3 +1,4 @@
+import { isDisputedByConsensus } from '../core/AiConsensus';
 import { type AspectResult, type AuditResult, type Confidence } from '../types';
 
 /**
@@ -31,7 +32,8 @@ export interface ConfidenceFilterResult {
 }
 
 /**
- * Drops issues whose (effective) confidence is below `minConfidence`. A
+ * Drops issues whose (effective) confidence is below `minConfidence`, except findings a second
+ * model disputed (`ai.consensus`), which are always reported. A
  * threshold of `low` is a no-op, so the result is returned unchanged. Scores are
  * not recalculated — they reflect overall code quality, not the visible issue
  * count (mirroring baseline suppression and level filtering).
@@ -50,7 +52,11 @@ export function filterResultsByConfidence(
   const filteredAspects: ReadonlyArray<AspectResult> = result.aspects.map(
     (aspect): AspectResult => {
       const keptIssues = aspect.issues.filter((issue) => {
-        const isKept = confidenceRank(resolveConfidence(issue.confidence)) >= threshold;
+        // A disputed finding has low confidence only to keep it out of the gate; it is still
+        // reported, so the confidence gate does not hide it.
+        const isKept =
+          isDisputedByConsensus(issue) ||
+          confidenceRank(resolveConfidence(issue.confidence)) >= threshold;
         if (!isKept) {
           suppressedCount++;
         }

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import { formatConsensusNote } from '../../core/AiConsensus';
 import { reportGenerator } from '../../core/ReportGenerator';
 import {
   type AuditConfig,
@@ -7,6 +8,7 @@ import {
   type AuditResult,
   type Confidence,
   type FixSuggestion,
+  type IssueConsensus,
   type Severity,
   type SkippedAspect,
 } from '../../types';
@@ -314,6 +316,15 @@ function formatCodeContextLines(issue: AuditIssue): Array<string> {
   return [];
 }
 
+/** The second model's verdict with its AI-written reason (and configured name) sanitised. */
+function sanitizeConsensus(consensus: IssueConsensus): IssueConsensus {
+  return {
+    ...consensus,
+    verifier: sanitizeCommentText(consensus.verifier),
+    ...(consensus.reason === undefined ? {} : { reason: sanitizeCommentText(consensus.reason) }),
+  };
+}
+
 /**
  * A copy of the result whose aspect and issue text (AI output, or quotes of PR-controlled
  * content) is sanitised, for building the Markdown report that is posted to the PR. Fields are
@@ -334,6 +345,9 @@ export function sanitizeResultForComment(result: AuditResult): AuditResult {
           message: text.message,
           ...(text.details === undefined ? {} : { details: text.details }),
           ...(text.recommendation === undefined ? {} : { recommendation: text.recommendation }),
+          ...(issue.consensus === undefined
+            ? {}
+            : { consensus: sanitizeConsensus(issue.consensus) }),
         };
       }),
     })),
@@ -348,7 +362,8 @@ export function formatInlineCommentBody(
   fingerprint?: string,
 ): string {
   const emoji = severityEmoji[issue.severity];
-  const confidence = formatConfidenceSuffix(issue.confidence);
+  // The verifier's reason is AI text, so it is sanitised like the issue text.
+  const confidence = `${formatConfidenceSuffix(issue.confidence)}${sanitizeCommentText(formatConsensusNote(issue))}`;
   const location = formatLocation(issue);
   const text = sanitizeIssueText(issue);
   const header =
@@ -394,7 +409,8 @@ export function formatSummaryIssueBody(
   fingerprint?: string,
 ): string {
   const emoji = severityEmoji[issue.severity];
-  const confidence = formatConfidenceSuffix(issue.confidence);
+  // The verifier's reason is AI text, so it is sanitised like the issue text.
+  const confidence = `${formatConfidenceSuffix(issue.confidence)}${sanitizeCommentText(formatConsensusNote(issue))}`;
   const text = sanitizeIssueText(issue);
   const lines: Array<string> = [
     `### ${emoji} [${issue.severity.toUpperCase()}]${confidence} ${text.message}`,

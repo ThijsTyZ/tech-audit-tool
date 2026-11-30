@@ -6,6 +6,7 @@ import {
   type QualityDebt,
   type Severity,
 } from '../types';
+import { isDisputedByConsensus } from './AiConsensus';
 import { resolveConfidence } from '../utils/confidenceFilter';
 
 /**
@@ -58,6 +59,8 @@ export function computeQualityDebt(
   for (const result of results) {
     const category = aspectCategories.get(result.aspectId);
     for (const issue of result.issues) {
+      // A finding a second model disputed (`ai.consensus`) is reported but adds no debt.
+      if (isDisputedByConsensus(issue)) continue;
       const debt = issueDebt(issue.severity, issue.confidence);
       if (debt === 0) continue;
 

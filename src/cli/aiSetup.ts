@@ -16,6 +16,7 @@ import { GrokService } from '../services/GrokService';
 import { isOllamaAvailable, OllamaService } from '../services/OllamaService';
 import { OpenAiCompatibleService } from '../services/OpenAiCompatibleService';
 import { OpenAiService } from '../services/OpenAiService';
+import { type AiConsensusConfig } from '../types';
 
 function buildAiServiceForProvider(
   selectedProvider: string,
@@ -313,4 +314,47 @@ export function applyAiBatchMode(aiService: AiService | undefined, options: CliO
       'AI batch mode: AI calls go through the Message Batches API at half price; answers can take up to 24 hours.',
     ),
   );
+}
+
+/** The provider id of a configured AI service (`anthropic`, `azure-openai`, …), if known. */
+function providerOf(aiService: AiService): string | undefined {
+  return /^[a-z-]+/.exec(aiService.describeConfiguration?.() ?? '')?.[0];
+}
+
+/**
+ * Builds the second model for `ai.consensus`: the configured provider (or the audit's own),
+ * with the configured model. Returns undefined, with a warning, when there is no audit AI
+ * service or the provider has no credentials; qualifying findings then gate as they would
+ * without consensus.
+ */
+export function createConsensusVerifier(
+  consensus: AiConsensusConfig | undefined,
+  aiService: AiService | undefined,
+  options: CliOptions,
+): AiService | undefined {
+  if (consensus === undefined) return undefined;
+  if (aiService === undefined) {
+    console.warn(chalk.yellow('Warning: ai.consensus has no effect without an AI provider.'));
+    return undefined;
+  }
+  const provider = consensus.provider ?? providerOf(aiService);
+  const verifier =
+    provider === undefined ? undefined : buildAiServiceForProvider(provider, options);
+  if (verifier === undefined) {
+    console.warn(
+      chalk.yellow(
+        `Warning: ai.consensus could not set up the "${provider ?? 'unknown'}" provider (missing credentials?); AI findings are not verified by a second model.`,
+      ),
+    );
+    return undefined;
+  }
+  if (consensus.model !== undefined) verifier.setModel(consensus.model);
+  if (consensus.provider === undefined && consensus.model === undefined) {
+    console.warn(
+      chalk.yellow(
+        'Warning: ai.consensus sets neither a provider nor a model, so the same model verifies its own findings. Set ai.consensus.model or ai.consensus.provider for an independent second opinion.',
+      ),
+    );
+  }
+  return verifier;
 }

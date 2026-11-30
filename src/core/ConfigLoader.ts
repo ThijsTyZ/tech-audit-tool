@@ -2,6 +2,8 @@ import path from 'node:path';
 
 import { mergeConfigWithProfile } from '../config/profiles';
 import {
+  type AiConfig,
+  type AiConsensusConfig,
   type AiCostConfig,
   type AiModelPrice,
   type AuditCategory,
@@ -724,6 +726,8 @@ function validateDiffAwareConfig(
   return config.diffAware;
 }
 
+const validSeverityLevels = new Set<Severity>(['info', 'low', 'medium', 'high', 'critical']);
+
 function validateOptionalString(
   value: unknown,
   fieldName: string,
@@ -1050,6 +1054,60 @@ function validateAiCostConfig(config: AuditConfig, configPath: string): AiCostCo
   return Object.keys(sanitized).length === 0 ? undefined : sanitized;
 }
 
+function validateAiConsensusConfig(
+  rawConsensus: unknown,
+  configPath: string,
+): AiConsensusConfig | undefined {
+  if (rawConsensus === undefined) return undefined;
+  if (!isPlainObject(rawConsensus)) {
+    console.warn(
+      `Warning: Invalid value for "ai.consensus" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  const provider = validateOptionalString(
+    rawConsensus['provider'],
+    'ai.consensus.provider',
+    configPath,
+  );
+  const model = validateOptionalString(rawConsensus['model'], 'ai.consensus.model', configPath);
+  const rawSeverities = rawConsensus['severities'];
+  let severities: ReadonlyArray<Severity> | undefined;
+  if (
+    Array.isArray(rawSeverities) &&
+    rawSeverities.length > 0 &&
+    rawSeverities.every(
+      (severity): severity is Severity =>
+        typeof severity === 'string' && validSeverityLevels.has(severity as Severity),
+    )
+  ) {
+    severities = rawSeverities;
+  } else if (rawSeverities !== undefined) {
+    console.warn(
+      `Warning: Invalid value for "ai.consensus.severities" in ${configPath}. ` +
+        `Expected a non-empty array of info, low, medium, high, critical. Using ["critical"].`,
+    );
+  }
+
+  return {
+    ...(provider === undefined ? {} : { provider }),
+    ...(model === undefined ? {} : { model }),
+    ...(severities === undefined ? {} : { severities }),
+  };
+}
+
+function validateAiConfig(config: AuditConfig, configPath: string): AiConfig | undefined {
+  const rawAi: unknown = config.ai;
+  if (rawAi === undefined) return undefined;
+  if (!isPlainObject(rawAi)) {
+    console.warn(`Warning: Invalid value for "ai" in ${configPath}. Expected an object. Ignoring.`);
+    return undefined;
+  }
+  const consensus = validateAiConsensusConfig(rawAi['consensus'], configPath);
+  return consensus === undefined ? undefined : { consensus };
+}
+
 function validateTechDebtConfig(
   config: AuditConfig,
   configPath: string,
@@ -1089,8 +1147,6 @@ function validateTechDebtConfig(
 
   return Object.keys(sanitized).length === 0 ? undefined : sanitized;
 }
-
-const validSeverityLevels = new Set<Severity>(['info', 'low', 'medium', 'high', 'critical']);
 
 function validateOptionalStringArray(
   value: unknown,
@@ -1242,6 +1298,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedBundleBudget = validateBundleBudgetConfig(config, configPath);
   const sanitizedTechDebt = validateTechDebtConfig(config, configPath);
   const sanitizedAiCost = validateAiCostConfig(config, configPath);
+  const sanitizedAi = validateAiConfig(config, configPath);
   const sanitizedRemediation = validateRemediationConfig(config, configPath);
   const sanitizedPlugins = validateOptionalStringArray(config.plugins, 'plugins', configPath);
   const sanitizedCustomRules = validateCustomRules(config.customRules, configPath);
@@ -1267,6 +1324,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     sanitizedBundleBudget !== config.bundleBudget ||
     sanitizedTechDebt !== config.techDebt ||
     sanitizedAiCost !== config.aiCost ||
+    sanitizedAi !== config.ai ||
     sanitizedRemediation !== config.remediation ||
     sanitizedPlugins !== config.plugins ||
     sanitizedCustomRules !== config.customRules;
@@ -1299,7 +1357,11 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedTechDebt === undefined ? {} : { techDebt: sanitizedTechDebt }),
     ...(sanitizedAiCost === undefined ? {} : { aiCost: sanitizedAiCost }),
     ...(sanitizedRemediation === undefined ? {} : { remediation: sanitizedRemediation }),
-    ...definedOnly({ plugins: sanitizedPlugins, customRules: sanitizedCustomRules }),
+    ...definedOnly({
+      ai: sanitizedAi,
+      plugins: sanitizedPlugins,
+      customRules: sanitizedCustomRules,
+    }),
   };
 }
 
