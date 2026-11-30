@@ -1,3 +1,4 @@
+import { withAiService } from './AspectProfiler';
 import { type AiGenerationOptions, type AiService } from '../services/AiService';
 import { type AuditContext } from '../types';
 import { toRelativePosixPath } from '../utils/fileFilters';
@@ -181,4 +182,19 @@ export function withSharedAiContext(
       return aiService.getAvailableModels();
     },
   };
+}
+
+/**
+ * The context the aspects of a run see: every AI aspect gets the same project overview first,
+ * so the provider can cache it. Unchanged without an AI service or when
+ * `aiCost.shouldShareProjectContext` is false. The audit and the eval both run aspects
+ * through this, so the eval measures the prompts the audit sends.
+ */
+export function withSharedProjectContext(context: AuditContext): AuditContext {
+  if (context.aiService === undefined || context.config.aiCost?.shouldShareProjectContext === false)
+    return context;
+  return withAiService(
+    context,
+    withSharedAiContext(context.aiService, () => buildAiProjectContext(context)),
+  );
 }

@@ -32,32 +32,32 @@ export const sharedPromptSources: ReadonlyArray<string> = [
 ];
 
 export const aiPromptVersions: Readonly<Record<string, AiPromptVersion>> = {
-  'ai-readiness': { version: 1, module: 'aiReadinessPrompt.ts', fingerprint: '7944c9f43379ba48' },
+  'ai-readiness': { version: 1, module: 'aiReadinessPrompt.ts', fingerprint: 'b5856ea083e9c94e' },
   'architecture-analysis': {
     version: 1,
     module: 'architecturePrompt.ts',
-    fingerprint: 'fc90e59c69ea6967',
+    fingerprint: '985631f7fd8f29e2',
   },
   'commit-message-quality': {
     version: 1,
     module: 'commitMessageQualityPrompt.ts',
-    fingerprint: '6b56960e8de7423b',
+    fingerprint: 'b16f158385424270',
   },
-  documentation: { version: 1, module: 'documentationPrompt.ts', fingerprint: '4f2b79f2d2809b1b' },
+  documentation: { version: 1, module: 'documentationPrompt.ts', fingerprint: '803d597473e21795' },
   'naming-analysis': {
     version: 1,
     module: 'namingAnalysisPrompt.ts',
-    fingerprint: 'f9566802630c2f62',
+    fingerprint: '6e9da839f246cea2',
   },
   'onboarding-readiness': {
     version: 1,
     module: 'onboardingReadinessPrompt.ts',
-    fingerprint: '44f5b5798b374e51',
+    fingerprint: 'c4459c2dfaa9b6a9',
   },
   'pr-description': {
     version: 1,
     module: 'prDescriptionPrompt.ts',
-    fingerprint: '295004bc94cde643',
+    fingerprint: 'ba6d8c026e0ea3ac',
   },
 };
 

@@ -9,11 +9,12 @@ import { type EvalFixture } from './evalCorpus';
 import { type FixtureMatchResult, type ReportedIssue, matchFixtureIssues } from './evalScoring';
 import { ModelRecorder } from './modelRecorder';
 import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
+import { withSharedProjectContext } from '../core/aiProjectContext';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
 import { classifyIssue, loadChangedLineRanges } from '../core/DiffAwareness';
 import { type AiService } from '../services/AiService';
-import { type AspectId, type AuditIssue } from '../types';
+import { type AspectId, type AuditContext, type AuditIssue } from '../types';
 
 export interface EvalRunOptions {
   readonly aiService?: AiService;
@@ -89,7 +90,7 @@ async function createPullRequestRepository(
 /** Marks each PR-mode finding as on changed or untouched code, as the diff-aware gate sees it. */
 async function classifyFindings(
   reported: ReadonlyArray<ReportedIssue>,
-  context: FileSystemAuditContext,
+  context: AuditContext,
 ): Promise<ReadonlyArray<ReportedIssue>> {
   const ranges = await loadChangedLineRanges(context);
   return reported.map((finding) => ({
@@ -152,7 +153,7 @@ function resolveAspect(
 
 async function runAspect(
   metadata: AspectMetadata,
-  context: FileSystemAuditContext,
+  context: AuditContext,
 ): Promise<ReadonlyArray<ReportedIssue>> {
   try {
     const result = await metadata.create().run(context);
@@ -208,14 +209,17 @@ export async function runFixture(
     const config = await loadConfig(projectRoot);
     const recorder =
       options.aiService === undefined ? undefined : new ModelRecorder(options.aiService);
-    const context = new FileSystemAuditContext(
-      projectRoot,
-      files,
-      undefined,
-      recorder?.service,
-      projectRoot,
-      config,
-      baseDirectory === undefined ? undefined : pullRequestBaseBranch,
+    // The same shared project context as an audit, so the eval runs the prompts it sends.
+    const context = withSharedProjectContext(
+      new FileSystemAuditContext(
+        projectRoot,
+        files,
+        undefined,
+        recorder?.service,
+        projectRoot,
+        config,
+        baseDirectory === undefined ? undefined : pullRequestBaseBranch,
+      ),
     );
 
     const reported: Array<ReportedIssue> = [];
