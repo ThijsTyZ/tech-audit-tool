@@ -213,6 +213,15 @@ describe('embedding store persistence', () => {
     expect(Object.keys(partial?.entries ?? {})).toEqual(['src/a.ts']);
   });
 
+  it('creates the directory of a nested store path', async () => {
+    const storePath = path.join(directory, '.cache', 'nested', embeddingStoreFileName);
+    const store = { version: 1, providerId: 'test:model', entries: {} } as const;
+
+    await saveEmbeddingStore(storePath, store);
+
+    expect(await loadEmbeddingStore(storePath)).toEqual(store);
+  });
+
   it('writes the store only when something changed', async () => {
     const storePath = path.join(directory, embeddingStoreFileName);
     const provider = createProvider();

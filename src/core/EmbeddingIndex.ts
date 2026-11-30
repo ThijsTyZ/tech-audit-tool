@@ -86,7 +86,9 @@ export async function loadEmbeddingStore(filePath: string): Promise<EmbeddingSto
   return { version: 1, providerId, entries: validEntries };
 }
 
+/** Writes the store, creating its directory (a nested `cache.path`) when needed. */
 export async function saveEmbeddingStore(filePath: string, store: EmbeddingStore): Promise<void> {
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
   await fs.writeFile(filePath, `${JSON.stringify(store)}\n`, 'utf8');
 }
 
