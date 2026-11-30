@@ -7,12 +7,14 @@ import { promisify } from 'node:util';
 
 import { type EvalFixture } from './evalCorpus';
 import { type FixtureMatchResult, type ReportedIssue, matchFixtureIssues } from './evalScoring';
+import { ModelRecorder } from './modelRecorder';
 import { type AspectMetadata, getAvailableAspects } from '../config/aspects';
+import { withSharedProjectContext } from '../core/aiProjectContext';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { loadConfig } from '../core/ConfigLoader';
 import { classifyIssue, loadChangedLineRanges } from '../core/DiffAwareness';
 import { type AiService } from '../services/AiService';
-import { type AspectId, type AuditIssue } from '../types';
+import { type AspectId, type AuditContext, type AuditIssue } from '../types';
 
 export interface EvalRunOptions {
   readonly aiService?: AiService;
@@ -23,6 +25,8 @@ export interface EvalRunOptions {
 
 export interface FixtureRunResult extends FixtureMatchResult {
   readonly fixture: string;
+  /** AI mode: the models that answered each aspect's calls, keyed like `countsByAspect`. */
+  readonly modelsByAspect?: ReadonlyMap<AspectId, ReadonlyArray<string>>;
 }
 
 const execFileAsync = promisify(execFile);
@@ -86,7 +90,7 @@ async function createPullRequestRepository(
 /** Marks each PR-mode finding as on changed or untouched code, as the diff-aware gate sees it. */
 async function classifyFindings(
   reported: ReadonlyArray<ReportedIssue>,
-  context: FileSystemAuditContext,
+  context: AuditContext,
 ): Promise<ReadonlyArray<ReportedIssue>> {
   const ranges = await loadChangedLineRanges(context);
   return reported.map((finding) => ({
@@ -149,7 +153,7 @@ function resolveAspect(
 
 async function runAspect(
   metadata: AspectMetadata,
-  context: FileSystemAuditContext,
+  context: AuditContext,
 ): Promise<ReadonlyArray<ReportedIssue>> {
   try {
     const result = await metadata.create().run(context);
@@ -203,18 +207,24 @@ export async function runFixture(
       dot: true,
     });
     const config = await loadConfig(projectRoot);
-    const context = new FileSystemAuditContext(
-      projectRoot,
-      files,
-      undefined,
-      options.aiService,
-      projectRoot,
-      config,
-      baseDirectory === undefined ? undefined : pullRequestBaseBranch,
+    const recorder =
+      options.aiService === undefined ? undefined : new ModelRecorder(options.aiService);
+    // The same shared project context as an audit, so the eval runs the prompts it sends.
+    const context = withSharedProjectContext(
+      new FileSystemAuditContext(
+        projectRoot,
+        files,
+        undefined,
+        recorder?.service,
+        projectRoot,
+        config,
+        baseDirectory === undefined ? undefined : pullRequestBaseBranch,
+      ),
     );
 
     const reported: Array<ReportedIssue> = [];
     for (const aspect of aspects) {
+      recorder?.startAspect(aspect.id);
       reported.push(...(await runAspect(aspect, context)));
     }
 
@@ -229,9 +239,15 @@ export async function runFixture(
       options.lineTolerance,
       fixture.issues.length === 0,
     );
+    const toKey =
+      baseDirectory === undefined ? (aspect: AspectId): AspectId => aspect : toPullRequestKey;
+    const modelsByAspect = new Map(
+      [...(recorder?.models() ?? [])].map(([aspect, models]) => [toKey(aspect), models]),
+    );
     return {
       fixture: fixture.name,
       ...(baseDirectory === undefined ? result : withPullRequestKeys(result)),
+      ...(recorder === undefined ? {} : { modelsByAspect }),
     };
   } finally {
     await rm(workDirectory, { recursive: true, force: true });

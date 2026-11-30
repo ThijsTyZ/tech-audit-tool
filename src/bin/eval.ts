@@ -10,6 +10,7 @@ import { loadEvalFixtures } from '../eval/evalCorpus';
 import { type FixtureRunResult, runEvalCorpus } from '../eval/evalRunner';
 import {
   type AspectMetrics,
+  type EvalAiRunInfo,
   type EvalBaseline,
   type UnmatchedIssue,
   buildBaseline,
@@ -22,6 +23,13 @@ import {
   mergeAspectCounts,
   parseBaseline,
 } from '../eval/evalScoring';
+import {
+  type PromptVersionDelta,
+  collectPromptVersions,
+  comparePromptVersions,
+  formatPromptVersionDeltas,
+  formatPromptVersionDeltasMarkdown,
+} from '../eval/promptVersionDelta';
 import { type AiService } from '../services/AiService';
 import { type AspectId } from '../types';
 import { toolVersion } from '../version';
@@ -97,6 +105,7 @@ function printMismatches(results: ReadonlyArray<FixtureRunResult>): void {
 async function writeJobSummary(
   metrics: ReadonlyMap<AspectId, AspectMetrics>,
   isAiMode: boolean,
+  promptDeltas: ReadonlyArray<PromptVersionDelta>,
 ): Promise<void> {
   const summaryPath = process.env['GITHUB_STEP_SUMMARY'];
   if (summaryPath === undefined || summaryPath === '') return;
@@ -112,6 +121,14 @@ async function writeJobSummary(
     '',
     formatMetricsMarkdown(metrics),
     '',
+    ...(promptDeltas.length === 0
+      ? []
+      : [
+          '### Prompt versions vs. baseline',
+          '',
+          formatPromptVersionDeltasMarkdown(promptDeltas),
+          '',
+        ]),
   ];
   await appendFile(summaryPath, `${lines.join('\n')}\n`, 'utf8');
 }
@@ -123,13 +140,13 @@ async function resolveAiService(options: EvalCliOptions): Promise<AiService | un
   return aiService;
 }
 
-async function compareWithBaseline(
+function compareWithBaseline(
+  baseline: EvalBaseline | undefined,
   baselinePath: string,
   metrics: ReadonlyMap<AspectId, AspectMetrics>,
   isAspectSubset: boolean,
   log: (message: string) => void,
-): Promise<void> {
-  const baseline = await readBaseline(baselinePath);
+): void {
   if (baseline === undefined) {
     log(
       chalk.yellow(`\nNo baseline at ${baselinePath}; run with --update-baseline to create one.`),
@@ -162,6 +179,48 @@ async function compareWithBaseline(
     log(
       chalk.cyan(
         `Improved: ${improvements.join(', ')}. Run with --update-baseline to lock in the gain.`,
+      ),
+    );
+  }
+}
+
+/** The prompt versions and answering models of an AI-mode run, merged over all fixtures. */
+function collectAiRunInfo(
+  results: ReadonlyArray<FixtureRunResult>,
+  metrics: ReadonlyMap<AspectId, AspectMetrics>,
+): EvalAiRunInfo {
+  const modelsByAspect = new Map<string, Set<string>>();
+  for (const result of results) {
+    for (const [aspect, models] of result.modelsByAspect ?? []) {
+      const merged = modelsByAspect.get(aspect) ?? new Set<string>();
+      for (const model of models) merged.add(model);
+      modelsByAspect.set(aspect, merged);
+    }
+  }
+  return {
+    promptVersions: collectPromptVersions(metrics.keys()),
+    models: Object.fromEntries(
+      [...modelsByAspect]
+        .toSorted(([first], [second]) => first.localeCompare(second))
+        .map(([aspect, models]) => [
+          aspect,
+          [...models].toSorted((first, second) => first.localeCompare(second)),
+        ]),
+    ),
+  };
+}
+
+/** Prints how each versioned AI aspect moved since the baseline, per prompt version. */
+function reportPromptVersionDeltas(
+  deltas: ReadonlyArray<PromptVersionDelta>,
+  log: (message: string) => void,
+): void {
+  if (deltas.length === 0) return;
+  log(`\nPrompt versions vs. baseline:\n${formatPromptVersionDeltas(deltas)}`);
+  if (deltas.some((delta) => !delta.isComparable)) {
+    log(
+      chalk.yellow(
+        'A different (or unrecorded) model answered than in the baseline: those deltas do not measure the prompt alone.',
       ),
     );
   }
@@ -211,7 +270,15 @@ async function runEval(options: EvalCliOptions): Promise<void> {
   const metrics = new Map<AspectId, AspectMetrics>(
     [...merged.entries()].map(([aspect, counts]) => [aspect, computeMetrics(counts)]),
   );
-  const current = buildBaseline(isAiMode ? 'ai' : 'static', metrics);
+  const current = isAiMode
+    ? buildBaseline('ai', metrics, collectAiRunInfo(results, metrics))
+    : buildBaseline('static', metrics);
+  const baseline = await readBaseline(baselinePath);
+  // Over a --fixture subset the metrics are not comparable with the full-corpus baseline.
+  const promptDeltas =
+    baseline === undefined || fixtureFilter !== undefined
+      ? []
+      : comparePromptVersions(baseline, current);
 
   if (isJsonOutput) {
     console.log(JSON.stringify({ ...current, fixtures: results.map((result) => result.fixture) }));
@@ -219,7 +286,8 @@ async function runEval(options: EvalCliOptions): Promise<void> {
     console.log(`\n${formatMetricsTable(metrics)}`);
     if (options.verbose === true) printMismatches(results);
   }
-  await writeJobSummary(metrics, isAiMode);
+  reportPromptVersionDeltas(promptDeltas, log);
+  await writeJobSummary(metrics, isAiMode, promptDeltas);
 
   if (options.updateBaseline === true) {
     await mkdir(path.dirname(baselinePath), { recursive: true });
@@ -233,7 +301,7 @@ async function runEval(options: EvalCliOptions): Promise<void> {
     log(chalk.yellow('\nBaseline comparison skipped for a --fixture run.'));
     return;
   }
-  await compareWithBaseline(baselinePath, metrics, aspectFilter !== undefined, log);
+  compareWithBaseline(baseline, baselinePath, metrics, aspectFilter !== undefined, log);
   if (process.exitCode === 1 && options.verbose !== true && !isJsonOutput) {
     log('Re-run with --verbose to list mismatches.');
   }

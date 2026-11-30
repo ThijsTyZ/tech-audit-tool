@@ -2057,6 +2057,34 @@ required AI) must have a fixture; `src/eval/evalCoverage.consistency.test.ts` fa
 add a fixture, create the directory, run `npm run eval -- --verbose --fixture <name>` to check the
 matches, then refresh the baseline with `--update-baseline` and commit both.
 
+**Versioned AI prompts.** Each AI aspect keeps its prompts in one module in `src/prompts/`, and
+`src/prompts/promptVersions.ts` records a version and a fingerprint per aspect: a hash of that
+module plus the shared prompt sources every AI prompt includes (the untrusted-data policy and PR
+preamble in `src/utils/promptContext.ts`, the project context in `src/core/aiProjectContext.ts`).
+`src/prompts/promptVersions.consistency.test.ts` fails when one of them changes without the
+fingerprint being updated, so no prompt changes unnoticed. The prompt version is
+part of the result-cache key, so a new prompt re-runs its aspect.
+
+An AI-mode run records, per aspect, the prompt version and the model that answered in
+`eval/baseline.ai.json`, and prints how each AI aspect moved since that baseline:
+
+```text
+Prompt versions vs. baseline:
+Aspect           Prompt   Precision Δ  Recall Δ  F1 Δ   Model
+---------------  -------  -----------  --------  -----  ---------------
+documentation    v1 → v2  +0.25        +0.50     +0.36  claude-opus-5-5
+naming-analysis  v1       0.00         0.00      0.00   claude-opus-5-5
+```
+
+A delta between prompt versions only says something about the prompt when the same model
+answered; the row is marked `(not comparable)` unless one and the same model answered every call
+on both sides.
+
+**Every PR that changes a prompt** raises that aspect's version in `promptVersions.ts`, updates its
+fingerprint, and includes this table from `npm run eval -- --ai` (run against the committed
+`eval/baseline.ai.json` with the same model). A change that leaves the prompt text unchanged (a
+refactor, a comment) only updates the fingerprint.
+
 ### Output Formats
 
 The audit tool supports three output formats:

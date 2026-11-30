@@ -333,6 +333,26 @@ describe('parseBaseline', () => {
     expect(parseBaseline(structuredClone(baseline))).toEqual(baseline);
   });
 
+  it('round-trips the prompt versions and models of an AI run', () => {
+    const baseline = buildBaseline('ai', new Map([[secrets, metrics(1, 1)]]), {
+      promptVersions: { secrets: 2 },
+      models: { secrets: ['claude-opus-5-5'] },
+    });
+
+    expect(parseBaseline(structuredClone(baseline))).toEqual(baseline);
+  });
+
+  it('drops malformed prompt versions and models instead of trusting them', () => {
+    const parsed = parseBaseline({
+      mode: 'ai',
+      aspects: { secrets: metrics(1, 1) },
+      promptVersions: { secrets: 'two' },
+      models: { secrets: 'claude-opus-5-5' },
+    });
+
+    expect(parsed).toEqual({ mode: 'ai', aspects: { secrets: metrics(1, 1) } });
+  });
+
   it.each([
     ['null', null],
     ['an unknown mode', { mode: 'fast', aspects: {} }],
