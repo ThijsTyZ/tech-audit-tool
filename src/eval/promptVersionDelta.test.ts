@@ -80,6 +80,22 @@ describe('comparePromptVersions', () => {
     );
   });
 
+  it('marks a delta as not comparable when several models answered, even the same set', () => {
+    const mixedModels = ['claude-opus-5-5', 'claude-sonnet-5-5'];
+    const mixedBaseline: EvalBaseline = {
+      ...baseline,
+      models: { documentation: mixedModels },
+    };
+    const current: EvalBaseline = {
+      mode: 'ai',
+      aspects: { documentation: metricsWith(0.75, 1) },
+      promptVersions: { documentation: 2 },
+      models: { documentation: mixedModels },
+    };
+
+    expect(comparePromptVersions(mixedBaseline, current)[0]?.isComparable).toBe(false);
+  });
+
   it('handles a baseline written before prompt versioning', () => {
     const olderBaseline: EvalBaseline = {
       mode: 'ai',

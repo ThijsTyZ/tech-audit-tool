@@ -61,7 +61,7 @@ Pre-push (all files): format:check + type-check + eslint
 
 **Aspect registry** (`src/config/aspects.ts`): Maps aspect IDs to metadata including `isPrRelevant` flag for PR mode filtering. `src/config/aspectRegistry.consistency.test.ts` fails when a registered aspect is missing from the README list, lacks a co-located test, or the README intro count ("ships N audit aspects") is out of date.
 
-**AI prompts** (`src/prompts/`): one module per AI aspect holding its prompts; `promptVersions.ts` records each aspect's prompt version and the module's fingerprint, and `promptVersions.consistency.test.ts` fails when a prompt module changes without updating it. A prompt text change raises the version and puts the `npm run eval -- --ai` delta in the PR.
+**AI prompts** (`src/prompts/`): one module per AI aspect holding its prompts; `promptVersions.ts` records each aspect's prompt version and a fingerprint of its module plus the shared prompt sources (`utils/promptContext.ts`, `core/aiProjectContext.ts`), and `promptVersions.consistency.test.ts` fails when one of them changes without updating it. A prompt text change raises the version and puts the `npm run eval -- --ai` delta in the PR.
 
 **Services** (`src/services/`): `AiService` interface with `AnthropicService` and `OpenAiService` implementations. AI is optional — aspects degrade gracefully when unavailable.
 

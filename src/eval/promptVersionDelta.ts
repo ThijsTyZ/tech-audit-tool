@@ -16,8 +16,9 @@ export interface PromptVersionDelta {
   readonly baselineModels: ReadonlyArray<string>;
   readonly currentModels: ReadonlyArray<string>;
   /**
-   * Whether the same models answered on both sides. A delta between prompt versions only says
-   * something about the prompt when the model is the same.
+   * Whether one and the same model answered every call on both sides. A delta between prompt
+   * versions only says something about the prompt when the model is the same; with several
+   * models on a side, the recorded sets cannot tell which model answered which fixture.
    */
   readonly isComparable: boolean;
 }
@@ -40,10 +41,12 @@ export function collectPromptVersions(
   return versions;
 }
 
-function haveSameModels(first: ReadonlyArray<string>, second: ReadonlyArray<string>): boolean {
-  if (first.length === 0 || second.length === 0) return false;
-  const firstSet = new Set(first);
-  return firstSet.size === new Set(second).size && second.every((model) => firstSet.has(model));
+/**
+ * The models are recorded per aspect, not per fixture or call, so only a single model on both
+ * sides proves that the same model answered everything; mixed models are never comparable.
+ */
+function haveSameSingleModel(first: ReadonlyArray<string>, second: ReadonlyArray<string>): boolean {
+  return first.length === 1 && second.length === 1 && first[0] === second[0];
 }
 
 /**
@@ -74,7 +77,7 @@ export function comparePromptVersions(
           f1Delta: previous === undefined ? undefined : currentMetrics.f1 - previous.f1,
           baselineModels,
           currentModels,
-          isComparable: haveSameModels(baselineModels, currentModels),
+          isComparable: haveSameSingleModel(baselineModels, currentModels),
         },
       ];
     });
