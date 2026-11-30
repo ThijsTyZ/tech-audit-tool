@@ -27,11 +27,32 @@ describe('AI prompts use the untrusted-data helper', () => {
     expect(aiCallers.length).toBeGreaterThanOrEqual(8);
   });
 
-  it.each(aiCallers)('%s wraps audited content and adds the policy', (file) => {
+  /** The file's source plus that of the prompt modules (`src/prompts/`) it imports. */
+  const sourceWithPrompts = (file: string): string => {
     const source = fs.readFileSync(path.join(repositoryRoot, file), 'utf8');
+    const promptModules = [...source.matchAll(/from '((?:\.\.\/)+prompts\/\w+)'/g)].map(
+      ([, specifier = '']) =>
+        path.resolve(path.dirname(path.join(repositoryRoot, file)), `${specifier}.ts`),
+    );
+    return [source, ...promptModules.map((module) => fs.readFileSync(module, 'utf8'))].join('\n');
+  };
+
+  it.each(aiCallers)('%s wraps audited content and adds the policy', (file) => {
+    const source = sourceWithPrompts(file);
 
     expect(source).toContain('wrapUntrustedData(');
     // A runChunkedAiAnalysis caller passes a system prompt built at module level.
+    expect(source).toContain('withUntrustedDataPolicy(');
+  });
+
+  it.each(
+    fs
+      .readdirSync(path.join(repositoryRoot, 'src/prompts'))
+      .filter((file) => file.endsWith('Prompt.ts')),
+  )('prompt module %s wraps audited content and adds the policy', (file) => {
+    const source = fs.readFileSync(path.join(repositoryRoot, 'src/prompts', file), 'utf8');
+
+    expect(source).toContain('wrapUntrustedData(');
     expect(source).toContain('withUntrustedDataPolicy(');
   });
 });

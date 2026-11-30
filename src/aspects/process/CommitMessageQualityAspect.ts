@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
 import {
+  buildCommitMessageQualityPrompt,
+  commitMessageQualitySystemPrompt,
+} from '../../prompts/commitMessageQualityPrompt';
+import {
   type AiAnalysisCoverage,
   type AspectCacheInput,
   type AspectId,
@@ -11,7 +15,6 @@ import {
   type Severity,
 } from '../../types';
 import { coverageOf, requestAiJson, scoreSchema } from '../../utils/aiStructuredResponse';
-import { withUntrustedDataPolicy, wrapUntrustedData } from '../../utils/promptContext';
 import { trimTrailing } from '../../utils/trimTrailing';
 
 /** How many commits to pull from history when not reviewing a specific PR. */
@@ -143,26 +146,6 @@ function formatExamples(commits: ReadonlyArray<string>): string {
   const shown = commits.slice(0, 3).map((commit) => `"${commit}"`);
   const remaining = commits.length - shown.length;
   return remaining > 0 ? `${shown.join(', ')} and ${remaining.toString()} more` : shown.join(', ');
-}
-
-function buildAiPrompt(commits: ReadonlyArray<string>, diffExcerpt: string): string {
-  return `You are a meticulous code reviewer assessing whether commit messages meaningfully describe the code changes in a pull request.
-
-Commit messages in this PR (newest first):
-${wrapUntrustedData('commit messages', commits.map((commit) => `- ${commit}`).join('\n'))}
-
-Actual changes in this PR (diff, possibly truncated):
-${wrapUntrustedData('pull request diff', diffExcerpt)}
-
-Judge whether the commit messages, taken together, meaningfully and accurately describe what changed in the diff. Flag messages that are generic, misleading, or omit significant changes (e.g. "fix stuff" for a PR that adds a new feature, or a message that claims one change while the diff shows something else). Do not penalize concise messages that are still accurate and specific.
-
-Output a JSON object with this exact format:
-{
-  "score": <number 0-100, 100 = messages accurately and specifically describe the diff>,
-  "issue": "<short description of the problem, or empty string if the messages are good>",
-  "recommendation": "<how to improve the commit messages, or empty string if none needed>"
-}
-Only report a genuine mismatch between the messages and the diff. If the messages are accurate and reasonably descriptive, return a high score and empty issue/recommendation.`;
 }
 
 export class CommitMessageQualityAspect implements AuditAspect {
@@ -298,10 +281,8 @@ export class CommitMessageQualityAspect implements AuditAspect {
     try {
       const diffExcerpt = diff.slice(0, maxAiDiffLength);
       const response = await requestAiJson(context.aiService, {
-        prompt: buildAiPrompt(commits, diffExcerpt),
-        systemPrompt: withUntrustedDataPolicy(
-          'You are an automated code analysis tool. Output only valid JSON. No markdown code blocks.',
-        ),
+        prompt: buildCommitMessageQualityPrompt(commits, diffExcerpt),
+        systemPrompt: commitMessageQualitySystemPrompt,
         schema: commitJudgementSchema,
         schemaName: 'commit_message_judgement',
       });
