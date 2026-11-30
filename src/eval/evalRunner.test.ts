@@ -67,7 +67,14 @@ describe('evalRunner', () => {
       aiService,
     });
 
-    expect(aiService.generateWithUsage).toHaveBeenCalled();
+    // The same shared project context as an audit, so the eval runs the prompts it sends.
+    expect(aiService.generateWithUsage).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      expect.objectContaining({
+        sharedContext: expect.stringContaining('Project context') as unknown as string,
+      }),
+    );
     expect(result.modelsByAspect).toEqual(new Map([[documentation, ['claude-opus-5-5']]]));
   });
 
