@@ -547,7 +547,7 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@v4
-      - uses: ThijsTyZ/tech-audit-tool@v2.1.0 # x-release-please-version
+      - uses: ThijsTyZ/tech-audit-tool@v2.2.0 # x-release-please-version
         with:
           pr-url: ${{ github.event.pull_request.html_url }}
           fail-under: '70'

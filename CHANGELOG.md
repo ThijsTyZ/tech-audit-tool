@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.2.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v2.1.0...v2.2.0) (2026-11-30)
+
+
+### Features
+
+* prompt caching with a shared project context and an opt-in AI batch mode ([#375](https://github.com/ThijsTyZ/tech-audit-tool/issues/375)) ([3ee34d8](https://github.com/ThijsTyZ/tech-audit-tool/commit/3ee34d803ef6b7ad92a55f35f5d715b8a42f215d))
+* versioned AI prompts with per-version eval deltas ([4350fc5](https://github.com/ThijsTyZ/tech-audit-tool/commit/4350fc58694eb97dee7d5d5f7b02aa152534feb0))
+* versioned AI prompts with per-version eval deltas ([#377](https://github.com/ThijsTyZ/tech-audit-tool/issues/377)) ([7a0ac08](https://github.com/ThijsTyZ/tech-audit-tool/commit/7a0ac08871104d702892e5011072955b86a6f758))
+
+
+### Bug Fixes
+
+* address Copilot review feedback on prompt versioning ([68dd86b](https://github.com/ThijsTyZ/tech-audit-tool/commit/68dd86b92ee6641491cf79e3e62e03d7f0bd8607))
+* run eval fixtures with the shared project context ([25f92b7](https://github.com/ThijsTyZ/tech-audit-tool/commit/25f92b76abb8aba6807d7647e1b3050f17109771))
+
 ## [2.1.0](https://github.com/ThijsTyZ/tech-audit-tool/compare/v2.0.0...v2.1.0) (2026-11-27)
 
 
