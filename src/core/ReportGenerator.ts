@@ -11,6 +11,7 @@ import {
   type AuditCategory,
   type TechDebtEstimate,
 } from '../types';
+import { formatConsensusNote } from './AiConsensus';
 import { describeCacheReuse, formatCount, formatUsd } from './AiUsageTracker';
 import { type AspectDelta, type ScoreComparison } from './ScoreHistory';
 import { formatCost } from './TechDebt';
@@ -580,7 +581,9 @@ export const reportGenerator = {
   addIssueItem(lines: Array<string>, issue: AuditIssue): void {
     const icon = this.getSeverityIcon(issue.severity);
     const confidence = this.formatConfidenceBadge(issue.confidence);
-    lines.push(`- ${icon} **[${issue.severity.toUpperCase()}]**${confidence} ${issue.message}`);
+    lines.push(
+      `- ${icon} **[${issue.severity.toUpperCase()}]**${confidence} ${issue.message}${formatConsensusNote(issue)}`,
+    );
 
     if (issue.filePath) {
       const lineSuffix = issue.line === undefined ? '' : `:${issue.line.toString()}`;

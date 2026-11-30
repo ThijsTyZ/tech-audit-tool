@@ -3,7 +3,8 @@ import fastGlob from 'fast-glob';
 import ignore from 'ignore';
 import path from 'node:path';
 
-import { printAiUsageSummary } from '../cli/aiUsageSummary';
+import { createConsensusVerifier } from '../cli/aiSetup';
+import { printAiConsensusSummary, printAiUsageSummary } from '../cli/aiUsageSummary';
 import { filterAspectsByConfig } from '../cli/aspectSelection';
 import { postToAzureDevOps } from '../cli/azureDevOpsPullRequest';
 import { postToBitbucket } from '../cli/bitbucketPullRequest';
@@ -455,10 +456,23 @@ export async function auditProject(
     : undefined;
 
   const shouldProfileTimings = options.profileTimings === true;
+  const consensusVerifier = createConsensusVerifier(config.ai?.consensus, aiService, options);
+  const consensusSeverities = config.ai?.consensus?.severities;
   const initialResult = await runner.run(context, {
     ...(resultCache === undefined ? {} : { cache: resultCache }),
     ...(shouldProfileTimings ? { shouldProfileTimings } : {}),
+    ...(consensusVerifier === undefined
+      ? {}
+      : {
+          consensus: {
+            verifier: consensusVerifier,
+            ...(consensusSeverities === undefined ? {} : { severities: consensusSeverities }),
+          },
+        }),
   });
+  if (initialResult.aiConsensus !== undefined) {
+    printAiConsensusSummary(initialResult.aiConsensus);
+  }
   await resultCache?.save();
   if (initialResult.aiUsage !== undefined) {
     printAiUsageSummary(initialResult.aiUsage);
