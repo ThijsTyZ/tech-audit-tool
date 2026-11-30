@@ -139,9 +139,9 @@ export function getProjectHistoryEntry(projectPath: string): ProjectHistoryEntry
 export function saveSelectedAspects(projectPath: string, aspects: ReadonlyArray<string>): void {
   const history = loadHistory();
   const absolutePath = path.resolve(projectPath);
-  const existing = history.projects.find((project) => project.path === absolutePath);
+  const isKnownProject = history.projects.some((project) => project.path === absolutePath);
 
-  if (existing) {
+  if (isKnownProject) {
     const updated = history.projects.map((project) =>
       project.path === absolutePath ? { ...project, lastSelectedAspects: [...aspects] } : project,
     );
@@ -163,9 +163,9 @@ export function saveSelectedAspects(projectPath: string, aspects: ReadonlyArray<
 export function saveLastBaseBranch(projectPath: string, branch: string): void {
   const history = loadHistory();
   const absolutePath = path.resolve(projectPath);
-  const existing = history.projects.find((project) => project.path === absolutePath);
+  const isKnownProject = history.projects.some((project) => project.path === absolutePath);
 
-  if (existing) {
+  if (isKnownProject) {
     const updated = history.projects.map((project) =>
       project.path === absolutePath ? { ...project, lastBaseBranch: branch } : project,
     );

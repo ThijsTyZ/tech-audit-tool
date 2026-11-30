@@ -181,7 +181,6 @@ export class DuplicationAspect implements AuditAspect {
       }
 
       try {
-        // eslint-disable-next-line unicorn/prefer-json-parse-buffer
         const fileContent = await fs.readFile(reportFile, 'utf8');
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         const output: JscpdJsonOutput = JSON.parse(fileContent);

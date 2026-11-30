@@ -143,13 +143,13 @@ async function resolveWorkspacePatterns(
   });
 
   for (const file of subProjectFiles) {
-    const subDirectory = path.dirname(file);
+    const subdirectory = path.dirname(file);
     try {
       const packageContent = await fs.readFile(file);
       const parsedPackage = JSON.parse(packageContent.toString('utf8')) as PackageJson;
       projects.push({
-        name: parsedPackage.name || path.basename(subDirectory),
-        path: subDirectory,
+        name: parsedPackage.name || path.basename(subdirectory),
+        path: subdirectory,
         isRoot: false,
         parentName: rootProjectName,
       });

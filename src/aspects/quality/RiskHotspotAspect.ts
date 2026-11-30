@@ -60,7 +60,7 @@ function calculateFileComplexity(sourceFile: SourceFile): number {
         .asKindOrThrow(SyntaxKind.BinaryExpression)
         .getOperatorToken()
         .getText();
-      if (operatorText === '&&' || operatorText === '||' || operatorText === '??') {
+      if (['&&', '||', '??'].includes(operatorText)) {
         complexity += 1;
       }
     }

@@ -89,7 +89,7 @@ describe('generateStakeholderSummary', () => {
     const response = JSON.stringify({
       headline: 'Fine.',
       summary: 'All good.',
-      keyRisks: ['Real risk', '', '   '],
+      keyRisks: ['Real risk', '', ' '.repeat(3)],
       recommendedActions: [],
     });
 

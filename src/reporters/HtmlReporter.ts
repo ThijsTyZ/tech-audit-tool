@@ -26,7 +26,7 @@ export const htmlReporter = {
     // Handle date formatting
     const dateDisplay = result.timestamp.endsWith('Z')
       ? new Date(result.timestamp).toLocaleString()
-      : result.timestamp.replace('T', ' ').split('.')[0];
+      : result.timestamp.replace('T', ' ').split('.', 1)[0];
 
     // Collect unique categories present in this result
     const presentCategories = [

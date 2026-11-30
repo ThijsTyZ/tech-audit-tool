@@ -258,7 +258,7 @@ export class BranchHygieneAspect implements AuditAspect {
       summary:
         issues.length === 0
           ? `Focused PR: ${substantialDomains.length.toString()} domain(s) touched, with a clear intent.`
-          : `${issues.length.toString()} PR hygiene issue(s): ${issues.map((issue) => issue.message.split(':')[0] ?? '').join('; ')}.`,
+          : `${issues.length.toString()} PR hygiene issue(s): ${issues.map((issue) => issue.message.split(':', 1)[0] ?? '').join('; ')}.`,
       details: `Changed ${changes.length.toString()} file(s) across ${domains.length.toString()} domain(s), of which ${substantialDomains.length.toString()} are substantial: ${formatDomainList(substantialDomains) || 'none'}. Added ${mixedStats.addedSourceFiles.length.toString()} new source file(s) (${mixedStats.addedLines.toString()} line(s)) and restructured ${mixedStats.restructuredFiles.length.toString()} file(s) (${mixedStats.restructuredLines.toString()} line(s)). ${commits.length.toString()} commit(s) in range.`,
       issues,
     };

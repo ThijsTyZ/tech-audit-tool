@@ -51,7 +51,7 @@ function isCommentLine(trimmed: string): boolean {
 }
 
 function isStringStart(char: string): boolean {
-  return char === '"' || char === "'" || char === '`';
+  return ['"', "'", '`'].includes(char);
 }
 
 function skipStringLiteral(line: string, startIndex: number, quoteChar: string): number {
@@ -245,8 +245,8 @@ function hasThenRejectionHandler(text: string): boolean {
       index = skipStringLiteral(text, index, char);
       continue;
     }
-    if (char === '(' || char === '[' || char === '{') depth++;
-    else if (char === ')' || char === ']' || char === '}') {
+    if (['(', '[', '{'].includes(char)) depth++;
+    else if ([')', ']', '}'].includes(char)) {
       depth--;
       if (depth === 0) return false;
     } else if (char === ',' && depth === 1) {

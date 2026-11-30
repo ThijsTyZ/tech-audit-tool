@@ -336,6 +336,10 @@ export default [
       'unicorn/no-null': 'off',
       'unicorn/no-unused-properties': 'error',
       'unicorn/no-useless-undefined': 'off',
+      // Reporters are object-literal modules whose methods call each other through `this`.
+      'unicorn/no-this-outside-of-class': 'off',
+      // Fires on AuditContext.readFile, which already returns a string.
+      'unicorn/consistent-json-file-read': 'off',
       'unicorn/numeric-separators-style': [
         'error',
         { onlyIfContainsSeparator: true, number: { onlyIfContainsSeparator: false } },
@@ -376,6 +380,8 @@ export default [
       'unicorn/consistent-function-scoping': 'off',
       // Separate `it` blocks with descriptive names are the convention here, not `it.each`.
       'sonarjs/parameterized-tests': 'off',
+      // Tests exercise http:// URLs on purpose (URL parsers, proxies, self-hosted hosts).
+      'unicorn/prefer-https': 'off',
     },
   },
   {

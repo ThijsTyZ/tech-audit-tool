@@ -375,8 +375,8 @@ describe('repoCloner', () => {
     it('should not install deps when shouldInstallDeps is not set', async () => {
       await cloneForPullRequestReview(mockPrInfo, 'test-token');
 
-      const installCalls = mockExecFileAsync.mock.calls.filter(
-        (call) => call[0] === 'npm' || call[0] === 'pnpm' || call[0] === 'yarn',
+      const installCalls = mockExecFileAsync.mock.calls.filter((call) =>
+        ['npm', 'pnpm', 'yarn'].includes(call[0]),
       );
       expect(installCalls).toHaveLength(0);
     });

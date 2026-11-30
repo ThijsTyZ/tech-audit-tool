@@ -24,7 +24,7 @@ describe('ComplexityAspect', () => {
     }) as unknown as AuditContext;
 
   it('should detect files with > 600 lines (critical)', async () => {
-    const longContent = Array.from({ length: 601 }).fill('code').join('\n');
+    const longContent = Array.from({ length: 601 }, () => 'code').join('\n');
     const context = mockContext(['src/long.ts'], {
       'src/long.ts': longContent,
     });
@@ -53,7 +53,7 @@ describe('ComplexityAspect', () => {
   });
 
   it('should detect files with > 300 lines (warning)', async () => {
-    const mediumContent = Array.from({ length: 301 }).fill('code').join('\n');
+    const mediumContent = Array.from({ length: 301 }, () => 'code').join('\n');
     const context = mockContext(['src/medium.ts'], {
       'src/medium.ts': mediumContent,
     });
@@ -84,7 +84,7 @@ describe('ComplexityAspect', () => {
   });
 
   it('should return 100 score for small files', async () => {
-    const smallContent = Array.from({ length: 50 }).fill('code').join('\n');
+    const smallContent = Array.from({ length: 50 }, () => 'code').join('\n');
     const context = mockContext(['src/small.ts'], {
       'src/small.ts': smallContent,
     });
