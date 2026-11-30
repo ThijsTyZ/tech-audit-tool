@@ -326,7 +326,10 @@ export class AuditRunner {
                 .map((result) => result.aspectId)
                 .filter((aspectId) => aiPromptVersionOf(aspectId) !== undefined),
             ),
-            options.consensus,
+            {
+              timeoutMs: context.config.aiAspectTimeoutMs ?? defaultAiAspectTimeoutMs,
+              ...options.consensus,
+            },
             (filePath) => context.readFile(filePath),
           );
     const rawResults = consensus?.results ?? aspectResults;

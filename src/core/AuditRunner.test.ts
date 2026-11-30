@@ -273,18 +273,34 @@ describe('AuditRunner', () => {
 
       function makeRunner(criticalAspectId: string): AuditRunner {
         const runner = new AuditRunner();
-        runner.registerAspect(makeAspectWithCriticalIssue(criticalAspectId, 40), 'security');
+        runner.registerAspect(
+          {
+            id: makeAspectId(criticalAspectId),
+            name: criticalAspectId,
+            run: vi.fn().mockResolvedValue({
+              ...makeAspectResult(criticalAspectId, 40),
+              issues: [
+                { severity: 'critical', message: 'Critical issue', filePath: 'src/a.ts', line: 1 },
+              ],
+            }),
+          },
+          'security',
+        );
         runner.registerAspect(makeAspect('quality-check', 100), 'quality');
         return runner;
       }
 
+      function makeContextWithSource(): AuditContext {
+        return {
+          ...makeContext({ securityScoreCap: 50 }),
+          readFile: vi.fn().mockResolvedValue('eval(userInput);\n'),
+        };
+      }
+
       it('does not cap the score on a critical AI finding the second model disputed', async () => {
-        const result = await makeRunner('documentation').run(
-          makeContext({ securityScoreCap: 50 }),
-          {
-            consensus: { verifier: makeVerifier('disputed') },
-          },
-        );
+        const result = await makeRunner('documentation').run(makeContextWithSource(), {
+          consensus: { verifier: makeVerifier('disputed') },
+        });
 
         expect(result.overallScore).toBe(60);
         expect(result.aspects[0]?.issues[0]).toMatchObject({
@@ -296,12 +312,9 @@ describe('AuditRunner', () => {
       });
 
       it('still caps the score on a confirmed critical AI finding', async () => {
-        const result = await makeRunner('documentation').run(
-          makeContext({ securityScoreCap: 50 }),
-          {
-            consensus: { verifier: makeVerifier('confirmed') },
-          },
-        );
+        const result = await makeRunner('documentation').run(makeContextWithSource(), {
+          consensus: { verifier: makeVerifier('confirmed') },
+        });
 
         expect(result.overallScore).toBe(50);
         expect(result.aspects[0]?.issues[0]?.consensus?.status).toBe('confirmed');
@@ -310,10 +323,9 @@ describe('AuditRunner', () => {
       it('leaves findings of aspects without AI prompts alone', async () => {
         const verifier = makeVerifier('disputed');
 
-        const result = await makeRunner('security-check').run(
-          makeContext({ securityScoreCap: 50 }),
-          { consensus: { verifier } },
-        );
+        const result = await makeRunner('security-check').run(makeContextWithSource(), {
+          consensus: { verifier },
+        });
 
         expect(verifier.generateWithUsage).not.toHaveBeenCalled();
         expect(result.overallScore).toBe(50);

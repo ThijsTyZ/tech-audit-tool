@@ -8,6 +8,7 @@ import {
   type AuditResult,
   type Confidence,
   type FixSuggestion,
+  type IssueConsensus,
   type Severity,
   type SkippedAspect,
 } from '../../types';
@@ -315,6 +316,15 @@ function formatCodeContextLines(issue: AuditIssue): Array<string> {
   return [];
 }
 
+/** The second model's verdict with its AI-written reason (and configured name) sanitised. */
+function sanitizeConsensus(consensus: IssueConsensus): IssueConsensus {
+  return {
+    ...consensus,
+    verifier: sanitizeCommentText(consensus.verifier),
+    ...(consensus.reason === undefined ? {} : { reason: sanitizeCommentText(consensus.reason) }),
+  };
+}
+
 /**
  * A copy of the result whose aspect and issue text (AI output, or quotes of PR-controlled
  * content) is sanitised, for building the Markdown report that is posted to the PR. Fields are
@@ -335,6 +345,9 @@ export function sanitizeResultForComment(result: AuditResult): AuditResult {
           message: text.message,
           ...(text.details === undefined ? {} : { details: text.details }),
           ...(text.recommendation === undefined ? {} : { recommendation: text.recommendation }),
+          ...(issue.consensus === undefined
+            ? {}
+            : { consensus: sanitizeConsensus(issue.consensus) }),
         };
       }),
     })),

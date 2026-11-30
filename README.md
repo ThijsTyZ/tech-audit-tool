@@ -1336,9 +1336,15 @@ the code around the reported line, and answers `confirmed` or `disputed`:
 - **Disputed** findings are still reported, with low confidence and the second model's reason,
   but do not fail the gate: they add no quality debt, do not trigger `securityScoreCap`, and the
   confidence gate does not hide them.
-- **Unverified** findings, where the second model's call failed or gave an invalid answer, count
-  toward the gate as if consensus were off, and the report and the console say so. A failed check
-  never confirms or drops a finding.
+- **Unverified** findings count toward the gate as if consensus were off, and the report and the
+  console say so. That covers a failed, timed-out (after `aiAspectTimeoutMs`), truncated or invalid
+  answer, and a finding without code to verify against (no file and line, such as a remark on the
+  PR description): the second model is then not asked, since a check without evidence must not
+  exempt a genuine finding. A failed check never confirms or drops a finding.
+
+Consensus decides which findings can fail the gate; it does not change scores. An AI aspect's score
+is the model's overall judgement, not a sum of per-finding penalties, so `--fail-under` and the
+category thresholds still use it as reported.
 
 `provider` defaults to the audit's provider and needs that provider's credentials (for example
 `OPENAI_API_KEY`); `model` defaults to the provider's default model; `severities` defaults to
