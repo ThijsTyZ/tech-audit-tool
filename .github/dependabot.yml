@@ -13,6 +13,11 @@ updates:
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # chalk 6 requires Node.js 22 (and drops `main`, so the CommonJS build cannot resolve
+      # it); the CLI still supports Node 20.19+. Remove this when Node 20 support is dropped.
+      - dependency-name: chalk
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: npm
     directory: /docs
