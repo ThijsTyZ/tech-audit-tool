@@ -258,6 +258,81 @@ describe('AuditRunner', () => {
       expect(result.overallScore).toBe(50);
     });
 
+    describe('with AI consensus', () => {
+      function makeVerifier(verdict: 'confirmed' | 'disputed'): AiService {
+        const text = JSON.stringify({ verdict, reason: `The second model ${verdict} it.` });
+        return {
+          generate: vi.fn().mockResolvedValue(text),
+          generateWithUsage: vi.fn().mockResolvedValue({ text }),
+          describeConfiguration: () => 'openai:gpt-5:medium',
+          setModel: vi.fn(),
+          setEffort: vi.fn(),
+          getAvailableModels: vi.fn().mockResolvedValue([]),
+        };
+      }
+
+      function makeRunner(criticalAspectId: string): AuditRunner {
+        const runner = new AuditRunner();
+        runner.registerAspect(
+          {
+            id: makeAspectId(criticalAspectId),
+            name: criticalAspectId,
+            run: vi.fn().mockResolvedValue({
+              ...makeAspectResult(criticalAspectId, 40),
+              issues: [
+                { severity: 'critical', message: 'Critical issue', filePath: 'src/a.ts', line: 1 },
+              ],
+            }),
+          },
+          'security',
+        );
+        runner.registerAspect(makeAspect('quality-check', 100), 'quality');
+        return runner;
+      }
+
+      function makeContextWithSource(): AuditContext {
+        return {
+          ...makeContext({ securityScoreCap: 50 }),
+          readFile: vi.fn().mockResolvedValue('eval(userInput);\n'),
+        };
+      }
+
+      it('does not cap the score on a critical AI finding the second model disputed', async () => {
+        const result = await makeRunner('documentation').run(makeContextWithSource(), {
+          consensus: { verifier: makeVerifier('disputed') },
+        });
+
+        expect(result.overallScore).toBe(60);
+        expect(result.aspects[0]?.issues[0]).toMatchObject({
+          severity: 'critical',
+          confidence: 'low',
+          consensus: { status: 'disputed', verifier: 'openai:gpt-5:medium' },
+        });
+        expect(result.aiConsensus).toEqual({ confirmed: 0, disputed: 1, unverified: 0 });
+      });
+
+      it('still caps the score on a confirmed critical AI finding', async () => {
+        const result = await makeRunner('documentation').run(makeContextWithSource(), {
+          consensus: { verifier: makeVerifier('confirmed') },
+        });
+
+        expect(result.overallScore).toBe(50);
+        expect(result.aspects[0]?.issues[0]?.consensus?.status).toBe('confirmed');
+      });
+
+      it('leaves findings of aspects without AI prompts alone', async () => {
+        const verifier = makeVerifier('disputed');
+
+        const result = await makeRunner('security-check').run(makeContextWithSource(), {
+          consensus: { verifier },
+        });
+
+        expect(verifier.generateWithUsage).not.toHaveBeenCalled();
+        expect(result.overallScore).toBe(50);
+        expect(result.aiConsensus).toBeUndefined();
+      });
+    });
+
     it('ignores invalid configured securityScoreCap values', async () => {
       const runner = new AuditRunner();
       runner.registerAspect(makeAspectWithCriticalIssue('security-check', 40), 'security');

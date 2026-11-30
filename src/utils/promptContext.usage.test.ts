@@ -16,7 +16,7 @@ describe('AI prompts use the untrusted-data helper', () => {
       .readdirSync(path.join(repositoryRoot, 'src/aspects'), { recursive: true, encoding: 'utf8' })
       .filter((entry) => entry.endsWith('.ts') && !entry.endsWith('.test.ts'))
       .map((entry) => path.join('src/aspects', entry));
-    return [...aspectFiles, 'src/core/FixSuggester.ts'].filter((file) =>
+    return [...aspectFiles, 'src/core/FixSuggester.ts', 'src/core/AiConsensus.ts'].filter((file) =>
       aiCallPattern.test(fs.readFileSync(path.join(repositoryRoot, file), 'utf8')),
     );
   };

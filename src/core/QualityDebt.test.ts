@@ -32,6 +32,24 @@ function makeCategories(
 }
 
 describe('computeQualityDebt', () => {
+  it('adds no debt for a finding a second model disputed', () => {
+    const disputed: AuditIssue = {
+      ...makeIssue('critical', 'low'),
+      consensus: { status: 'disputed', verifier: 'openai:gpt-5:medium' },
+    };
+    const unverified: AuditIssue = {
+      ...makeIssue('critical', 'high'),
+      consensus: { status: 'unverified', verifier: 'openai:gpt-5:medium' },
+    };
+
+    const debt = computeQualityDebt(
+      [makeAspect('documentation', [disputed, unverified])],
+      makeCategories([['documentation', 'quality']]),
+    );
+
+    expect(debt.overall).toBe(8);
+  });
+
   it('should return zero debt for empty results', () => {
     const debt = computeQualityDebt([], new Map());
     expect(debt.overall).toBe(0);

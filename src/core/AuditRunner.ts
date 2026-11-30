@@ -16,6 +16,7 @@ import {
   type FailedAspect,
   type SkippedAspect,
 } from '../types';
+import { type AiConsensusOptions, applyAiConsensus, isDisputedByConsensus } from './AiConsensus';
 import { withSharedProjectContext } from './aiProjectContext';
 import { AiUsageTracker, formatUsd } from './AiUsageTracker';
 import { cachedAspectTiming, startAspectProfile, withAiService } from './AspectProfiler';
@@ -98,6 +99,11 @@ export interface AuditRunnerOptions {
    * `AuditResult.aspectTimings` (`--profile-timings`).
    */
   readonly shouldProfileTimings?: boolean;
+  /**
+   * Multi-model consensus (`ai.consensus`): a second model verifies the qualifying findings of
+   * AI aspects before they can fail the gate. Runs after the cache, so it is never cached.
+   */
+  readonly consensus?: AiConsensusOptions;
 }
 
 export interface RegisterAspectOptions {
@@ -297,7 +303,7 @@ export class AuditRunner {
     const aspectContext = withSharedProjectContext(context);
     // Aspects that parse the same files share one AST per file for the length of the run.
     const {
-      result: { results: rawResults, skipped: skippedAspects, failed: failedAspects },
+      result: { results: aspectResults, skipped: skippedAspects, failed: failedAspects },
     } = await runWithSharedParseCache(() =>
       this.runAspectsParallel(
         aspectContext,
@@ -310,6 +316,27 @@ export class AuditRunner {
     const aiUsage = aiUsageTracker?.report();
     const cachedAspects =
       cacheContext?.hitSlots.filter((hit): hit is CachedAspect => hit !== undefined) ?? [];
+    const consensus =
+      options?.consensus === undefined
+        ? undefined
+        : await applyAiConsensus(
+            aspectResults,
+            new Set(
+              aspectResults
+                .map((result) => result.aspectId)
+                .filter((aspectId) => aiPromptVersionOf(aspectId) !== undefined),
+            ),
+            {
+              timeoutMs: context.config.aiAspectTimeoutMs ?? defaultAiAspectTimeoutMs,
+              ...options.consensus,
+            },
+            (filePath) => context.readFile(filePath),
+          );
+    const rawResults = consensus?.results ?? aspectResults;
+    const consensusSummary = consensus?.summary;
+    const hasConsensusChecks =
+      consensusSummary !== undefined &&
+      consensusSummary.confirmed + consensusSummary.disputed + consensusSummary.unverified > 0;
     // The security score cap must see original severities: diff-aware demotion is a
     // PR-mode reporting concern and must not let a critical security issue escape the
     // cap just because it sits outside the diff.
@@ -361,6 +388,7 @@ export class AuditRunner {
       ...(failedAspects.length === 0 ? {} : { failedAspects }),
       ...(cachedAspects.length === 0 ? {} : { cachedAspects }),
       ...(aiUsage === undefined ? {} : { aiUsage }),
+      ...(hasConsensusChecks ? { aiConsensus: consensusSummary } : {}),
       ...(timingSlots === undefined
         ? {}
         : {
@@ -766,7 +794,11 @@ export class AuditRunner {
       if (category !== 'security') return false;
       // An issue about the aspect's own tooling is not a critical finding in the code.
       return result.issues.some(
-        (issue) => issue.severity === 'critical' && issue.isExecutionFailure !== true,
+        (issue) =>
+          issue.severity === 'critical' &&
+          issue.isExecutionFailure !== true &&
+          // A finding a second model disputed is reported but must not fail the gate.
+          !isDisputedByConsensus(issue),
       );
     });
 
