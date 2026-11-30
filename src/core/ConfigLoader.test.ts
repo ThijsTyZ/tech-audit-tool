@@ -802,6 +802,55 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('ai.consensus validation', () => {
+    it('accepts a provider, a model and severities', async () => {
+      const configData = {
+        ai: { consensus: { provider: 'openai', model: 'gpt-5', severities: ['critical', 'high'] } },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+
+      expect(config.ai).toEqual(configData.ai);
+    });
+
+    it('keeps an empty consensus object, which enables consensus with the defaults', async () => {
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify({ ai: { consensus: {} } })));
+
+      const config = await loadConfig('/project');
+
+      expect(config.ai).toEqual({ consensus: {} });
+    });
+
+    it('drops invalid fields with a warning', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const configData = {
+        ai: { consensus: { provider: '', model: 'gpt-5', severities: ['fatal'] } },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+
+      expect(config.ai).toEqual({ consensus: { model: 'gpt-5' } });
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('ai.consensus.provider'));
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('ai.consensus.severities'));
+    });
+
+    it('ignores a non-object ai section', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify({ ai: 'yes' })));
+
+      const config = await loadConfig('/project');
+
+      expect(config.ai).toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"ai"'));
+    });
+  });
+
   describe('aiCost validation', () => {
     it('accepts a budget and model prices', async () => {
       const configData = {

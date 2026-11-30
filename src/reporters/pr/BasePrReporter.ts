@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import { formatConsensusNote } from '../../core/AiConsensus';
 import { reportGenerator } from '../../core/ReportGenerator';
 import {
   type AuditConfig,
@@ -348,7 +349,8 @@ export function formatInlineCommentBody(
   fingerprint?: string,
 ): string {
   const emoji = severityEmoji[issue.severity];
-  const confidence = formatConfidenceSuffix(issue.confidence);
+  // The verifier's reason is AI text, so it is sanitised like the issue text.
+  const confidence = `${formatConfidenceSuffix(issue.confidence)}${sanitizeCommentText(formatConsensusNote(issue))}`;
   const location = formatLocation(issue);
   const text = sanitizeIssueText(issue);
   const header =
@@ -394,7 +396,8 @@ export function formatSummaryIssueBody(
   fingerprint?: string,
 ): string {
   const emoji = severityEmoji[issue.severity];
-  const confidence = formatConfidenceSuffix(issue.confidence);
+  // The verifier's reason is AI text, so it is sanitised like the issue text.
+  const confidence = `${formatConfidenceSuffix(issue.confidence)}${sanitizeCommentText(formatConsensusNote(issue))}`;
   const text = sanitizeIssueText(issue);
   const lines: Array<string> = [
     `### ${emoji} [${issue.severity.toUpperCase()}]${confidence} ${text.message}`,

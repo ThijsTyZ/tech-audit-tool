@@ -287,6 +287,26 @@ describe('sanitising AI-generated comment text', () => {
     line: 3,
   };
 
+  it("shows and sanitises the second model's verdict on a disputed finding", () => {
+    const body = formatInlineCommentBody(
+      {
+        ...issue,
+        severity: 'critical',
+        confidence: 'low',
+        consensus: {
+          status: 'disputed',
+          verifier: 'openai:gpt-5:medium',
+          reason: 'Not reachable, ask @maintainer <b>now</b>',
+        },
+      },
+      format,
+    );
+
+    expect(body).toContain('_(confidence: low)_ _(disputed by openai:gpt-5:medium: Not reachable');
+    expect(body).toContain('does not fail the gate)_');
+    expect(body).toContain('`@maintainer` &lt;b>now');
+  });
+
   it('should escape HTML, neutralise mentions and limit length in inline comments', () => {
     const body = formatInlineCommentBody(issue, format);
 

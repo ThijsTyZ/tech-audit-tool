@@ -1317,6 +1317,35 @@ npm run review-pr -- --pr-base main --min-confidence high
 A threshold of `low` (the default) filters nothing. As with baseline suppression, scores
 are not recalculated when issues are hidden.
 
+### Multi-Model Consensus
+
+A single model that hallucinates a critical issue can block a PR. With `ai.consensus`, a second
+model verifies every critical finding of an AI aspect (one that sends its own prompts, such as
+`architecture-analysis` or `documentation`) before it can fail the gate. It gets the finding and
+the code around the reported line, and answers `confirmed` or `disputed`:
+
+```json
+{
+  "ai": {
+    "consensus": { "provider": "openai", "model": "gpt-5", "severities": ["critical"] }
+  }
+}
+```
+
+- **Confirmed** findings count as before, marked "confirmed by" the second model.
+- **Disputed** findings are still reported, with low confidence and the second model's reason,
+  but do not fail the gate: they add no quality debt, do not trigger `securityScoreCap`, and the
+  confidence gate does not hide them.
+- **Unverified** findings, where the second model's call failed or gave an invalid answer, count
+  toward the gate as if consensus were off, and the report and the console say so. A failed check
+  never confirms or drops a finding.
+
+`provider` defaults to the audit's provider and needs that provider's credentials (for example
+`OPENAI_API_KEY`); `model` defaults to the provider's default model; `severities` defaults to
+`["critical"]`. Set at least one of `provider` and `model`, otherwise the same model verifies its
+own findings. The second model's calls are not part of the AI usage summary or `aiCost.budgetUsd`,
+and they are not cached: they run on every audit, once per qualifying finding.
+
 ### AI Aspects Reason Over the Full Diff (PR mode)
 
 In PR review mode, the AI-powered aspects that judge the PR as a whole —
