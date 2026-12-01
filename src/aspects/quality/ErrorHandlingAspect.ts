@@ -406,6 +406,7 @@ function computeScore(issues: ReadonlyArray<AuditIssue>, fileCount: number): num
 export class ErrorHandlingAspect implements AuditAspect {
   public readonly id = 'error-handling' as AspectId;
   public readonly name = 'Error Handling Patterns';
+  public readonly canBeSampled = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const allIssues: Array<AuditIssue> = [];

@@ -520,6 +520,7 @@ function filterFindingsToChangedLines(
 export class TestQualityAspect implements AuditAspect {
   public readonly id = 'test-quality' as AspectId;
   public readonly name = 'Test Quality';
+  public readonly canBeSampled = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const gitignoreFilter = await createGitignoreFilter(context);

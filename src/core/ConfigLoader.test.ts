@@ -642,6 +642,45 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('largeRepository validation', () => {
+    it('accepts valid limits', async () => {
+      const largeRepository = { fileThreshold: 10_000, sampleSize: 2000, maxMemoryMb: 4096 };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify({ largeRepository })));
+
+      const config = await loadConfig('/project');
+      expect(config.largeRepository).toEqual(largeRepository);
+    });
+
+    it('drops invalid limits with a warning and keeps the valid ones', async () => {
+      const configData = {
+        largeRepository: { fileThreshold: -5, sampleSize: 'many', maxMemoryMb: 1024 },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('largeRepository.fileThreshold'),
+      );
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('largeRepository.sampleSize'));
+      expect(config.largeRepository).toEqual({ maxMemoryMb: 1024 });
+    });
+
+    it('ignores a largeRepository value that is not an object', async () => {
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify({ largeRepository: 5 })));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"largeRepository"'));
+      expect(config.largeRepository).toBeUndefined();
+    });
+  });
+
   describe('cache validation', () => {
     it('accepts a valid cache config', async () => {
       const configData = { cache: { enabled: false, path: '.cache/techaudit.json' } };

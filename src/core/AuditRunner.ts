@@ -22,6 +22,12 @@ import { AiUsageTracker, formatUsd } from './AiUsageTracker';
 import { cachedAspectTiming, startAspectProfile, withAiService } from './AspectProfiler';
 import { AspectSkippedError } from './AspectSkippedError';
 import { applyDiffAwareness } from './DiffAwareness';
+import {
+  memoryLimitReason,
+  samplingPlanFor,
+  withSampledFiles,
+  withSampling,
+} from './LargeRepository';
 import { computeProductionReadiness } from './ProductionReadinessCalculator';
 import { computeQualityDebt } from './QualityDebt';
 import { aiPromptVersionOf } from '../prompts/promptVersions';
@@ -626,7 +632,18 @@ export class AuditRunner {
       console.log(`Skipping aspect ${position}: ${aspect.name} (${aiSetup.skipped.reason})`);
       return aiSetup;
     }
-    const aspectContext = aiSetup.context;
+    // A run that already uses more memory than allowed starts no further aspects.
+    const memoryReason = memoryLimitReason(context.config.largeRepository?.maxMemoryMb);
+    if (memoryReason !== undefined) {
+      console.warn(`Skipping aspect ${position}: ${aspect.name} (${memoryReason})`);
+      return { skipped: { aspectId: aspect.id, aspectName: aspect.name, reason: memoryReason } };
+    }
+    // On a large repository, an aspect that analyses each file on its own sees a sample.
+    const samplingPlan = samplingPlanFor(aspect, context);
+    const aspectContext =
+      samplingPlan === undefined
+        ? aiSetup.context
+        : withSampledFiles(aiSetup.context, samplingPlan);
 
     const timeoutMs = this.resolveTimeout(aspect, context.config);
     console.log(`Starting aspect ${position}: ${aspect.name}`);
@@ -657,6 +674,7 @@ export class AuditRunner {
         run = aspect.run(runContext);
         result = await Promise.race([run, timeoutPromise]);
       }
+      if (samplingPlan !== undefined) result = withSampling(result, samplingPlan);
       console.log(
         `Completed aspect ${position}: ${aspect.name} (score: ${result.score.toString()})`,
       );
