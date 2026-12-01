@@ -39,6 +39,9 @@ lint-results.json
 # Aspect result cache
 .techaudit-cache.json
 
+# Local embedding index (tech-audit-query)
+.techaudit-embeddings.json
+
 # Generated CycloneDX SBOM
 .techaudit-sbom.json
 

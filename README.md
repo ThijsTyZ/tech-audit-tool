@@ -804,15 +804,35 @@ npx tech-audit-query
 npm run dev:query -- "Which exports are unused?" --output answers.md
 ```
 
-| Flag              | Description                                                         |
-| ----------------- | ------------------------------------------------------------------- |
-| `--project <dir>` | Project to query (defaults to the current directory)                |
-| `--json`          | Print the answer as JSON (question, answer, references, confidence) |
-| `--output <file>` | Also append each answer to a file                                   |
-| `--provider`, key | Same AI provider options as the other commands                      |
+| Flag                        | Description                                                                        |
+| --------------------------- | ---------------------------------------------------------------------------------- |
+| `--project <dir>`           | Project to query (defaults to the current directory)                               |
+| `--json`                    | Print the answer as JSON (question, answer, references, confidence)                |
+| `--output <file>`           | Also append each answer to a file                                                  |
+| `--provider`, key           | Same AI provider options as the other commands                                     |
+| `--embeddings`              | Also rank files by local Ollama embeddings (default with `--provider ollama`)      |
+| `--no-embeddings`           | Keyword ranking only, also with the Ollama provider                                |
+| `--embedding-model <model>` | Ollama embedding model (default `OLLAMA_EMBEDDING_MODEL`, else `nomic-embed-text`) |
 
 `.techauditrc.json` `ignore` patterns and `.gitignore` are respected; test files are excluded
 from the index.
+
+**Fully local (offline) queries.** With `--provider ollama`, nothing leaves the machine: the
+answer comes from the local model, and the files sent to it are found with local embeddings as
+well as by keywords and structural facts, so a question that shares no words with file or symbol
+names ("Where do we charge customers?") still finds the right module.
+
+```bash
+ollama pull llama3 && ollama pull nomic-embed-text
+npx tech-audit-query --provider ollama "Where do we charge customers?"
+```
+
+Each module is embedded from its structural facts and the start of its source. The vectors are
+stored in `.techaudit-embeddings.json` next to the result cache (`cache.path`), with a hash per
+module, so a later run only embeds new and changed files and drops deleted ones; switching the
+embedding model rebuilds the store. Add the file to `.gitignore`. If the embedding model is not
+available, the query warns and falls back to keyword ranking. `--embeddings` also works with a
+cloud provider: then only the answer is generated in the cloud.
 
 ### MCP Server (AI coding agents)
 
