@@ -13,6 +13,7 @@ import {
 } from '../types';
 import { formatConsensusNote } from './AiConsensus';
 import { describeCacheReuse, formatCount, formatUsd } from './AiUsageTracker';
+import { formatSamplingNote } from './LargeRepository';
 import { type AspectDelta, type ScoreComparison } from './ScoreHistory';
 import { formatCost } from './TechDebt';
 import { describeCoverageGaps, isCoverageIncomplete } from '../utils/aiStructuredResponse';
@@ -547,7 +548,7 @@ export const reportGenerator = {
     lines.push('## Summary', '| Aspect | Score | Issues |', '|---|---|---|');
     for (const aspect of aspects) {
       lines.push(
-        `| ${aspect.aspectName} | ${aspect.score.toString()}/100 | ${aspect.issues.length.toString()} |`,
+        `| ${aspect.aspectName}${aspect.sampling === undefined ? '' : ' (sampled)'} | ${aspect.score.toString()}/100 | ${aspect.issues.length.toString()} |`,
       );
     }
     lines.push('');
@@ -562,6 +563,9 @@ export const reportGenerator = {
         ? 'Partial AI analysis'
         : 'AI response check';
       lines.push(`> ⚠️ **${label}:** ${coverageGaps}`, '');
+    }
+    if (aspect.sampling !== undefined) {
+      lines.push(`> ℹ️ **${formatSamplingNote(aspect.sampling)}**`, '');
     }
 
     if (aspect.details) {

@@ -563,6 +563,29 @@ describe('reportGenerator', () => {
       );
     });
 
+    it('labels a sampled aspect in the summary and in its section', () => {
+      const markdown = reportGenerator.generateMarkdown(
+        makeResult({
+          aspects: [
+            {
+              aspectId: makeAspectId('magic-values'),
+              aspectName: 'Magic Values Detection',
+              score: 90,
+              summary: 'Test',
+              details: '',
+              issues: [],
+              sampling: { analysedFileCount: 5000, totalFileCount: 40_000 },
+            },
+          ],
+        }),
+      );
+
+      expect(markdown).toContain('| Magic Values Detection (sampled) | 90/100 |');
+      expect(markdown).toContain(
+        '> ℹ️ **Sampled: analysed 5,000 of 40,000 source files (13%); findings and score cover only the sample.**',
+      );
+    });
+
     it('renders issue snippets and file paths in code spans their backticks cannot close', () => {
       const markdown = reportGenerator.generateMarkdown(
         makeResult({

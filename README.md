@@ -1713,6 +1713,38 @@ each file is parsed once instead of once per aspect. The cache holds up to 32 MB
 text; files beyond that are parsed per aspect as before. Results are identical to a sequential
 run.
 
+### Large Repositories
+
+Very large repositories (tens of thousands of files) are handled in three ways:
+
+- **Streamed file discovery.** Files are listed and filtered (ignores, `.gitignore`) one by one,
+  and aspects read them one at a time, so file contents are never loaded all at once.
+- **Sampling.** Above `largeRepository.fileThreshold` source files (default 20000), aspects
+  that analyse each file on its own (TODO comments, magic values, TypeScript casting and
+  others; the [aspect pages](https://thijstyz.github.io/tech-audit-tool/aspects/) say which)
+  analyse a sample of `largeRepository.sampleSize` source files (default 5000). The sample is
+  picked by the hash of each path, so it is the same on every run and spread over the whole
+  tree. Non-source files (manifests, configs) are always included. Aspects that relate files to
+  each other (dead code, circular dependencies, duplication) or must not miss a finding
+  (secrets, security) always see every file, and a PR review never samples, since it only
+  analyses the changed files. A sampled aspect is labelled `(sampled)` in the summary, and its
+  section says how many files it analysed; the JSON report has `sampling` on the aspect.
+- **Memory guard.** With `largeRepository.maxMemoryMb` or `--max-memory <mb>`, an aspect that
+  would start after the process uses more memory (resident set size) than the limit is skipped,
+  and the report lists it with the reason. Aspects already running are not stopped.
+
+```json
+{
+  "largeRepository": { "fileThreshold": 20000, "sampleSize": 5000, "maxMemoryMb": 2048 }
+}
+```
+
+`npm run perf:large-repo` generates a synthetic project with 50000 TypeScript files and audits
+it with five sampled aspects and `secrets` over every file, under a 2048 MB limit (set
+`LARGE_REPO_FILES` for another size). It is not part of `npm run test` or CI. On an Apple M-series
+laptop it finishes in about 10 seconds with a peak of about 730 MB; the same run without
+sampling took more than three minutes, peaked above 2 GB, and four of its six aspects timed out.
+
 ### AI Cost Tracking and Budget
 
 When an AI provider is configured, every audit counts the tokens each aspect uses and estimates

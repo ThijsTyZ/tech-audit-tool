@@ -34,6 +34,7 @@ const documented = (
   isAiOnly: false,
   aiMode: undefined,
   isResultCacheable: true,
+  canBeSampled: false,
   cacheInputs: [],
   cacheTtlMs: undefined,
   extension: undefined,
@@ -86,6 +87,7 @@ describe('renderAspectPage', () => {
     expect(page).toContain('Optional: static analysis always runs');
     expect(page).toContain('| Requires Docker | Yes |');
     expect(page).toContain('| Result caching | Always re-runs |');
+    expect(page).toContain('| Large repositories | Always analyses every file |');
     expect(page).toContain('| Default weight | 2 (Security category weight) |');
     expect(page).toContain('"example-aspect": 600000');
     expect(page).toContain('DISABLED_ASPECTS=example-aspect');

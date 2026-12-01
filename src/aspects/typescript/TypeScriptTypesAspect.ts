@@ -109,6 +109,7 @@ function buildTypeSummary(counts: Record<TypeCountKey, number>, totalIssues: num
 export class TypeScriptTypesAspect implements AuditAspect {
   public readonly id = 'typescript-types' as AspectId;
   public readonly name = 'TypeScript Types';
+  public readonly canBeSampled = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

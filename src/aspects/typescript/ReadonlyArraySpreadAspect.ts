@@ -131,6 +131,7 @@ function detectReadonlySpreadPatterns(
 export class ReadonlyArraySpreadAspect implements AuditAspect {
   public readonly id = 'readonly-array-spread' as AspectId;
   public readonly name = 'ReadonlyArray Spread Detection';
+  public readonly canBeSampled = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
