@@ -12,6 +12,18 @@ import {
   createCodebaseQueryContext,
   formatQueryAnswerAsMarkdown,
 } from '../core/CodebaseQuery';
+import {
+  computeSemanticSimilarities,
+  type EmbeddingStore,
+  refreshEmbeddingStore,
+  resolveEmbeddingStorePath,
+} from '../core/EmbeddingIndex';
+import { type AiService } from '../services/AiService';
+import {
+  type EmbeddingProvider,
+  OllamaEmbeddingProvider,
+} from '../services/OllamaEmbeddingProvider';
+import { OllamaService } from '../services/OllamaService';
 import { toolVersion } from '../version';
 
 dotenv.config({ quiet: true });
@@ -20,6 +32,15 @@ interface QueryCliOptions extends CliOptions {
   readonly project?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --json flag
   readonly json?: boolean;
+  /** `--embeddings` / `--no-embeddings`; undefined means "on when the provider is Ollama". */
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --embeddings flag
+  readonly embeddings?: boolean;
+  readonly embeddingModel?: string;
+}
+
+interface SemanticSearch {
+  readonly provider: EmbeddingProvider;
+  readonly store: EmbeddingStore;
 }
 
 async function promptQuestion(): Promise<string> {
@@ -33,6 +54,40 @@ async function promptQuestion(): Promise<string> {
     },
   ])) as { question: string };
   return question.trim();
+}
+
+/**
+ * Local embeddings for semantic ranking: on with `--embeddings`, and by default when the
+ * answering provider is Ollama, so a fully local setup stays local. Returns undefined, with a
+ * warning, when the embedding model is not available: questions then use keyword ranking.
+ */
+async function prepareSemanticSearch(
+  options: QueryCliOptions,
+  aiService: AiService,
+  index: Parameters<typeof refreshEmbeddingStore>[0],
+  readFile: (filePath: string) => Promise<string>,
+  storePath: string,
+  log: (message: string) => void,
+): Promise<SemanticSearch | undefined> {
+  const isEnabled = options.embeddings ?? aiService instanceof OllamaService;
+  if (!isEnabled) return undefined;
+  const provider = new OllamaEmbeddingProvider(options.embeddingModel);
+  try {
+    const update = await refreshEmbeddingStore(index, readFile, provider, storePath);
+    log(
+      chalk.blue(
+        `Local embeddings (${provider.id}): ${update.embeddedCount.toString()} module(s) embedded, ${update.reusedCount.toString()} reused.`,
+      ),
+    );
+    return { provider, store: update.store };
+  } catch (error: unknown) {
+    console.warn(
+      chalk.yellow(
+        `Warning: local embeddings unavailable, using keyword ranking. ${error instanceof Error ? error.message : String(error)}`,
+      ),
+    );
+    return undefined;
+  }
 }
 
 async function runQuery(
@@ -70,10 +125,39 @@ async function runQuery(
     ),
   );
 
+  const readFile = (filePath: string): Promise<string> => context.readFile(filePath);
+  const semanticSearch = await prepareSemanticSearch(
+    options,
+    aiService,
+    index,
+    readFile,
+    resolveEmbeddingStorePath(projectRoot, context.config.cache?.path),
+    log,
+  );
+
   const askAndPrint = async (question: string): Promise<void> => {
     log(chalk.cyan(`\nThinking about: ${question}\n`));
-    const result = await answerCodebaseQuestion(question, index, aiService, (filePath) =>
-      context.readFile(filePath),
+    const semanticSimilarities =
+      semanticSearch === undefined
+        ? undefined
+        : await computeSemanticSimilarities(
+            question,
+            semanticSearch.store,
+            semanticSearch.provider,
+          ).catch((error: unknown) => {
+            console.warn(
+              chalk.yellow(
+                `Warning: could not embed the question, using keyword ranking. ${error instanceof Error ? error.message : String(error)}`,
+              ),
+            );
+            return undefined;
+          });
+    const result = await answerCodebaseQuestion(
+      question,
+      index,
+      aiService,
+      readFile,
+      semanticSimilarities === undefined ? {} : { semanticSimilarities },
     );
     const rendered = isJsonOutput
       ? JSON.stringify(result, undefined, 2)
@@ -107,6 +191,15 @@ program
   .option('--project <dir>', 'Project directory to query (defaults to the current directory)')
   .option('--json', 'Print the answer as JSON instead of Markdown')
   .option('--output <file>', 'Also write the answer (Markdown, or JSON with --json) to a file')
+  .option(
+    '--embeddings',
+    'Rank files by local Ollama embeddings too (default when --provider is ollama)',
+  )
+  .option('--no-embeddings', 'Use keyword ranking only, even with the Ollama provider')
+  .option(
+    '--embedding-model <model>',
+    'Ollama embedding model (default: OLLAMA_EMBEDDING_MODEL or nomic-embed-text)',
+  )
   .option('--anthropic-key <key>', 'Anthropic API Key')
   .option('--openai-key <key>', 'OpenAI API Key')
   .option('--grok-key <key>', 'xAI API Key for Grok')
