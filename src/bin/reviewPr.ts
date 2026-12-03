@@ -120,6 +120,10 @@ program
     'Number of aspects to run at once (overrides config concurrency; default: CPU count, 2-16)',
   )
   .option(
+    '--max-memory <mb>',
+    'Skip aspects that would start after the process uses more than this many MB (overrides config largeRepository.maxMemoryMb)',
+  )
+  .option(
     '--ai-budget <usd>',
     'Stop making AI calls once their estimated cost reaches this many USD (overrides config aiCost.budgetUsd)',
   )

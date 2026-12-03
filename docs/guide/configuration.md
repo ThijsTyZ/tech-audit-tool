@@ -59,6 +59,7 @@ the config file win over the profile.
 | `gate.onAspectFailure`             | `fail`, `warn` or `ignore` when an aspect threw or timed out (see Scoring)        |
 | `diffAware.mode`                   | PR mode handling of pre-existing issues: `suppress` (default), `demote` or `off`  |
 | `cache.enabled` / `cache.path`     | Result cache between runs (default `.techaudit-cache.json`)                       |
+| `largeRepository`                  | Sampling and memory limit for very large repositories (`--max-memory`)            |
 | `prSize`                           | Thresholds for the `pr-size` aspect                                               |
 | `sbom`                             | Output settings for the `sbom` aspect                                             |
 | `bundleBudget`                     | Budgets for the `bundle-budget` aspect                                            |

@@ -14,6 +14,7 @@ import { fileFilters } from '../../utils/fileFilters';
 export class CommentedCodeAspect implements AuditAspect {
   public readonly id = 'commented-code' as AspectId;
   public readonly name = 'Commented Code';
+  public readonly canBeSampled = true;
 
   private readonly codePatterns = [
     /\b(const|let|var)\s+\w+\s*=/,

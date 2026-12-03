@@ -270,6 +270,7 @@ function filterFindingsToChangedLines(
 export class MagicValuesAspect implements AuditAspect {
   public readonly id = 'magic-values' as AspectId;
   public readonly name = 'Magic Values Detection';
+  public readonly canBeSampled = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

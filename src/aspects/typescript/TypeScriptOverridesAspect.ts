@@ -14,6 +14,7 @@ import { fileFilters } from '../../utils/fileFilters';
 export class TypeScriptOverridesAspect implements AuditAspect {
   public readonly id = 'typescript-overrides' as AspectId;
   public readonly name = 'TypeScript Overrides';
+  public readonly canBeSampled = true;
 
   private readonly overridePatterns = [
     { pattern: /@ts-ignore/g, type: '@ts-ignore', severity: 'high' as const, penalty: 5 },
