@@ -244,6 +244,7 @@ function analyzeDiff(diffText: string, filePath: string): ReadonlyArray<AuditIss
 export class LocalePitfallsAspect implements AuditAspect {
   public readonly id = 'locale-pitfalls' as AspectId;
   public readonly name = 'Locale Pitfalls';
+  public readonly canBeSampled = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const allIssues: Array<AuditIssue> = [];

@@ -383,6 +383,7 @@ async function getChangedRangesByFile(
 export class StructuredLoggingQualityAspect implements AuditAspect {
   public readonly id = 'structured-logging-quality' as AspectId;
   public readonly name = 'Structured Logging Quality';
+  public readonly canBeSampled = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const packageJson = await readPackageJson(context);

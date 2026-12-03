@@ -22,6 +22,7 @@ interface ObsessionPatterns {
 export class PrimitiveObsessionAspect implements AuditAspect {
   public readonly id = 'primitive-obsession' as AspectId;
   public readonly name = 'Primitive Obsession Analysis';
+  public readonly canBeSampled = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

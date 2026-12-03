@@ -505,6 +505,53 @@ function validateBaselineConfig(config: AuditConfig, configPath: string): AuditC
   return config.baseline;
 }
 
+function validateLargeRepositoryConfig(
+  config: AuditConfig,
+  configPath: string,
+): AuditConfig['largeRepository'] {
+  if (config.largeRepository === undefined) return undefined;
+  // `config` originates from untyped JSON, so guard against non-object values at runtime.
+  const largeRepository: unknown = config.largeRepository;
+  if (
+    typeof largeRepository !== 'object' ||
+    largeRepository === null ||
+    Array.isArray(largeRepository)
+  ) {
+    console.warn(
+      `Warning: Invalid value for "largeRepository" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+  const { fileThreshold, sampleSize, maxMemoryMb } = config.largeRepository;
+  const validFileThreshold = validatePositiveInteger(
+    fileThreshold,
+    'largeRepository.fileThreshold',
+    configPath,
+  );
+  const validSampleSize = validatePositiveInteger(
+    sampleSize,
+    'largeRepository.sampleSize',
+    configPath,
+  );
+  const validMaxMemoryMb = validatePositiveInteger(
+    maxMemoryMb,
+    'largeRepository.maxMemoryMb',
+    configPath,
+  );
+  if (
+    validFileThreshold === fileThreshold &&
+    validSampleSize === sampleSize &&
+    validMaxMemoryMb === maxMemoryMb
+  ) {
+    return config.largeRepository;
+  }
+  return {
+    ...(validFileThreshold === undefined ? {} : { fileThreshold: validFileThreshold }),
+    ...(validSampleSize === undefined ? {} : { sampleSize: validSampleSize }),
+    ...(validMaxMemoryMb === undefined ? {} : { maxMemoryMb: validMaxMemoryMb }),
+  };
+}
+
 function validateCacheConfig(config: AuditConfig, configPath: string): AuditConfig['cache'] {
   if (config.cache === undefined) {
     return undefined;
@@ -1294,6 +1341,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedGate = validateGateConfig(config, configPath);
   const sanitizedDiffAware = validateDiffAwareConfig(config, configPath);
   const sanitizedCache = validateCacheConfig(config, configPath);
+  const sanitizedLargeRepository = validateLargeRepositoryConfig(config, configPath);
   const sanitizedSbom = validateSbomConfig(config, configPath);
   const sanitizedBundleBudget = validateBundleBudgetConfig(config, configPath);
   const sanitizedTechDebt = validateTechDebtConfig(config, configPath);
@@ -1320,6 +1368,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     sanitizedGate !== config.gate ||
     sanitizedDiffAware !== config.diffAware ||
     sanitizedCache !== config.cache ||
+    sanitizedLargeRepository !== config.largeRepository ||
     sanitizedSbom !== config.sbom ||
     sanitizedBundleBudget !== config.bundleBudget ||
     sanitizedTechDebt !== config.techDebt ||
@@ -1359,6 +1408,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedRemediation === undefined ? {} : { remediation: sanitizedRemediation }),
     ...definedOnly({
       ai: sanitizedAi,
+      largeRepository: sanitizedLargeRepository,
       plugins: sanitizedPlugins,
       customRules: sanitizedCustomRules,
     }),

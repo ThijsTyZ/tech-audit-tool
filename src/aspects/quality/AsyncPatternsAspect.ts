@@ -418,6 +418,7 @@ function analyzeFile(content: string, filePath: string): Array<AuditIssue> {
 export class AsyncPatternsAspect implements AuditAspect {
   public readonly id = 'async-patterns' as AspectId;
   public readonly name = 'Async/Await Anti-Patterns';
+  public readonly canBeSampled = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

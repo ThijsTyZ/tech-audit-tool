@@ -11,6 +11,7 @@ import {
   applyAiBudgetOption,
   batchAiAspectTimeoutMs,
   applyConcurrencyOption,
+  applyMaxMemoryOption,
   forkToolingSkipReason,
   skipForkProjectTooling,
   updateBaseline,
@@ -164,6 +165,35 @@ describe('applyConcurrencyOption', () => {
     const config = { concurrency: 3 };
 
     expect(applyConcurrencyOption(config, { concurrency: value })).toBe(config);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`"${value}"`));
+  });
+});
+
+describe('applyMaxMemoryOption', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('keeps the config when --max-memory is not given', () => {
+    const config = { largeRepository: { maxMemoryMb: 512 } };
+
+    expect(applyMaxMemoryOption(config, {})).toBe(config);
+  });
+
+  it('overrides largeRepository.maxMemoryMb and keeps the other limits', () => {
+    expect(
+      applyMaxMemoryOption(
+        { largeRepository: { sampleSize: 100, maxMemoryMb: 512 } },
+        { maxMemory: '2048' },
+      ),
+    ).toEqual({ largeRepository: { sampleSize: 100, maxMemoryMb: 2048 } });
+  });
+
+  it.each(['0', '-1', '1.5', 'lots'])('warns about and ignores --max-memory %s', (value) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const config = {};
+
+    expect(applyMaxMemoryOption(config, { maxMemory: value })).toBe(config);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(`"${value}"`));
   });
 });

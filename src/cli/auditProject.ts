@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import fastGlob from 'fast-glob';
-import ignore from 'ignore';
+import ignore, { type Ignore } from 'ignore';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { createConsensusVerifier } from '../cli/aiSetup';
@@ -63,6 +64,21 @@ import {
 import { filterResultsByLevel } from '../utils/levelFilter';
 import { resolveCacheFilePath, ResultCache } from '../utils/resultCache';
 
+/** The project's `.gitignore` rules, or undefined when it has none. */
+async function loadGitignore(projectPath: string): Promise<Ignore | undefined> {
+  try {
+    const gitignoreContent = await fs.readFile(path.join(projectPath, '.gitignore'), 'utf8');
+    return ignore().add(gitignoreContent);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Lists the project's files, minus build output, sub-projects, configured ignores and
+ * `.gitignore`d paths. Paths are streamed and filtered one by one, so a repository with tens
+ * of thousands of files never holds the unfiltered list as well as the filtered one.
+ */
 export async function collectProjectFiles(
   project: ProjectInfo,
   allProjects: ReadonlyArray<ProjectInfo>,
@@ -71,8 +87,10 @@ export async function collectProjectFiles(
   const subProjectIgnorePatterns = project.isRoot
     ? allProjects.filter((p) => !p.isRoot).map((p) => `${path.relative(project.path, p.path)}/**`)
     : [];
+  const gitignore = await loadGitignore(project.path);
 
-  const allFiles = await fastGlob(['**/*'], {
+  const files: Array<string> = [];
+  const entries = fastGlob.stream(['**/*'], {
     cwd: project.path,
     ignore: [
       '**/node_modules/**',
@@ -87,17 +105,11 @@ export async function collectProjectFiles(
     ],
     dot: true,
   });
-
-  // Apply .gitignore rules to exclude gitignored files
-  const gitignorePath = path.join(project.path, '.gitignore');
-  try {
-    const fs = await import('node:fs/promises');
-    const gitignoreContent = await fs.readFile(gitignorePath, 'utf8');
-    const ig = ignore().add(gitignoreContent);
-    return allFiles.filter((file) => !ig.ignores(file));
-  } catch {
-    return allFiles;
+  for await (const entry of entries) {
+    const file = String(entry);
+    if (gitignore?.ignores(file) !== true) files.push(file);
   }
+  return files;
 }
 
 function resolveDiffAwareConfig(
@@ -146,6 +158,24 @@ export function applyConcurrencyOption(config: AuditConfig, options: CliOptions)
     return config;
   }
   return { ...config, concurrency };
+}
+
+/**
+ * Applies `--max-memory`, which overrides the config's `largeRepository.maxMemoryMb`. An
+ * invalid value is reported and ignored.
+ */
+export function applyMaxMemoryOption(config: AuditConfig, options: CliOptions): AuditConfig {
+  if (options.maxMemory === undefined) return config;
+  const maxMemoryMb = Number(options.maxMemory);
+  if (!Number.isInteger(maxMemoryMb) || maxMemoryMb < 1) {
+    console.warn(
+      chalk.yellow(
+        `Warning: invalid --max-memory value "${options.maxMemory}"; expected a positive number of MB. Ignoring it.`,
+      ),
+    );
+    return config;
+  }
+  return { ...config, largeRepository: { ...config.largeRepository, maxMemoryMb } };
 }
 
 /**
@@ -399,10 +429,13 @@ export async function auditProject(
   // In a PR review: the base's configuration, baseline and false positives (see configSource).
   const readConfigFile = await resolveConfigFileReader(project.path, options);
   const rawConfig = await loadConfig(project.path, undefined, readConfigFile);
-  const config = applyAiBatchOption(
-    applyAiBudgetOption(
-      applyConcurrencyOption(
-        applyDiffAwareToConfig(rawConfig, options, Boolean(options.pullRequestBase)),
+  const config = applyMaxMemoryOption(
+    applyAiBatchOption(
+      applyAiBudgetOption(
+        applyConcurrencyOption(
+          applyDiffAwareToConfig(rawConfig, options, Boolean(options.pullRequestBase)),
+          options,
+        ),
         options,
       ),
       options,

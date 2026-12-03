@@ -1896,3 +1896,67 @@ describe('mergeSkippedAspects', () => {
     });
   });
 });
+
+describe('AuditRunner large repositories', () => {
+  const files = [
+    'package.json',
+    ...Array.from({ length: 30 }, (_, position) => `src/file${position.toString()}.ts`),
+  ];
+  const largeRepository = { fileThreshold: 20, sampleSize: 10 };
+
+  it('runs an aspect that can be sampled on a sample, and records it on the result', async () => {
+    const runner = new AuditRunner();
+    const sampledAspect: AuditAspect = { ...makeAspect('sampled', 80), canBeSampled: true };
+    const fullAspect = makeAspect('full', 80);
+    runner.registerAspect(sampledAspect, 'quality');
+    runner.registerAspect(fullAspect, 'quality');
+
+    const result = await runner.run(makeContext({ largeRepository }, files));
+
+    const sampledFiles = (sampledAspect.run as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as
+      AuditContext | undefined;
+    const fullFiles = (fullAspect.run as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as
+      AuditContext | undefined;
+    expect(sampledFiles?.files).toHaveLength(11);
+    expect(sampledFiles?.files).toContain('package.json');
+    expect(fullFiles?.files).toHaveLength(31);
+    expect(result.aspects.find((aspect) => aspect.aspectId === 'sampled')?.sampling).toEqual({
+      analysedFileCount: 10,
+      totalFileCount: 30,
+    });
+    expect(result.aspects.find((aspect) => aspect.aspectId === 'full')?.sampling).toBeUndefined();
+    // The report lists every file, not only the sample.
+    expect(result.filesScanned).toHaveLength(31);
+  });
+
+  it('does not sample a project below the threshold, or in PR mode', async () => {
+    const runner = new AuditRunner();
+    const aspect: AuditAspect = { ...makeAspect('sampled', 80), canBeSampled: true };
+    runner.registerAspect(aspect, 'quality');
+
+    const small = await runner.run(makeContext({ largeRepository: { fileThreshold: 100 } }, files));
+    const pullRequest = await runner.run({
+      ...makeContext({ largeRepository }, files),
+      isPullRequestMode: true,
+    });
+
+    expect(small.aspects[0]?.sampling).toBeUndefined();
+    expect(pullRequest.aspects[0]?.sampling).toBeUndefined();
+  });
+
+  it('skips aspects once the process uses more memory than maxMemoryMb', async () => {
+    const runner = new AuditRunner();
+    const aspect = makeAspect('quality-1', 80);
+    runner.registerAspect(aspect, 'quality');
+
+    const result = await runner.run(makeContext({ largeRepository: { maxMemoryMb: 1 } }));
+
+    expect(aspect.run).not.toHaveBeenCalled();
+    expect(result.skippedAspects).toEqual([
+      expect.objectContaining({
+        aspectId: 'quality-1',
+        reason: expect.stringMatching(/^memory limit reached .*limit 1 MB\)$/) as unknown,
+      }),
+    ]);
+  });
+});

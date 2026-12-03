@@ -89,6 +89,16 @@ export interface AspectResult {
   readonly issues: ReadonlyArray<AuditIssue>;
   /** How completely the AI analysed this aspect; set by AI aspects only. */
   readonly aiCoverage?: AiAnalysisCoverage;
+  /** Set when the aspect analysed only a sample of a large repository's source files. */
+  readonly sampling?: AspectSampling;
+}
+
+/** How much of a large repository a sampled aspect analysed. */
+export interface AspectSampling {
+  /** Source files in the sample the aspect ran on. */
+  readonly analysedFileCount: number;
+  /** Source files in the project. */
+  readonly totalFileCount: number;
 }
 
 /**
@@ -471,6 +481,13 @@ export interface AuditAspect {
    */
   readonly isResultCacheable?: boolean;
   /**
+   * Whether the aspect analyses each file on its own, so that on a large repository it may run
+   * on a sample of the source files (see `largeRepository` in the config). Defaults to false:
+   * an aspect that relates files to each other (an import graph, duplication) or must not miss
+   * a single finding (secrets) keeps seeing every file.
+   */
+  readonly canBeSampled?: boolean;
+  /**
    * Inputs besides the scanned files and the resolved config that a cached result depends on.
    * A change in any of them makes the runner re-run the aspect. Aspects with an `aiMode` always
    * depend on `ai-model`, whether they list it or not.
@@ -555,6 +572,7 @@ export interface AuditConfig {
   readonly gate?: GateConfig;
   readonly diffAware?: DiffAwareConfig;
   readonly cache?: CacheConfig;
+  readonly largeRepository?: LargeRepositoryConfig;
   readonly sbom?: SbomConfig;
   readonly bundleBudget?: BundleBudgetConfig;
   readonly techDebt?: TechDebtConfig;
@@ -691,6 +709,22 @@ export interface AiConsensusConfig {
 
 export interface AiConfig {
   readonly consensus?: AiConsensusConfig;
+}
+
+/** Limits for very large repositories (tens of thousands of files). */
+export interface LargeRepositoryConfig {
+  /**
+   * Above this many source files, aspects that support sampling analyse a sample instead of
+   * every file. Defaults to 20000.
+   */
+  readonly fileThreshold?: number;
+  /** Source files in the sample. Defaults to 5000. */
+  readonly sampleSize?: number;
+  /**
+   * Memory limit in MB (resident set size). Once the process uses more, aspects that have not
+   * started yet are skipped, and the report says so. No limit by default.
+   */
+  readonly maxMemoryMb?: number;
 }
 
 export interface CacheConfig {

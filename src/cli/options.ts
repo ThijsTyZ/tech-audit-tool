@@ -113,6 +113,7 @@ export interface CliOptions {
   cache?: boolean;
   cachePath?: string;
   concurrency?: string;
+  maxMemory?: string;
   aiBudget?: string;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Maps to Commander's --ai-batch flag
   aiBatch?: boolean;

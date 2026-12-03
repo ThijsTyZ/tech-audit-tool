@@ -226,6 +226,7 @@ function analyzeFile(content: string, filePath: string): ReadonlyArray<AuditIssu
 export class PerformanceAntiPatternAspect implements AuditAspect {
   public readonly id = 'performance-anti-patterns' as AspectId;
   public readonly name = 'Performance Anti-Patterns';
+  public readonly canBeSampled = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const allIssues: Array<AuditIssue> = [];
