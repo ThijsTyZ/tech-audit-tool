@@ -630,7 +630,7 @@ describe('loadConfig', () => {
     });
 
     it('treats a blank falsePositives.path as unset', async () => {
-      const configData = { falsePositives: { path: '   ' } };
+      const configData = { falsePositives: { path: ' '.repeat(3) } };
       mockFs.access.mockResolvedValue(undefined);
       mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
 
@@ -740,7 +740,7 @@ describe('loadConfig', () => {
     });
 
     it('treats a blank cache.path as unset', async () => {
-      const configData = { cache: { path: '   ' } };
+      const configData = { cache: { path: ' '.repeat(3) } };
       mockFs.access.mockResolvedValue(undefined);
       mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
 

@@ -41,7 +41,7 @@ function isCommentLine(trimmed: string): boolean {
 }
 
 function isStringStart(char: string): boolean {
-  return char === '"' || char === "'" || char === '`';
+  return ['"', "'", '`'].includes(char);
 }
 
 function skipStringLiteral(line: string, startIndex: number, quoteChar: string): number {

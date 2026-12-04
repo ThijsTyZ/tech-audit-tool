@@ -66,7 +66,7 @@ function isLooseRange(range: string): boolean {
   if (!isRegistryRange(trimmed)) {
     return false;
   }
-  if (trimmed === '' || trimmed === '*' || trimmed === 'x' || trimmed === 'latest') {
+  if (['', '*', 'x', 'latest'].includes(trimmed)) {
     return true;
   }
   return trimmed.startsWith('>=') || trimmed.startsWith('>');

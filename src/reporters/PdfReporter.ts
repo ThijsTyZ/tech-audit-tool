@@ -81,7 +81,7 @@ export const pdfReporter = {
 
     const dateDisplay = result.timestamp.endsWith('Z')
       ? new Date(result.timestamp).toLocaleString()
-      : result.timestamp.replace('T', ' ').split('.')[0];
+      : result.timestamp.replace('T', ' ').split('.', 1)[0];
     document
       .fontSize(10)
       .fillColor('#6B7280')

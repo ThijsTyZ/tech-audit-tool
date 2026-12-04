@@ -259,7 +259,7 @@ export class NpmAuditAspect implements AuditAspect {
         encoding: 'utf8',
         env: createProjectCommandEnvironment(),
       });
-      return Number.parseInt(stdout.trim().split('.')[0] || '1', 10);
+      return Number.parseInt(stdout.trim().split('.', 1)[0] || '1', 10);
     } catch {
       return 1; // Default to classic if check fails
     }

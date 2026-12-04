@@ -14,6 +14,8 @@ export interface TeamsMessageCardSection {
 export interface TeamsMessageCard {
   readonly '@type': 'MessageCard';
 
+  // The MessageCard schema identifier Teams expects, not a URL that is fetched.
+  // eslint-disable-next-line unicorn/prefer-https
   readonly '@context': 'http://schema.org/extensions';
   readonly summary: string;
   readonly themeColor: string;
@@ -74,6 +76,7 @@ export const teamsNotifier = {
     const card: TeamsMessageCard = {
       '@type': 'MessageCard',
 
+      // eslint-disable-next-line unicorn/prefer-https -- the MessageCard schema identifier
       '@context': 'http://schema.org/extensions',
       summary: `${title} — Overall Score: ${result.overallScore.toString()}/100`,
       themeColor: getThemeColor(result.overallScore),

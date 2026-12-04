@@ -106,7 +106,7 @@ function isTestCall(call: CallExpression): boolean {
 
 function isSkippedCall(call: CallExpression): boolean {
   const rootName = getCalleeRootName(call);
-  if (rootName === 'xit' || rootName === 'xtest' || rootName === 'xdescribe') return true;
+  if (['xit', 'xtest', 'xdescribe'].includes(rootName)) return true;
   const memberNames = getCalleeMemberNames(call);
   return memberNames.includes('skip') || memberNames.includes('todo');
 }

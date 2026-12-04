@@ -190,7 +190,6 @@ const commonStrings = new Set([
   'div',
   'span',
   'button',
-  'input',
 ]);
 
 function isRelevantStringLiteral(literal: StringLiteral): boolean {

@@ -326,7 +326,7 @@ Respond with JSON only:
 {"answer": "<concise markdown answer>", "references": [{"filePath": "<path>", "line": <number, optional>, "reason": "<why>"}], "confidence": "high" | "medium" | "low"}`;
 
 function toConfidence(value: unknown): QueryConfidence {
-  return value === 'high' || value === 'medium' || value === 'low' ? value : 'low';
+  return value === 'high' || value === 'medium' ? value : 'low';
 }
 
 function toReferences(

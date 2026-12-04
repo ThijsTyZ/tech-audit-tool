@@ -260,7 +260,7 @@ async function yarnNoScriptArguments(
   const version = await execInstallCommand('yarn', ['--version'], directory, environment).catch(
     () => '',
   );
-  const majorVersion = Number.parseInt(version.trim().split('.')[0] ?? '', 10);
+  const majorVersion = Number.parseInt(version.trim().split('.', 1)[0] ?? '', 10);
   if (Number.isNaN(majorVersion)) {
     throw new TypeError(
       `Could not determine the Yarn version (got '${version.trim()}'), so the install cannot be run without lifecycle scripts. Pass --allow-install-scripts to install anyway.`,

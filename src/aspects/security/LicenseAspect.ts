@@ -244,10 +244,10 @@ export class LicenseAspect implements AuditAspect {
 
     // Handle composite licenses logic
     if (clean.includes(' OR ')) {
-      return clean.split(' OR ')[0]?.trim() || clean;
+      return clean.split(' OR ', 1)[0]?.trim() || clean;
     }
     if (clean.includes(' AND ')) {
-      return clean.split(' AND ')[0]?.trim() || clean;
+      return clean.split(' AND ', 1)[0]?.trim() || clean;
     }
 
     // Normalize spaces to dashes for strict set matching

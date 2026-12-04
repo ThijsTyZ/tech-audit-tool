@@ -62,7 +62,7 @@ export const reportGenerator = {
     // Date (Handling potential local ISO string without Z)
     const dateDisplay = result.timestamp.endsWith('Z')
       ? new Date(result.timestamp).toLocaleString()
-      : result.timestamp.replace('T', ' ').split('.')[0];
+      : result.timestamp.replace('T', ' ').split('.', 1)[0];
 
     lines.push(
       `**Date:** ${dateDisplay}`,
