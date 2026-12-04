@@ -40,6 +40,8 @@ jobs:
         env:
           TITLE: \${{ github.event.pull_request.title }}
         run: echo "$TITLE" && echo "PR \${{ github.event.pull_request.number }}"
+      - name: Release check
+        run: echo "\${{ contains(github.event.pull_request.title, 'release') }} \${{ github.event.issue.title == 'x' }}"
       - uses: codecov/codecov-action@${sha} # v5
         with:
           token: \${{ secrets.CODECOV_TOKEN }}
@@ -71,14 +73,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: some-org/deploy-action@main
       - uses: docker://alpine:3.20
+      - uses: some-org/tool@sha256
 `);
 
       expect(issues.map((issue) => [issue.severity, issue.message])).toEqual([
         ['low', '`actions/checkout@v4` is not pinned to a full commit SHA'],
         ['medium', '`some-org/deploy-action@main` is not pinned to a full commit SHA'],
         ['medium', '`docker://alpine:3.20` is not pinned to a full commit SHA'],
+        ['medium', '`some-org/tool@sha256` is not pinned to a full commit SHA'],
       ]);
-      expect(issues.map((issue) => issue.line)).toEqual([7, 8, 9]);
+      expect(issues.map((issue) => issue.line)).toEqual([7, 8, 9, 10]);
     });
 
     it('flags an unpinned reusable workflow and steps of a composite action', async () => {
@@ -219,6 +223,26 @@ jobs:
   });
 
   describe('script injection', () => {
+    it('flags array elements in index notation and braces inside quoted strings', async () => {
+      const issues = await issuesFor(`on: push
+permissions: {}
+jobs:
+  log:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "\${{ github.event.commits[0].message }}"
+      - run: |
+          echo "\${{ format('Title: {0}}', github.event.issue.title) }}"
+      - run: echo "\${{ github.event.pages.0.page_name }}"
+      - run: echo "\${{ github.event.issue.title || 'none' }}"
+`);
+
+      expect(issues.map((issue) => issue.line)).toEqual([7, 9, 10, 11]);
+      expect(issues[1]?.message).toBe(
+        "Script injection: `format('Title: {0}}', github.event.issue.title)` is expanded into a script",
+      );
+    });
+
     it('flags untrusted event fields expanded in run and github-script', async () => {
       const issues = await issuesFor(`on: issues
 permissions:
@@ -263,6 +287,52 @@ jobs:
         message: 'A secret is printed in a `run:` script',
         line: 7,
       });
+    });
+
+    it('flags a secret an unpinned action inherits from the job or workflow env', async () => {
+      const issues = await issuesFor(`on: push
+permissions: {}
+env:
+  WORKFLOW_TOKEN: \${{ secrets.WORKFLOW_TOKEN }}
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      TOKEN: \${{ secrets.DEPLOY_TOKEN }}
+    steps:
+      - uses: some-org/deploy@v3
+  other:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: some-org/deploy@v3
+`);
+
+      expect(issues.map((issue) => [issue.severity, issue.line])).toEqual([
+        ['medium', 11],
+        ['high', 11],
+        ['medium', 15],
+        ['high', 15],
+      ]);
+    });
+
+    it('points both findings of a step at its own line when the action repeats', async () => {
+      const issues = await issuesFor(`on: push
+permissions: {}
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: some-org/deploy@v3
+        with:
+          key: \${{ secrets.KEY }}
+      - uses: some-org/deploy@v3
+`);
+
+      expect(issues.map((issue) => [issue.severity, issue.line])).toEqual([
+        ['medium', 7],
+        ['high', 7],
+        ['medium', 10],
+      ]);
     });
 
     it('flags a secret passed to an unpinned third-party action', async () => {
@@ -354,12 +424,16 @@ jobs: {}
       '.github/workflows/release.yml': 'on: push\npermissions: write-all\njobs: {}\n',
     };
     const unchanged = await aspect.run(
-      contextWith(files, { isPullRequestMode: true, getChangedFiles: async () => ['src/a.ts'] }),
+      contextWith(files, {
+        isPullRequestMode: true,
+        getChangedFiles: async () => ['/test/src/a.ts'],
+      }),
     );
     const changed = await aspect.run(
       contextWith(files, {
         isPullRequestMode: true,
-        getChangedFiles: async () => ['.github/workflows/release.yml'],
+        // Like FileSystemAuditContext: absolute paths.
+        getChangedFiles: async () => ['/test/.github/workflows/release.yml'],
       }),
     );
 
