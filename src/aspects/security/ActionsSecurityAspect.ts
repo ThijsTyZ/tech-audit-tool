@@ -8,6 +8,7 @@ import {
   type AuditIssue,
   type Severity,
 } from '../../types';
+import { toRelativePosixPath } from '../../utils/fileFilters';
 
 /** A workflow under `.github/workflows/`, or a composite action's `action.yml`. */
 interface ActionsFile {
@@ -37,6 +38,9 @@ const fullCommitSha = /^[\da-f]{40}$/iu;
 /** Owners whose actions GitHub maintains; an unpinned ref there is a smaller risk. */
 const githubOwners: ReadonlySet<string> = new Set(['actions', 'github']);
 
+/** One element of an event array: `.0`, `.*` or `[0]`. */
+const arrayElement = String.raw`(?:\.[^.\s[\]]+|\[[^\]]*\])`;
+
 /**
  * Event fields an outside contributor controls (GitHub's script-injection guidance). Inside a
  * `run:` script they are pasted in before the shell parses it.
@@ -48,8 +52,8 @@ const untrustedExpression = new RegExp(
       String.raw`pull_request\.(?:title|body|head\.(?:ref|label|repo\.default_branch))`,
       String.raw`(?:comment|review|review_comment)\.body`,
       String.raw`discussion\.(?:title|body)`,
-      String.raw`pages\.[^.\s]+\.page_name`,
-      String.raw`commits\.[^.\s]+\.(?:message|author\.(?:email|name))`,
+      String.raw`pages${arrayElement}\.page_name`,
+      String.raw`commits${arrayElement}\.(?:message|author\.(?:email|name))`,
       String.raw`head_commit\.(?:message|author\.(?:email|name))`,
       String.raw`workflow_run\.(?:head_branch|display_title|head_commit\.message)`,
     ].join('|') +
@@ -61,9 +65,62 @@ const untrustedExpression = new RegExp(
 const untrustedCheckoutRef =
   /github\.event\.pull_request\.head\.(?:sha|ref)|github\.head_ref|github\.event\.workflow_run\.head_(?:sha|branch)|refs\/pull\//u;
 
-const expressionPattern = /\$\{\{([^}]*)\}\}/gu;
-
 const secretEchoPattern = /\b(?:echo|printf)\b[^\n]*\$\{\{\s*secrets\./u;
+
+interface Expression {
+  /** The whole `${{ … }}` text, as it appears in the file. */
+  readonly text: string;
+  /** The expression between the braces, trimmed. */
+  readonly body: string;
+}
+
+/**
+ * The `${{ … }}` expressions in a script. A closing `}}` inside a single-quoted expression
+ * string (`format('{0}}', …)`) does not end the expression.
+ */
+function expressionsIn(script: string): ReadonlyArray<Expression> {
+  const expressions: Array<Expression> = [];
+  let start = script.indexOf('${{');
+  while (start !== -1) {
+    let isInString = false;
+    let end = -1;
+    for (let index = start + 3; index < script.length - 1; index += 1) {
+      const character = script[index];
+      if (character === "'") isInString = !isInString;
+      else if (!isInString && character === '}' && script[index + 1] === '}') {
+        end = index;
+        break;
+      }
+    }
+    if (end === -1) break;
+    expressions.push({
+      text: script.slice(start, end + 2),
+      body: script.slice(start + 3, end).trim(),
+    });
+    start = script.indexOf('${{', end + 2);
+  }
+  return expressions;
+}
+
+/**
+ * Whether an expression evaluates to a boolean, so the untrusted text it reads never reaches the
+ * script: a comparison, a negation or a single `contains`/`startsWith`/`endsWith` call.
+ * `&&` and `||` return one of their operands, so they are never treated as boolean.
+ */
+function isBooleanExpression(body: string): boolean {
+  const withoutStrings = body.replaceAll(/'(?:[^']|'')*'/gu, "''");
+  if (withoutStrings.includes('&&') || withoutStrings.includes('||')) return false;
+  if (withoutStrings.startsWith('!') || /[=!<>]=|[<>]/u.test(withoutStrings)) return true;
+  const call = /^(?:contains|startsWith|endsWith)\s*\((.*)\)$/isu.exec(withoutStrings);
+  if (call === null) return false;
+  let depth = 0;
+  for (const character of call[1] ?? '') {
+    if (character === '(') depth += 1;
+    if (character === ')') depth -= 1;
+    if (depth < 0) return false;
+  }
+  return depth === 0;
+}
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -95,20 +152,12 @@ function isActionsFilePath(filePath: string): 'workflow' | 'action' | undefined 
   return undefined;
 }
 
-/** The ref after `@` in a `uses:` value, or undefined for a local action. */
-function usesReference(uses: string): { readonly isLocal: boolean; readonly ref?: string } {
-  if (uses.startsWith('./')) return { isLocal: true };
-  if (uses.startsWith('docker://')) {
-    return uses.includes('@sha256:') ? { isLocal: false, ref: 'sha256' } : { isLocal: false };
-  }
-  const atIndex = uses.lastIndexOf('@');
-  return atIndex === -1 ? { isLocal: false } : { isLocal: false, ref: uses.slice(atIndex + 1) };
-}
-
+/** Whether `uses:` points at code that cannot change: a commit SHA, a digest or a local path. */
 function isPinned(uses: string): boolean {
-  const { isLocal, ref } = usesReference(uses);
-  if (isLocal) return true;
-  return ref === 'sha256' || (ref !== undefined && fullCommitSha.test(ref));
+  if (uses.startsWith('./')) return true;
+  if (uses.startsWith('docker://')) return /@sha256:[\da-f]{64}$/iu.test(uses);
+  const atIndex = uses.lastIndexOf('@');
+  return atIndex !== -1 && fullCommitSha.test(uses.slice(atIndex + 1));
 }
 
 function isGithubOwned(uses: string): boolean {
@@ -169,7 +218,7 @@ class ActionsFileAnalysis {
   public run(): ReadonlyArray<AuditIssue> {
     const { document } = this.file;
     if (this.file.kind === 'action') {
-      this.checkSteps(stepsOf(recordOf(document['runs'])['steps']), false);
+      this.checkSteps(stepsOf(recordOf(document['runs'])['steps']), false, {});
       return this.issues;
     }
 
@@ -177,14 +226,18 @@ class ActionsFileAnalysis {
       (trigger) => trigger === 'pull_request_target' || trigger === 'workflow_run',
     );
     const jobs = recordOf(document['jobs']);
+    const workflowEnvironment = recordOf(document['env']);
     this.checkPermissions(document, jobs);
     for (const job of Object.values(jobs)) {
       const jobRecord = recordOf(job);
+      // Steps inherit the workflow's and the job's `env:`, so an action sees those secrets too.
+      const jobEnvironment = { ...workflowEnvironment, ...recordOf(jobRecord['env']) };
       const reusableWorkflow = jobRecord['uses'];
       if (typeof reusableWorkflow === 'string') {
-        this.checkUses(reusableWorkflow, { with: recordOf(jobRecord['with']), env: {} });
+        const secrets = recordOf(jobRecord['secrets']);
+        this.checkUses(reusableWorkflow, { ...recordOf(jobRecord['with']), ...secrets }, {});
       }
-      this.checkSteps(stepsOf(jobRecord['steps']), isPullRequestTarget);
+      this.checkSteps(stepsOf(jobRecord['steps']), isPullRequestTarget, jobEnvironment);
     }
     return this.issues;
   }
@@ -193,10 +246,9 @@ class ActionsFileAnalysis {
     severity: Severity,
     message: string,
     recommendation: string,
-    lineText?: string,
+    line: number | undefined,
     snippet?: string,
   ): void {
-    const line = lineText === undefined ? undefined : this.locator.next(lineText);
     this.issues.push({
       severity,
       message,
@@ -217,7 +269,7 @@ class ActionsFileAnalysis {
         'high',
         'Workflow grants the GITHUB_TOKEN write access to everything (`permissions: write-all`)',
         'Grant only the scopes the jobs need, for example `permissions: { contents: read }`, and widen per job.',
-        'write-all',
+        this.locator.next('write-all'),
       );
     }
     const jobsWithoutPermissions: Array<string> = [];
@@ -228,7 +280,7 @@ class ActionsFileAnalysis {
           'high',
           `Job \`${jobId}\` grants the GITHUB_TOKEN write access to everything (\`permissions: write-all\`)`,
           'List only the scopes this job needs.',
-          'write-all',
+          this.locator.next('write-all'),
         );
       }
       if (permissions === undefined) jobsWithoutPermissions.push(jobId);
@@ -239,14 +291,20 @@ class ActionsFileAnalysis {
         'medium',
         `No \`permissions\` set for ${jobList}: the GITHUB_TOKEN gets the repository default, which can be read-write`,
         'Add a top-level `permissions: { contents: read }` and grant more per job only where needed.',
-        'jobs:',
+        this.locator.next('jobs:'),
       );
     }
   }
 
-  private checkSteps(steps: ReadonlyArray<Step>, isPullRequestTarget: boolean): void {
+  private checkSteps(
+    steps: ReadonlyArray<Step>,
+    isPullRequestTarget: boolean,
+    jobEnvironment: Readonly<Record<string, unknown>>,
+  ): void {
     for (const step of steps) {
-      if (step.uses !== undefined) this.checkUses(step.uses, step);
+      if (step.uses !== undefined) {
+        this.checkUses(step.uses, step.with, { ...jobEnvironment, ...step.env });
+      }
       if (isCheckout(step)) this.checkCheckout(step, isPullRequestTarget);
       if (step.run !== undefined) this.checkRun(step.run);
       const script = step.with['script'];
@@ -256,22 +314,28 @@ class ActionsFileAnalysis {
     }
   }
 
-  private checkUses(uses: string, step: Step): void {
+  private checkUses(
+    uses: string,
+    inputs: Readonly<Record<string, unknown>>,
+    environment: Readonly<Record<string, unknown>>,
+  ): void {
     if (isPinned(uses)) return;
     const isGithub = isGithubOwned(uses);
+    // One location per step: its pinning and secret findings point at the same `uses:` line.
+    const line = this.locator.next(uses);
     this.add(
       isGithub ? 'low' : 'medium',
       `\`${uses}\` is not pinned to a full commit SHA`,
       'Pin the action to the full 40-character commit SHA of a release (keep the version in a comment) so a moved tag or branch cannot change the code that runs.',
-      uses,
+      line,
       `uses: ${uses}`,
     );
-    if (!isGithub && (mentionsSecret(step.with) || mentionsSecret(step.env))) {
+    if (!isGithub && (mentionsSecret(inputs) || mentionsSecret(environment))) {
       this.add(
         'high',
         `A secret is passed to \`${uses}\`, which is not pinned to a commit SHA`,
         'Pin the action to a full commit SHA before giving it secrets, or pass the secret only to steps you control.',
-        uses,
+        line,
       );
     }
   }
@@ -284,7 +348,7 @@ class ActionsFileAnalysis {
         'critical',
         'Privileged workflow (`pull_request_target` / `workflow_run`) checks out the pull request code',
         'Do not check out or run pull request code in a privileged workflow. Use `pull_request` for builds, or split the work so the privileged part only consumes artifacts.',
-        ref,
+        this.locator.next(ref),
         `ref: ${ref}`,
       );
     }
@@ -296,21 +360,22 @@ class ActionsFileAnalysis {
         'medium',
         `Checks out \`${repository}\` at ${refText}, a ref that can move`,
         'Check out other repositories at a full commit SHA (or the ref the caller pinned) before running their code.',
-        typeof ref === 'string' ? ref : repository,
+        this.locator.next(typeof ref === 'string' ? ref : repository),
       );
     }
   }
 
   private checkRun(script: string): void {
-    for (const match of script.matchAll(expressionPattern)) {
-      const expression = match[1]?.trim() ?? '';
-      if (!untrustedExpression.test(expression)) continue;
+    for (const expression of expressionsIn(script)) {
+      if (!untrustedExpression.test(expression.body) || isBooleanExpression(expression.body)) {
+        continue;
+      }
       this.add(
         'high',
-        `Script injection: \`${expression}\` is expanded into a script`,
+        `Script injection: \`${expression.body}\` is expanded into a script`,
         'Set an environment variable from the expression in the step\'s `env:` and reference it quoted (`"$TITLE"`) in the script, so the shell treats it as data.',
-        match[0],
-        match[0],
+        this.locator.next(expression.text),
+        expression.text,
       );
     }
     for (const line of script.split('\n')) {
@@ -319,7 +384,7 @@ class ActionsFileAnalysis {
         'high',
         'A secret is printed in a `run:` script',
         'Do not echo secrets; GitHub masks only exact matches, so transformed or partial values end up in the log.',
-        line.trim(),
+        this.locator.next(line.trim()),
         line.trim(),
       );
     }
@@ -353,7 +418,11 @@ export class ActionsSecurityAspect implements AuditAspect {
   public async run(context: AuditContext): Promise<AspectResult> {
     let filePaths = context.files.filter((filePath) => isActionsFilePath(filePath) !== undefined);
     if (context.isPullRequestMode) {
-      const changedFiles = new Set(await context.getChangedFiles());
+      // getChangedFiles returns absolute paths; context.files are project-relative.
+      const changedPaths = await context.getChangedFiles();
+      const changedFiles = new Set(
+        changedPaths.map((filePath) => toRelativePosixPath(filePath, context.projectRoot)),
+      );
       filePaths = filePaths.filter((filePath) => changedFiles.has(filePath));
     }
     if (filePaths.length === 0) {
