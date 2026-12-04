@@ -105,7 +105,7 @@
     "ignore": "^7.0.5",
     "inquirer": "^9.3.8",
     "inquirer-autocomplete-prompt": "^3.0.1",
-    "jscpd": "^4.0.5",
+    "jscpd": "^5.4.3",
     "json5": "^2.2.3",
     "license-checker-rseidelsohn": "^4.4.2",
     "openai": "^6.9.1",
