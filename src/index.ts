@@ -19,6 +19,7 @@ export { runAudit, type RunAuditOptions } from './api/runAudit';
 
 export { getAvailableAspects, type AspectMetadata } from './config/aspects';
 export { isFastModeEligible } from './config/fastAspects';
+export { type AiConsensusOptions } from './core/AiConsensus';
 export { AspectSkippedError } from './core/AspectSkippedError';
 export { FileSystemAuditContext } from './core/AuditContext';
 export {
@@ -62,8 +63,12 @@ export {
   type AspectId,
   type AiAnalysisCoverage,
   type AspectResult,
+  type AspectSampling,
   type AiAspectUsage,
   type AiBudgetStatus,
+  type AiConfig,
+  type AiConsensusConfig,
+  type AiConsensusSummary,
   type AiCostConfig,
   type AiModelPrice,
   type AiUsageReport,
@@ -74,6 +79,8 @@ export {
   type AuditConfig,
   type AuditContext,
   type AuditIssue,
+  type IssueConsensus,
+  type IssueConsensusStatus,
   type AuditProfile,
   type AspectFailureMode,
   type AuditResult,
@@ -100,6 +107,7 @@ export {
   type ForbiddenImportRule,
   type ForbiddenPatternRule,
   type GateConfig,
+  type LargeRepositoryConfig,
   type MaxFileLinesRule,
   type PrSizeConfig,
   type PrSizeFileTypeWeights,

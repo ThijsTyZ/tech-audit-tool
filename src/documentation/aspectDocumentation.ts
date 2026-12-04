@@ -10,6 +10,8 @@ export interface DocumentedAspect {
   readonly isAiOnly: boolean;
   readonly aiMode: 'required' | 'optional' | undefined;
   readonly isResultCacheable: boolean;
+  /** Whether the aspect analyses a sample of the source files on a large repository. */
+  readonly canBeSampled: boolean;
   /** Extra inputs a cached result depends on; empty when only files and config matter. */
   readonly cacheInputs: ReadonlyArray<AspectCacheInput>;
   /** How long a cached result stays valid, in milliseconds; undefined for no expiry. */
@@ -119,6 +121,7 @@ export function documentRegisteredAspects(
       isAiOnly: !nonAiAspectIds.has(metadata.id),
       aiMode: instance.aiMode,
       isResultCacheable: instance.isResultCacheable !== false,
+      canBeSampled: instance.canBeSampled === true,
       cacheInputs: instance.cacheInputs ?? [],
       cacheTtlMs: instance.cacheTtlMs,
       extension: extensions.get(metadata.id),
@@ -179,6 +182,7 @@ export function renderAspectPage(aspect: DocumentedAspect): string {
     `| Requires Docker | ${yesNo(metadata.isDockerRequired)} |`,
     `| Requires local tooling | ${yesNo(metadata.isLocalToolingRequired)} |`,
     `| Result caching | ${describeCaching(aspect)} |`,
+    `| Large repositories | ${aspect.canBeSampled ? 'Analyses a sample of the source files above `largeRepository.fileThreshold`' : 'Always analyses every file'} |`,
     `| Default weight | ${defaultCategoryWeights[metadata.category].toString()} (${categoryLabels[metadata.category]} category weight) |`,
     '',
     '## Scoring',

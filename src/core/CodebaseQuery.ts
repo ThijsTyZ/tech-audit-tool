@@ -33,6 +33,12 @@ export interface CodebaseQueryOptions {
   readonly indexCharacterBudget?: number;
   /** Character budget per included source file. */
   readonly sourceCharacterBudget?: number;
+  /**
+   * Cosine similarity of the question to each module (local embeddings, see `EmbeddingIndex`).
+   * When given, the most similar modules rank higher, so questions that share no words with
+   * file or symbol names still find the right files.
+   */
+  readonly semanticSimilarities?: ReadonlyMap<string, number>;
 }
 
 interface RawQueryReference {
@@ -50,6 +56,11 @@ interface RawQueryResponse {
 const defaultMaxSourceFiles = 8;
 const defaultIndexCharacterBudget = 60_000;
 const defaultSourceCharacterBudget = 8000;
+
+/** Most similar modules that get a semantic boost; the rest of the similarity tail is noise. */
+const semanticCandidateCount = 16;
+/** Boost for the most similar module, scaled down for the others by their similarity. */
+const semanticWeight = 8;
 
 const stopWords: ReadonlySet<string> = new Set([
   'the',
@@ -157,18 +168,42 @@ function searchableText(module: ModuleFacts): string {
 }
 
 /**
+ * Boosts for the modules most similar to the question: up to {@link semanticWeight} for the most
+ * similar one, proportionally less for the next ones, nothing outside the top candidates.
+ */
+function semanticBoosts(
+  similarities: ReadonlyMap<string, number> | undefined,
+): ReadonlyMap<string, number> {
+  if (similarities === undefined) return new Map();
+  const candidates = [...similarities]
+    .filter(([, similarity]) => similarity > 0)
+    .toSorted(([, left], [, right]) => right - left)
+    .slice(0, semanticCandidateCount);
+  const topSimilarity = candidates[0]?.[1] ?? 0;
+  return new Map(
+    candidates.map(([filePath, similarity]) => [
+      filePath,
+      Math.round((semanticWeight * similarity * 10) / topSimilarity) / 10,
+    ]),
+  );
+}
+
+/**
  * Scores every module's relevance to the question: literal term matches against
- * paths/names/packages plus boosts for the structural facts the question is about.
+ * paths/names/packages, boosts for the structural facts the question is about and, with
+ * `semanticSimilarities`, for the modules whose embedding is closest to the question.
  * Returns modules with a positive score, most relevant first.
  */
 export function rankModulesForQuestion(
   question: string,
   index: CodebaseIndex,
+  semanticSimilarities?: ReadonlyMap<string, number>,
 ): ReadonlyArray<{ readonly module: ModuleFacts; readonly score: number }> {
   const normalizedQuestion = question.toLowerCase();
   const tokens = tokenizeQuestion(question);
   const cycleFiles = new Set(index.circularDependencies.flat());
   const activeSignals = factSignals.filter((signal) => signal.keywords.test(normalizedQuestion));
+  const boosts = semanticBoosts(semanticSimilarities);
 
   return index.modules
     .map((module) => {
@@ -178,7 +213,7 @@ export function rankModulesForQuestion(
         (total, signal) => total + signal.score(module, cycleFiles, normalizedQuestion),
         0,
       );
-      return { module, score: termScore + factScore };
+      return { module, score: termScore + factScore + (boosts.get(module.filePath) ?? 0) };
     })
     .filter((entry) => entry.score > 0)
     .toSorted(
@@ -363,7 +398,9 @@ export async function answerCodebaseQuestion(
   options: CodebaseQueryOptions = {},
 ): Promise<QueryAnswer> {
   const maxSourceFiles = options.maxSourceFiles ?? defaultMaxSourceFiles;
-  const rankedModules = rankModulesForQuestion(question, index).map((entry) => entry.module);
+  const rankedModules = rankModulesForQuestion(question, index, options.semanticSimilarities).map(
+    (entry) => entry.module,
+  );
 
   const sources: Array<string> = [];
   const inspectedFiles: Array<string> = [];

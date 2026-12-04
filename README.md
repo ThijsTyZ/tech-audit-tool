@@ -804,15 +804,35 @@ npx tech-audit-query
 npm run dev:query -- "Which exports are unused?" --output answers.md
 ```
 
-| Flag              | Description                                                         |
-| ----------------- | ------------------------------------------------------------------- |
-| `--project <dir>` | Project to query (defaults to the current directory)                |
-| `--json`          | Print the answer as JSON (question, answer, references, confidence) |
-| `--output <file>` | Also append each answer to a file                                   |
-| `--provider`, key | Same AI provider options as the other commands                      |
+| Flag                        | Description                                                                        |
+| --------------------------- | ---------------------------------------------------------------------------------- |
+| `--project <dir>`           | Project to query (defaults to the current directory)                               |
+| `--json`                    | Print the answer as JSON (question, answer, references, confidence)                |
+| `--output <file>`           | Also append each answer to a file                                                  |
+| `--provider`, key           | Same AI provider options as the other commands                                     |
+| `--embeddings`              | Also rank files by local Ollama embeddings (default with `--provider ollama`)      |
+| `--no-embeddings`           | Keyword ranking only, also with the Ollama provider                                |
+| `--embedding-model <model>` | Ollama embedding model (default `OLLAMA_EMBEDDING_MODEL`, else `nomic-embed-text`) |
 
 `.techauditrc.json` `ignore` patterns and `.gitignore` are respected; test files are excluded
 from the index.
+
+**Fully local (offline) queries.** With `--provider ollama`, nothing leaves the machine: the
+answer comes from the local model, and the files sent to it are found with local embeddings as
+well as by keywords and structural facts, so a question that shares no words with file or symbol
+names ("Where do we charge customers?") still finds the right module.
+
+```bash
+ollama pull llama3 && ollama pull nomic-embed-text
+npx tech-audit-query --provider ollama "Where do we charge customers?"
+```
+
+Each module is embedded from its structural facts and the start of its source. The vectors are
+stored in `.techaudit-embeddings.json` next to the result cache (`cache.path`), with a hash per
+module, so a later run only embeds new and changed files and drops deleted ones; switching the
+embedding model rebuilds the store. Add the file to `.gitignore`. If the embedding model is not
+available, the query warns and falls back to keyword ranking. `--embeddings` also works with a
+cloud provider: then only the answer is generated in the cloud.
 
 ### MCP Server (AI coding agents)
 
@@ -1317,6 +1337,41 @@ npm run review-pr -- --pr-base main --min-confidence high
 A threshold of `low` (the default) filters nothing. As with baseline suppression, scores
 are not recalculated when issues are hidden.
 
+### Multi-Model Consensus
+
+A single model that hallucinates a critical issue can block a PR. With `ai.consensus`, a second
+model verifies every critical finding of an AI aspect (one that sends its own prompts, such as
+`architecture-analysis` or `documentation`) before it can fail the gate. It gets the finding and
+the code around the reported line, and answers `confirmed` or `disputed`:
+
+```json
+{
+  "ai": {
+    "consensus": { "provider": "openai", "model": "gpt-5", "severities": ["critical"] }
+  }
+}
+```
+
+- **Confirmed** findings count as before, marked "confirmed by" the second model.
+- **Disputed** findings are still reported, with low confidence and the second model's reason,
+  but do not fail the gate: they add no quality debt, do not trigger `securityScoreCap`, and the
+  confidence gate does not hide them.
+- **Unverified** findings count toward the gate as if consensus were off, and the report and the
+  console say so. That covers a failed, timed-out (after `aiAspectTimeoutMs`), truncated or invalid
+  answer, and a finding without code to verify against (no file and line, such as a remark on the
+  PR description): the second model is then not asked, since a check without evidence must not
+  exempt a genuine finding. A failed check never confirms or drops a finding.
+
+Consensus decides which findings can fail the gate; it does not change scores. An AI aspect's score
+is the model's overall judgement, not a sum of per-finding penalties, so `--fail-under` and the
+category thresholds still use it as reported.
+
+`provider` defaults to the audit's provider and needs that provider's credentials (for example
+`OPENAI_API_KEY`); `model` defaults to the provider's default model; `severities` defaults to
+`["critical"]`. Set at least one of `provider` and `model`, otherwise the same model verifies its
+own findings. The second model's calls are not part of the AI usage summary or `aiCost.budgetUsd`,
+and they are not cached: they run on every audit, once per qualifying finding.
+
 ### AI Aspects Reason Over the Full Diff (PR mode)
 
 In PR review mode, the AI-powered aspects that judge the PR as a whole —
@@ -1657,6 +1712,38 @@ Aspects that analyse the same file share its parsed syntax tree for the length o
 each file is parsed once instead of once per aspect. The cache holds up to 32 MB of source
 text; files beyond that are parsed per aspect as before. Results are identical to a sequential
 run.
+
+### Large Repositories
+
+Very large repositories (tens of thousands of files) are handled in three ways:
+
+- **Streamed file discovery.** Files are listed and filtered (ignores, `.gitignore`) one by one,
+  and aspects read them one at a time, so file contents are never loaded all at once.
+- **Sampling.** Above `largeRepository.fileThreshold` source files (default 20000), aspects
+  that analyse each file on its own (TODO comments, magic values, TypeScript casting and
+  others; the [aspect pages](https://thijstyz.github.io/tech-audit-tool/aspects/) say which)
+  analyse a sample of `largeRepository.sampleSize` source files (default 5000). The sample is
+  picked by the hash of each path, so it is the same on every run and spread over the whole
+  tree. Non-source files (manifests, configs) are always included. Aspects that relate files to
+  each other (dead code, circular dependencies, duplication) or must not miss a finding
+  (secrets, security) always see every file, and a PR review never samples, since it only
+  analyses the changed files. A sampled aspect is labelled `(sampled)` in the summary, and its
+  section says how many files it analysed; the JSON report has `sampling` on the aspect.
+- **Memory guard.** With `largeRepository.maxMemoryMb` or `--max-memory <mb>`, an aspect that
+  would start after the process uses more memory (resident set size) than the limit is skipped,
+  and the report lists it with the reason. Aspects already running are not stopped.
+
+```json
+{
+  "largeRepository": { "fileThreshold": 20000, "sampleSize": 5000, "maxMemoryMb": 2048 }
+}
+```
+
+`npm run perf:large-repo` generates a synthetic project with 50000 TypeScript files and audits
+it with five sampled aspects and `secrets` over every file, under a 2048 MB limit (set
+`LARGE_REPO_FILES` for another size). It is not part of `npm run test` or CI. On an Apple M-series
+laptop it finishes in about 10 seconds with a peak of about 730 MB; the same run without
+sampling took more than three minutes, peaked above 2 GB, and four of its six aspects timed out.
 
 ### AI Cost Tracking and Budget
 

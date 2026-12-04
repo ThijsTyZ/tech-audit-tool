@@ -14,6 +14,7 @@ import { fileFilters } from '../../utils/fileFilters';
 export class TodoCommentsAspect implements AuditAspect {
   public readonly id = 'todo-comments' as AspectId;
   public readonly name = 'TODO Comments';
+  public readonly canBeSampled = true;
 
   // Action item patterns to detect
   private readonly actionPatterns = [

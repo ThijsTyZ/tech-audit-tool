@@ -182,7 +182,7 @@ jobs:
 
       - name: Upload SARIF to Code Scanning
         if: hashFiles('self-audit/self-audit.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: self-audit/self-audit.sarif
           category: tech-audit-self

@@ -380,6 +380,7 @@ function checkTestToSourceRatio(
 export class AiCodePatternsAspect implements AuditAspect {
   public readonly id = 'ai-code-patterns' as AspectId;
   public readonly name = 'AI Code Patterns (Vibe Check)';
+  public readonly canBeSampled = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

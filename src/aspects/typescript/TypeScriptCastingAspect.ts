@@ -14,6 +14,7 @@ import { fileFilters } from '../../utils/fileFilters';
 export class TypeScriptCastingAspect implements AuditAspect {
   public readonly id = 'typescript-casting' as AspectId;
   public readonly name = 'TypeScript Casting';
+  public readonly canBeSampled = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];

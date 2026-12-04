@@ -1,5 +1,6 @@
 import path from 'node:path';
 
+import { formatSamplingNote } from '../core/LargeRepository';
 import { formatCost } from '../core/TechDebt';
 import {
   type AspectId,
@@ -1038,6 +1039,7 @@ export const htmlReporter = {
         <div class="aspect-body" id="${this.sanitizeId(aspect.aspectName)}-body">
           <p>${this.escapeHtml(aspect.summary)}</p>
           ${this.renderAiCoverage(aspect)}
+          ${aspect.sampling === undefined ? '' : `<p class="ai-coverage"><strong>ℹ️ ${this.escapeHtml(formatSamplingNote(aspect.sampling))}</strong></p>`}
           ${aspect.details ? `<p><strong>Details:</strong><br>${this.escapeHtml(aspect.details).replaceAll('\n', '<br>')}</p>` : ''}
           ${issuesHtml}
         </div>

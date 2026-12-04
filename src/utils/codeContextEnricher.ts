@@ -9,15 +9,14 @@ import {
 const defaultContextLines = 3;
 
 /**
- * Enriches an AuditResult by adding surrounding code lines to each issue
- * that has a filePath and line number. Files are read once and cached.
- * Issues without filePath/line or with unreadable files remain unchanged.
+ * Returns a function that adds the surrounding code lines to an issue with a filePath and line
+ * number. Files are read once and cached across calls. Issues without filePath/line or with
+ * unreadable files are returned unchanged.
  */
-export async function enrichResultWithCodeContext(
-  result: AuditResult,
+export function createCodeContextEnricher(
   readFile: (filePath: string) => Promise<string>,
   contextLines: number = defaultContextLines,
-): Promise<AuditResult> {
+): (issue: AuditIssue) => Promise<AuditIssue> {
   const fileCache = new Map<string, ReadonlyArray<string>>();
 
   async function getFileLines(filePath: string): Promise<ReadonlyArray<string> | undefined> {
@@ -78,6 +77,21 @@ export async function enrichResultWithCodeContext(
 
     return { ...issue, codeContext };
   }
+
+  return enrichIssue;
+}
+
+/**
+ * Enriches an AuditResult by adding surrounding code lines to each issue
+ * that has a filePath and line number. Files are read once and cached.
+ * Issues without filePath/line or with unreadable files remain unchanged.
+ */
+export async function enrichResultWithCodeContext(
+  result: AuditResult,
+  readFile: (filePath: string) => Promise<string>,
+  contextLines: number = defaultContextLines,
+): Promise<AuditResult> {
+  const enrichIssue = createCodeContextEnricher(readFile, contextLines);
 
   const enrichedAspects: Array<AspectResult> = [];
   for (const aspect of result.aspects) {

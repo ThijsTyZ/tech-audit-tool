@@ -86,6 +86,7 @@ function scanFileForRenderPerformance(
 export class RenderPerformanceAspect implements AuditAspect {
   public readonly id = 'render-performance' as AspectId;
   public readonly name = 'Render Performance';
+  public readonly canBeSampled = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
