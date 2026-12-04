@@ -69,7 +69,7 @@ function installedYarnMajorVersion(): number | undefined {
       encoding: 'utf8',
       env: { ...process.env, YARN_IGNORE_PATH: '1' },
     });
-    return Number.parseInt(version.split('.')[0] ?? '', 10);
+    return Number.parseInt(version.split('.', 1)[0] ?? '', 10);
   } catch {
     return undefined;
   }

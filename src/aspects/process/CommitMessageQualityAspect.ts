@@ -191,7 +191,7 @@ export class CommitMessageQualityAspect implements AuditAspect {
       summary:
         issues.length === 0
           ? `${evaluatedCount.toString()} commit(s) checked — all follow Conventional Commits and read as meaningful.`
-          : `${issues.length.toString()} commit message issue(s): ${issues.map((issue) => issue.message.split(':')[0] ?? '').join('; ')}.`,
+          : `${issues.length.toString()} commit message issue(s): ${issues.map((issue) => issue.message.split(':', 1)[0] ?? '').join('; ')}.`,
       details: `Evaluated ${evaluatedCount.toString()} of ${commits.length.toString()} commit(s) (merges/reverts/fixups excluded): ${nonConventional.length.toString()} non-conventional, ${meaningless.length.toString()} non-descriptive.`,
       issues,
       ...(aiCheck.coverage === undefined ? {} : { aiCoverage: aiCheck.coverage }),

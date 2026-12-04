@@ -136,7 +136,7 @@ function extractDestructuredPropertyNames(pattern: ObjectBindingPattern): Readon
 }
 
 function isBooleanTypePart(part: string): boolean {
-  return part === 'boolean' || part === 'true' || part === 'false';
+  return ['boolean', 'true', 'false'].includes(part);
 }
 
 function isBooleanTypeNode(typeNode: Node | undefined): boolean {
@@ -586,7 +586,7 @@ function detectPropertyDrilling(
       if (reportedChains.has(chainKey)) continue;
       reportedChains.add(chainKey);
 
-      const componentNames = chain.map((key) => key.split('#')[1] ?? key);
+      const componentNames = chain.map((key) => key.split('#', 2)[1] ?? key);
       issues.push({
         severity: 'low',
         confidence: 'low',

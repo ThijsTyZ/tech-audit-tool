@@ -84,13 +84,15 @@ export class ComplexityAspect implements AuditAspect {
           .filter(
             (message) =>
               message.ruleId &&
-              (message.ruleId === 'complexity' ||
-                message.ruleId === 'max-depth' ||
-                message.ruleId === 'max-params' ||
-                message.ruleId === 'max-nested-callbacks' ||
-                message.ruleId === 'max-statements' ||
-                message.ruleId === 'max-lines' ||
-                message.ruleId === 'max-lines-per-function'),
+              [
+                'complexity',
+                'max-depth',
+                'max-params',
+                'max-nested-callbacks',
+                'max-statements',
+                'max-lines',
+                'max-lines-per-function',
+              ].includes(message.ruleId),
           )
           .map((message) => ({
             severity: getComplexitySeverity(message.message),

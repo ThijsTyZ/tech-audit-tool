@@ -105,7 +105,7 @@ describe('updateEmbeddingStore', () => {
     expect(unchanged).toMatchObject({ embeddedCount: 0, reusedCount: 2 });
     expect(changed).toMatchObject({ embeddedCount: 2, reusedCount: 0, removedCount: 1 });
     expect(provider.calls).toHaveLength(2);
-    expect(provider.calls[1]?.map((text) => text.split('\n')[0]?.split(' ')[0])).toEqual([
+    expect(provider.calls[1]?.map((text) => text.split('\n', 1)[0]?.split(' ', 1)[0])).toEqual([
       'src/a.ts',
       'src/c.ts',
     ]);

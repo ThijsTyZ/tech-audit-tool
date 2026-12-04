@@ -198,7 +198,7 @@ function detectFormInputWithoutLabel(
     const type = inputType?.[1] ?? 'text';
 
     // Skip hidden/submit/button inputs
-    if (type === 'hidden' || type === 'submit' || type === 'button') continue;
+    if (['hidden', 'submit', 'button'].includes(type)) continue;
 
     const hasLabel = /(?:aria-label|aria-labelledby|id)\s*=/.test(attributes);
     if (!hasLabel) {

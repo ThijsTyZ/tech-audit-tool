@@ -19,7 +19,7 @@ describe('toWindowsShellInvocation', () => {
   it('keeps quotes and trailing backslashes inside an argument', () => {
     const { commandArguments } = toWindowsShellInvocation(
       'tool',
-      [String.raw`say "hi"`, String.raw`C:\out\ `.trim()],
+      ['say "hi"', String.raw`C:\out\ `.trim()],
       String.raw`C:\Windows\cmd.exe`,
     );
 

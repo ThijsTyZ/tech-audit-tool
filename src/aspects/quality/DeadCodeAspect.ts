@@ -63,7 +63,7 @@ function extractImportedNames(content: string): ReadonlyArray<string> {
     for (const item of names.split(',')) {
       // Strip optional leading `type` keyword for inline type imports: `import { type Foo }`
       const specifier = item.trim().replace(/^type\s+/, '');
-      const originalName = specifier.split(/\sas\s/)[0]?.trim();
+      const originalName = specifier.split(/\sas\s/, 1)[0]?.trim();
       if (originalName !== undefined && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(originalName)) {
         result.push(originalName);
       }
@@ -78,7 +78,7 @@ function getRootPackageName(packagePath: string): string {
     const parts = packagePath.split('/');
     return `${parts[0] ?? ''}/${parts[1] ?? ''}`;
   }
-  return packagePath.split('/')[0] ?? packagePath;
+  return packagePath.split('/', 1)[0] ?? packagePath;
 }
 
 /**

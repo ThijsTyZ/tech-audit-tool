@@ -121,7 +121,7 @@ function processPackageMatch(
   // Get the root package name (handle scoped packages)
   const rootPackage = packageName.startsWith('@')
     ? packageName.split('/').slice(0, 2).join('/')
-    : (packageName.split('/')[0] ?? '');
+    : (packageName.split('/', 1)[0] ?? '');
 
   if (rootPackage && !installedPackages.has(rootPackage) && !isBuiltinModule(rootPackage)) {
     findings.push({
