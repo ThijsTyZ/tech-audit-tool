@@ -67,6 +67,20 @@ describe('htmlReporter', () => {
       expect(output).toContain('<!DOCTYPE html>');
     });
 
+    it('labels a sampled aspect', () => {
+      const [firstAspect, ...otherAspects] = mockAuditResult.aspects;
+      if (firstAspect === undefined) throw new Error('fixture has no aspects');
+      const output = htmlReporter.generateHtml({
+        ...mockAuditResult,
+        aspects: [
+          { ...firstAspect, sampling: { analysedFileCount: 10, totalFileCount: 40 } },
+          ...otherAspects,
+        ],
+      });
+
+      expect(output).toContain('Sampled: analysed 10 of 40 source files (25%)');
+    });
+
     it('should include the project name', () => {
       const output = htmlReporter.generateHtml(mockAuditResult);
       expect(output).toContain('test-project');

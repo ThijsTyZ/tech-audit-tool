@@ -21,6 +21,7 @@
   "include": [
     "src/**/*",
     "vitest.config.ts",
+    "vitest.perf.config.ts",
     "eslint.config.mjs",
     "docker/generateEslintConfig.js",
     "src/configs/strictEslint.config.mjs"

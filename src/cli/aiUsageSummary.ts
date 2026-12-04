@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 
 import { describeCacheReuse, formatCount, formatUsd } from '../core/AiUsageTracker';
-import { type AiUsageReport } from '../types';
+import { type AiConsensusSummary, type AiUsageReport } from '../types';
 
 /** One-line summary of the run's AI usage, plus a warning when the AI budget ran out. */
 export function printAiUsageSummary(aiUsage: AiUsageReport): void {
@@ -45,5 +45,28 @@ export function printAiUsageSummary(aiUsage: AiUsageReport): void {
     );
   } else {
     console.log(`AI budget: ${spent} used.`);
+  }
+}
+
+/**
+ * Warns about the `ai.consensus` outcomes that change the gate: findings the second model
+ * disputed (reported, but not failing the gate) and findings it could not verify.
+ */
+export function printAiConsensusSummary(summary: AiConsensusSummary): void {
+  if (summary.disputed > 0) {
+    console.warn(
+      chalk.yellow(
+        `AI consensus: a second model disputed ${formatCount(summary.disputed)} finding(s) ` +
+          `(confirmed ${formatCount(summary.confirmed)}); disputed findings are reported but do not fail the gate.`,
+      ),
+    );
+  }
+  if (summary.unverified > 0) {
+    console.warn(
+      chalk.yellow(
+        `AI consensus: ${formatCount(summary.unverified)} finding(s) could not be verified by the ` +
+          'second model and count toward the gate as usual.',
+      ),
+    );
   }
 }

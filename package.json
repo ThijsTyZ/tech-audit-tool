@@ -46,6 +46,7 @@
     "docs:api": "typedoc",
     "docs:build": "npm run docs:generate && npm run docs:api && npm --prefix docs run build",
     "test": "vitest run --coverage",
+    "perf:large-repo": "vitest run --config vitest.perf.config.ts",
     "prepare": "husky"
   },
   "keywords": [
@@ -71,7 +72,7 @@
     "@vitest/coverage-v8": "^4.0.15",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
-    "globals": "^16.5.0",
+    "globals": "^17.14.0",
     "husky": "^9.1.7",
     "lint-staged": "^16.2.7",
     "prettier": "^3.6.2",
@@ -80,7 +81,7 @@
     "vitest": "^4.0.12"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.70.0",
+    "@anthropic-ai/sdk": "^1.15.0",
     "@eslint-community/eslint-plugin-eslint-comments": "^4.5.0",
     "@eslint/js": "^9.39.1",
     "@google/genai": "^3.6.1",
@@ -90,9 +91,9 @@
     "chalk": "^5.6.2",
     "commander": "^14.0.2",
     "depcheck": "^1.4.7",
-    "dotenv": "^17.2.3",
+    "dotenv": "^18.0.10",
     "eslint": "^9.39.1",
-    "eslint-config-prettier": "^10.1.8",
+    "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-deprecate": "^0.9.0",
     "eslint-plugin-import": "^2.32.0",
     "eslint-plugin-no-commented-code": "^1.0.10",

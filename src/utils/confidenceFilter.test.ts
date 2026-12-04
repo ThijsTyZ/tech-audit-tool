@@ -59,6 +59,23 @@ describe('resolveConfidence', () => {
 });
 
 describe('filterResultsByConfidence', () => {
+  it('keeps a finding a second model disputed, even below the threshold', () => {
+    const disputed = makeIssue({
+      severity: 'critical',
+      confidence: 'low',
+      consensus: { status: 'disputed', verifier: 'openai:gpt-5:medium' },
+    });
+    const shaky = makeIssue({ confidence: 'low' });
+
+    const { result, suppressedCount } = filterResultsByConfidence(
+      makeAuditResult([makeAspectResult([disputed, shaky])]),
+      'high',
+    );
+
+    expect(result.aspects[0]?.issues).toEqual([disputed]);
+    expect(suppressedCount).toBe(1);
+  });
+
   it('should return the original result unchanged for a low threshold (no-op)', () => {
     const result = makeAuditResult([makeAspectResult([makeIssue({ confidence: 'low' })])]);
 

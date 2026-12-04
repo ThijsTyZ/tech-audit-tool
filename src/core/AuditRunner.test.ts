@@ -258,6 +258,81 @@ describe('AuditRunner', () => {
       expect(result.overallScore).toBe(50);
     });
 
+    describe('with AI consensus', () => {
+      function makeVerifier(verdict: 'confirmed' | 'disputed'): AiService {
+        const text = JSON.stringify({ verdict, reason: `The second model ${verdict} it.` });
+        return {
+          generate: vi.fn().mockResolvedValue(text),
+          generateWithUsage: vi.fn().mockResolvedValue({ text }),
+          describeConfiguration: () => 'openai:gpt-5:medium',
+          setModel: vi.fn(),
+          setEffort: vi.fn(),
+          getAvailableModels: vi.fn().mockResolvedValue([]),
+        };
+      }
+
+      function makeRunner(criticalAspectId: string): AuditRunner {
+        const runner = new AuditRunner();
+        runner.registerAspect(
+          {
+            id: makeAspectId(criticalAspectId),
+            name: criticalAspectId,
+            run: vi.fn().mockResolvedValue({
+              ...makeAspectResult(criticalAspectId, 40),
+              issues: [
+                { severity: 'critical', message: 'Critical issue', filePath: 'src/a.ts', line: 1 },
+              ],
+            }),
+          },
+          'security',
+        );
+        runner.registerAspect(makeAspect('quality-check', 100), 'quality');
+        return runner;
+      }
+
+      function makeContextWithSource(): AuditContext {
+        return {
+          ...makeContext({ securityScoreCap: 50 }),
+          readFile: vi.fn().mockResolvedValue('eval(userInput);\n'),
+        };
+      }
+
+      it('does not cap the score on a critical AI finding the second model disputed', async () => {
+        const result = await makeRunner('documentation').run(makeContextWithSource(), {
+          consensus: { verifier: makeVerifier('disputed') },
+        });
+
+        expect(result.overallScore).toBe(60);
+        expect(result.aspects[0]?.issues[0]).toMatchObject({
+          severity: 'critical',
+          confidence: 'low',
+          consensus: { status: 'disputed', verifier: 'openai:gpt-5:medium' },
+        });
+        expect(result.aiConsensus).toEqual({ confirmed: 0, disputed: 1, unverified: 0 });
+      });
+
+      it('still caps the score on a confirmed critical AI finding', async () => {
+        const result = await makeRunner('documentation').run(makeContextWithSource(), {
+          consensus: { verifier: makeVerifier('confirmed') },
+        });
+
+        expect(result.overallScore).toBe(50);
+        expect(result.aspects[0]?.issues[0]?.consensus?.status).toBe('confirmed');
+      });
+
+      it('leaves findings of aspects without AI prompts alone', async () => {
+        const verifier = makeVerifier('disputed');
+
+        const result = await makeRunner('security-check').run(makeContextWithSource(), {
+          consensus: { verifier },
+        });
+
+        expect(verifier.generateWithUsage).not.toHaveBeenCalled();
+        expect(result.overallScore).toBe(50);
+        expect(result.aiConsensus).toBeUndefined();
+      });
+    });
+
     it('ignores invalid configured securityScoreCap values', async () => {
       const runner = new AuditRunner();
       runner.registerAspect(makeAspectWithCriticalIssue('security-check', 40), 'security');
@@ -1819,5 +1894,69 @@ describe('mergeSkippedAspects', () => {
     expect(mergeSkippedAspects([skipped('run')], [skipped('docker')])).toEqual({
       skippedAspects: [skipped('docker'), skipped('run')],
     });
+  });
+});
+
+describe('AuditRunner large repositories', () => {
+  const files = [
+    'package.json',
+    ...Array.from({ length: 30 }, (_, position) => `src/file${position.toString()}.ts`),
+  ];
+  const largeRepository = { fileThreshold: 20, sampleSize: 10 };
+
+  it('runs an aspect that can be sampled on a sample, and records it on the result', async () => {
+    const runner = new AuditRunner();
+    const sampledAspect: AuditAspect = { ...makeAspect('sampled', 80), canBeSampled: true };
+    const fullAspect = makeAspect('full', 80);
+    runner.registerAspect(sampledAspect, 'quality');
+    runner.registerAspect(fullAspect, 'quality');
+
+    const result = await runner.run(makeContext({ largeRepository }, files));
+
+    const sampledFiles = (sampledAspect.run as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as
+      AuditContext | undefined;
+    const fullFiles = (fullAspect.run as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as
+      AuditContext | undefined;
+    expect(sampledFiles?.files).toHaveLength(11);
+    expect(sampledFiles?.files).toContain('package.json');
+    expect(fullFiles?.files).toHaveLength(31);
+    expect(result.aspects.find((aspect) => aspect.aspectId === 'sampled')?.sampling).toEqual({
+      analysedFileCount: 10,
+      totalFileCount: 30,
+    });
+    expect(result.aspects.find((aspect) => aspect.aspectId === 'full')?.sampling).toBeUndefined();
+    // The report lists every file, not only the sample.
+    expect(result.filesScanned).toHaveLength(31);
+  });
+
+  it('does not sample a project below the threshold, or in PR mode', async () => {
+    const runner = new AuditRunner();
+    const aspect: AuditAspect = { ...makeAspect('sampled', 80), canBeSampled: true };
+    runner.registerAspect(aspect, 'quality');
+
+    const small = await runner.run(makeContext({ largeRepository: { fileThreshold: 100 } }, files));
+    const pullRequest = await runner.run({
+      ...makeContext({ largeRepository }, files),
+      isPullRequestMode: true,
+    });
+
+    expect(small.aspects[0]?.sampling).toBeUndefined();
+    expect(pullRequest.aspects[0]?.sampling).toBeUndefined();
+  });
+
+  it('skips aspects once the process uses more memory than maxMemoryMb', async () => {
+    const runner = new AuditRunner();
+    const aspect = makeAspect('quality-1', 80);
+    runner.registerAspect(aspect, 'quality');
+
+    const result = await runner.run(makeContext({ largeRepository: { maxMemoryMb: 1 } }));
+
+    expect(aspect.run).not.toHaveBeenCalled();
+    expect(result.skippedAspects).toEqual([
+      expect.objectContaining({
+        aspectId: 'quality-1',
+        reason: expect.stringMatching(/^memory limit reached .*limit 1 MB\)$/) as unknown,
+      }),
+    ]);
   });
 });

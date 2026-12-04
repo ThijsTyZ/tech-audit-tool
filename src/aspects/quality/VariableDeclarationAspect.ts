@@ -14,6 +14,7 @@ import { fileFilters } from '../../utils/fileFilters';
 export class VariableDeclarationAspect implements AuditAspect {
   public readonly id = 'variable-declaration' as AspectId;
   public readonly name = 'Variable Declaration';
+  public readonly canBeSampled = true;
 
   private static async processFile(
     context: AuditContext,

@@ -28,6 +28,29 @@ export interface CodeContext {
   readonly lines: ReadonlyArray<CodeContextLine>;
 }
 
+/**
+ * What a second AI model said about a finding (`ai.consensus`): `confirmed` and `disputed` are
+ * its verdict, `unverified` means the verification call failed, so the finding keeps counting
+ * as it would without consensus.
+ */
+export type IssueConsensusStatus = 'confirmed' | 'disputed' | 'unverified';
+
+/** How many AI findings a second model confirmed, disputed, or could not verify in a run. */
+export interface AiConsensusSummary {
+  readonly confirmed: number;
+  readonly disputed: number;
+  readonly unverified: number;
+}
+
+/** The outcome of the second-model check of one AI finding. */
+export interface IssueConsensus {
+  readonly status: IssueConsensusStatus;
+  /** The AI configuration that verified the finding, e.g. `openai:gpt-5:medium`. */
+  readonly verifier: string;
+  /** The verifier's one-line reason, or the error for an unverified finding. */
+  readonly reason?: string;
+}
+
 export interface AuditIssue {
   readonly severity: Severity;
   readonly confidence?: Confidence;
@@ -50,6 +73,11 @@ export interface AuditIssue {
    * PR deletes. Diff awareness keeps such issues at full severity.
    */
   readonly isIntroducedByChange?: boolean;
+  /**
+   * Set when a second AI model checked this finding (`ai.consensus`). A `disputed` finding is
+   * still reported, with low confidence, but never fails the gate.
+   */
+  readonly consensus?: IssueConsensus;
 }
 
 export interface AspectResult {
@@ -61,6 +89,16 @@ export interface AspectResult {
   readonly issues: ReadonlyArray<AuditIssue>;
   /** How completely the AI analysed this aspect; set by AI aspects only. */
   readonly aiCoverage?: AiAnalysisCoverage;
+  /** Set when the aspect analysed only a sample of a large repository's source files. */
+  readonly sampling?: AspectSampling;
+}
+
+/** How much of a large repository a sampled aspect analysed. */
+export interface AspectSampling {
+  /** Source files in the sample the aspect ran on. */
+  readonly analysedFileCount: number;
+  /** Source files in the project. */
+  readonly totalFileCount: number;
 }
 
 /**
@@ -304,6 +342,8 @@ export interface AuditResult {
   readonly aspectTimings?: ReadonlyArray<AspectTiming>;
   /** AI tokens and estimated cost per aspect; present when an AI service was configured. */
   readonly aiUsage?: AiUsageReport;
+  /** Set when `ai.consensus` checked at least one AI finding with a second model. */
+  readonly aiConsensus?: AiConsensusSummary;
 }
 
 /** A single resolved import edge from one project file to another. */
@@ -441,6 +481,13 @@ export interface AuditAspect {
    */
   readonly isResultCacheable?: boolean;
   /**
+   * Whether the aspect analyses each file on its own, so that on a large repository it may run
+   * on a sample of the source files (see `largeRepository` in the config). Defaults to false:
+   * an aspect that relates files to each other (an import graph, duplication) or must not miss
+   * a single finding (secrets) keeps seeing every file.
+   */
+  readonly canBeSampled?: boolean;
+  /**
    * Inputs besides the scanned files and the resolved config that a cached result depends on.
    * A change in any of them makes the runner re-run the aspect. Aspects with an `aiMode` always
    * depend on `ai-model`, whether they list it or not.
@@ -517,6 +564,7 @@ export interface AuditConfig {
   readonly aiAspectTimeoutMs?: number;
   readonly aspectTimeouts?: Readonly<Record<string, number>>;
   readonly aiCost?: AiCostConfig;
+  readonly ai?: AiConfig;
   readonly securityScoreCap?: number;
   readonly prSize?: PrSizeConfig;
   readonly baseline?: BaselineConfig;
@@ -524,6 +572,7 @@ export interface AuditConfig {
   readonly gate?: GateConfig;
   readonly diffAware?: DiffAwareConfig;
   readonly cache?: CacheConfig;
+  readonly largeRepository?: LargeRepositoryConfig;
   readonly sbom?: SbomConfig;
   readonly bundleBudget?: BundleBudgetConfig;
   readonly techDebt?: TechDebtConfig;
@@ -642,6 +691,40 @@ export interface TechDebtConfig {
   readonly currency?: string;
   /** Overrides the default remediation-hours-per-issue weighting by severity. */
   readonly hoursBySeverity?: Partial<Readonly<Record<Severity, number>>>;
+}
+
+/**
+ * Multi-model consensus: before a qualifying AI finding can fail the gate, a second model
+ * verifies it against the code. A disputed finding gets low confidence and is reported but
+ * exempt from the gate.
+ */
+export interface AiConsensusConfig {
+  /** Provider of the verifying model (`anthropic`, `openai`, …). Defaults to the audit's provider. */
+  readonly provider?: string;
+  /** Model that verifies the findings. Defaults to the provider's default model. */
+  readonly model?: string;
+  /** Severities of AI findings that need a second opinion. Defaults to `["critical"]`. */
+  readonly severities?: ReadonlyArray<Severity>;
+}
+
+export interface AiConfig {
+  readonly consensus?: AiConsensusConfig;
+}
+
+/** Limits for very large repositories (tens of thousands of files). */
+export interface LargeRepositoryConfig {
+  /**
+   * Above this many source files, aspects that support sampling analyse a sample instead of
+   * every file. Defaults to 20000.
+   */
+  readonly fileThreshold?: number;
+  /** Source files in the sample. Defaults to 5000. */
+  readonly sampleSize?: number;
+  /**
+   * Memory limit in MB (resident set size). Once the process uses more, aspects that have not
+   * started yet are skipped, and the report says so. No limit by default.
+   */
+  readonly maxMemoryMb?: number;
 }
 
 export interface CacheConfig {

@@ -642,6 +642,45 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('largeRepository validation', () => {
+    it('accepts valid limits', async () => {
+      const largeRepository = { fileThreshold: 10_000, sampleSize: 2000, maxMemoryMb: 4096 };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify({ largeRepository })));
+
+      const config = await loadConfig('/project');
+      expect(config.largeRepository).toEqual(largeRepository);
+    });
+
+    it('drops invalid limits with a warning and keeps the valid ones', async () => {
+      const configData = {
+        largeRepository: { fileThreshold: -5, sampleSize: 'many', maxMemoryMb: 1024 },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('largeRepository.fileThreshold'),
+      );
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('largeRepository.sampleSize'));
+      expect(config.largeRepository).toEqual({ maxMemoryMb: 1024 });
+    });
+
+    it('ignores a largeRepository value that is not an object', async () => {
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify({ largeRepository: 5 })));
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"largeRepository"'));
+      expect(config.largeRepository).toBeUndefined();
+    });
+  });
+
   describe('cache validation', () => {
     it('accepts a valid cache config', async () => {
       const configData = { cache: { enabled: false, path: '.cache/techaudit.json' } };
@@ -799,6 +838,55 @@ describe('loadConfig', () => {
       const negativeConfig = await loadConfig('/project');
       expect(negativeConfig.bundleBudget).toBeUndefined();
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('maxRegressionPercent'));
+    });
+  });
+
+  describe('ai.consensus validation', () => {
+    it('accepts a provider, a model and severities', async () => {
+      const configData = {
+        ai: { consensus: { provider: 'openai', model: 'gpt-5', severities: ['critical', 'high'] } },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+
+      expect(config.ai).toEqual(configData.ai);
+    });
+
+    it('keeps an empty consensus object, which enables consensus with the defaults', async () => {
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify({ ai: { consensus: {} } })));
+
+      const config = await loadConfig('/project');
+
+      expect(config.ai).toEqual({ consensus: {} });
+    });
+
+    it('drops invalid fields with a warning', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const configData = {
+        ai: { consensus: { provider: '', model: 'gpt-5', severities: ['fatal'] } },
+      };
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify(configData)));
+
+      const config = await loadConfig('/project');
+
+      expect(config.ai).toEqual({ consensus: { model: 'gpt-5' } });
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('ai.consensus.provider'));
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('ai.consensus.severities'));
+    });
+
+    it('ignores a non-object ai section', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(Buffer.from(JSON.stringify({ ai: 'yes' })));
+
+      const config = await loadConfig('/project');
+
+      expect(config.ai).toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"ai"'));
     });
   });
 
