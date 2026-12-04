@@ -93,7 +93,7 @@
     "depcheck": "^1.4.7",
     "dotenv": "^17.2.3",
     "eslint": "^9.39.1",
-    "eslint-config-prettier": "^10.1.8",
+    "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-deprecate": "^0.9.0",
     "eslint-plugin-import": "^2.32.0",
     "eslint-plugin-no-commented-code": "^1.0.10",
