@@ -104,13 +104,21 @@ function expressionsIn(script: string): ReadonlyArray<Expression> {
 
 /**
  * Whether an expression evaluates to a boolean, so the untrusted text it reads never reaches the
- * script: a comparison, a negation or a single `contains`/`startsWith`/`endsWith` call.
+ * script: a top-level comparison, a negation or a single `contains`/`startsWith`/`endsWith` call.
  * `&&` and `||` return one of their operands, so they are never treated as boolean.
  */
 function isBooleanExpression(body: string): boolean {
   const withoutStrings = body.replaceAll(/'(?:[^']|'')*'/gu, "''");
   if (withoutStrings.includes('&&') || withoutStrings.includes('||')) return false;
-  if (withoutStrings.startsWith('!') || /[=!<>]=|[<>]/u.test(withoutStrings)) return true;
+  // A comparison only decides the result when it is not nested inside a call or an index:
+  // `format('{0} {1}', title, number > 0)` still returns the title.
+  let topLevel = withoutStrings;
+  let previous = '';
+  while (topLevel !== previous) {
+    previous = topLevel;
+    topLevel = topLevel.replaceAll(/\([^()]*\)|\[[^[\]]*\]/gu, '');
+  }
+  if (topLevel.startsWith('!') || /[=!<>]=|[<>]/u.test(topLevel)) return true;
   const call = /^(?:contains|startsWith|endsWith)\s*\((.*)\)$/isu.exec(withoutStrings);
   if (call === null) return false;
   let depth = 0;
