@@ -235,9 +235,10 @@ jobs:
           echo "\${{ format('Title: {0}}', github.event.issue.title) }}"
       - run: echo "\${{ github.event.pages.0.page_name }}"
       - run: echo "\${{ github.event.issue.title || 'none' }}"
+      - run: echo "\${{ format('{0} {1}', github.event.issue.title, github.event.issue.number > 0) }}"
 `);
 
-      expect(issues.map((issue) => issue.line)).toEqual([7, 9, 10, 11]);
+      expect(issues.map((issue) => issue.line)).toEqual([7, 9, 10, 11, 12]);
       expect(issues[1]?.message).toBe(
         "Script injection: `format('Title: {0}}', github.event.issue.title)` is expanded into a script",
       );
