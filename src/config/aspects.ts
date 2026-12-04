@@ -67,6 +67,7 @@ import { TestAdequacyAspect } from '../aspects/quality/TestAdequacyAspect';
 import { TestQualityAspect } from '../aspects/quality/TestQualityAspect';
 import { TodoCommentsAspect } from '../aspects/quality/TodoCommentsAspect';
 import { VariableDeclarationAspect } from '../aspects/quality/VariableDeclarationAspect';
+import { ActionsSecurityAspect } from '../aspects/security/ActionsSecurityAspect';
 import { AuthSecurityAspect } from '../aspects/security/AuthSecurityAspect';
 import { CodeSecurityAspect } from '../aspects/security/CodeSecurityAspect';
 import { HardcodedUrlAspect } from '../aspects/security/HardcodedUrlAspect';
@@ -506,6 +507,17 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'security',
     isPullRequestRelevant: true,
     create: () => new LockfileIntegrityAspect(),
+  },
+  {
+    id: 'actions-security' as AspectId,
+    name: 'GitHub Actions Security',
+    description:
+      'Flags GitHub Actions supply-chain and injection risks: actions not pinned to a commit SHA, privileged workflows that check out pull request code, broad token permissions, script injection and leaked secrets',
+    value: 'actions-security',
+    category: 'security',
+    isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasCiPipeline,
+    create: () => new ActionsSecurityAspect(),
   },
   {
     id: 'license-check' as AspectId,

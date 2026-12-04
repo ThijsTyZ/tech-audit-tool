@@ -1,0 +1,19 @@
+name: Triage
+on:
+  pull_request_target:
+  issue_comment:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: npm ci && npm test
+      - name: Comment
+        run: echo "Thanks for ${{ github.event.pull_request.title }}"
+      - name: Debug
+        run: echo "token ${{ secrets.NPM_TOKEN }}"
+      - uses: some-org/notify-action@main
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK }}
