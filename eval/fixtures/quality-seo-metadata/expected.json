@@ -1,0 +1,12 @@
+{
+  "description": "A Vite app whose index.html has a title, lang and canonical URL but no description, Open Graph or Twitter tags, is marked noindex, and whose robots.txt blocks every crawler; there is no sitemap. The title/description keys in src/main.tsx are product data, not page metadata, and must not count.",
+  "aspects": ["seo-metadata"],
+  "issues": [
+    { "aspect": "seo-metadata", "file": "index.html", "messageIncludes": "No meta description", "note": "No meta description" },
+    { "aspect": "seo-metadata", "file": "index.html", "messageIncludes": "No Open Graph", "note": "No og: tags" },
+    { "aspect": "seo-metadata", "file": "index.html", "messageIncludes": "No Twitter card", "note": "No twitter: tags" },
+    { "aspect": "seo-metadata", "file": "index.html", "line": 6, "messageIncludes": "noindex", "note": "robots noindex meta tag" },
+    { "aspect": "seo-metadata", "file": "public/robots.txt", "messageIncludes": "blocks all crawlers", "note": "User-agent: * / Disallow: /" },
+    { "aspect": "seo-metadata", "messageIncludes": "No sitemap", "note": "No sitemap.xml or sitemap generator" }
+  ]
+}
