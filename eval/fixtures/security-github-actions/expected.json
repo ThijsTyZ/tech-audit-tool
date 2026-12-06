@@ -1,0 +1,14 @@
+{
+  "description": "A privileged pull_request_target workflow that checks out and runs the PR head, expands a PR title into a script, prints a secret and passes another to an unpinned action; a release workflow with write-all and a checkout of another repository at main. ci.yml and the composite setup action pin every action, keep the token read-only and pass the title through env, and must not be flagged.",
+  "aspects": ["actions-security"],
+  "issues": [
+    { "aspect": "actions-security", "file": ".github/workflows/triage.yml", "line": 5, "severity": "medium", "messageIncludes": "No `permissions` set", "note": "no permissions at workflow or job level" },
+    { "aspect": "actions-security", "file": ".github/workflows/triage.yml", "line": 11, "severity": "critical", "messageIncludes": "checks out the pull request code", "note": "pull_request_target + head.sha checkout" },
+    { "aspect": "actions-security", "file": ".github/workflows/triage.yml", "line": 14, "severity": "high", "messageIncludes": "Script injection", "note": "PR title expanded in run" },
+    { "aspect": "actions-security", "file": ".github/workflows/triage.yml", "line": 16, "severity": "high", "messageIncludes": "secret is printed", "note": "echo of secrets.NPM_TOKEN" },
+    { "aspect": "actions-security", "file": ".github/workflows/triage.yml", "line": 17, "severity": "medium", "messageIncludes": "not pinned to a full commit SHA", "note": "some-org/notify-action@main" },
+    { "aspect": "actions-security", "file": ".github/workflows/triage.yml", "line": 17, "severity": "high", "messageIncludes": "A secret is passed to", "note": "SLACK_WEBHOOK to the unpinned action" },
+    { "aspect": "actions-security", "file": ".github/workflows/release.yml", "line": 5, "severity": "high", "messageIncludes": "write-all", "note": "permissions: write-all" },
+    { "aspect": "actions-security", "file": ".github/workflows/release.yml", "line": 13, "severity": "medium", "messageIncludes": "a ref that can move", "note": "some-org/release-tools at main, then executed" }
+  ]
+}

@@ -1,0 +1,15 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions: write-all
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+        with:
+          repository: some-org/release-tools
+          ref: main
+          path: tools
+      - run: node tools/publish.js
