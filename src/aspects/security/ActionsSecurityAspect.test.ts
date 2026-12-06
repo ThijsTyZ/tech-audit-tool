@@ -42,6 +42,8 @@ jobs:
         run: echo "$TITLE" && echo "PR \${{ github.event.pull_request.number }}"
       - name: Release check
         run: echo "\${{ contains(github.event.pull_request.title, 'release') }} \${{ github.event.issue.title == 'x' }}"
+      - name: Parenthesised release check
+        run: echo "\${{ (github.event.issue.title == 'release') }} \${{ ((contains(github.event.issue.title, 'release'))) }}"
       - uses: codecov/codecov-action@${sha} # v5
         with:
           token: \${{ secrets.CODECOV_TOKEN }}

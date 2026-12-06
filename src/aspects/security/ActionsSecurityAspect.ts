@@ -107,8 +107,31 @@ function expressionsIn(script: string): ReadonlyArray<Expression> {
  * script: a top-level comparison, a negation or a single `contains`/`startsWith`/`endsWith` call.
  * `&&` and `||` return one of their operands, so they are never treated as boolean.
  */
+function hasBalancedParentheses(text: string): boolean {
+  let depth = 0;
+  for (const character of text) {
+    if (character === '(') depth += 1;
+    if (character === ')') depth -= 1;
+    if (depth < 0) return false;
+  }
+  return depth === 0;
+}
+
+/** Removes parentheses that wrap the whole expression: `((a == b))` → `a == b`. */
+function unwrapParentheses(text: string): string {
+  let unwrapped = text.trim();
+  while (
+    unwrapped.startsWith('(') &&
+    unwrapped.endsWith(')') &&
+    hasBalancedParentheses(unwrapped.slice(1, -1))
+  ) {
+    unwrapped = unwrapped.slice(1, -1).trim();
+  }
+  return unwrapped;
+}
+
 function isBooleanExpression(body: string): boolean {
-  const withoutStrings = body.replaceAll(/'(?:[^']|'')*'/gu, "''");
+  const withoutStrings = unwrapParentheses(body.replaceAll(/'(?:[^']|'')*'/gu, "''"));
   if (withoutStrings.includes('&&') || withoutStrings.includes('||')) return false;
   // A comparison only decides the result when it is not nested inside a call or an index:
   // `format('{0} {1}', title, number > 0)` still returns the title.
@@ -120,14 +143,7 @@ function isBooleanExpression(body: string): boolean {
   }
   if (topLevel.startsWith('!') || /[=!<>]=|[<>]/u.test(topLevel)) return true;
   const call = /^(?:contains|startsWith|endsWith)\s*\((.*)\)$/isu.exec(withoutStrings);
-  if (call === null) return false;
-  let depth = 0;
-  for (const character of call[1] ?? '') {
-    if (character === '(') depth += 1;
-    if (character === ')') depth -= 1;
-    if (depth < 0) return false;
-  }
-  return depth === 0;
+  return call !== null && hasBalancedParentheses(call[1] ?? '');
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
