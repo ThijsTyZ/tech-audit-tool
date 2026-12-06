@@ -1,0 +1,10 @@
+name: Setup
+description: Install dependencies
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@b4ffde65f46336ab88eb53be808477a3936bae11 # v4
+      with:
+        node-version: 22
+    - run: npm ci
+      shell: bash
