@@ -11,15 +11,24 @@ import {
 import { fileFilters, toRelativePosixPath } from '../../utils/fileFilters';
 import { getAllDependencyNames, readPackageJson } from '../../utils/packageDependencies';
 
-/** A file that defines page metadata: an HTML entry point or a source file using a head API. */
+/**
+ * A file that defines page metadata: an HTML entry point, a root layout (Next.js `app/layout`,
+ * `pages/_document`), or a source file using a head API (`isMetadataApi`).
+ */
 interface MetadataSource {
   readonly filePath: string;
   readonly content: string;
+  readonly isMetadataApi: boolean;
 }
 
-/** A page-level metadata check, satisfied when any metadata source matches `pattern`. */
+/**
+ * A page-level metadata check. `markupPatterns` match HTML/JSX head tags in any source;
+ * `apiPatterns` match object keys and calls, and only count inside a metadata API source, so an
+ * inline `{ title, description }` data object never satisfies a check.
+ */
 interface MetadataCheck {
-  readonly patterns: ReadonlyArray<RegExp>;
+  readonly markupPatterns: ReadonlyArray<RegExp>;
+  readonly apiPatterns: ReadonlyArray<RegExp>;
   readonly severity: Severity;
   readonly message: string;
   readonly details: string;
@@ -79,7 +88,8 @@ const metadataApiPatterns: ReadonlyArray<RegExp> = [
 
 const metadataChecks: ReadonlyArray<MetadataCheck> = [
   {
-    patterns: [/<title\b[^>]*>\s*[^<\s]/u, /\btitle(?:Template)?\s*:|\.setTitle\s*\(|<Title\b/u],
+    markupPatterns: [/<title\b[^>]*>\s*[^<\s]/u],
+    apiPatterns: [/\btitle(?:Template)?\s*:|\.setTitle\s*\(|<Title\b/u],
     severity: 'high',
     message: 'No page title found',
     details:
@@ -88,7 +98,8 @@ const metadataChecks: ReadonlyArray<MetadataCheck> = [
       'Add a descriptive `<title>` to the HTML entry point, or set `title` in the framework metadata (Next.js `metadata`, Nuxt `useSeoMeta`/`app.head`).',
   },
   {
-    patterns: [/name\s*[=:]\s*["']description["']/u, /\bdescription\s*:/u],
+    markupPatterns: [/\bname\s*=\s*["']description["']/u],
+    apiPatterns: [/\bname\s*:\s*["']description["']/u, /\bdescription\s*:/u],
     severity: 'medium',
     message: 'No meta description found',
     details:
@@ -97,10 +108,8 @@ const metadataChecks: ReadonlyArray<MetadataCheck> = [
       'Add `<meta name="description" content="…">`, or set `description` in the framework metadata.',
   },
   {
-    patterns: [
-      /<html\b[^>]*\slang\s*=\s*(?:["']\s*[^"'\s]|\{)/iu,
-      /htmlAttrs\s*:\s*\{[^}]*\blang\b/u,
-    ],
+    markupPatterns: [/<html\b[^>]*\slang\s*=\s*(?:["']\s*[^"'\s]|\{)/iu],
+    apiPatterns: [/htmlAttrs\s*:\s*\{[^}]*\blang\b/u],
     severity: 'medium',
     message: 'The <html> element has no lang attribute',
     details:
@@ -109,7 +118,8 @@ const metadataChecks: ReadonlyArray<MetadataCheck> = [
       'Set the language on the root element, e.g. `<html lang="en">`, or `app.head.htmlAttrs.lang` in Nuxt.',
   },
   {
-    patterns: [/rel\s*[=:]\s*["']canonical["']/u, /\bcanonical\s*:/u],
+    markupPatterns: [/\brel\s*=\s*["']canonical["']/u],
+    apiPatterns: [/\brel\s*:\s*["']canonical["']/u, /\bcanonical\s*:/u],
     severity: 'low',
     message: 'No canonical URL defined',
     details:
@@ -118,7 +128,8 @@ const metadataChecks: ReadonlyArray<MetadataCheck> = [
       'Add `<link rel="canonical" href="…">`, or `alternates.canonical` in the Next.js metadata.',
   },
   {
-    patterns: [/property\s*[=:]\s*["']og:/u, /\bopenGraph\s*:|\bog[A-Z]\w*\s*:/u],
+    markupPatterns: [/\bproperty\s*=\s*["']og:/u],
+    apiPatterns: [/\bproperty\s*:\s*["']og:/u, /\bopenGraph\s*:|\bog[A-Z]\w*\s*:/u],
     severity: 'low',
     message: 'No Open Graph tags found',
     details:
@@ -127,7 +138,8 @@ const metadataChecks: ReadonlyArray<MetadataCheck> = [
       'Add `og:title`, `og:description` and `og:image` meta tags, or `openGraph` in the Next.js metadata (`ogTitle` etc. in `useSeoMeta`).',
   },
   {
-    patterns: [/name\s*[=:]\s*["']twitter:/u, /\btwitter\s*:\s*\{|\btwitter[A-Z]\w*\s*:/u],
+    markupPatterns: [/\bname\s*=\s*["']twitter:/u],
+    apiPatterns: [/\bname\s*:\s*["']twitter:/u, /\btwitter\s*:\s*\{|\btwitter[A-Z]\w*\s*:/u],
     severity: 'low',
     message: 'No Twitter card tags found',
     details:
@@ -137,10 +149,46 @@ const metadataChecks: ReadonlyArray<MetadataCheck> = [
   },
 ];
 
-const noindexPatterns: ReadonlyArray<RegExp> = [
-  /<meta\b[^>]*name\s*=\s*["']robots["'][^>]*content\s*=\s*["'][^"']*noindex/iu,
+// Root markup that sets `<html lang>` even when it uses no metadata API.
+const rootMarkupPattern = /(?:^|\/)(?:app\/layout|pages\/_document)\.\w+$/u;
+
+/** A robots meta tag with a noindex content, in either attribute order. */
+const metaTagPattern = /<meta\b[^>]*>/giu;
+const robotsNamePattern = /\bname\s*=\s*["']robots["']/iu;
+const noindexContentPattern = /\bcontent\s*=\s*["'][^"']*noindex/iu;
+/** A Nuxt/Unhead `meta` entry object naming robots with a noindex content, in either key order. */
+const headObjectPattern = /\{[^{}]*\}/gu;
+const robotsNameKeyPattern = /\bname\s*:\s*["']robots["']/u;
+const noindexContentKeyPattern = /\bcontent\s*:\s*["'`][^"'`]*noindex/u;
+/** A `robots` key set to a noindex string (useSeoMeta, Next.js) or to an object with index false. */
+const robotsDirectivePatterns: ReadonlyArray<RegExp> = [
+  /\brobots\s*:\s*["'`][^"'`]*noindex/u,
   /\brobots\s*:\s*\{[^}]*\bindex\s*:\s*false/u,
 ];
+
+interface NoindexMatch {
+  readonly index: number;
+  readonly text: string;
+}
+
+function findNoindex(source: MetadataSource): NoindexMatch | undefined {
+  for (const tag of source.content.matchAll(metaTagPattern)) {
+    if (robotsNamePattern.test(tag[0]) && noindexContentPattern.test(tag[0])) {
+      return { index: tag.index, text: tag[0] };
+    }
+  }
+  if (!source.isMetadataApi) return undefined;
+  for (const object of source.content.matchAll(headObjectPattern)) {
+    if (robotsNameKeyPattern.test(object[0]) && noindexContentKeyPattern.test(object[0])) {
+      return { index: object.index, text: object[0] };
+    }
+  }
+  for (const pattern of robotsDirectivePatterns) {
+    const match = pattern.exec(source.content);
+    if (match !== null) return { index: match.index, text: match[0] };
+  }
+  return undefined;
+}
 
 // Packages and file conventions that generate robots.txt or a sitemap at build time.
 const robotsDependencies: ReadonlyArray<string> = [
@@ -159,9 +207,52 @@ const sitemapDependencies: ReadonlyArray<string> = [
   'svelte-sitemap',
   'sitemap',
 ];
-const robotsRoutePattern = /(?:^|\/)app\/robots\.(?:ts|js|txt)$|(?:^|\/)robots\.txt$/u;
+// Directories whose files are served as-is (and the project root): Vite/Next.js/Nuxt `public/`,
+// SvelteKit/Nuxt 2 `static/`, and Angular's `src/` assets.
+const servedDirectories: ReadonlySet<string> = new Set(['', 'public', 'static', 'src', 'www']);
+// Test data is never served, so a fixture's robots.txt or sitemap must not count.
+const testDirectories: ReadonlySet<string> = new Set([
+  'test',
+  'tests',
+  '__tests__',
+  'fixtures',
+  '__fixtures__',
+  'e2e',
+  'cypress',
+  '__mocks__',
+  'mocks',
+]);
+const robotsRoutePattern = /(?:^|\/)app\/robots\.(?:ts|js)$/u;
 const sitemapRoutePattern =
-  /(?:^|\/)app\/sitemap\.(?:ts|js|xml)$|(?:^|\/)sitemap[\w-]*\.xml(?:\.(?:ts|js))?$/u;
+  /(?:^|\/)app\/sitemap\.(?:ts|js|xml)$|(?:^|\/)pages\/sitemap[\w-]*\.xml\.(?:ts|js)$/u;
+const sitemapFilePattern = /^sitemap[\w-]*\.xml$/u;
+
+function isTestPath(filePath: string): boolean {
+  return filePath.split('/').some((segment) => testDirectories.has(segment.toLowerCase()));
+}
+
+/** Whether a file sits directly in a served directory or in the project root. */
+function isServedFile(filePath: string): boolean {
+  return servedDirectories.has(
+    path.posix.basename(path.posix.dirname(filePath)).replace(/^\.$/u, ''),
+  );
+}
+
+function isRobotsFile(filePath: string): boolean {
+  if (isTestPath(filePath)) return false;
+  return (
+    robotsRoutePattern.test(filePath) ||
+    (path.posix.basename(filePath) === 'robots.txt' && isServedFile(filePath))
+  );
+}
+
+function isSitemapFile(filePath: string): boolean {
+  if (isTestPath(filePath)) return false;
+  return (
+    sitemapRoutePattern.test(filePath) ||
+    (sitemapFilePattern.test(path.posix.basename(filePath)) && isServedFile(filePath))
+  );
+}
 
 function isGenerated(filePath: string): boolean {
   return filePath.split('/').some((segment) => generatedDirectories.has(segment.toLowerCase()));
@@ -196,11 +287,12 @@ function disallowsEverything(robotsTxt: string): boolean {
 async function readSources(
   context: AuditContext,
   filePaths: ReadonlyArray<string>,
+  isMetadataApi: boolean,
 ): Promise<Array<MetadataSource>> {
   const sources: Array<MetadataSource> = [];
   for (const filePath of filePaths) {
     try {
-      sources.push({ filePath, content: await context.readFile(filePath) });
+      sources.push({ filePath, content: await context.readFile(filePath), isMetadataApi });
     } catch {
       // An unreadable file contributes no metadata.
     }
@@ -231,7 +323,7 @@ async function checkCrawlerFiles(
   dependencyNames: ReadonlyArray<string>,
 ): Promise<Array<AuditIssue>> {
   const issues: Array<AuditIssue> = [];
-  const robotsFiles = files.filter((filePath) => robotsRoutePattern.test(filePath));
+  const robotsFiles = files.filter((filePath) => isRobotsFile(filePath));
   const hasRobots =
     robotsFiles.length > 0 ||
     robotsDependencies.some((dependency) => dependencyNames.includes(dependency));
@@ -247,7 +339,7 @@ async function checkCrawlerFiles(
   }
 
   const hasSitemap =
-    files.some((filePath) => sitemapRoutePattern.test(filePath)) ||
+    files.some((filePath) => isSitemapFile(filePath)) ||
     sitemapDependencies.some((dependency) => dependencyNames.includes(dependency));
   if (!hasSitemap) {
     issues.push({
@@ -300,13 +392,16 @@ export class SeoMetadataAspect implements AuditAspect {
         sourceExtensions.some((extension) => filePath.endsWith(extension)) &&
         fileFilters.isSourceFile(filePath, ['config', 'configs']),
     );
-    const entrySources = await readSources(context, entryHtmlFiles);
-    const candidateSources = await readSources(context, candidateSourceFiles);
+    const entrySources = await readSources(context, entryHtmlFiles, false);
+    const candidateSources = await readSources(context, candidateSourceFiles, true);
     const sources = [
       ...entrySources,
-      ...candidateSources.filter((source) =>
-        metadataApiPatterns.some((pattern) => pattern.test(source.content)),
-      ),
+      ...candidateSources
+        .map((source) => ({
+          ...source,
+          isMetadataApi: metadataApiPatterns.some((pattern) => pattern.test(source.content)),
+        }))
+        .filter((source) => source.isMetadataApi || rootMarkupPattern.test(source.filePath)),
     ];
 
     const isWebApp =
@@ -327,7 +422,11 @@ export class SeoMetadataAspect implements AuditAspect {
     const issues: Array<AuditIssue> = metadataChecks
       .filter(
         (check) =>
-          !sources.some((source) => check.patterns.some((pattern) => pattern.test(source.content))),
+          !sources.some((source) =>
+            [...check.markupPatterns, ...(source.isMetadataApi ? check.apiPatterns : [])].some(
+              (pattern) => pattern.test(source.content),
+            ),
+          ),
       )
       .map((check) => ({
         severity: check.severity,
@@ -338,21 +437,19 @@ export class SeoMetadataAspect implements AuditAspect {
       }));
 
     for (const source of sources) {
-      for (const pattern of noindexPatterns) {
-        const match = pattern.exec(source.content);
-        if (match === null) continue;
-        issues.push({
-          severity: 'medium',
-          message: 'Pages are marked noindex',
-          details:
-            'A robots `noindex` directive keeps these pages out of search results. That is right for a staging site, but not for production.',
-          recommendation:
-            'Remove the noindex directive for production builds, or set it only from an environment-specific configuration.',
-          filePath: source.filePath,
-          line: lineOf(source.content, match.index),
-          snippet: match[0],
-        });
-      }
+      const match = findNoindex(source);
+      if (match === undefined) continue;
+      issues.push({
+        severity: 'medium',
+        message: 'Pages are marked noindex',
+        details:
+          'A robots `noindex` directive keeps these pages out of search results. That is right for a staging site, but not for production.',
+        recommendation:
+          'Remove the noindex directive for production builds, or set it only from an environment-specific configuration.',
+        filePath: source.filePath,
+        line: lineOf(source.content, match.index),
+        snippet: match.text,
+      });
     }
 
     issues.push(...(await checkCrawlerFiles(context, files, dependencyNames)));
