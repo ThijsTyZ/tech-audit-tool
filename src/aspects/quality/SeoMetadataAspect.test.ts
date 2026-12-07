@@ -161,6 +161,69 @@ useSeoMeta({ title: 'Acme', description: 'Home', ogTitle: 'Acme', twitterCard: '
     expect(result.issues).toEqual([]);
   });
 
+  it('detects noindex in either attribute order and in Nuxt and Next.js head APIs', async () => {
+    const result = await run({
+      'package.json': JSON.stringify({ dependencies: { nuxt: '^3.0.0', next: '^15.0.0' } }),
+      'index.html': cleanIndexHtml.replace(
+        '  </head>',
+        '    <meta content="noindex" name="robots" />\n  </head>',
+      ),
+      'pages/index.vue':
+        "<script setup>\nuseHead({ meta: [{ content: 'noindex', name: 'robots' }] });\n</script>\n",
+      'pages/about.vue':
+        "<script setup>\nuseSeoMeta({ robots: 'noindex, nofollow' });\n</script>\n",
+      'app/page.tsx': "export const metadata = { robots: 'noindex' };\n",
+      'public/robots.txt': robotsTxt,
+      'public/sitemap.xml': '<urlset></urlset>',
+    });
+
+    expect(
+      result.issues
+        .filter((issue) => issue.message === 'Pages are marked noindex')
+        .map((issue) => [issue.filePath, issue.line]),
+    ).toEqual([
+      ['index.html', 10],
+      ['pages/index.vue', 2],
+      ['pages/about.vue', 2],
+      ['app/page.tsx', 1],
+    ]);
+  });
+
+  it('ignores robots.txt and sitemap files outside served directories', async () => {
+    const result = await run({
+      ...viteApp,
+      'index.html': cleanIndexHtml,
+      'tests/fixtures/robots.txt': 'User-agent: *\nDisallow: /\n',
+      'tests/fixtures/public/sitemap.xml': '<urlset></urlset>',
+      'docs/sitemap.xml': '<urlset></urlset>',
+    });
+
+    expect(messagesOf(result)).toEqual(['No robots.txt found', 'No sitemap found']);
+  });
+
+  it('reads <html lang> from a Next.js root layout without a metadata export', async () => {
+    const result = await run({
+      'package.json': JSON.stringify({ dependencies: { next: '^15.0.0' } }),
+      'src/app/layout.tsx':
+        'export default function RootLayout({ children }) {\n  return <html lang="en"><body>{children}</body></html>;\n}\n',
+      'src/app/page.tsx': "export const metadata = { title: 'Acme', description: 'Home' };\n",
+    });
+
+    expect(messagesOf(result)).not.toContain('The <html> element has no lang attribute');
+    expect(messagesOf(result)).not.toContain('No page title found');
+  });
+
+  it('does not let data objects in an HTML entry point stand in for head tags', async () => {
+    const result = await run({
+      ...viteApp,
+      'index.html':
+        "<html lang=\"en\">\n<head></head>\n<body><script>const product = { title: 'Lamp', description: 'A lamp' };</script></body>\n</html>\n",
+    });
+
+    expect(messagesOf(result)).toContain('No page title found');
+    expect(messagesOf(result)).toContain('No meta description found');
+  });
+
   it('skips projects without a web app entry point, and generated HTML', async () => {
     const result = await run({
       'package.json': JSON.stringify({ dependencies: { react: '^19.0.0' } }),
