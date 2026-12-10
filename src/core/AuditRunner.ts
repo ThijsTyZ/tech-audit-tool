@@ -34,6 +34,7 @@ import { aiPromptVersionOf } from '../prompts/promptVersions';
 import { isNonRetryableAiFailure } from '../services/AiService';
 import { isCoverageIncomplete } from '../utils/aiStructuredResponse';
 import { runWithSharedParseCache } from '../utils/astParser';
+import { findLockfile } from '../utils/lockfiles';
 import {
   computeConfigHash,
   computeFileSetHash,
@@ -47,7 +48,7 @@ interface CacheContext {
   readonly cache: ResultCache;
   readonly fileSetHash: string;
   readonly configHash: string;
-  /** Resolves an extra cache input (git `HEAD`, AI model) once per run. */
+  /** Resolves an extra cache input (git `HEAD`, AI model, lockfile) once per run. */
   readonly resolveInput: (input: AspectCacheInput) => Promise<string>;
   /** Cache hits of this run, by aspect index, for `AuditResult.cachedAspects`. */
   readonly hitSlots: Array<CachedAspect | undefined>;
@@ -62,10 +63,30 @@ async function resolveGitHead(context: AuditContext): Promise<string> {
   return exitCode === 0 && head !== '' ? head : absentCacheInput;
 }
 
+/** The content of the lockfile the project resolves, including a monorepo-root one. */
+async function resolveLockfileContent(context: AuditContext): Promise<string> {
+  const lockfile = await findLockfile(context);
+  return lockfile === undefined ? absentCacheInput : `${lockfile.fileName}\0${lockfile.content}`;
+}
+
 function describeAiConfiguration(context: AuditContext): string {
   const { aiService } = context;
   if (aiService === undefined) return absentCacheInput;
   return aiService.describeConfiguration?.() ?? `custom:${aiService.constructor.name}`;
+}
+
+function resolveCacheInput(input: AspectCacheInput, context: AuditContext): Promise<string> {
+  switch (input) {
+    case 'git-head': {
+      return resolveGitHead(context);
+    }
+    case 'lockfile': {
+      return resolveLockfileContent(context);
+    }
+    default: {
+      return Promise.resolve(describeAiConfiguration(context));
+    }
+  }
 }
 
 /** The cache key of one aspect: the run-wide hashes plus the aspect's own extra inputs. */
@@ -434,10 +455,7 @@ export class AuditRunner {
     const resolveInput = (input: AspectCacheInput): Promise<string> => {
       let value = resolvedInputs.get(input);
       if (value === undefined) {
-        value =
-          input === 'git-head'
-            ? resolveGitHead(context)
-            : Promise.resolve(describeAiConfiguration(context));
+        value = resolveCacheInput(input, context);
         resolvedInputs.set(input, value);
       }
       return value;

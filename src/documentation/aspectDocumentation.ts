@@ -132,6 +132,7 @@ export function documentRegisteredAspects(
 const cacheInputLabels: Readonly<Record<AspectCacheInput, string>> = {
   'ai-model': 'a change of AI provider, model or effort',
   'git-head': 'a new commit (`HEAD` moved)',
+  lockfile: 'a change to the lockfile, including a monorepo-root one',
 };
 
 /** How the result cache treats the aspect, for the "Result caching" row. */
