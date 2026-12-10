@@ -1,4 +1,6 @@
+import { defaultMaxLibyears, defaultTargetLibyears } from '../../config/dependencyFreshness';
 import {
+  type AspectCacheInput,
   type AspectId,
   type AspectResult,
   type AuditAspect,
@@ -7,8 +9,9 @@ import {
   type DependencyFreshnessConfig,
 } from '../../types';
 import { findLineOfJsonKey } from '../../utils/lineFinder';
+import { buildLockfileGraph } from '../../utils/lockfileGraph';
 import { extractLockfilePackages } from '../../utils/lockfilePackages';
-import { findLockfile } from '../../utils/lockfiles';
+import { findLockfile, type LockfileInfo } from '../../utils/lockfiles';
 import {
   createMissingPackageJsonResult,
   type PackageJsonWithDependencies,
@@ -43,8 +46,7 @@ interface Version {
   readonly patch: number;
 }
 
-export const defaultTargetLibyears = 10;
-export const defaultMaxLibyears = 50;
+export { defaultMaxLibyears, defaultTargetLibyears } from '../../config/dependencyFreshness';
 
 const registryFetchTimeoutMs = 8000;
 const registryConcurrency = 8;
@@ -126,39 +128,86 @@ function compareVersions(first: Version, second: Version): number {
   return first.major - second.major || first.minor - second.minor || first.patch - second.patch;
 }
 
-function formatVersion(version: Version): string {
-  return `${String(version.major)}.${String(version.minor)}.${String(version.patch)}`;
-}
-
 /**
  * Whether a manifest specifier resolves through the npm registry by version: a semver range such
- * as `^1.2.3`, `~1.2` or `>=2`. Tags, `workspace:`, `file:`, `link:`, git, URL and `npm:` alias
- * specifiers are not measured.
+ * as `^1.2.3`, `~1.2` or `>=2`, or a wildcard (`*`, `x`, empty) that only a lockfile pins down.
+ * Tags, `workspace:`, `file:`, `link:`, git, URL and `npm:` alias specifiers are not measured.
  */
 function isRegistryRange(specifier: string): boolean {
+  if (['', '*', 'x', 'X'].includes(specifier.trim())) return true;
   return /^[\s^~<>=v]*\d/u.test(specifier) && !specifier.includes(':');
 }
 
 /**
- * The installed version of a direct dependency: the highest locked version on the specifier's
- * major line, else the highest locked version, else the specifier's own lower bound when there is
- * no lockfile entry.
+ * The lowest version a range admits, read from the first comparator of each `||` alternative.
+ * An alternative that starts with `<`, `<=` or `>` has no includable lower bound and is skipped,
+ * so `<2.0.0` or `>1.0.0` alone yields `undefined` rather than an excluded version. A prerelease
+ * suffix is kept, so the release date is looked up for the exact version.
+ */
+function lowerBoundOf(specifier: string): string | undefined {
+  const bounds = specifier
+    .split('||')
+    .map((alternative) => {
+      const trimmed = alternative.trim();
+      const operator = /^[<>=^~]*/u.exec(trimmed)?.[0] ?? '';
+      if (operator.startsWith('<') || operator === '>') return undefined;
+      const versionText = trimmed.slice(operator.length).trimStart().replace(/^v/u, '');
+      const match = /^(\d+)(?:\.(\d+))?(?:\.(\d+)(-[\w.-]+)?)?/u.exec(versionText);
+      if (match === null) return undefined;
+      return `${match[1] ?? '0'}.${match[2] ?? '0'}.${match[3] ?? '0'}${match[4] ?? ''}`;
+    })
+    .filter((bound): bound is string => bound !== undefined);
+  return bounds.toSorted((first, second) => {
+    const firstVersion = parseVersion(first);
+    const secondVersion = parseVersion(second);
+    return firstVersion === undefined || secondVersion === undefined
+      ? 0
+      : compareVersions(firstVersion, secondVersion);
+  })[0];
+}
+
+/**
+ * The exact versions this project's own direct dependencies resolve to in the lockfile, by name.
+ * Reading the importer's entries (rather than every locked copy of a name) keeps a nested,
+ * transitive copy from standing in for the direct dependency.
+ */
+function directLockedVersions(
+  lockfile: LockfileInfo,
+  manifest: PackageJsonWithDependencies,
+): ReadonlyMap<string, string> {
+  const versions = new Map<string, string>();
+  const graph = buildLockfileGraph(lockfile);
+  if (graph === undefined) return versions;
+  const importerPath = lockfile.isInMonorepoRoot ? lockfile.projectRelativePath : '';
+  const roots = graph.resolveImporterRoots(importerPath, manifest);
+  for (const locator of [...roots.production, ...roots.development]) {
+    const identifier = graph.toPackageIdentifier(locator);
+    const separator = identifier?.lastIndexOf('@') ?? -1;
+    if (identifier === undefined || separator <= 0) continue;
+    versions.set(identifier.slice(0, separator), identifier.slice(separator + 1));
+  }
+  return versions;
+}
+
+/**
+ * The installed version of a direct dependency: its own lockfile entry when the lockfile records
+ * the importer, else the highest locked version on the specifier's major line, else the highest
+ * locked version, else the specifier's own lower bound when there is no lockfile entry.
  */
 function resolveInstalledVersion(
   specifier: string,
+  directVersion: string | undefined,
   lockedVersions: ReadonlyArray<string>,
 ): string | undefined {
-  const lowerBound = parseVersion(specifier);
+  if (directVersion !== undefined) return directVersion;
+  const lowerBound = lowerBoundOf(specifier);
+  const lowerBoundMajor = lowerBound === undefined ? undefined : parseVersion(lowerBound)?.major;
   const locked = lockedVersions
     .map((text) => ({ text, version: parseVersion(text) }))
     .filter((entry): entry is { text: string; version: Version } => entry.version !== undefined)
     .toSorted((first, second) => compareVersions(second.version, first.version));
-  const onMajorLine = locked.find((entry) => entry.version.major === lowerBound?.major);
-  return (
-    onMajorLine?.text ??
-    locked[0]?.text ??
-    (lowerBound === undefined ? undefined : formatVersion(lowerBound))
-  );
+  const onMajorLine = locked.find((entry) => entry.version.major === lowerBoundMajor);
+  return onMajorLine?.text ?? locked[0]?.text ?? lowerBound;
 }
 
 function directDependenciesOf(
@@ -223,7 +272,10 @@ function resolveThresholds(config: DependencyFreshnessConfig | undefined): {
 } {
   const target = config?.targetLibyears ?? defaultTargetLibyears;
   const max = config?.maxLibyears ?? defaultMaxLibyears;
-  return max > target ? { target, max } : { target, max: target + defaultMaxLibyears };
+  // ConfigLoader already rejects an incompatible pair; a programmatic config falls back the same way.
+  return max > target
+    ? { target, max }
+    : { target: defaultTargetLibyears, max: defaultMaxLibyears };
 }
 
 function formatLibyears(libyears: number): string {
@@ -243,6 +295,7 @@ export class DependencyFreshnessAspect implements AuditAspect {
   public readonly id = 'dependency-freshness' as AspectId;
   public readonly name = 'Dependency Freshness (libyear)';
   public readonly cacheTtlMs = timeDependentCacheTtlMs;
+  public readonly cacheInputs: ReadonlyArray<AspectCacheInput> = ['lockfile'];
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const manifest = await readPackageJson(context);
@@ -262,6 +315,8 @@ export class DependencyFreshnessAspect implements AuditAspect {
 
     const lockfile = await findLockfile(context);
     const lockedPackages = lockfile === undefined ? undefined : extractLockfilePackages(lockfile);
+    const directVersions =
+      lockfile === undefined ? new Map<string, string>() : directLockedVersions(lockfile, manifest);
     const lockedVersionsByName = new Map<string, Array<string>>();
     for (const lockedPackage of lockedPackages ?? []) {
       const versions = lockedVersionsByName.get(lockedPackage.name) ?? [];
@@ -276,6 +331,7 @@ export class DependencyFreshnessAspect implements AuditAspect {
       async (dependency) => {
         const installedVersion = resolveInstalledVersion(
           dependency.specifier,
+          directVersions.get(dependency.name),
           lockedVersionsByName.get(dependency.name) ?? [],
         );
         if (installedVersion === undefined) return undefined;

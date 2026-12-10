@@ -18,6 +18,7 @@ const registry: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   lodash: { '4.17.20': '2020-08-13T00:00:00.000Z', '4.17.21': '2021-02-20T00:00:00.000Z' },
   vitest: { '1.0.0': '2023-12-04T00:00:00.000Z', '4.0.0': '2025-10-22T00:00:00.000Z' },
   zod: { '3.25.0': '2025-05-20T00:00:00.000Z', '3.25.1': '2025-05-21T00:00:00.000Z' },
+  vite: { '6.0.0-beta.1': '2024-06-01T00:00:00.000Z', '6.0.0': '2024-11-26T00:00:00.000Z' },
 };
 
 const fetchMock = vi.fn((url: string) => {
@@ -98,6 +99,53 @@ describe('DependencyFreshnessAspect', () => {
 
     expect(result.issues).toEqual([]);
     expect(result.details).toContain('No readable lockfile');
+    expect(result.summary).toContain('0.5 libyears behind');
+  });
+
+  it('uses the lowest includable bound of a range and keeps prerelease versions', async () => {
+    const result = await run({
+      'package.json': manifest({
+        react: '>=17.0.2 <18 || ^18.2.0',
+        lodash: '<5.0.0',
+        zod: '>3.25.0',
+        vite: '^6.0.0-beta.1',
+      }),
+    });
+
+    expect(result.issues.map((issue) => issue.message)).toEqual([
+      "'react' is 2 major versions behind, 4.0 libyears (17.0.2 → 19.1.0)",
+    ]);
+    expect(result.summary).toContain('across 2 direct dependencies');
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      'https://registry.npmjs.org/lodash',
+      expect.anything(),
+    );
+  });
+
+  it('measures wildcard ranges from the lockfile only', async () => {
+    const withLockfile = await run({
+      'package.json': manifest({ react: '*', lodash: 'x' }),
+      'package-lock.json': npmLockfile({ react: '18.2.0' }),
+    });
+    expect(withLockfile.issues.map((issue) => issue.message)).toEqual([
+      "'react' is 1 major version behind, 2.8 libyears (18.2.0 → 19.1.0)",
+    ]);
+  });
+
+  it('reads the direct dependency from the lockfile, not a nested transitive copy', async () => {
+    const result = await run({
+      'package.json': manifest({ lodash: '4.17.20' }),
+      'package-lock.json': JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          '': { dependencies: { lodash: '4.17.20' } },
+          'node_modules/lodash': { version: '4.17.20' },
+          'node_modules/other': { version: '1.0.0' },
+          'node_modules/other/node_modules/lodash': { version: '4.17.21' },
+        },
+      }),
+    });
+
     expect(result.summary).toContain('0.5 libyears behind');
   });
 

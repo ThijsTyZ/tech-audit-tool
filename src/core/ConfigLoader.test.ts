@@ -353,7 +353,7 @@ describe('loadConfig', () => {
       });
     });
 
-    it('drops invalid fields and a maximum that does not exceed the target', async () => {
+    it('drops invalid fields and a threshold pair whose maximum does not exceed the target', async () => {
       const configData = {
         dependencyFreshness: { targetLibyears: 20, maxLibyears: 10, scope: 'dev' },
       };
@@ -363,9 +363,23 @@ describe('loadConfig', () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       const config = await loadConfig('/project');
 
-      expect(config.dependencyFreshness).toEqual({ targetLibyears: 20 });
+      expect(config.dependencyFreshness).toBeUndefined();
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('maxLibyears'));
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('dependencyFreshness.scope'));
+      warnSpy.mockRestore();
+    });
+
+    it('compares a single threshold with the default of the omitted one', async () => {
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(
+        Buffer.from(JSON.stringify({ dependencyFreshness: { maxLibyears: 5, scope: 'all' } })),
+      );
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const config = await loadConfig('/project');
+
+      expect(config.dependencyFreshness).toEqual({ scope: 'all' });
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('(5)'));
       warnSpy.mockRestore();
     });
 

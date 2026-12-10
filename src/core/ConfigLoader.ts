@@ -1,5 +1,6 @@
 import path from 'node:path';
 
+import { defaultMaxLibyears, defaultTargetLibyears } from '../config/dependencyFreshness';
 import { mergeConfigWithProfile } from '../config/profiles';
 import {
   type AiConfig,
@@ -828,7 +829,7 @@ function validateDependencyFreshnessConfig(
   }
 
   const fields = raw as Readonly<Record<string, unknown>>;
-  const targetLibyears = validateNonNegativeNumber(
+  let targetLibyears = validateNonNegativeNumber(
     fields['targetLibyears'],
     'dependencyFreshness.targetLibyears',
     configPath,
@@ -838,11 +839,17 @@ function validateDependencyFreshnessConfig(
     'dependencyFreshness.maxLibyears',
     configPath,
   );
-  if (maxLibyears !== undefined && targetLibyears !== undefined && maxLibyears <= targetLibyears) {
+  // Compare the effective pair: an omitted field takes its default.
+  const effectiveTarget = targetLibyears ?? defaultTargetLibyears;
+  const effectiveMax = maxLibyears ?? defaultMaxLibyears;
+  if (effectiveMax <= effectiveTarget) {
     console.warn(
-      `Warning: "dependencyFreshness.maxLibyears" in ${configPath} must be greater than ` +
-        `"dependencyFreshness.targetLibyears". Using default.`,
+      `Warning: The effective "dependencyFreshness.maxLibyears" (${String(effectiveMax)}) in ` +
+        `${configPath} must be greater than "dependencyFreshness.targetLibyears" ` +
+        `(${String(effectiveTarget)}). Using the defaults (${String(defaultTargetLibyears)} and ` +
+        `${String(defaultMaxLibyears)}).`,
     );
+    targetLibyears = undefined;
     maxLibyears = undefined;
   }
   const rawScope = fields['scope'];
