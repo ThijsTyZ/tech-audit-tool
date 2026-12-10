@@ -13,6 +13,7 @@ import {
   type BundleBudgetConfig,
   type BundleBudgetEntry,
   type Confidence,
+  type DependencyFreshnessConfig,
   type DiffAwareMode,
   type PrSizeConfig,
   type PrSizeFileTypeWeights,
@@ -811,6 +812,58 @@ function validateOptionalBoolean(
   return value;
 }
 
+function validateDependencyFreshnessConfig(
+  config: AuditConfig,
+  configPath: string,
+): DependencyFreshnessConfig | undefined {
+  const raw: unknown = config.dependencyFreshness;
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    console.warn(
+      `Warning: Invalid value for "dependencyFreshness" in ${configPath}. Expected an object. Ignoring.`,
+    );
+    return undefined;
+  }
+
+  const fields = raw as Readonly<Record<string, unknown>>;
+  const targetLibyears = validateNonNegativeNumber(
+    fields['targetLibyears'],
+    'dependencyFreshness.targetLibyears',
+    configPath,
+  );
+  let maxLibyears = validatePositiveNumber(
+    fields['maxLibyears'],
+    'dependencyFreshness.maxLibyears',
+    configPath,
+  );
+  if (maxLibyears !== undefined && targetLibyears !== undefined && maxLibyears <= targetLibyears) {
+    console.warn(
+      `Warning: "dependencyFreshness.maxLibyears" in ${configPath} must be greater than ` +
+        `"dependencyFreshness.targetLibyears". Using default.`,
+    );
+    maxLibyears = undefined;
+  }
+  const rawScope = fields['scope'];
+  const scopes: ReadonlyArray<unknown> = [undefined, 'all', 'production'];
+  const isValidScope = scopes.includes(rawScope);
+  if (!isValidScope) {
+    console.warn(
+      `Warning: Invalid value for "dependencyFreshness.scope" in ${configPath}: ` +
+        `${JSON.stringify(rawScope)}. Expected "all" or "production". Using default.`,
+    );
+  }
+  const scope = isValidScope ? (rawScope as DependencyFreshnessConfig['scope']) : undefined;
+
+  const sanitized: DependencyFreshnessConfig = {
+    ...(targetLibyears === undefined ? {} : { targetLibyears }),
+    ...(maxLibyears === undefined ? {} : { maxLibyears }),
+    ...(scope === undefined ? {} : { scope }),
+  };
+  return Object.keys(sanitized).length === 0 ? undefined : sanitized;
+}
+
 function validateSbomConfig(config: AuditConfig, configPath: string): SbomConfig | undefined {
   if (config.sbom === undefined) {
     return undefined;
@@ -1344,6 +1397,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
   const sanitizedLargeRepository = validateLargeRepositoryConfig(config, configPath);
   const sanitizedSbom = validateSbomConfig(config, configPath);
   const sanitizedBundleBudget = validateBundleBudgetConfig(config, configPath);
+  const sanitizedDependencyFreshness = validateDependencyFreshnessConfig(config, configPath);
   const sanitizedTechDebt = validateTechDebtConfig(config, configPath);
   const sanitizedAiCost = validateAiCostConfig(config, configPath);
   const sanitizedAi = validateAiConfig(config, configPath);
@@ -1371,6 +1425,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     sanitizedLargeRepository !== config.largeRepository ||
     sanitizedSbom !== config.sbom ||
     sanitizedBundleBudget !== config.bundleBudget ||
+    sanitizedDependencyFreshness !== config.dependencyFreshness ||
     sanitizedTechDebt !== config.techDebt ||
     sanitizedAiCost !== config.aiCost ||
     sanitizedAi !== config.ai ||
@@ -1408,6 +1463,7 @@ function validateAndSanitizeConfig(config: AuditConfig, configPath: string): Aud
     ...(sanitizedRemediation === undefined ? {} : { remediation: sanitizedRemediation }),
     ...definedOnly({
       ai: sanitizedAi,
+      dependencyFreshness: sanitizedDependencyFreshness,
       largeRepository: sanitizedLargeRepository,
       plugins: sanitizedPlugins,
       customRules: sanitizedCustomRules,

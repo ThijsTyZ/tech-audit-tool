@@ -1,0 +1,374 @@
+import {
+  type AspectId,
+  type AspectResult,
+  type AuditAspect,
+  type AuditContext,
+  type AuditIssue,
+  type DependencyFreshnessConfig,
+} from '../../types';
+import { findLineOfJsonKey } from '../../utils/lineFinder';
+import { extractLockfilePackages } from '../../utils/lockfilePackages';
+import { findLockfile } from '../../utils/lockfiles';
+import {
+  createMissingPackageJsonResult,
+  type PackageJsonWithDependencies,
+  readPackageJson,
+} from '../../utils/packageDependencies';
+import { timeDependentCacheTtlMs } from '../../utils/resultCache';
+
+/** The parts of an npm registry packument this aspect reads. */
+interface Packument {
+  readonly 'dist-tags'?: Readonly<Record<string, string>>;
+  readonly time?: Readonly<Record<string, string>>;
+}
+
+interface DirectDependency {
+  readonly name: string;
+  readonly specifier: string;
+  readonly isDevelopment: boolean;
+}
+
+/** How far one direct dependency lags behind its latest release. */
+interface DependencyFreshness {
+  readonly name: string;
+  readonly installedVersion: string;
+  readonly latestVersion: string;
+  readonly libyears: number;
+  readonly majorsBehind: number;
+}
+
+interface Version {
+  readonly major: number;
+  readonly minor: number;
+  readonly patch: number;
+}
+
+export const defaultTargetLibyears = 10;
+export const defaultMaxLibyears = 50;
+
+const registryFetchTimeoutMs = 8000;
+const registryConcurrency = 8;
+/** Lookups per run: a very large manifest is measured on its first dependencies alphabetically. */
+const maxRegistryLookups = 150;
+const maxReportedDependencies = 25;
+const millisecondsPerYear = 365.25 * 24 * 60 * 60 * 1000;
+
+/**
+ * Packuments fetched in this process, shared by every project of a monorepo run. A failed lookup
+ * is cached as `undefined` too, so an unreachable registry costs one timeout per package.
+ */
+const packumentCache = new Map<string, Promise<Packument | undefined>>();
+
+/** Empties the in-process packument cache (tests use it to isolate registry stubs). */
+export function clearPackumentCache(): void {
+  packumentCache.clear();
+}
+
+async function requestPackument(packageName: string): Promise<Packument | undefined> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => {
+    controller.abort();
+  }, registryFetchTimeoutMs);
+  try {
+    const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(packageName)}`, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'tech-audit-tool' },
+    });
+    if (!response.ok) return undefined;
+    return (await response.json()) as Packument;
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function fetchPackument(packageName: string): Promise<Packument | undefined> {
+  let cached = packumentCache.get(packageName);
+  if (cached === undefined) {
+    cached = requestPackument(packageName);
+    packumentCache.set(packageName, cached);
+  }
+  return cached;
+}
+
+/** Runs `task` over `items` with at most `limit` in flight, keeping the input order. */
+async function mapWithConcurrency<Item, Result>(
+  items: ReadonlyArray<Item>,
+  limit: number,
+  task: (item: Item) => Promise<Result>,
+): Promise<Array<Result>> {
+  const results: Array<Result> = [];
+  let nextIndex = 0;
+  const worker = async (): Promise<void> => {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      const item = items[index] as Item;
+      results[index] = await task(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+function parseVersion(text: string): Version | undefined {
+  const match = /(\d+)(?:\.(\d+))?(?:\.(\d+))?/u.exec(text);
+  if (match === null) return undefined;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2] ?? 0),
+    patch: Number(match[3] ?? 0),
+  };
+}
+
+function compareVersions(first: Version, second: Version): number {
+  return first.major - second.major || first.minor - second.minor || first.patch - second.patch;
+}
+
+function formatVersion(version: Version): string {
+  return `${String(version.major)}.${String(version.minor)}.${String(version.patch)}`;
+}
+
+/**
+ * Whether a manifest specifier resolves through the npm registry by version: a semver range such
+ * as `^1.2.3`, `~1.2` or `>=2`. Tags, `workspace:`, `file:`, `link:`, git, URL and `npm:` alias
+ * specifiers are not measured.
+ */
+function isRegistryRange(specifier: string): boolean {
+  return /^[\s^~<>=v]*\d/u.test(specifier) && !specifier.includes(':');
+}
+
+/**
+ * The installed version of a direct dependency: the highest locked version on the specifier's
+ * major line, else the highest locked version, else the specifier's own lower bound when there is
+ * no lockfile entry.
+ */
+function resolveInstalledVersion(
+  specifier: string,
+  lockedVersions: ReadonlyArray<string>,
+): string | undefined {
+  const lowerBound = parseVersion(specifier);
+  const locked = lockedVersions
+    .map((text) => ({ text, version: parseVersion(text) }))
+    .filter((entry): entry is { text: string; version: Version } => entry.version !== undefined)
+    .toSorted((first, second) => compareVersions(second.version, first.version));
+  const onMajorLine = locked.find((entry) => entry.version.major === lowerBound?.major);
+  return (
+    onMajorLine?.text ??
+    locked[0]?.text ??
+    (lowerBound === undefined ? undefined : formatVersion(lowerBound))
+  );
+}
+
+function directDependenciesOf(
+  manifest: PackageJsonWithDependencies,
+  includeDevelopment: boolean,
+): Array<DirectDependency> {
+  const byName = new Map<string, DirectDependency>();
+  const add = (entries: unknown, isDevelopment: boolean): void => {
+    if (typeof entries !== 'object' || entries === null) return;
+    for (const [name, specifier] of Object.entries(entries as Readonly<Record<string, unknown>>)) {
+      if (typeof specifier !== 'string' || !isRegistryRange(specifier) || byName.has(name)) {
+        continue;
+      }
+      byName.set(name, { name, specifier, isDevelopment });
+    }
+  };
+  add(manifest.dependencies, false);
+  if (includeDevelopment) add(manifest.devDependencies, true);
+  return [...byName.values()].toSorted((first, second) => first.name.localeCompare(second.name));
+}
+
+function measure(
+  dependency: DirectDependency,
+  installedVersion: string,
+  packument: Packument,
+): DependencyFreshness | undefined {
+  const latestVersion = packument['dist-tags']?.['latest'];
+  const installedTime = Date.parse(packument.time?.[installedVersion] ?? '');
+  const latestTime = Date.parse(
+    latestVersion === undefined ? '' : (packument.time?.[latestVersion] ?? ''),
+  );
+  const installed = parseVersion(installedVersion);
+  const latest = latestVersion === undefined ? undefined : parseVersion(latestVersion);
+  if (
+    latestVersion === undefined ||
+    installed === undefined ||
+    latest === undefined ||
+    Number.isNaN(installedTime) ||
+    Number.isNaN(latestTime)
+  ) {
+    return undefined;
+  }
+  return {
+    name: dependency.name,
+    installedVersion,
+    latestVersion,
+    libyears: Math.max(0, (latestTime - installedTime) / millisecondsPerYear),
+    majorsBehind: Math.max(0, latest.major - installed.major),
+  };
+}
+
+/** 100 up to `target` total libyears, 0 from `max` on, linear in between. */
+export function scoreForLibyears(totalLibyears: number, target: number, max: number): number {
+  if (totalLibyears <= target) return 100;
+  if (totalLibyears >= max) return 0;
+  return Math.round((100 * (max - totalLibyears)) / (max - target));
+}
+
+function resolveThresholds(config: DependencyFreshnessConfig | undefined): {
+  readonly target: number;
+  readonly max: number;
+} {
+  const target = config?.targetLibyears ?? defaultTargetLibyears;
+  const max = config?.maxLibyears ?? defaultMaxLibyears;
+  return max > target ? { target, max } : { target, max: target + defaultMaxLibyears };
+}
+
+function formatLibyears(libyears: number): string {
+  return libyears.toFixed(1);
+}
+
+function describeLag(freshness: DependencyFreshness): string {
+  const plural = freshness.majorsBehind === 1 ? '' : 's';
+  const majors =
+    freshness.majorsBehind === 0
+      ? ''
+      : `${String(freshness.majorsBehind)} major version${plural} behind, `;
+  return `${majors}${formatLibyears(freshness.libyears)} libyears (${freshness.installedVersion} → ${freshness.latestVersion})`;
+}
+
+export class DependencyFreshnessAspect implements AuditAspect {
+  public readonly id = 'dependency-freshness' as AspectId;
+  public readonly name = 'Dependency Freshness (libyear)';
+  public readonly cacheTtlMs = timeDependentCacheTtlMs;
+
+  public async run(context: AuditContext): Promise<AspectResult> {
+    const manifest = await readPackageJson(context);
+    if (manifest === undefined) {
+      return createMissingPackageJsonResult(
+        this.id,
+        this.name,
+        'A valid package.json is required to measure dependency freshness.',
+      );
+    }
+
+    const config = context.config.dependencyFreshness;
+    const dependencies = directDependenciesOf(manifest, config?.scope !== 'production');
+    if (dependencies.length === 0) {
+      return this.result(100, 'No registry dependencies to measure.', '', []);
+    }
+
+    const lockfile = await findLockfile(context);
+    const lockedPackages = lockfile === undefined ? undefined : extractLockfilePackages(lockfile);
+    const lockedVersionsByName = new Map<string, Array<string>>();
+    for (const lockedPackage of lockedPackages ?? []) {
+      const versions = lockedVersionsByName.get(lockedPackage.name) ?? [];
+      versions.push(lockedPackage.version);
+      lockedVersionsByName.set(lockedPackage.name, versions);
+    }
+
+    const sampled = dependencies.slice(0, maxRegistryLookups);
+    const measurements = await mapWithConcurrency(
+      sampled,
+      registryConcurrency,
+      async (dependency) => {
+        const installedVersion = resolveInstalledVersion(
+          dependency.specifier,
+          lockedVersionsByName.get(dependency.name) ?? [],
+        );
+        if (installedVersion === undefined) return undefined;
+        const packument = await fetchPackument(dependency.name);
+        return packument === undefined
+          ? undefined
+          : measure(dependency, installedVersion, packument);
+      },
+    );
+    const measured = measurements.filter(
+      (freshness): freshness is DependencyFreshness => freshness !== undefined,
+    );
+
+    if (measured.length === 0) {
+      return this.result(
+        100,
+        'Dependency freshness not measured: the npm registry was unreachable or returned no release dates.',
+        `Tried ${String(sampled.length)} direct dependencies.`,
+        [],
+      );
+    }
+
+    const totalLibyears = measured.reduce((total, freshness) => total + freshness.libyears, 0);
+    const totalMajorsBehind = measured.reduce(
+      (total, freshness) => total + freshness.majorsBehind,
+      0,
+    );
+    const { target, max } = resolveThresholds(config);
+    const manifestContent = await context.readFile('package.json');
+
+    const outdated = measured
+      .filter((freshness) => freshness.libyears >= 1 || freshness.majorsBehind >= 1)
+      .toSorted((first, second) => second.libyears - first.libyears);
+    const issues: Array<AuditIssue> = outdated
+      .slice(0, maxReportedDependencies)
+      .map((freshness) => {
+        const line = findLineOfJsonKey(manifestContent, freshness.name);
+        return {
+          severity: freshness.majorsBehind >= 2 || freshness.libyears >= 3 ? 'medium' : 'low',
+          confidence: 'high',
+          message: `'${freshness.name}' is ${describeLag(freshness)}`,
+          filePath: 'package.json',
+          ...(line === undefined ? {} : { line }),
+          recommendation:
+            freshness.majorsBehind === 0
+              ? `Update '${freshness.name}' to ${freshness.latestVersion}.`
+              : `Plan the upgrade of '${freshness.name}' to ${freshness.latestVersion}: read its changelog for breaking changes across the skipped major versions.`,
+        } satisfies AuditIssue;
+      });
+    if (outdated.length > maxReportedDependencies) {
+      issues.push({
+        severity: 'info',
+        message: `${String(outdated.length - maxReportedDependencies)} more outdated dependencies are not listed individually`,
+        filePath: 'package.json',
+      });
+    }
+
+    const unmeasured = sampled.length - measured.length;
+    const skipped = dependencies.length - sampled.length;
+    const detailLines = [
+      `Total: ${formatLibyears(totalLibyears)} libyears and ${String(totalMajorsBehind)} major versions behind, across ${String(measured.length)} direct dependencies.`,
+      `Score thresholds: 100 up to ${String(target)} libyears, 0 from ${String(max)} libyears.`,
+      ...(unmeasured > 0
+        ? [
+            `${String(unmeasured)} dependencies could not be measured (registry lookup failed or no release date).`,
+          ]
+        : []),
+      ...(skipped > 0
+        ? [
+            `${String(skipped)} dependencies beyond the first ${String(maxRegistryLookups)} were not looked up.`,
+          ]
+        : []),
+      ...(lockedPackages === undefined
+        ? [
+            'No readable lockfile: installed versions are the lower bounds of the package.json ranges.',
+          ]
+        : []),
+    ];
+
+    return this.result(
+      scoreForLibyears(totalLibyears, target, max),
+      `${formatLibyears(totalLibyears)} libyears behind across ${String(measured.length)} direct dependencies; ${String(outdated.length)} outdated.`,
+      detailLines.map((line) => `- ${line}`).join('\n'),
+      issues,
+    );
+  }
+
+  private result(
+    score: number,
+    summary: string,
+    details: string,
+    issues: ReadonlyArray<AuditIssue>,
+  ): AspectResult {
+    return { aspectId: this.id, aspectName: this.name, score, summary, details, issues };
+  }
+}
