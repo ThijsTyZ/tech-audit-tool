@@ -61,6 +61,7 @@ import { RenderPerformanceAspect } from '../aspects/quality/RenderPerformanceAsp
 import { ResilienceAspect } from '../aspects/quality/ResilienceAspect';
 import { RiskHotspotAspect } from '../aspects/quality/RiskHotspotAspect';
 import { ScalabilityAspect } from '../aspects/quality/ScalabilityAspect';
+import { SeoMetadataAspect } from '../aspects/quality/SeoMetadataAspect';
 import { StrictEslintAspect } from '../aspects/quality/StrictEslintAspect';
 import { StructuredLoggingQualityAspect } from '../aspects/quality/StructuredLoggingQualityAspect';
 import { TestAdequacyAspect } from '../aspects/quality/TestAdequacyAspect';
@@ -777,6 +778,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isDockerRequired: true,
     relevance: (profile) => profile.hasUi,
     create: () => new AxeAccessibilityAspect(),
+  },
+  {
+    id: 'seo-metadata' as AspectId,
+    name: 'SEO & Web Metadata',
+    description:
+      'Checks page title, meta description, html lang, canonical URL, Open Graph and Twitter tags (HTML entry points and Next.js/Nuxt metadata APIs), robots.txt and sitemap',
+    value: 'seo-metadata',
+    category: 'quality',
+    relevance: (profile) => profile.hasUi,
+    create: () => new SeoMetadataAspect(),
   },
   {
     id: 'image-optimization' as AspectId,
