@@ -79,11 +79,12 @@ const sourceExtensions: ReadonlyArray<string> = [
  * trusted inside such a file.
  */
 const metadataApiPatterns: ReadonlyArray<RegExp> = [
-  /export\s+const\s+metadata\b|export\s+(?:async\s+)?function\s+generateMetadata\b/u,
+  /export\s+(?:const|let)\s+(?:metadata|generateMetadata)\b/u,
+  /export\s+(?:async\s+)?function\s+generateMetadata\b/u,
   /from\s+['"]next\/head['"]|react-helmet/u,
   /\buse(?:Server)?(?:Head|SeoMeta)\s*\(|\bdefineNuxtConfig\s*\(/u,
   /<svelte:head>|<head>/u,
-  /\.(?:addTag|updateTag|setTitle)\s*\(/u,
+  /\.(?:addTags?|updateTag|setTitle)\s*\(/u,
 ];
 
 const metadataChecks: ReadonlyArray<MetadataCheck> = [
@@ -98,7 +99,7 @@ const metadataChecks: ReadonlyArray<MetadataCheck> = [
       'Add a descriptive `<title>` to the HTML entry point, or set `title` in the framework metadata (Next.js `metadata`, Nuxt `useSeoMeta`/`app.head`).',
   },
   {
-    markupPatterns: [/\bname\s*=\s*["']description["']/u],
+    markupPatterns: [/<meta\b[^>]*\bname\s*=\s*["']description["']/iu],
     apiPatterns: [/\bname\s*:\s*["']description["']/u, /\bdescription\s*:/u],
     severity: 'medium',
     message: 'No meta description found',
@@ -118,7 +119,7 @@ const metadataChecks: ReadonlyArray<MetadataCheck> = [
       'Set the language on the root element, e.g. `<html lang="en">`, or `app.head.htmlAttrs.lang` in Nuxt.',
   },
   {
-    markupPatterns: [/\brel\s*=\s*["']canonical["']/u],
+    markupPatterns: [/<link\b[^>]*\brel\s*=\s*["']canonical["']/iu],
     apiPatterns: [/\brel\s*:\s*["']canonical["']/u, /\bcanonical\s*:/u],
     severity: 'low',
     message: 'No canonical URL defined',
@@ -128,7 +129,7 @@ const metadataChecks: ReadonlyArray<MetadataCheck> = [
       'Add `<link rel="canonical" href="…">`, or `alternates.canonical` in the Next.js metadata.',
   },
   {
-    markupPatterns: [/\bproperty\s*=\s*["']og:/u],
+    markupPatterns: [/<meta\b[^>]*\bproperty\s*=\s*["']og:/iu],
     apiPatterns: [/\bproperty\s*:\s*["']og:/u, /\bopenGraph\s*:|\bog[A-Z]\w*\s*:/u],
     severity: 'low',
     message: 'No Open Graph tags found',
@@ -138,7 +139,7 @@ const metadataChecks: ReadonlyArray<MetadataCheck> = [
       'Add `og:title`, `og:description` and `og:image` meta tags, or `openGraph` in the Next.js metadata (`ogTitle` etc. in `useSeoMeta`).',
   },
   {
-    markupPatterns: [/\bname\s*=\s*["']twitter:/u],
+    markupPatterns: [/<meta\b[^>]*\bname\s*=\s*["']twitter:/iu],
     apiPatterns: [/\bname\s*:\s*["']twitter:/u, /\btwitter\s*:\s*\{|\btwitter[A-Z]\w*\s*:/u],
     severity: 'low',
     message: 'No Twitter card tags found',
@@ -210,7 +211,7 @@ const sitemapDependencies: ReadonlyArray<string> = [
 // Directories whose files are served as-is (and the project root): Vite/Next.js/Nuxt `public/`,
 // SvelteKit/Nuxt 2 `static/`, and Angular's `src/` assets.
 const servedDirectories: ReadonlySet<string> = new Set(['', 'public', 'static', 'src', 'www']);
-// Test data is never served, so a fixture's robots.txt or sitemap must not count.
+// Test data is never served, so a fixture's HTML, robots.txt or sitemap must not count.
 const testDirectories: ReadonlySet<string> = new Set([
   'test',
   'tests',
@@ -239,7 +240,6 @@ function isServedFile(filePath: string): boolean {
 }
 
 function isRobotsFile(filePath: string): boolean {
-  if (isTestPath(filePath)) return false;
   return (
     robotsRoutePattern.test(filePath) ||
     (path.posix.basename(filePath) === 'robots.txt' && isServedFile(filePath))
@@ -247,7 +247,6 @@ function isRobotsFile(filePath: string): boolean {
 }
 
 function isSitemapFile(filePath: string): boolean {
-  if (isTestPath(filePath)) return false;
   return (
     sitemapRoutePattern.test(filePath) ||
     (sitemapFilePattern.test(path.posix.basename(filePath)) && isServedFile(filePath))
@@ -380,7 +379,7 @@ export class SeoMetadataAspect implements AuditAspect {
   public async run(context: AuditContext): Promise<AspectResult> {
     const files = context.files
       .map((filePath) => toRelativePosixPath(filePath, context.projectRoot))
-      .filter((filePath) => !isGenerated(filePath));
+      .filter((filePath) => !isGenerated(filePath) && !isTestPath(filePath));
     const packageJson = await readPackageJson(context);
     const dependencyNames = packageJson === undefined ? [] : getAllDependencyNames(packageJson);
 

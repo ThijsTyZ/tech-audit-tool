@@ -224,6 +224,60 @@ useSeoMeta({ title: 'Acme', description: 'Home', ogTitle: 'Acme', twitterCard: '
     expect(messagesOf(result)).toContain('No meta description found');
   });
 
+  it('recognises generateMetadata arrow exports and Angular addTags', async () => {
+    const result = await run({
+      'package.json': JSON.stringify({
+        dependencies: { next: '^15.0.0', '@angular/core': '^19.0.0' },
+      }),
+      'app/layout.tsx':
+        'export default function RootLayout({ children }) {\n  return <html lang="en"><body>{children}</body></html>;\n}\n',
+      'app/page.tsx':
+        "export const generateMetadata = async () => ({ title: 'Home', robots: 'noindex' });\n",
+      'src/app/seo.service.ts': `export class SeoService {
+  public apply(): void {
+    this.meta.addTags([
+      { name: 'description', content: 'Home' },
+      { property: 'og:title', content: 'Home' },
+      { name: 'twitter:card', content: 'summary' },
+    ]);
+  }
+}
+`,
+      'public/robots.txt': robotsTxt,
+      'public/sitemap.xml': '<urlset></urlset>',
+    });
+
+    expect(result.issues.map((issue) => [issue.message, issue.filePath])).toEqual([
+      ['No canonical URL defined', 'app/layout.tsx'],
+      ['Pages are marked noindex', 'app/page.tsx'],
+    ]);
+  });
+
+  it('only counts head tags, not form controls with the same attribute', async () => {
+    const result = await run({
+      ...viteApp,
+      'index.html': cleanIndexHtml
+        .replace('    <meta name="description" content="Everything for your home." />\n', '')
+        .replace('<div id="root"></div>', '<textarea name="description"></textarea>'),
+      'public/robots.txt': robotsTxt,
+      'public/sitemap.xml': '<urlset></urlset>',
+    });
+
+    expect(messagesOf(result)).toEqual(['No meta description found']);
+  });
+
+  it('ignores HTML entry points under test directories', async () => {
+    const result = await run({
+      'package.json': JSON.stringify({ dependencies: { react: '^19.0.0' } }),
+      'src/Button.tsx': 'export function Button() { return <button />; }\n',
+      'tests/fixtures/index.html':
+        '<html><head><meta name="robots" content="noindex" /></head></html>',
+    });
+
+    expect(result.issues).toEqual([]);
+    expect(result.summary).toContain('not applicable');
+  });
+
   it('skips projects without a web app entry point, and generated HTML', async () => {
     const result = await run({
       'package.json': JSON.stringify({ dependencies: { react: '^19.0.0' } }),
