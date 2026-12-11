@@ -505,9 +505,10 @@ export interface AuditAspect {
 /**
  * An input a cached aspect result depends on besides the scanned files and the config:
  * `git-head` is the commit `HEAD` points at (history-based aspects), `ai-model` the AI
- * provider, model and effort.
+ * provider, model and effort, and `lockfile` the lockfile the project resolves, which in a
+ * monorepo workspace lives outside the scanned files.
  */
-export type AspectCacheInput = 'ai-model' | 'git-head';
+export type AspectCacheInput = 'ai-model' | 'git-head' | 'lockfile';
 
 /** An aspect whose result came from the result cache, so it did not run in this audit. */
 export interface CachedAspect {
@@ -575,6 +576,7 @@ export interface AuditConfig {
   readonly largeRepository?: LargeRepositoryConfig;
   readonly sbom?: SbomConfig;
   readonly bundleBudget?: BundleBudgetConfig;
+  readonly dependencyFreshness?: DependencyFreshnessConfig;
   readonly techDebt?: TechDebtConfig;
   readonly remediation?: RemediationConfig;
   /**
@@ -793,6 +795,16 @@ export interface SbomConfig {
   readonly enabled?: boolean;
   /** Where to write the SBOM, relative to the project root. */
   readonly path?: string;
+}
+
+/** Scoring thresholds and scope of the `dependency-freshness` aspect. */
+export interface DependencyFreshnessConfig {
+  /** Total libyears at or below which the score is 100 (default 10). */
+  readonly targetLibyears?: number;
+  /** Total libyears at or above which the score is 0 (default 50); must exceed `targetLibyears`. */
+  readonly maxLibyears?: number;
+  /** `all` counts devDependencies towards the total (default); `production` only `dependencies`. */
+  readonly scope?: 'all' | 'production';
 }
 
 /** A hard size budget for one route or chunk, matched against build-output assets. */

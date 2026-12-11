@@ -100,6 +100,7 @@ export {
   type CustomRule,
   type CustomRuleBase,
   type CustomRuleFileScope,
+  type DependencyFreshnessConfig,
   type DiffAwareConfig,
   type DiffAwareMode,
   type FailedAspect,
