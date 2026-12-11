@@ -206,6 +206,40 @@ describe('DependencyFreshnessAspect', () => {
     nowSpy.mockRestore();
   });
 
+  it('marks a result past the lookup cap as partial and extrapolates its score', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              'dist-tags': { latest: '1.0.1' },
+              time: { '1.0.0': '2020-01-01T00:00:00.000Z', '1.0.1': '2020-12-31T06:00:00.000Z' },
+            }),
+        }),
+      ),
+    );
+    const dependencies = Object.fromEntries(
+      Array.from({ length: 151 }, (_, index) => [
+        `dep-${String(index).padStart(3, '0')}`,
+        '^1.0.0',
+      ]),
+    );
+
+    const result = await run(
+      { 'package.json': manifest(dependencies) },
+      { targetLibyears: 100, maxLibyears: 200 },
+    );
+
+    expect(result.summary).toContain('Partial: 1 more direct dependencies were not looked up.');
+    expect(result.score).toBe(scoreForLibyears(151, 100, 200));
+    expect(result.issues.at(-1)).toMatchObject({
+      severity: 'info',
+      message: 'Partial measurement: 1 of 151 direct dependencies were not looked up',
+    });
+  });
+
   it('applies the configured thresholds and can leave devDependencies out', async () => {
     const files = {
       'package.json': manifest({ react: '^17.0.2' }, { vitest: '^1.0.0' }),

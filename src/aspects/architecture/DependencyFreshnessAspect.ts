@@ -426,6 +426,22 @@ export class DependencyFreshnessAspect implements AuditAspect {
 
     const unmeasured = sampled.length - measured.length;
     const skipped = dependencies.length - sampled.length;
+    // Past the lookup cap the result is partial: the score uses the measured average libyears
+    // extrapolated to every direct dependency, so omitted ones cannot count as up to date.
+    const scoredLibyears =
+      skipped > 0 ? (totalLibyears / measured.length) * (measured.length + skipped) : totalLibyears;
+    const partialNote =
+      skipped > 0
+        ? ` Partial: ${String(skipped)} more direct dependencies were not looked up.`
+        : '';
+    if (skipped > 0) {
+      issues.push({
+        severity: 'info',
+        message: `Partial measurement: ${String(skipped)} of ${String(dependencies.length)} direct dependencies were not looked up`,
+        filePath: 'package.json',
+        recommendation: `The score extrapolates the measured average (${formatLibyears(totalLibyears / measured.length)} libyears per dependency) to all ${String(dependencies.length)} direct dependencies.`,
+      });
+    }
     const detailLines = [
       `Total: ${formatLibyears(totalLibyears)} libyears and ${String(totalMajorsBehind)} major versions behind, across ${String(measured.length)} direct dependencies.`,
       `Score thresholds: 100 up to ${String(target)} libyears, 0 from ${String(max)} libyears.`,
@@ -436,7 +452,7 @@ export class DependencyFreshnessAspect implements AuditAspect {
         : []),
       ...(skipped > 0
         ? [
-            `${String(skipped)} dependencies beyond the first ${String(maxRegistryLookups)} were not looked up.`,
+            `${String(skipped)} dependencies beyond the first ${String(maxRegistryLookups)} were not looked up; the score uses an estimated ${formatLibyears(scoredLibyears)} libyears for all ${String(dependencies.length)}.`,
           ]
         : []),
       ...(lockedPackages === undefined
@@ -447,8 +463,8 @@ export class DependencyFreshnessAspect implements AuditAspect {
     ];
 
     return this.result(
-      scoreForLibyears(totalLibyears, target, max),
-      `${formatLibyears(totalLibyears)} libyears behind across ${String(measured.length)} direct dependencies; ${String(outdated.length)} outdated.`,
+      scoreForLibyears(scoredLibyears, target, max),
+      `${formatLibyears(totalLibyears)} libyears behind across ${String(measured.length)} direct dependencies; ${String(outdated.length)} outdated.${partialNote}`,
       detailLines.map((line) => `- ${line}`).join('\n'),
       issues,
     );
