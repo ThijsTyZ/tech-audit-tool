@@ -149,6 +149,63 @@ describe('DependencyFreshnessAspect', () => {
     expect(result.summary).toContain('0.5 libyears behind');
   });
 
+  it('excludes dependencies linked to a local workspace, even with a semver range', async () => {
+    const result = await run({
+      'package.json': manifest({ shared: '^1.0.0' }),
+      'package-lock.json': JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          '': { dependencies: { shared: '^1.0.0' } },
+          'node_modules/shared': { link: true, resolved: 'packages/shared' },
+          'packages/shared': { version: '1.0.0' },
+        },
+      }),
+    });
+
+    expect(result.summary).toBe('No registry dependencies to measure.');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('reads pnpm v5 versions without their peer suffix', async () => {
+    const result = await run({
+      'package.json': manifest({ react: '^18.2.0' }),
+      'pnpm-lock.yaml': [
+        'lockfileVersion: 5.4',
+        'specifiers:',
+        '  react: ^18.2.0',
+        'dependencies:',
+        '  react: 18.2.0_zod@3.25.1',
+        'packages:',
+        '  /react/18.2.0_zod@3.25.1:',
+        '    resolution: {integrity: sha512-test}',
+        '',
+      ].join('\n'),
+    });
+
+    expect(result.issues.map((issue) => issue.message)).toEqual([
+      "'react' is 1 major version behind, 2.8 libyears (18.2.0 → 19.1.0)",
+    ]);
+  });
+
+  it('retries a failed registry lookup once the failure has expired', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const offline = vi.fn().mockRejectedValue(new Error('offline'));
+    vi.stubGlobal('fetch', offline);
+    const files = { 'package.json': manifest({ react: '^19.1.0' }) };
+
+    const first = await run(files);
+    const second = await run(files);
+    expect(first.summary).toContain('not measured');
+    expect(second.summary).toContain('not measured');
+    expect(offline).toHaveBeenCalledTimes(1);
+
+    vi.stubGlobal('fetch', fetchMock);
+    nowSpy.mockReturnValue(1_000_000 + 5 * 60 * 1000 + 1);
+    const recovered = await run(files);
+    expect(recovered.summary).toContain('0.0 libyears behind');
+    nowSpy.mockRestore();
+  });
+
   it('applies the configured thresholds and can leave devDependencies out', async () => {
     const files = {
       'package.json': manifest({ react: '^17.0.2' }, { vitest: '^1.0.0' }),

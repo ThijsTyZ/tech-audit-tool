@@ -620,9 +620,11 @@ export class AuditRunner {
     const position = `${(index + 1).toString()}/${total.toString()}`;
 
     const isCacheable = aspect.isResultCacheable !== false;
+    // A cache input that cannot be resolved (an unreadable lockfile) bypasses the cache for this
+    // aspect, so the aspect's own error handling runs instead of the whole audit failing.
     const cacheKey =
       isCacheable && cacheContext !== undefined
-        ? await cacheKeyFor(aspect, cacheContext)
+        ? await cacheKeyFor(aspect, cacheContext).catch(() => undefined)
         : undefined;
     const cacheEntry =
       cacheKey === undefined

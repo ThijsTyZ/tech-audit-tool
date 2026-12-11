@@ -55,11 +55,22 @@ const maxRegistryLookups = 150;
 const maxReportedDependencies = 25;
 const millisecondsPerYear = 365.25 * 24 * 60 * 60 * 1000;
 
+interface CachedPackument {
+  readonly packument: Promise<Packument | undefined>;
+  readonly expiresAtMs: number;
+}
+
+/** How long fetched release metadata is reused in a long-lived process (`runAudit`, servers). */
+const packumentTtlMs = 60 * 60 * 1000;
+/** How long a failed lookup is remembered: long enough for one run, short enough to recover. */
+const failedLookupTtlMs = 5 * 60 * 1000;
+
 /**
  * Packuments fetched in this process, shared by every project of a monorepo run. A failed lookup
- * is cached as `undefined` too, so an unreachable registry costs one timeout per package.
+ * is cached as `undefined` for a few minutes, so an unreachable registry costs one timeout per
+ * package in a run but is retried once it is reachable again.
  */
-const packumentCache = new Map<string, Promise<Packument | undefined>>();
+const packumentCache = new Map<string, CachedPackument>();
 
 /** Empties the in-process packument cache (tests use it to isolate registry stubs). */
 export function clearPackumentCache(): void {
@@ -85,13 +96,22 @@ async function requestPackument(packageName: string): Promise<Packument | undefi
   }
 }
 
-function fetchPackument(packageName: string): Promise<Packument | undefined> {
-  let cached = packumentCache.get(packageName);
-  if (cached === undefined) {
-    cached = requestPackument(packageName);
-    packumentCache.set(packageName, cached);
+/** Requests a packument and shortens the cache lifetime of a failed lookup. */
+async function requestAndCachePackument(packageName: string): Promise<Packument | undefined> {
+  const packument = await requestPackument(packageName);
+  const cached = packumentCache.get(packageName);
+  if (packument === undefined && cached !== undefined) {
+    packumentCache.set(packageName, { ...cached, expiresAtMs: Date.now() + failedLookupTtlMs });
   }
-  return cached;
+  return packument;
+}
+
+function fetchPackument(packageName: string): Promise<Packument | undefined> {
+  const cached = packumentCache.get(packageName);
+  if (cached !== undefined && cached.expiresAtMs > Date.now()) return cached.packument;
+  const packument = requestAndCachePackument(packageName);
+  packumentCache.set(packageName, { packument, expiresAtMs: Date.now() + packumentTtlMs });
+  return packument;
 }
 
 /** Runs `task` over `items` with at most `limit` in flight, keeping the input order. */
@@ -166,27 +186,37 @@ function lowerBoundOf(specifier: string): string | undefined {
   })[0];
 }
 
+/** What the lockfile records for this project's own direct dependencies. */
+interface DirectLockfileEntries {
+  /** Exact installed version per dependency name. */
+  readonly versions: ReadonlyMap<string, string>;
+  /** Dependencies that resolve to a local workspace package rather than a registry release. */
+  readonly workspaceNames: ReadonlySet<string>;
+}
+
 /**
- * The exact versions this project's own direct dependencies resolve to in the lockfile, by name.
- * Reading the importer's entries (rather than every locked copy of a name) keeps a nested,
- * transitive copy from standing in for the direct dependency.
+ * Reads the importer's own lockfile entries (rather than every locked copy of a name), so a
+ * nested, transitive copy cannot stand in for the direct dependency, and a dependency linked to
+ * a local workspace is recognised even when it is declared with an ordinary semver range.
  */
-function directLockedVersions(
+function directLockfileEntries(
   lockfile: LockfileInfo,
   manifest: PackageJsonWithDependencies,
-): ReadonlyMap<string, string> {
+): DirectLockfileEntries {
   const versions = new Map<string, string>();
+  const workspaceNames = new Set<string>();
   const graph = buildLockfileGraph(lockfile);
-  if (graph === undefined) return versions;
+  if (graph === undefined) return { versions, workspaceNames };
   const importerPath = lockfile.isInMonorepoRoot ? lockfile.projectRelativePath : '';
-  const roots = graph.resolveImporterRoots(importerPath, manifest);
-  for (const locator of [...roots.production, ...roots.development]) {
+  for (const [name, locator] of graph.resolveImporterDependencies(importerPath, manifest)) {
     const identifier = graph.toPackageIdentifier(locator);
-    const separator = identifier?.lastIndexOf('@') ?? -1;
-    if (identifier === undefined || separator <= 0) continue;
-    versions.set(identifier.slice(0, separator), identifier.slice(separator + 1));
+    if (identifier === undefined) {
+      workspaceNames.add(name);
+    } else if (identifier.startsWith(`${name}@`)) {
+      versions.set(name, identifier.slice(name.length + 1));
+    }
   }
-  return versions;
+  return { versions, workspaceNames };
 }
 
 /**
@@ -308,15 +338,20 @@ export class DependencyFreshnessAspect implements AuditAspect {
     }
 
     const config = context.config.dependencyFreshness;
-    const dependencies = directDependenciesOf(manifest, config?.scope !== 'production');
+    const lockfile = await findLockfile(context);
+    const lockedPackages = lockfile === undefined ? undefined : extractLockfilePackages(lockfile);
+    const direct: DirectLockfileEntries =
+      lockfile === undefined
+        ? { versions: new Map(), workspaceNames: new Set() }
+        : directLockfileEntries(lockfile, manifest);
+    // A dependency linked to a local workspace has no registry release to lag behind.
+    const dependencies = directDependenciesOf(manifest, config?.scope !== 'production').filter(
+      (dependency) => !direct.workspaceNames.has(dependency.name),
+    );
     if (dependencies.length === 0) {
       return this.result(100, 'No registry dependencies to measure.', '', []);
     }
 
-    const lockfile = await findLockfile(context);
-    const lockedPackages = lockfile === undefined ? undefined : extractLockfilePackages(lockfile);
-    const directVersions =
-      lockfile === undefined ? new Map<string, string>() : directLockedVersions(lockfile, manifest);
     const lockedVersionsByName = new Map<string, Array<string>>();
     for (const lockedPackage of lockedPackages ?? []) {
       const versions = lockedVersionsByName.get(lockedPackage.name) ?? [];
@@ -331,7 +366,7 @@ export class DependencyFreshnessAspect implements AuditAspect {
       async (dependency) => {
         const installedVersion = resolveInstalledVersion(
           dependency.specifier,
-          directVersions.get(dependency.name),
+          direct.versions.get(dependency.name),
           lockedVersionsByName.get(dependency.name) ?? [],
         );
         if (installedVersion === undefined) return undefined;
