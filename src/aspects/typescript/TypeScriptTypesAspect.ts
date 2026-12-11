@@ -169,6 +169,11 @@ export class TypeScriptTypesAspect implements AuditAspect {
       summary: buildTypeSummary(counts, issues.length),
       details: `Scanned ${sourceFiles.length.toString()} files for generic types (any, object, Function).`,
       issues,
+      metrics: {
+        anyTypes: counts.anyType,
+        objectTypes: counts.objectType,
+        functionTypes: counts.functionType,
+      },
     };
   }
 }

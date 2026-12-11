@@ -15,6 +15,7 @@ import {
   type CachedAspect,
   type FailedAspect,
   type SkippedAspect,
+  type TypeSafetyCounts,
 } from '../types';
 import { type AiConsensusOptions, applyAiConsensus, isDisputedByConsensus } from './AiConsensus';
 import { withSharedProjectContext } from './aiProjectContext';
@@ -43,6 +44,7 @@ import {
   type ResultCache,
   type ResultCacheKey,
 } from '../utils/resultCache';
+import { countTypeSafetyDeltaInDiff } from '../utils/typeSafetyCounts';
 
 interface CacheContext {
   readonly cache: ResultCache;
@@ -56,6 +58,7 @@ interface CacheContext {
 
 /** Stands in for a cache input that has no value, e.g. `HEAD` outside a git repository. */
 const absentCacheInput = 'none';
+const typeSafetyAspectIds = new Set<string>(['typescript-types', 'typescript-casting']);
 
 async function resolveGitHead(context: AuditContext): Promise<string> {
   const { stdout, exitCode } = await context.runCommand('git', ['rev-parse', 'HEAD']);
@@ -86,6 +89,23 @@ function resolveCacheInput(input: AspectCacheInput, context: AuditContext): Prom
     default: {
       return Promise.resolve(describeAiConfiguration(context));
     }
+  }
+}
+
+/**
+ * PR mode only: the net change the diff makes to the type-safety counts, when one of the
+ * TypeScript type-safety aspects ran. A diff that cannot be read leaves it out.
+ */
+async function computeTypeSafetyDelta(
+  results: ReadonlyArray<AspectResult>,
+  context: AuditContext,
+): Promise<TypeSafetyCounts | undefined> {
+  const hasTypeSafetyAspect = results.some((result) => typeSafetyAspectIds.has(result.aspectId));
+  if (!context.isPullRequestMode || !hasTypeSafetyAspect) return undefined;
+  try {
+    return countTypeSafetyDeltaInDiff(await context.getDiff());
+  } catch {
+    return undefined;
   }
 }
 
@@ -380,6 +400,7 @@ export class AuditRunner {
       // introduced, so debt is computed from the diff-aware results.
       qualityDebt = computeQualityDebt(results, this.aspectCategories);
     }
+    const typeSafetyDelta = await computeTypeSafetyDelta(results, context);
     const pullRequestDiffBase = await context.getPullRequestDiffBase?.();
 
     let projectName = 'Unknown Project';
@@ -411,6 +432,7 @@ export class AuditRunner {
       productionReadiness,
       filesScanned,
       ...(qualityDebt === undefined ? {} : { qualityDebt }),
+      ...(typeSafetyDelta === undefined ? {} : { typeSafetyDelta }),
       ...(skippedAspects.length === 0 ? {} : { skippedAspects }),
       ...(failedAspects.length === 0 ? {} : { failedAspects }),
       ...(cachedAspects.length === 0 ? {} : { cachedAspects }),

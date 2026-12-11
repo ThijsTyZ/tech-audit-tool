@@ -66,4 +66,26 @@ describe('TypeScriptCastingAspect', () => {
     expect(result.score).toBe(100);
     expect(result.issues).toHaveLength(0);
   });
+
+  it('records cast and non-null assertion counts as metrics without scoring non-null assertions', async () => {
+    const context = mockContext(['src/metrics.ts'], {
+      'src/metrics.ts': [
+        'const a = b as unknown as C;',
+        'const d = e as any;',
+        'const f = g as Widget;',
+        'const name = user!.profile!.name;',
+      ].join('\n'),
+    });
+
+    const result = await aspect.run(context);
+
+    expect(result.metrics).toEqual({
+      forceCasts: 1,
+      anyCasts: 1,
+      regularCasts: 1,
+      nonNullAssertions: 2,
+    });
+    expect(result.issues).toHaveLength(3);
+    expect(result.details).toContain('Non-null assertions (not scored): 2');
+  });
 });

@@ -1408,6 +1408,49 @@ describe('AuditRunner', () => {
       expect(result.qualityDebt?.byCategory.security).toBeGreaterThan(0);
     });
 
+    it('computes the type-safety delta of the PR diff when a type-safety aspect ran', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAspect('typescript-casting', 90), 'typescript');
+      const diff = [
+        'diff --git a/src/a.ts b/src/a.ts',
+        '--- a/src/a.ts',
+        '+++ b/src/a.ts',
+        '@@ -1 +1,2 @@',
+        '-const a = b;',
+        '+const a = b as any;',
+        '+const c = d!.e;',
+      ].join('\n');
+      const context: AuditContext = {
+        ...makeContext(),
+        isPullRequestMode: true,
+        getDiff: vi.fn().mockResolvedValue(diff),
+      };
+
+      const result = await runner.run(context);
+
+      expect(result.typeSafetyDelta).toEqual({
+        anyUsages: 1,
+        typeAssertions: 0,
+        nonNullAssertions: 1,
+      });
+    });
+
+    it('leaves the type-safety delta out without a type-safety aspect or outside PR mode', async () => {
+      const prRunner = new AuditRunner();
+      prRunner.registerAspect(makeAspect('quality-1', 90), 'quality');
+      const prResult = await prRunner.run({
+        ...makeContext(),
+        isPullRequestMode: true,
+        getDiff: vi.fn().mockResolvedValue(''),
+      });
+      const fullRunner = new AuditRunner();
+      fullRunner.registerAspect(makeAspect('typescript-casting', 90), 'typescript');
+      const fullResult = await fullRunner.run(makeContext());
+
+      expect(prResult.typeSafetyDelta).toBeUndefined();
+      expect(fullResult.typeSafetyDelta).toBeUndefined();
+    });
+
     it('does not compute qualityDebt outside PR mode', async () => {
       const runner = new AuditRunner();
       runner.registerAspect(makeAspect('quality-1', 80), 'quality');
