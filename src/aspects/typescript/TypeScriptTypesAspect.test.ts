@@ -81,4 +81,14 @@ describe('TypeScriptTypesAspect', () => {
     expect(result.score).toBe(100);
     expect(result.issues).toHaveLength(0);
   });
+
+  it('records the unsafe type counts as metrics', async () => {
+    const context = mockContext(['src/types.ts'], {
+      'src/types.ts': 'let a: any;\nlet b: any;\nlet c: object;\nlet d: Function;',
+    });
+
+    const result = await aspect.run(context);
+
+    expect(result.metrics).toEqual({ anyTypes: 2, objectTypes: 1, functionTypes: 1 });
+  });
 });

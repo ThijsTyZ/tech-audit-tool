@@ -53,6 +53,11 @@ import { loadConfig } from '../core/ConfigLoader';
 import { computeQualityDebt } from '../core/QualityDebt';
 import { type ScoreComparison } from '../core/ScoreHistory';
 import { estimateTechDebt } from '../core/TechDebt';
+import {
+  deltasToCounts,
+  describeTypeSafetyCounts,
+  isTypeSafetyRegression,
+} from '../core/TypeSafetyTrend';
 import { type AiService } from '../services/AiService';
 import {
   type AspectId,
@@ -79,6 +84,14 @@ async function loadGitignore(projectPath: string): Promise<Ignore | undefined> {
  * `.gitignore`d paths. Paths are streamed and filtered one by one, so a repository with tens
  * of thousands of files never holds the unfiltered list as well as the filtered one.
  */
+/** The type-safety trend as an extra console line, or '' when it was not recorded. */
+function formatTypeSafetyTrendLine(scoreComparison: ScoreComparison): string {
+  if (scoreComparison.typeSafetyTrend === undefined) return '';
+  const counts = deltasToCounts(scoreComparison.typeSafetyTrend);
+  const text = `Type-safety trend: ${describeTypeSafetyCounts(counts).replaceAll('`', '')} since last audit`;
+  return `\n${isTypeSafetyRegression(counts) ? chalk.yellow(text) : chalk.cyan(text)}`;
+}
+
 export async function collectProjectFiles(
   project: ProjectInfo,
   allProjects: ReadonlyArray<ProjectInfo>,
@@ -673,7 +686,7 @@ export async function auditProject(
         console.log(
           chalk.cyan(
             `Score trend: ${sign}${(scoreComparison.overallDelta ?? 0).toString()} points since last audit`,
-          ),
+          ) + formatTypeSafetyTrendLine(scoreComparison),
         );
         if (scoreComparison.isRegression) {
           console.log(

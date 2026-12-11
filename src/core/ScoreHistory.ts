@@ -1,7 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { type AspectId, type AuditResult } from '../types';
+import { type AspectId, type AuditResult, type TypeSafetyCounts } from '../types';
+import {
+  collectTypeSafetyCounts,
+  compareTypeSafety,
+  isTypeSafetyCounts,
+  type TypeSafetyDelta,
+} from './TypeSafetyTrend';
 
 const historyFileName = '.techaudit-history.json';
 const defaultRegressionThreshold = 10;
@@ -16,6 +22,8 @@ export interface ScoreHistoryEntry {
   }>;
   /** Estimated remediation hours at this point in time (see `TechDebtEstimate`). */
   readonly techDebtHours?: number;
+  /** `any`, type-assertion and non-null-assertion counts, when both TypeScript aspects ran. */
+  readonly typeSafety?: TypeSafetyCounts;
 }
 
 export interface ScoreHistoryFile {
@@ -41,6 +49,8 @@ export interface ScoreComparison {
   readonly previousTechDebtHours?: number;
   /** Current minus previous remediation hours; negative means debt was paid down. */
   readonly techDebtHoursDelta?: number;
+  /** Type-safety counts versus the previous audit, when both audits recorded them. */
+  readonly typeSafetyTrend?: ReadonlyArray<TypeSafetyDelta>;
 }
 
 export function getHistoryFilePath(historyDirectory: string): string {
@@ -70,6 +80,13 @@ function isScoreHistoryEntry(value: unknown): value is ScoreHistoryEntry {
   if (
     scoreHistoryEntry['techDebtHours'] !== undefined &&
     typeof scoreHistoryEntry['techDebtHours'] !== 'number'
+  ) {
+    return false;
+  }
+
+  if (
+    scoreHistoryEntry['typeSafety'] !== undefined &&
+    !isTypeSafetyCounts(scoreHistoryEntry['typeSafety'])
   ) {
     return false;
   }
@@ -159,6 +176,7 @@ export async function saveHistory(
 }
 
 export function createHistoryEntry(result: AuditResult): ScoreHistoryEntry {
+  const typeSafety = collectTypeSafetyCounts(result);
   return {
     timestamp: result.timestamp,
     overallScore: result.overallScore,
@@ -168,6 +186,7 @@ export function createHistoryEntry(result: AuditResult): ScoreHistoryEntry {
       score: aspect.score,
     })),
     ...(result.techDebt === undefined ? {} : { techDebtHours: result.techDebt.totalHours }),
+    ...(typeSafety === undefined ? {} : { typeSafety }),
   };
 }
 
@@ -256,6 +275,12 @@ export function compareWithPrevious(
       Math.round((result.techDebt.totalHours - previous.techDebtHours) * 10) / 10;
   }
 
+  const currentTypeSafety = collectTypeSafetyCounts(result);
+  const typeSafetyTrend =
+    currentTypeSafety === undefined || previous.typeSafety === undefined
+      ? undefined
+      : compareTypeSafety(currentTypeSafety, previous.typeSafety);
+
   return {
     overallDelta,
     previousOverallScore: previous.overallScore,
@@ -263,6 +288,7 @@ export function compareWithPrevious(
     isRegression,
     regressionThreshold,
     ...techDebtTrend,
+    ...(typeSafetyTrend === undefined ? {} : { typeSafetyTrend }),
   };
 }
 

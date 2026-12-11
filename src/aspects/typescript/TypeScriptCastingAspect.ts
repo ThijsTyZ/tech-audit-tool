@@ -10,6 +10,7 @@ import {
   type AspectId,
 } from '../../types';
 import { fileFilters } from '../../utils/fileFilters';
+import { countNonNullAssertions } from '../../utils/typeSafetyCounts';
 
 export class TypeScriptCastingAspect implements AuditAspect {
   public readonly id = 'typescript-casting' as AspectId;
@@ -30,6 +31,8 @@ export class TypeScriptCastingAspect implements AuditAspect {
     );
 
     const counts = { forceCast: 0, anyCast: 0, regularCast: 0 };
+    // Counted for the type-safety trend only; non-null assertions do not affect the score.
+    let nonNullAssertions = 0;
 
     for (const file of sourceFiles) {
       try {
@@ -38,6 +41,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
         for (const [index, line] of lines.entries()) {
           if (!line) continue;
           this.processLine(file, line, index, counts, issues);
+          nonNullAssertions += countNonNullAssertions(line);
         }
       } catch {
         // Ignore read errors
@@ -51,7 +55,7 @@ export class TypeScriptCastingAspect implements AuditAspect {
     const score = Math.max(0, 100 - deduction);
 
     const summary = this.buildSummary(counts, issues.length, fileCount, density);
-    const details = `Scanned ${sourceFiles.length.toString()} files for type assertions.\n- Force Casts (weight 5): ${counts.forceCast}\n- Any Casts (weight 5): ${counts.anyCast}\n- Regular Casts (weight 1): ${counts.regularCast}\n- JSON.parse(...) casts are ignored.`;
+    const details = `Scanned ${sourceFiles.length.toString()} files for type assertions.\n- Force Casts (weight 5): ${counts.forceCast}\n- Any Casts (weight 5): ${counts.anyCast}\n- Regular Casts (weight 1): ${counts.regularCast}\n- JSON.parse(...) casts are ignored.\n- Non-null assertions (not scored): ${nonNullAssertions}`;
 
     return {
       aspectId: this.id,
@@ -60,6 +64,12 @@ export class TypeScriptCastingAspect implements AuditAspect {
       summary,
       details,
       issues,
+      metrics: {
+        forceCasts: counts.forceCast,
+        anyCasts: counts.anyCast,
+        regularCasts: counts.regularCast,
+        nonNullAssertions,
+      },
     };
   }
 

@@ -354,6 +354,51 @@ describe('reportGenerator', () => {
       expect(markdown).toContain('Score Change:** -5 points');
     });
 
+    it('shows the type-safety trend and flags an increase', () => {
+      const comparison: ScoreComparison = {
+        aspectDeltas: [],
+        isRegression: false,
+        regressionThreshold: 10,
+        typeSafetyTrend: [
+          { metric: 'anyUsages', label: '', current: 3, previous: 5, delta: -2 },
+          { metric: 'typeAssertions', label: '', current: 4, previous: 4, delta: 0 },
+          { metric: 'nonNullAssertions', label: '', current: 7, previous: 6, delta: 1 },
+        ],
+      };
+
+      const markdown = reportGenerator.generateMarkdown(
+        makeResult(),
+        undefined,
+        undefined,
+        comparison,
+      );
+
+      expect(markdown).toContain('### 🛡️ Type Safety');
+      expect(markdown).toContain('| `any` usages | 5 | 3 | -2 📉 |');
+      expect(markdown).toContain('| Type assertions | 4 | 4 | 0 ➡️ |');
+      expect(markdown).toContain('| Non-null assertions | 6 | 7 | +1 📈 ⚠️ |');
+    });
+
+    it('flags a PR that adds type-safety escapes', () => {
+      const regression = reportGenerator.generateMarkdown(
+        makeResult({
+          isPullRequestMode: true,
+          typeSafetyDelta: { anyUsages: 2, typeAssertions: -1, nonNullAssertions: 0 },
+        }),
+      );
+      const clean = reportGenerator.generateMarkdown(
+        makeResult({
+          isPullRequestMode: true,
+          typeSafetyDelta: { anyUsages: -1, typeAssertions: 0, nonNullAssertions: 0 },
+        }),
+      );
+
+      expect(regression).toContain(
+        '⚠️ **Type-safety regression:** this change adds `any` usages +2, Type assertions -1, Non-null assertions 0',
+      );
+      expect(clean).toContain('This change does not add type-safety escapes');
+    });
+
     it('shows regression warning when isRegression is true', () => {
       const result = makeResult({ overallScore: 60 });
       const comparison: ScoreComparison = {
