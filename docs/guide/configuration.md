@@ -63,6 +63,7 @@ the config file win over the profile.
 | `prSize`                           | Thresholds for the `pr-size` aspect                                               |
 | `sbom`                             | Output settings for the `sbom` aspect                                             |
 | `bundleBudget`                     | Budgets for the `bundle-budget` aspect                                            |
+| `dependencyFreshness`              | libyear score thresholds for the `dependency-freshness` aspect                    |
 | `techDebt`                         | Hourly rate and estimates for the tech-debt report                                |
 | `remediation`                      | Guardrails for `--apply-fixes` / `--fix-pr`                                       |
 | `customRules`                      | Declarative rules without code — see [Custom rules](./custom-rules)               |

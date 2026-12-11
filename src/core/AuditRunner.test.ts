@@ -1296,6 +1296,65 @@ describe('AuditRunner', () => {
       expect(runCommandMock).toHaveBeenCalledWith('git', ['rev-parse', 'HEAD']);
     });
 
+    it('re-runs a lockfile-based aspect when the resolved lockfile changes', async () => {
+      const runner = new AuditRunner();
+      const lockfileAspect: AuditAspect = {
+        ...makeAspect('dependency-freshness', 90),
+        cacheInputs: ['lockfile'],
+      };
+      runner.registerAspect(lockfileAspect, 'architecture');
+
+      // The lockfile is not one of the scanned files, as for a monorepo-root lockfile.
+      const context = makeContext({}, ['src/a.ts']);
+      let lockfileContent = '{"lockfileVersion":3}';
+      vi.mocked(context.fileExists).mockImplementation(
+        async (filePath) => filePath === 'package-lock.json',
+      );
+      vi.mocked(context.readFile).mockImplementation(async (filePath) =>
+        filePath === 'package-lock.json' ? lockfileContent : 'content',
+      );
+
+      const cache = await ResultCache.load('/nonexistent/cache.json');
+      await runner.run(context, { cache });
+      await runner.run(context, { cache });
+      expect(lockfileAspect.run).toHaveBeenCalledTimes(1);
+
+      lockfileContent = '{"lockfileVersion":3,"packages":{}}';
+      await runner.run(context, { cache });
+      expect(lockfileAspect.run).toHaveBeenCalledTimes(2);
+    });
+
+    it('runs an aspect uncached when its cache input cannot be resolved', async () => {
+      const runner = new AuditRunner();
+      const lockfileAspect: AuditAspect = {
+        ...makeAspect('dependency-freshness', 90),
+        cacheInputs: ['lockfile'],
+      };
+      const fileAspect = makeAspect('quality-1', 80);
+      runner.registerAspect(lockfileAspect, 'architecture');
+      runner.registerAspect(fileAspect, 'quality');
+
+      const context = makeContext({}, ['src/a.ts']);
+      vi.mocked(context.fileExists).mockImplementation(
+        async (filePath) => filePath === 'package-lock.json',
+      );
+      vi.mocked(context.readFile).mockImplementation(async (filePath) => {
+        if (filePath === 'package-lock.json') throw new Error('EACCES');
+        return 'content';
+      });
+
+      const cache = await ResultCache.load('/nonexistent/cache.json');
+      const result = await runner.run(context, { cache });
+      await runner.run(context, { cache });
+
+      expect(result.aspects.map((aspect) => aspect.aspectId)).toEqual([
+        'dependency-freshness',
+        'quality-1',
+      ]);
+      expect(lockfileAspect.run).toHaveBeenCalledTimes(2);
+      expect(fileAspect.run).toHaveBeenCalledTimes(1);
+    });
+
     it('re-runs an AI aspect when the AI model changes', async () => {
       const runner = new AuditRunner();
       const aspect = makeAiAspect('ai-quality', 70);

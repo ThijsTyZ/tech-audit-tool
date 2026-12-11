@@ -268,6 +268,15 @@ describe('parsePnpmKey', () => {
       name: 'react-dom',
       version: '18.2.0',
     });
+    expect(parsePnpmKey('/react-dom/18.2.0_react@18.2.0')).toEqual({
+      name: 'react-dom',
+      version: '18.2.0',
+    });
+    expect(parsePnpmKey('/@scope/pkg/1.0.0_@types+react@18.0.0')).toEqual({
+      name: '@scope/pkg',
+      version: '1.0.0',
+    });
+    expect(parsePnpmKey('/lodash_fork@1.0.0')).toEqual({ name: 'lodash_fork', version: '1.0.0' });
   });
 });
 

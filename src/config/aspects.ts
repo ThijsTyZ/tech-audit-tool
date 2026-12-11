@@ -4,6 +4,7 @@ import { ArchitectureBoundariesAspect } from '../aspects/architecture/Architectu
 import { ConcernSeparationAspect } from '../aspects/architecture/ConcernSeparationAspect';
 import { CustomRulesAspect } from '../aspects/architecture/CustomRulesAspect';
 import { DependenciesAspect } from '../aspects/architecture/DependenciesAspect';
+import { DependencyFreshnessAspect } from '../aspects/architecture/DependencyFreshnessAspect';
 import { DependencyHygieneAspect } from '../aspects/architecture/DependencyHygieneAspect';
 import { SqlMigrationQualityAspect } from '../aspects/architecture/SqlMigrationQualityAspect';
 import { CostRiskAspect } from '../aspects/devops/CostRiskAspect';
@@ -288,6 +289,15 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isPullRequestRelevant: true,
     isProjectCodeExecutedOnHost: true,
     create: () => new DependencyHygieneAspect(),
+  },
+  {
+    id: 'dependency-freshness' as AspectId,
+    name: 'Dependency Freshness (libyear)',
+    description:
+      'Measures libyear and major versions behind per direct dependency from npm registry release dates; scored on total libyears',
+    value: 'dependency-freshness',
+    category: 'architecture',
+    create: () => new DependencyFreshnessAspect(),
   },
   {
     id: 'architecture-boundaries' as AspectId,

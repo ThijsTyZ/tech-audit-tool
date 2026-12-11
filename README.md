@@ -8,7 +8,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 90 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 91 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -74,6 +74,7 @@ The tool currently ships 90 audit aspects, organized by category. The canonical 
 ### Architecture
 
 - **Dependencies** (`dependencies`) — Analyzes dependency health, updates, and bloat
+- **Dependency Freshness (libyear)** (`dependency-freshness`) — Measures libyear and major versions behind per direct dependency from npm registry release dates; scored on total libyears (see [Dependency Freshness](#dependency-freshness))
 - **Dependency Hygiene** (`dependency-hygiene`) — Detects unused dependencies (depcheck) and duplicate resolved package versions
 - **Architecture Boundaries** (`architecture-boundaries`) — Checks module boundaries and import restrictions
 - **Architecture Analysis (AI)** (`architecture-analysis`) — AI-powered architecture and design review
@@ -1849,6 +1850,41 @@ By default the SBOM is written to `.techaudit-sbom.json` in the project root:
 
 Set `"enabled": false` to analyze the dependency inventory without writing the file. A project
 without a lockfile cannot produce a complete SBOM and is reported as a `high` issue.
+
+### Dependency Freshness
+
+The `dependency-freshness` aspect measures upgrade debt that has no CVE attached. For every direct
+dependency with a semver range, it looks up the npm registry release dates and computes:
+
+- **libyear**: the time between the release of the installed version (from the lockfile, else the
+  lower bound of the range) and the release of the latest version;
+- **major versions behind**: the latest major minus the installed major.
+
+The score is 100 up to `targetLibyears` total, 0 from `maxLibyears` on, and linear in between.
+Each dependency that is at least one libyear or one major version behind is reported:
+
+- medium when it is 3+ libyears or 2+ majors behind;
+- low otherwise.
+
+These issues feed into the tech-debt estimate. Registry lookups are cached per run, and the
+result is cached for 24 hours. When the registry is unreachable, the aspect reports that nothing
+was measured instead of failing.
+
+```json
+{
+  "dependencyFreshness": {
+    "targetLibyears": 10,
+    "maxLibyears": 50,
+    "scope": "all"
+  }
+}
+```
+
+| Field            | Meaning                                             | Default |
+| ---------------- | --------------------------------------------------- | ------- |
+| `targetLibyears` | Total libyears at or below which score is 100       | `10`    |
+| `maxLibyears`    | Total libyears at or above which score is 0         | `50`    |
+| `scope`          | `all`, or `production` to leave devDependencies out | `all`   |
 
 ### Bundle Budgets
 
