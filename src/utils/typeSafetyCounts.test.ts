@@ -6,6 +6,7 @@ import {
   countTypeSafetyInLine,
   createProjectDiffFileFilter,
   extractCode,
+  parseDiffHeaderPath,
 } from './typeSafetyCounts';
 
 describe('extractCode', () => {
@@ -16,6 +17,15 @@ describe('extractCode', () => {
       `const t = \`\${user!.name}\${\`\${m as any}\`}\`;`,
     );
     expect(extractCode(String.raw`const e = 'it\'s as any';`)).toBe("const e = '';");
+  });
+
+  it('skips regular-expression literals, including quotes and slashes in classes', () => {
+    expect(extractCode('const result = value.replace(/"/g, replacement as any);')).toBe(
+      'const result = value.replace(/_/, replacement as any);',
+    );
+    expect(extractCode(String.raw`const re = /["'/]\/as any/u; // c`)).toBe('const re = /_/; ');
+    expect(extractCode('const half = total / 2; // as any')).toBe('const half = total / 2; ');
+    expect(extractCode(String.raw`return /\d+/.test(text);`)).toBe('return /_/.test(text);');
   });
 });
 
@@ -111,6 +121,48 @@ describe('countTypeSafetyDeltaInDiff', () => {
   });
 });
 
+describe('parseDiffHeaderPath', () => {
+  it('reads plain and git-quoted post-image paths', () => {
+    expect(parseDiffHeaderPath('diff --git a/src/a.ts b/src/a.ts')).toBe('src/a.ts');
+    expect(
+      parseDiffHeaderPath(String.raw`diff --git "a/src/caf\303\251.ts" "b/src/caf\303\251.ts"`),
+    ).toBe('src/café.ts');
+    expect(parseDiffHeaderPath(String.raw`diff --git "a/src/\"q\".ts" "b/src/\"q\".ts"`)).toBe(
+      'src/"q".ts',
+    );
+    expect(parseDiffHeaderPath('diff --git garbage')).toBeUndefined();
+  });
+});
+
+describe('countTypeSafetyDeltaInDiff file sections', () => {
+  it('counts quoted paths and never carries counting over to an unreadable header', () => {
+    const diff = [
+      String.raw`diff --git "a/src/caf\303\251.ts" "b/src/caf\303\251.ts"`,
+      '@@ -1 +1 @@',
+      '+const a = b as any;',
+      'diff --git garbage',
+      '@@ -1 +1 @@',
+      '+const c = d as any;',
+    ].join('\n');
+
+    expect(countTypeSafetyDeltaInDiff(diff)).toEqual({
+      anyUsages: 1,
+      typeAssertions: 0,
+      nonNullAssertions: 0,
+    });
+  });
+
+  it('skips tests and vendor files by default', () => {
+    const diff = [
+      'diff --git a/src/a.test.ts b/src/a.test.ts',
+      '@@ -1 +1 @@',
+      '+const a = b as any;',
+    ].join('\n');
+
+    expect(countTypeSafetyDeltaInDiff(diff).anyUsages).toBe(0);
+  });
+});
+
 describe('createProjectDiffFileFilter', () => {
   const filter = createProjectDiffFileFilter({
     projectRoot: '/repo',
@@ -139,6 +191,22 @@ describe('createProjectDiffFileFilter', () => {
     });
     expect(workspaceFilter({ path: 'packages/web/src/a.ts', isDeleted: false })).toBe(true);
     expect(workspaceFilter({ path: 'packages/api/src/a.ts', isDeleted: true })).toBe(false);
+  });
+
+  it('judges source directories by the project path, not the repository path', () => {
+    const documentationFilter = createProjectDiffFileFilter({
+      projectRoot: '/repo/packages/docs',
+      monorepoRoot: '/repo',
+      files: ['src/a.ts', 'vendor/b.ts'],
+      config: {},
+    });
+    expect(documentationFilter({ path: 'packages/docs/src/a.ts', isDeleted: false })).toBe(true);
+    expect(documentationFilter({ path: 'packages/docs/vendor/b.ts', isDeleted: false })).toBe(
+      false,
+    );
+    expect(documentationFilter({ path: 'packages/docs/src/a.test.ts', isDeleted: true })).toBe(
+      false,
+    );
   });
 
   it('is applied by countTypeSafetyDeltaInDiff, recognising deleted files', () => {
