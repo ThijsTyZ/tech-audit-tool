@@ -1008,6 +1008,24 @@ the built-in deny list, so a negated pattern (`!package-lock.json`) cannot unign
 protected path. Setting `verifyCommands` to `[]` disables verification explicitly; omitting the
 key lets the tool detect the project's own scripts.
 
+### Type-Safety Trend
+
+When both `typescript-types` and `typescript-casting` run on every file, each non-PR audit records
+three counts in the score history (`.techaudit-history.json` in the reports directory):
+
+- `any` usages: `: any` annotations plus `as any` casts;
+- type assertions: `as X` and `as unknown as X`;
+- non-null assertions: `value!`.
+
+From the second audit on, the console, the Markdown report (**Score Trend → Type Safety**) and
+the HTML report show each count next to the previous audit's, and flag any count that went up.
+Counts from a sampled run on a large repository are not recorded, because a sample is not
+comparable between audits.
+
+In PR mode, the report gets a **Type Safety Change** section: the net change the diff makes to
+the same counts (added minus removed lines in TypeScript sources). If the change adds `any`, casts
+or non-null assertions, the section flags it as a type-safety regression.
+
 ### Tech Debt in Time / Money
 
 Outside PR mode, every audit also estimates the **remediation effort** implied by the open

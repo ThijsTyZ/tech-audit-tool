@@ -18,6 +18,32 @@ function makeAspectId(value: string): AspectId {
   return value as AspectId;
 }
 
+function typeScriptAspects(
+  typesMetrics: Readonly<Record<string, number>>,
+  castingMetrics: Readonly<Record<string, number>>,
+): AuditResult['aspects'] {
+  return [
+    {
+      aspectId: makeAspectId('typescript-types'),
+      aspectName: 'TypeScript Types',
+      score: 90,
+      summary: '',
+      details: '',
+      issues: [],
+      metrics: typesMetrics,
+    },
+    {
+      aspectId: makeAspectId('typescript-casting'),
+      aspectName: 'TypeScript Casting',
+      score: 90,
+      summary: '',
+      details: '',
+      issues: [],
+      metrics: castingMetrics,
+    },
+  ];
+}
+
 function makeResult(overrides?: Partial<AuditResult>): AuditResult {
   return {
     projectName: 'test-project',
@@ -433,6 +459,25 @@ describe('ScoreHistory', () => {
       expect(history.entries).toHaveLength(0);
     });
 
+    it('rejects a history whose type-safety record is malformed', async () => {
+      await fs.writeFile(
+        path.join(testDirectory, '.techaudit-history.json'),
+        JSON.stringify({
+          entries: [
+            {
+              timestamp: '2024-06-01T12:00:00',
+              overallScore: 70,
+              aspects: [],
+              typeSafety: { anyUsages: 'many' },
+            },
+          ],
+        }),
+      );
+
+      const history = await loadHistory(testDirectory);
+      expect(history.entries).toEqual([]);
+    });
+
     it('returns empty history when file has no entries array', async () => {
       const filePath = path.join(testDirectory, '.techaudit-history.json');
       await fs.writeFile(filePath, JSON.stringify({ something: 'else' }), 'utf8');
@@ -461,6 +506,50 @@ describe('ScoreHistory', () => {
 
       const history = await loadHistory(testDirectory);
       expect(history.entries).toHaveLength(1);
+    });
+
+    it('persists type-safety counts and shows their trend after two runs', async () => {
+      await recordAndCompare(
+        testDirectory,
+        makeResult({
+          aspects: typeScriptAspects(
+            { anyTypes: 4 },
+            { anyCasts: 1, forceCasts: 1, regularCasts: 5, nonNullAssertions: 3 },
+          ),
+        }),
+      );
+      const stored = await loadHistory(testDirectory);
+      expect(stored.entries[0]?.typeSafety).toEqual({
+        anyUsages: 5,
+        typeAssertions: 6,
+        nonNullAssertions: 3,
+      });
+
+      const comparison = await recordAndCompare(
+        testDirectory,
+        makeResult({
+          aspects: typeScriptAspects(
+            { anyTypes: 2 },
+            { anyCasts: 1, forceCasts: 0, regularCasts: 6, nonNullAssertions: 5 },
+          ),
+        }),
+      );
+
+      expect(comparison?.typeSafetyTrend?.map((entry) => [entry.metric, entry.delta])).toEqual([
+        ['anyUsages', -2],
+        ['typeAssertions', 0],
+        ['nonNullAssertions', 2],
+      ]);
+    });
+
+    it('does not record type-safety counts from a sampled aspect run', async () => {
+      const [types, casting] = typeScriptAspects({ anyTypes: 1 }, { nonNullAssertions: 1 });
+      if (types === undefined || casting === undefined) throw new Error('missing aspects');
+      const result = makeResult({
+        aspects: [types, { ...casting, sampling: { analysedFileCount: 10, totalFileCount: 100 } }],
+      });
+
+      expect(createHistoryEntry(result).typeSafety).toBeUndefined();
     });
 
     it('returns comparison on second run', async () => {

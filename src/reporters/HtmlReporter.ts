@@ -1,7 +1,14 @@
 import path from 'node:path';
 
 import { formatSamplingNote } from '../core/LargeRepository';
+import { type ScoreComparison } from '../core/ScoreHistory';
 import { formatCost } from '../core/TechDebt';
+import {
+  describeTypeSafetyCounts,
+  formatSignedCount,
+  isTypeSafetyRegression,
+  typeSafetyLabels,
+} from '../core/TypeSafetyTrend';
 import {
   type AspectId,
   type AuditCategory,
@@ -20,6 +27,7 @@ export const htmlReporter = {
     projectRoot?: string,
     issuesOnly = false,
     config?: AuditConfig,
+    scoreComparison?: ScoreComparison,
   ): string {
     const title = `Tech Audit Report: ${this.escapeHtml(result.projectName)}`;
     const scoreColor = this.getScoreColor(result.overallScore);
@@ -477,6 +485,8 @@ export const htmlReporter = {
 
     ${this.renderQualityBudget(result, config)}
 
+    ${this.renderTypeSafety(result, scoreComparison)}
+
     ${this.renderTechDebt(result)}
 
     <h2>Summary</h2>
@@ -932,6 +942,36 @@ export const htmlReporter = {
         ${tableHtml}
       </div>
     `;
+  },
+
+  /** The PR's type-safety change, or the trend versus the previous audit. */
+  renderTypeSafety(result: AuditResult, scoreComparison?: ScoreComparison): string {
+    const plainLabel = (label: string): string => this.escapeHtml(label.replaceAll('`', ''));
+    const delta = result.typeSafetyDelta;
+    if (delta !== undefined) {
+      const text = plainLabel(describeTypeSafetyCounts(delta));
+      const message = isTypeSafetyRegression(delta)
+        ? `⚠️ <strong>Type-safety regression:</strong> this change adds ${text} (added minus removed lines).`
+        : `This change does not add type-safety escapes: ${text}.`;
+      return `
+      <div class="score-card" style="flex-direction: column; align-items: stretch;">
+        <h2 style="margin-top: 0;">🛡️ Type Safety Change</h2>
+        <div class="meta">${message}</div>
+      </div>`;
+    }
+    const trend = scoreComparison?.typeSafetyTrend;
+    if (trend === undefined) return '';
+    const rowsHtml = trend
+      .map((entry) => {
+        const warning = entry.delta > 0 ? ' ⚠️' : '';
+        return `<tr><td>${plainLabel(typeSafetyLabels[entry.metric])}</td><td>${entry.previous.toString()}</td><td>${entry.current.toString()}</td><td>${formatSignedCount(entry.delta)}${warning}</td></tr>`;
+      })
+      .join('');
+    return `
+      <div class="score-card" style="flex-direction: column; align-items: stretch;">
+        <h2 style="margin-top: 0;">🛡️ Type Safety Trend</h2>
+        <table><thead><tr><th>Metric</th><th>Previous</th><th>Current</th><th>Change</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+      </div>`;
   },
 
   renderTechDebt(result: AuditResult): string {

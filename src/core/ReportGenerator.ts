@@ -16,6 +16,12 @@ import { describeCacheReuse, formatCount, formatUsd } from './AiUsageTracker';
 import { formatSamplingNote } from './LargeRepository';
 import { type AspectDelta, type ScoreComparison } from './ScoreHistory';
 import { formatCost } from './TechDebt';
+import {
+  describeTypeSafetyCounts,
+  formatSignedCount,
+  isTypeSafetyRegression,
+  typeSafetyLabels,
+} from './TypeSafetyTrend';
 import { describeCoverageGaps, isCoverageIncomplete } from '../utils/aiStructuredResponse';
 import { formatInlineCode } from '../utils/markdownCode';
 import { describePullRequestDiffBase } from '../utils/pullRequestDiffBase';
@@ -91,6 +97,9 @@ export const reportGenerator = {
     if (result.qualityDebt !== undefined) {
       this.addQualityBudgetSection(lines, result.qualityDebt, config?.gate?.budget);
     }
+
+    // Type-safety change the PR makes
+    this.addPullRequestTypeSafetySection(lines, result);
 
     // Tech debt in time / money
     if (result.techDebt !== undefined) {
@@ -320,6 +329,23 @@ export const reportGenerator = {
     }
   },
 
+  addPullRequestTypeSafetySection(lines: Array<string>, result: AuditResult): void {
+    const delta = result.typeSafetyDelta;
+    if (delta === undefined) return;
+    lines.push('## 🛡️ Type Safety Change', '');
+    if (isTypeSafetyRegression(delta)) {
+      lines.push(
+        `> ⚠️ **Type-safety regression:** this change adds ${describeTypeSafetyCounts(delta)} (added minus removed lines).`,
+        '',
+      );
+    } else {
+      lines.push(
+        `This change does not add type-safety escapes: ${describeTypeSafetyCounts(delta)}.`,
+        '',
+      );
+    }
+  },
+
   addQualityBudgetSection(
     lines: Array<string>,
     qualityDebt: NonNullable<AuditResult['qualityDebt']>,
@@ -491,6 +517,24 @@ export const reportGenerator = {
         `> ⚠️ **Regression Warning:** Overall score dropped by ${Math.abs(comparison.overallDelta ?? 0).toString()} points (threshold: ${comparison.regressionThreshold.toString()})`,
         '',
       );
+    }
+
+    if (comparison.typeSafetyTrend !== undefined) {
+      lines.push(
+        '### 🛡️ Type Safety',
+        '',
+        '| Metric | Previous | Current | Change |',
+        '|---|---|---|---|',
+      );
+      for (const entry of comparison.typeSafetyTrend) {
+        let icon = '➡️';
+        if (entry.delta > 0) icon = '📈 ⚠️';
+        else if (entry.delta < 0) icon = '📉';
+        lines.push(
+          `| ${typeSafetyLabels[entry.metric]} | ${entry.previous.toString()} | ${entry.current.toString()} | ${formatSignedCount(entry.delta)} ${icon} |`,
+        );
+      }
+      lines.push('');
     }
 
     const hasDeltas = comparison.aspectDeltas.length > 0;
