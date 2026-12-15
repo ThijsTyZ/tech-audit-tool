@@ -6,6 +6,7 @@
     "hardcoded-urls",
     "prompt-injection",
     "auth-security",
+    "security-headers",
     "input-validation",
     "lockfile-integrity",
     "sbom",
