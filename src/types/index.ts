@@ -91,6 +91,11 @@ export interface AspectResult {
   readonly aiCoverage?: AiAnalysisCoverage;
   /** Set when the aspect analysed only a sample of a large repository's source files. */
   readonly sampling?: AspectSampling;
+  /**
+   * Named counts the aspect measured (e.g. `anyTypes`), recorded in the score history so
+   * reports can show how they trend between audits.
+   */
+  readonly metrics?: Readonly<Record<string, number>>;
 }
 
 /** How much of a large repository a sampled aspect analysed. */
@@ -244,6 +249,17 @@ export interface ProductionReadiness {
   readonly blockers: ReadonlyArray<string>;
 }
 
+/**
+ * Type-safety counts of a TypeScript project: `any` annotations and `as any` casts, type
+ * assertions (`as X`, `as unknown as X`) and non-null assertions (`value!`). Recorded in the
+ * score history; in PR mode the net change the diff makes to them.
+ */
+export interface TypeSafetyCounts {
+  readonly anyUsages: number;
+  readonly typeAssertions: number;
+  readonly nonNullAssertions: number;
+}
+
 export interface QualityDebt {
   readonly overall: number;
   readonly byCategory: Partial<Readonly<Record<AuditCategory, number>>>;
@@ -320,6 +336,11 @@ export interface AuditResult {
   readonly productionReadiness?: ProductionReadiness;
   readonly filesScanned?: ReadonlyArray<string>;
   readonly qualityDebt?: QualityDebt;
+  /**
+   * PR mode only, when a TypeScript type-safety aspect ran: the net change the diff makes to
+   * the type-safety counts (added minus removed lines). A positive value is a regression.
+   */
+  readonly typeSafetyDelta?: TypeSafetyCounts;
   readonly techDebt?: TechDebtEstimate;
   readonly benchmark?: BenchmarkComparison;
   /**

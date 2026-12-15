@@ -11,6 +11,7 @@ import {
   type Severity,
 } from '../../types';
 import { fileFilters } from '../../utils/fileFilters';
+import { extractCode } from '../../utils/typeSafetyCounts';
 
 type TypeCountKey = 'anyType' | 'objectType' | 'functionType';
 
@@ -53,11 +54,6 @@ const unsafeTypePatterns: ReadonlyArray<UnsafeTypePattern> = [
   },
 ];
 
-/** Blanks out string literal contents so `': any'` inside a string is not taken for a type. */
-function stripStringLiterals(line: string): string {
-  return line.replaceAll(/(['"`])(?:\\.|(?!\1).)*\1/g, '$1$1');
-}
-
 function checkLineForUnsafeTypes(
   line: string,
   trimmed: string,
@@ -68,7 +64,8 @@ function checkLineForUnsafeTypes(
   readonly deduction: number;
   readonly countKey: TypeCountKey;
 }> {
-  const code = stripStringLiterals(line);
+  // Comments and string literal text are not types; template interpolations are code.
+  const code = extractCode(line);
   const results: Array<{
     readonly issue: AuditIssue;
     readonly deduction: number;
@@ -169,6 +166,11 @@ export class TypeScriptTypesAspect implements AuditAspect {
       summary: buildTypeSummary(counts, issues.length),
       details: `Scanned ${sourceFiles.length.toString()} files for generic types (any, object, Function).`,
       issues,
+      metrics: {
+        anyTypes: counts.anyType,
+        objectTypes: counts.objectType,
+        functionTypes: counts.functionType,
+      },
     };
   }
 }

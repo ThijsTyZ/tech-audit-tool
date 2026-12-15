@@ -729,4 +729,41 @@ describe('htmlReporter', () => {
       expect(html).toContain('src/index.ts');
     });
   });
+
+  describe('type safety', () => {
+    it('renders the trend versus the previous audit', () => {
+      const output = htmlReporter.generateHtml(
+        mockAuditResult,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        {
+          aspectDeltas: [],
+          isRegression: false,
+          regressionThreshold: 10,
+          typeSafetyTrend: [
+            { metric: 'anyUsages', label: '', current: 6, previous: 4, delta: 2 },
+            { metric: 'typeAssertions', label: '', current: 1, previous: 1, delta: 0 },
+            { metric: 'nonNullAssertions', label: '', current: 0, previous: 3, delta: -3 },
+          ],
+        },
+      );
+
+      expect(output).toContain('Type Safety Trend');
+      expect(output).toContain('<td>any usages</td><td>4</td><td>6</td><td>+2 ⚠️</td>');
+      expect(output).toContain('<td>Non-null assertions</td><td>3</td><td>0</td><td>-3</td>');
+    });
+
+    it('flags a PR that adds type-safety escapes', () => {
+      const output = htmlReporter.generateHtml({
+        ...mockAuditResult,
+        isPullRequestMode: true,
+        typeSafetyDelta: { anyUsages: 0, typeAssertions: 0, nonNullAssertions: 2 },
+      });
+
+      expect(output).toContain('Type-safety regression:</strong> this change adds');
+      expect(output).toContain('Non-null assertions +2');
+    });
+  });
 });

@@ -17,6 +17,7 @@ export async function generateReport(
         projectRoot?: string,
         issuesOnly?: boolean,
         config?: AuditConfig,
+        scoreComparison?: ScoreComparison,
       ) => string;
     };
     jsonReporter: { generateJson: (result: AuditResult) => string };
@@ -52,6 +53,7 @@ export async function generateReport(
         projectRoot,
         issuesOnly,
         config,
+        scoreComparison,
       ),
       extension: 'html',
     };

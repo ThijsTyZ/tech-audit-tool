@@ -15,6 +15,7 @@ import {
   type CachedAspect,
   type FailedAspect,
   type SkippedAspect,
+  type TypeSafetyCounts,
 } from '../types';
 import { type AiConsensusOptions, applyAiConsensus, isDisputedByConsensus } from './AiConsensus';
 import { withSharedProjectContext } from './aiProjectContext';
@@ -43,6 +44,7 @@ import {
   type ResultCache,
   type ResultCacheKey,
 } from '../utils/resultCache';
+import { countTypeSafetyDeltaInDiff, createProjectDiffFileFilter } from '../utils/typeSafetyCounts';
 
 interface CacheContext {
   readonly cache: ResultCache;
@@ -56,6 +58,7 @@ interface CacheContext {
 
 /** Stands in for a cache input that has no value, e.g. `HEAD` outside a git repository. */
 const absentCacheInput = 'none';
+const typeSafetyAspectIds = new Set<string>(['typescript-types', 'typescript-casting']);
 
 async function resolveGitHead(context: AuditContext): Promise<string> {
   const { stdout, exitCode } = await context.runCommand('git', ['rev-parse', 'HEAD']);
@@ -87,6 +90,28 @@ function resolveCacheInput(input: AspectCacheInput, context: AuditContext): Prom
       return Promise.resolve(describeAiConfiguration(context));
     }
   }
+}
+
+/**
+ * PR mode only: the net change the diff makes to the type-safety counts of the audited
+ * project's files, when one of the TypeScript type-safety aspects ran. An empty or unreadable
+ * diff leaves it out: the context reports a git failure as an empty diff, so an empty diff
+ * cannot be told apart from one that was never compared.
+ */
+async function computeTypeSafetyDelta(
+  results: ReadonlyArray<AspectResult>,
+  context: AuditContext,
+): Promise<TypeSafetyCounts | undefined> {
+  const hasTypeSafetyAspect = results.some((result) => typeSafetyAspectIds.has(result.aspectId));
+  if (!context.isPullRequestMode || !hasTypeSafetyAspect) return undefined;
+  let diffText: string;
+  try {
+    diffText = await context.getDiff();
+  } catch {
+    return undefined;
+  }
+  if (diffText.trim() === '') return undefined;
+  return countTypeSafetyDeltaInDiff(diffText, createProjectDiffFileFilter(context));
 }
 
 /** The cache key of one aspect: the run-wide hashes plus the aspect's own extra inputs. */
@@ -380,6 +405,7 @@ export class AuditRunner {
       // introduced, so debt is computed from the diff-aware results.
       qualityDebt = computeQualityDebt(results, this.aspectCategories);
     }
+    const typeSafetyDelta = await computeTypeSafetyDelta(results, context);
     const pullRequestDiffBase = await context.getPullRequestDiffBase?.();
 
     let projectName = 'Unknown Project';
@@ -411,6 +437,7 @@ export class AuditRunner {
       productionReadiness,
       filesScanned,
       ...(qualityDebt === undefined ? {} : { qualityDebt }),
+      ...(typeSafetyDelta === undefined ? {} : { typeSafetyDelta }),
       ...(skippedAspects.length === 0 ? {} : { skippedAspects }),
       ...(failedAspects.length === 0 ? {} : { failedAspects }),
       ...(cachedAspects.length === 0 ? {} : { cachedAspects }),

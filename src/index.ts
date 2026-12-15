@@ -127,5 +127,6 @@ export {
   type SkippedAspect,
   type TechDebtConfig,
   type TechDebtEstimate,
+  type TypeSafetyCounts,
 } from './types';
 export { allSeverityLevels, isSeverityAtLeast } from './utils/levelFilter';
