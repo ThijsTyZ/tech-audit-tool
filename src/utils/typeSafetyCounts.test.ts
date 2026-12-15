@@ -25,6 +25,15 @@ describe('extractCode', () => {
     );
     expect(extractCode(String.raw`const re = /["'/]\/as any/u; // c`)).toBe('const re = /_/; ');
     expect(extractCode('const half = total / 2; // as any')).toBe('const half = total / 2; ');
+    expect(extractCode('const ratio = left! / (right as any) / divisor;')).toBe(
+      'const ratio = left! / (right as any) / divisor;',
+    );
+    expect(extractCode('const next = left++ / (right as any) / 2;')).toBe(
+      'const next = left++ / (right as any) / 2;',
+    );
+    expect(extractCode('const isMatch = !/as any/.test(text);')).toBe(
+      'const isMatch = !/_/.test(text);',
+    );
     expect(extractCode(String.raw`return /\d+/.test(text);`)).toBe('return /_/.test(text);');
   });
 });
