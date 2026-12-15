@@ -59,11 +59,20 @@ const regexPrecedingKeywords: ReadonlySet<string> = new Set([
   'throw',
 ]);
 
+/**
+ * Whether `code` ends in a postfix operator, a non-null assertion (`left!`) or an increment or
+ * decrement (`left++`), which completes an operand, unlike the prefix `!` and `++`.
+ */
+function endsWithPostfixOperator(code: string): boolean {
+  return /(?:[\w$)\]]!|[\w$)\]](?:\+\+|--))$/u.test(code);
+}
+
 /** Whether a `/` after the code extracted so far starts a regular-expression literal. */
 function startsRegularExpression(codeBefore: string): boolean {
   const trimmed = codeBefore.trimEnd();
   const previous = trimmed.at(-1);
   if (previous === undefined) return true;
+  if (endsWithPostfixOperator(trimmed)) return false;
   if (regexPrecedingCharacters.has(previous)) return true;
   const previousWord = trimmed.split(/[^A-Za-z]/u).at(-1) ?? '';
   return regexPrecedingKeywords.has(previousWord);
