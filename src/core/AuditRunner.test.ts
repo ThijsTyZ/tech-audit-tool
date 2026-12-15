@@ -1421,7 +1421,7 @@ describe('AuditRunner', () => {
         '+const c = d!.e;',
       ].join('\n');
       const context: AuditContext = {
-        ...makeContext(),
+        ...makeContext({}, ['src/a.ts']),
         isPullRequestMode: true,
         getDiff: vi.fn().mockResolvedValue(diff),
       };
@@ -1433,6 +1433,47 @@ describe('AuditRunner', () => {
         typeAssertions: 0,
         nonNullAssertions: 1,
       });
+    });
+
+    it("counts only the audited project's files of a monorepo diff", async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAspect('typescript-casting', 90), 'typescript');
+      const diff = [
+        'diff --git a/packages/web/src/a.ts b/packages/web/src/a.ts',
+        '@@ -1 +1 @@',
+        '+const a = b as any;',
+        'diff --git a/packages/api/src/b.ts b/packages/api/src/b.ts',
+        '@@ -1 +1 @@',
+        '-const c = d as any;',
+        '+const c = d!.e;',
+      ].join('\n');
+      const context: AuditContext = {
+        ...makeContext({}, ['src/a.ts']),
+        projectRoot: '/repo/packages/web',
+        monorepoRoot: '/repo',
+        isPullRequestMode: true,
+        getDiff: vi.fn().mockResolvedValue(diff),
+      };
+
+      const result = await runner.run(context);
+
+      expect(result.typeSafetyDelta).toEqual({
+        anyUsages: 1,
+        typeAssertions: 0,
+        nonNullAssertions: 0,
+      });
+    });
+
+    it('leaves the type-safety delta out when the diff is empty, as on a git failure', async () => {
+      const runner = new AuditRunner();
+      runner.registerAspect(makeAspect('typescript-casting', 90), 'typescript');
+      const result = await runner.run({
+        ...makeContext({}, ['src/a.ts']),
+        isPullRequestMode: true,
+        getDiff: vi.fn().mockResolvedValue(''),
+      });
+
+      expect(result.typeSafetyDelta).toBeUndefined();
     });
 
     it('leaves the type-safety delta out without a type-safety aspect or outside PR mode', async () => {

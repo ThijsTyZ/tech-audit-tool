@@ -44,7 +44,7 @@ import {
   type ResultCache,
   type ResultCacheKey,
 } from '../utils/resultCache';
-import { countTypeSafetyDeltaInDiff } from '../utils/typeSafetyCounts';
+import { countTypeSafetyDeltaInDiff, createProjectDiffFileFilter } from '../utils/typeSafetyCounts';
 
 interface CacheContext {
   readonly cache: ResultCache;
@@ -93,8 +93,10 @@ function resolveCacheInput(input: AspectCacheInput, context: AuditContext): Prom
 }
 
 /**
- * PR mode only: the net change the diff makes to the type-safety counts, when one of the
- * TypeScript type-safety aspects ran. A diff that cannot be read leaves it out.
+ * PR mode only: the net change the diff makes to the type-safety counts of the audited
+ * project's files, when one of the TypeScript type-safety aspects ran. An empty or unreadable
+ * diff leaves it out: the context reports a git failure as an empty diff, so an empty diff
+ * cannot be told apart from one that was never compared.
  */
 async function computeTypeSafetyDelta(
   results: ReadonlyArray<AspectResult>,
@@ -102,11 +104,14 @@ async function computeTypeSafetyDelta(
 ): Promise<TypeSafetyCounts | undefined> {
   const hasTypeSafetyAspect = results.some((result) => typeSafetyAspectIds.has(result.aspectId));
   if (!context.isPullRequestMode || !hasTypeSafetyAspect) return undefined;
+  let diffText: string;
   try {
-    return countTypeSafetyDeltaInDiff(await context.getDiff());
+    diffText = await context.getDiff();
   } catch {
     return undefined;
   }
+  if (diffText.trim() === '') return undefined;
+  return countTypeSafetyDeltaInDiff(diffText, createProjectDiffFileFilter(context));
 }
 
 /** The cache key of one aspect: the run-wide hashes plus the aspect's own extra inputs. */
