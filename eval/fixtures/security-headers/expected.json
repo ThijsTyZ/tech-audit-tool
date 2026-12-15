@@ -1,0 +1,11 @@
+{
+  "description": "A Next.js storefront whose next.config CSP allows inline scripts, eval and any HTTPS origin, behind an nginx proxy that sends HSTS with a one-day max-age, and no X-Frame-Options or frame-ancestors anywhere. The Referrer-Policy is fine and must not be flagged.",
+  "aspects": ["security-headers"],
+  "issues": [
+    { "aspect": "security-headers", "file": "next.config.mjs", "line": 8, "severity": "high", "messageIncludes": "allows inline scripts", "note": "'unsafe-inline' in script-src without nonce or hash" },
+    { "aspect": "security-headers", "file": "next.config.mjs", "line": 8, "severity": "medium", "messageIncludes": "allows eval()", "note": "'unsafe-eval' in script-src" },
+    { "aspect": "security-headers", "file": "next.config.mjs", "line": 8, "severity": "medium", "messageIncludes": "allows scripts from any origin", "note": "bare https: scheme source" },
+    { "aspect": "security-headers", "file": "deploy/nginx.conf", "line": 5, "severity": "low", "messageIncludes": "max-age is short", "note": "max-age=86400" },
+    { "aspect": "security-headers", "severity": "low", "messageIncludes": "Missing security header: X-Frame-Options", "note": "neither X-Frame-Options nor frame-ancestors" }
+  ]
+}

@@ -8,7 +8,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 91 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 92 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -104,6 +104,7 @@ The tool currently ships 91 audit aspects, organized by category. The canonical 
 - **NPM Security Audit** (`npm-audit`) — Runs npm audit for known vulnerabilities
 - **Lockfile Integrity & Dependency Pinning** (`lockfile-integrity`) — Verifies lockfile presence/sync and flags loose version ranges
 - **GitHub Actions Security** (`actions-security`) — Flags GitHub Actions supply-chain and injection risks: actions not pinned to a commit SHA, privileged workflows that check out pull request code, broad token permissions, script injection and leaked secrets
+- **Security Headers & CSP** (`security-headers`) — Checks the security headers configured in next.config, vercel.json, netlify.toml, _headers, nginx and helmet: missing CSP, HSTS, X-Frame-Options or Referrer-Policy, and weak CSP (unsafe-inline, unsafe-eval, wildcard sources)
 - **License Compliance Check** (`license-check`) — Checks dependency licenses for compliance risks
 - **Software Bill of Materials (CycloneDX)** (`sbom`) — Generates a CycloneDX SBOM of every lockfile-resolved dependency and reports components without a declared license
 - **Transitive Vulnerability & Supply-Chain Depth** (`transitive-vulnerability-depth`) — Flags unusually deep/wide transitive dependency chains, single-maintainer or stale dependencies, and dependency names that closely resemble a well-known package (typosquat heuristic)
