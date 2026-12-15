@@ -10,7 +10,11 @@ import {
   type AspectId,
 } from '../../types';
 import { fileFilters } from '../../utils/fileFilters';
-import { countNonNullAssertions } from '../../utils/typeSafetyCounts';
+import {
+  classifyTypeAssertion,
+  countNonNullAssertions,
+  extractCode,
+} from '../../utils/typeSafetyCounts';
 
 export class TypeScriptCastingAspect implements AuditAspect {
   public readonly id = 'typescript-casting' as AspectId;
@@ -83,58 +87,43 @@ export class TypeScriptCastingAspect implements AuditAspect {
     const trimmed = line.trim();
     if (trimmed.startsWith('//') || trimmed.startsWith('*')) return;
 
-    // Check for "as unknown as" (Force Cast)
-    if (line.includes('as unknown as')) {
+    // Comments and string literal text are not casts; template interpolations are code.
+    const assertion = classifyTypeAssertion(extractCode(line));
+    if (assertion === undefined) return;
+    const location = { filePath: file, line: index + 1, snippet: trimmed.slice(0, 100) };
+
+    if (assertion.kind === 'force') {
       counts.forceCast++;
       issues.push({
         severity: 'high',
         message: 'Force casting detected (as unknown as)',
-        filePath: file,
-        line: index + 1,
-        snippet: trimmed.slice(0, 100),
+        ...location,
         recommendation:
           'Avoid force casting. This bypasses type safety completely. Refactor to use proper types or type guards.',
       });
       return;
     }
 
-    // Check for "as any"
-    if (/\bas\s+any\b/.test(line)) {
+    if (assertion.kind === 'any') {
       counts.anyCast++;
       issues.push({
         severity: 'high',
         message: 'Casting to any detected',
-        filePath: file,
-        line: index + 1,
-        snippet: trimmed.slice(0, 100),
+        ...location,
         recommendation:
           'Avoid casting to any. It disables type checking for the value. Use unknown or a more specific type.',
       });
       return;
     }
 
-    // Check for regular "as" cast
-    const asMatch = /\bas\s+([\w<>]+)/.exec(line);
-    if (asMatch) {
-      const castType = asMatch[1];
-      if (
-        castType !== 'const' &&
-        !line.includes('import') &&
-        !line.includes('export') &&
-        !line.includes('JSON.parse')
-      ) {
-        counts.regularCast++;
-        issues.push({
-          severity: 'low',
-          message: `Type assertion detected (as ${castType || 'unknown'})`,
-          filePath: file,
-          line: index + 1,
-          snippet: trimmed.slice(0, 100),
-          recommendation:
-            'Prefer type annotations over type assertions where possible. Assertions can hide bugs if types change.',
-        });
-      }
-    }
+    counts.regularCast++;
+    issues.push({
+      severity: 'low',
+      message: `Type assertion detected (as ${assertion.castType})`,
+      ...location,
+      recommendation:
+        'Prefer type annotations over type assertions where possible. Assertions can hide bugs if types change.',
+    });
   }
 
   private async loadGitignore(projectRoot: string): Promise<ReturnType<typeof ignore>> {

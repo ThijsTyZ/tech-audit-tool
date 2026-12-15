@@ -79,11 +79,6 @@ async function loadGitignore(projectPath: string): Promise<Ignore | undefined> {
   }
 }
 
-/**
- * Lists the project's files, minus build output, sub-projects, configured ignores and
- * `.gitignore`d paths. Paths are streamed and filtered one by one, so a repository with tens
- * of thousands of files never holds the unfiltered list as well as the filtered one.
- */
 /** The type-safety trend as an extra console line, or '' when it was not recorded. */
 function formatTypeSafetyTrendLine(scoreComparison: ScoreComparison): string {
   if (scoreComparison.typeSafetyTrend === undefined) return '';
@@ -92,6 +87,11 @@ function formatTypeSafetyTrendLine(scoreComparison: ScoreComparison): string {
   return `\n${isTypeSafetyRegression(counts) ? chalk.yellow(text) : chalk.cyan(text)}`;
 }
 
+/**
+ * Lists the project's files, minus build output, sub-projects, configured ignores and
+ * `.gitignore`d paths. Paths are streamed and filtered one by one, so a repository with tens
+ * of thousands of files never holds the unfiltered list as well as the filtered one.
+ */
 export async function collectProjectFiles(
   project: ProjectInfo,
   allProjects: ReadonlyArray<ProjectInfo>,
