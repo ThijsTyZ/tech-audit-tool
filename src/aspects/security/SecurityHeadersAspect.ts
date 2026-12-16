@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import {
   type ConfiguredHeader,
   type HeaderSource,
@@ -17,7 +19,8 @@ import {
   type Severity,
 } from '../../types';
 import { toRelativePosixPath } from '../../utils/fileFilters';
-import { getAllDependencyNames, readPackageJson } from '../../utils/packageDependencies';
+import { readPackageJson } from '../../utils/packageDependencies';
+import { parseDiffHeaderPath } from '../../utils/typeSafetyCounts';
 
 const severityPenalty: Readonly<Record<Severity, number>> = {
   critical: 25,
@@ -43,11 +46,17 @@ const headerLabels: Readonly<Record<string, string>> = {
   [referrerPolicy]: 'Referrer-Policy',
 };
 
-/** Removed diff lines that mention a security header or helmet. */
-const removedHeaderCodePattern =
-  /^-.*(?:helmet|content-security-policy|strict-transport-security|x-frame-options|referrer-policy)/imu;
+/** The header names a removed diff line can mention; removing helmet removes all four. */
+const removableHeaderNames: ReadonlyArray<string> = [
+  contentSecurityPolicy,
+  strictTransportSecurity,
+  xFrameOptions,
+  referrerPolicy,
+];
 
 interface PolicyFinding {
+  /** The CSP directive the weakness is in, used to report it on that directive's line. */
+  readonly directive?: string;
   readonly severity: Severity;
   readonly message: string;
   readonly recommendation: string;
@@ -71,9 +80,15 @@ function isNonceOrHash(source: string): boolean {
   return /^'(?:nonce|sha256|sha384|sha512)-[\w+/-]+={0,2}'$/iu.test(source);
 }
 
-/** A source that lets any origin (or inline data) serve scripts. */
+/**
+ * A source that lets any origin (or inline data) serve scripts: `*`, a bare scheme, or a
+ * wildcard host such as `https://*` or `https://*:443/path` (but not `https://*.example.com`).
+ */
 function isWildcardSource(source: string): boolean {
-  return ['*', 'http:', 'https:', 'data:'].includes(source.toLowerCase());
+  const lowerCaseSource = source.toLowerCase();
+  if (['*', 'http:', 'https:', 'data:'].includes(lowerCaseSource)) return true;
+  const host = lowerCaseSource.replace(/^[a-z][a-z\d+.-]*:\/\//u, '').split('/', 1)[0] ?? '';
+  return host.split(':', 1)[0] === '*';
 }
 
 interface ScriptSourceWeaknesses {
@@ -95,53 +110,74 @@ function analyzeScriptSources(sources: ReadonlyArray<string>): ScriptSourceWeakn
   };
 }
 
+/** The directive that governs a script context: the first of `names` the policy has. */
+function governingDirective(
+  directives: ReadonlyMap<string, ReadonlyArray<string>>,
+  names: ReadonlyArray<string>,
+): string | undefined {
+  return names.find((name) => directives.has(name));
+}
+
 /**
  * Weaknesses of a Content-Security-Policy value: inline scripts or `eval` allowed, scripts
- * from any origin, or no script restriction at all. Script elements are governed by
+ * from any origin, or a script context without restriction. Script elements are governed by
  * `script-src-elem` and event-handler attributes by `script-src-attr`, both falling back to
- * `script-src` and then `default-src`.
+ * `script-src` and then `default-src`; `eval` is governed by `script-src` / `default-src`
+ * alone, and only elements can load external scripts.
  */
 export function analyzeContentSecurityPolicy(policy: string): ReadonlyArray<PolicyFinding> {
   const directives = parseDirectives(policy);
-  const scriptSources = directives.get('script-src') ?? directives.get('default-src');
-  const governingLists = [
-    directives.get('script-src-elem') ?? scriptSources,
-    directives.get('script-src-attr') ?? scriptSources,
-  ].filter((sources) => sources !== undefined);
-  if (governingLists.length === 0) {
-    return [
-      {
-        severity: 'medium',
-        message:
-          'Content-Security-Policy has no `script-src` or `default-src`, so scripts are not restricted',
-        recommendation:
-          "Add `default-src 'self'` (and a `script-src` for the origins you load scripts from).",
-      },
-    ];
-  }
-  const weaknesses = governingLists.map((sources) => analyzeScriptSources(sources));
+  const scriptDirective = governingDirective(directives, ['script-src', 'default-src']);
+  const elementDirective = governingDirective(directives, [
+    'script-src-elem',
+    'script-src',
+    'default-src',
+  ]);
+  const attributeDirective = governingDirective(directives, [
+    'script-src-attr',
+    'script-src',
+    'default-src',
+  ]);
   const findings: Array<PolicyFinding> = [];
-  if (weaknesses.some((weakness) => weakness.isInlineAllowed)) {
+  if (elementDirective === undefined || attributeDirective === undefined) {
     findings.push({
+      severity: 'medium',
+      message:
+        'Content-Security-Policy has no `script-src` or `default-src`, so scripts are not restricted',
+      recommendation:
+        "Add `default-src 'self'` (and a `script-src` for the origins you load scripts from).",
+    });
+  }
+  const sourcesOf = (directive: string | undefined): ScriptSourceWeaknesses | undefined =>
+    directive === undefined ? undefined : analyzeScriptSources(directives.get(directive) ?? []);
+  const element = sourcesOf(elementDirective);
+  const attribute = sourcesOf(attributeDirective);
+  let inlineDirective: string | undefined;
+  if (element?.isInlineAllowed === true) inlineDirective = elementDirective;
+  else if (attribute?.isInlineAllowed === true) inlineDirective = attributeDirective;
+  if (inlineDirective !== undefined) {
+    findings.push({
+      directive: inlineDirective,
       severity: 'high',
       message: "Content-Security-Policy allows inline scripts ('unsafe-inline')",
       recommendation:
         "Remove 'unsafe-inline' from script-src; allow the inline scripts you need with a nonce or hash.",
     });
   }
-  if (weaknesses.some((weakness) => weakness.isEvalAllowed)) {
+  if (scriptDirective !== undefined && sourcesOf(scriptDirective)?.isEvalAllowed === true) {
     findings.push({
+      directive: scriptDirective,
       severity: 'medium',
       message: "Content-Security-Policy allows eval() ('unsafe-eval')",
       recommendation:
         "Remove 'unsafe-eval' and replace eval/new Function in the code that needs it.",
     });
   }
-  const wildcards = [...new Set(weaknesses.flatMap((weakness) => weakness.wildcards))];
-  if (wildcards.length > 0) {
+  if (elementDirective !== undefined && element !== undefined && element.wildcards.length > 0) {
     findings.push({
+      directive: elementDirective,
       severity: 'medium',
-      message: `Content-Security-Policy allows scripts from any origin (${wildcards.join(', ')})`,
+      message: `Content-Security-Policy allows scripts from any origin (${element.wildcards.join(', ')})`,
       recommendation:
         'List the specific origins scripts are loaded from instead of a wildcard or bare scheme.',
     });
@@ -165,11 +201,14 @@ export function analyzeStrictTransportSecurity(value: string): PolicyFinding | u
 }
 
 function issueAt(header: ConfiguredHeader, finding: PolicyFinding): AuditIssue {
+  const directiveLine =
+    finding.directive === undefined ? undefined : header.directiveLines?.get(finding.directive);
+  const line = directiveLine ?? header.line;
   return {
     severity: finding.severity,
     message: finding.message,
     filePath: header.filePath,
-    ...(header.line === undefined ? {} : { line: header.line }),
+    ...(line === undefined ? {} : { line }),
     recommendation: finding.recommendation,
   };
 }
@@ -251,26 +290,41 @@ const requiredHeaders: ReadonlyArray<{
   },
 ];
 
+/** A header configuration file a PR changes, with the headers its diff removed. */
+interface ChangedHeaderPath {
+  /** Project-relative POSIX path. */
+  readonly path: string;
+  readonly removedHeaders: ReadonlySet<string>;
+}
+
 /**
- * Issues for the security headers no source sends, reported against `filePath`. A header a
- * helmet option switches off is left to its disabled-option finding.
+ * Issues for the security headers no source sends. A header a PR removed is reported against
+ * the file it was removed from and marked as introduced by the change (a deletion has no added
+ * line for diff-aware mode to match); any other against `filePath`. A header a helmet option
+ * switches off is left to its disabled-option finding.
  */
 function findMissingHeaders(
   sources: ReadonlyArray<HeaderSource>,
   sentHeaders: ReadonlySet<string>,
   filePath: string | undefined,
+  changedPaths: ReadonlyArray<ChangedHeaderPath>,
 ): ReadonlyArray<AuditIssue> {
   const disabled = new Set(
     sources.flatMap((source) => source.disabledHeaders).map((header) => header.name),
   );
   return requiredHeaders
     .filter(({ name }) => !sentHeaders.has(name) && !disabled.has(name))
-    .map(({ name, severity, why }) => ({
-      severity,
-      message: `Missing security header: ${headerLabels[name] ?? name}`,
-      ...(filePath === undefined ? {} : { filePath }),
-      recommendation: `Send ${headerLabels[name] ?? name}: ${why}.`,
-    }));
+    .map(({ name, severity, why }) => {
+      const removedFrom = changedPaths.find((changed) => changed.removedHeaders.has(name))?.path;
+      const reportedPath = removedFrom ?? filePath;
+      return {
+        severity,
+        message: `Missing security header: ${headerLabels[name] ?? name}`,
+        ...(reportedPath === undefined ? {} : { filePath: reportedPath }),
+        ...(removedFrom === undefined ? {} : { isIntroducedByChange: true }),
+        recommendation: `Send ${headerLabels[name] ?? name}: ${why}.`,
+      };
+    });
 }
 
 async function collectSources(context: AuditContext): Promise<ReadonlyArray<HeaderSource>> {
@@ -291,28 +345,61 @@ async function collectSources(context: AuditContext): Promise<ReadonlyArray<Head
   return sources;
 }
 
+/** The security headers whose configuration the removed lines of a file's diff mention. */
+function findRemovedHeaders(diffSection: string): ReadonlySet<string> {
+  const removedLines = diffSection
+    .split('\n')
+    .filter((line) => line.startsWith('-') && !line.startsWith('---'))
+    .map((line) => line.toLowerCase());
+  if (removedLines.some((line) => line.includes('helmet'))) return new Set(removableHeaderNames);
+  return new Set(
+    removableHeaderNames.filter((name) => removedLines.some((line) => line.includes(name))),
+  );
+}
+
+/** The per-file sections of a unified diff, keyed by absolute post-image path. */
+function splitDiffByFile(diffText: string, gitRoot: string): ReadonlyMap<string, string> {
+  const sections = new Map<string, string>();
+  for (const section of diffText.split(/^(?=diff --git )/mu)) {
+    const header = section.split('\n', 1)[0] ?? '';
+    const filePath = parseDiffHeaderPath(header);
+    if (filePath !== undefined) sections.set(path.resolve(gitRoot, filePath), section);
+  }
+  return sections;
+}
+
 /**
- * The header configuration files a PR changes (project-relative): every changed hosting,
- * Next.js or nginx config, and code files that still set headers or had header code removed.
+ * The header configuration files a PR changes: every changed Next.js, Vercel, Netlify or
+ * `_headers` config, and nginx or code files that still set headers or whose diff removes
+ * header configuration. One whole-PR diff is read, only when such a file needs it.
  */
 async function findChangedHeaderPaths(
   context: AuditContext,
   sources: ReadonlyArray<HeaderSource>,
-): Promise<ReadonlyArray<string>> {
+): Promise<ReadonlyArray<ChangedHeaderPath>> {
   const sourcePaths = new Set(
     sources.map((source) => toRelativePosixPath(source.filePath, context.projectRoot)),
   );
-  const changed: Array<string> = [];
-  for (const changedPath of await context.getChangedFiles()) {
-    const relativePath = toRelativePosixPath(changedPath, context.projectRoot);
+  const changedFiles = await context.getChangedFiles();
+  const candidates = changedFiles
+    .map((changedPath) => ({
+      absolutePath: path.resolve(context.projectRoot, changedPath),
+      relativePath: toRelativePosixPath(changedPath, context.projectRoot),
+    }))
+    .filter(({ relativePath }) => headerSourceKindOfPath(relativePath) !== undefined);
+  if (candidates.length === 0) return [];
+  const diffSections = splitDiffByFile(
+    await context.getDiff(),
+    context.monorepoRoot ?? context.projectRoot,
+  );
+  const changed: Array<ChangedHeaderPath> = [];
+  for (const { absolutePath, relativePath } of candidates) {
     const kind = headerSourceKindOfPath(relativePath);
-    if (kind === undefined) continue;
-    if (kind !== 'code' || sourcePaths.has(relativePath)) {
-      changed.push(relativePath);
-      continue;
+    const removedHeaders = findRemovedHeaders(diffSections.get(absolutePath) ?? '');
+    const isAlwaysRelevant = kind !== 'code' && kind !== 'nginx';
+    if (isAlwaysRelevant || sourcePaths.has(relativePath) || removedHeaders.size > 0) {
+      changed.push({ path: relativePath, removedHeaders });
     }
-    const diff = await context.getDiff(changedPath);
-    if (removedHeaderCodePattern.test(diff)) changed.push(relativePath);
   }
   return changed;
 }
@@ -324,24 +411,26 @@ async function findChangedHeaderPaths(
 function attributionPath(
   context: AuditContext,
   sources: ReadonlyArray<HeaderSource>,
-  changedPaths: ReadonlyArray<string>,
+  changedPaths: ReadonlyArray<ChangedHeaderPath>,
 ): string | undefined {
-  const changed = new Set(changedPaths);
+  const changed = new Set(changedPaths.map((changedPath) => changedPath.path));
   const changedSource = sources.find((source) =>
     changed.has(toRelativePosixPath(source.filePath, context.projectRoot)),
   );
-  return changedSource?.filePath ?? changedPaths[0] ?? sources[0]?.filePath;
+  return changedSource?.filePath ?? changedPaths[0]?.path ?? sources[0]?.filePath;
 }
 
 /**
  * A Next.js or Fastify project that sets no security headers anywhere. Express without
  * helmet is already reported by `auth-security`. An installed `@fastify/helmet` that is
- * never registered sends nothing, so the dependency alone does not count.
+ * never registered sends nothing, so the dependency alone does not count. Only runtime
+ * `dependencies` count: a plugin or library with `next` as a peer or dev dependency is not a
+ * deployed app.
  */
 async function findUnconfiguredFramework(context: AuditContext): Promise<AuditIssue | undefined> {
   const packageJson = await readPackageJson(context);
   if (packageJson === undefined) return undefined;
-  const dependencies = new Set(getAllDependencyNames(packageJson));
+  const dependencies = new Set(Object.keys(packageJson.dependencies ?? {}));
   if (dependencies.has('next')) {
     const nextConfig = context.files.find(
       (filePath) => headerSourceKindOfPath(filePath) === 'next-config',
@@ -380,6 +469,18 @@ export class SecurityHeadersAspect implements AuditAspect {
       return this.result(100, 'No security header configuration changes in this PR.', '', []);
     }
 
+    if (sources.length === 0 && changedPaths.some((changed) => changed.removedHeaders.size > 0)) {
+      // The PR removed the last header source: every header it configured is now missing.
+      const issues = findMissingHeaders(sources, new Set(), changedPaths[0]?.path, changedPaths);
+      const penalty = issues.reduce((total, issue) => total + severityPenalty[issue.severity], 0);
+      return this.result(
+        Math.max(0, 100 - penalty),
+        `Found ${issues.length.toString()} security header issue(s).`,
+        'This PR removes the last security header configuration.',
+        issues,
+      );
+    }
+
     if (sources.length === 0) {
       const issue = await findUnconfiguredFramework(context);
       return this.result(
@@ -396,7 +497,12 @@ export class SecurityHeadersAspect implements AuditAspect {
     const issues = [
       ...findDisabledHelmetHeaders(sources, sentHeaders),
       ...analyzeHeaderValues(sources.flatMap((source) => source.headers)),
-      ...findMissingHeaders(sources, sentHeaders, attributionPath(context, sources, changedPaths)),
+      ...findMissingHeaders(
+        sources,
+        sentHeaders,
+        attributionPath(context, sources, changedPaths),
+        changedPaths,
+      ),
     ];
     const penalty = issues.reduce((total, issue) => total + severityPenalty[issue.severity], 0);
     const details = sources
