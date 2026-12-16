@@ -53,6 +53,10 @@ describe('isFastModeEligible', () => {
     ).toBe(false);
   });
 
+  it('rejects an aspect that needs the whole project, not just the staged files', () => {
+    expect(isFastModeEligible(buildAspect({ id: 'security-headers' as AspectId }))).toBe(false);
+  });
+
   it('rejects an aspect that requires AI', () => {
     const aspect = buildAspect({
       create: (): AuditAspect => ({

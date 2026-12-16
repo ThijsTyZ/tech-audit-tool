@@ -12,6 +12,7 @@ export interface ConfiguredHeader {
   readonly name: string;
   readonly value: string | undefined;
   readonly filePath: string;
+  /** The line of the value (or of the directive that governs scripts), else of the name. */
   readonly line: number | undefined;
 }
 
@@ -35,8 +36,21 @@ export const strictTransportSecurity = 'strict-transport-security';
 export const xFrameOptions = 'x-frame-options';
 export const referrerPolicy = 'referrer-policy';
 
-const codeExtensions: ReadonlyArray<string> = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'];
+const codeExtensions: ReadonlyArray<string> = [
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.mts',
+  '.cts',
+];
 const nextConfigPattern = /(?:^|\/)next\.config\.(?:js|mjs|cjs|ts|mts)$/u;
+/** Server setup such as helmet registration often lives in a config directory. */
+const includedConfigDirectories: ReadonlyArray<string> = ['config', 'configs'];
+/** Hosting configurations that stay a source even when they set no headers. */
+const hostingKinds: ReadonlySet<HeaderSourceKind> = new Set(['vercel', 'netlify', 'headers-file']);
 
 /** The headers helmet sets by default, keyed by the option that switches each one off. */
 const helmetDefaultHeaders: ReadonlyArray<{
@@ -49,12 +63,47 @@ const helmetDefaultHeaders: ReadonlyArray<{
   { name: referrerPolicy, options: ['referrerPolicy'] },
 ];
 
+/** The CSP directives helmet sends unless `useDefaults: false`. */
+const helmetDefaultDirectives: ReadonlyArray<readonly [string, string]> = [
+  ['default-src', "'self'"],
+  ['base-uri', "'self'"],
+  ['font-src', "'self' https: data:"],
+  ['form-action', "'self'"],
+  ['frame-ancestors', "'self'"],
+  ['img-src', "'self' data:"],
+  ['object-src', "'none'"],
+  ['script-src', "'self'"],
+  ['script-src-attr', "'none'"],
+  ['style-src', "'self' https: 'unsafe-inline'"],
+  ['upgrade-insecure-requests', ''],
+];
+
+const simpleEscapes: Readonly<Record<string, string>> = {
+  n: '\n',
+  t: '\t',
+  r: '\r',
+  b: '\b',
+  f: '\f',
+  v: '\v',
+  '0': '\0',
+};
+
+const quoteCharacters: ReadonlySet<string> = new Set(["'", '"', '`']);
+
+function isQuote(character: string | undefined): boolean {
+  return character !== undefined && quoteCharacters.has(character);
+}
+
 function lineAt(content: string, offset: number): number {
   let line = 1;
   for (let index = 0; index < offset && index < content.length; index += 1) {
     if (content[index] === '\n') line += 1;
   }
   return line;
+}
+
+function splitLines(content: string): ReadonlyArray<string> {
+  return content.split(/\r?\n/u);
 }
 
 function toPosix(filePath: string): string {
@@ -72,62 +121,231 @@ export function headerSourceKindOfPath(filePath: string): HeaderSourceKind | und
   if (baseName.endsWith('.conf')) return 'nginx';
   if (
     codeExtensions.some((extension) => baseName.endsWith(extension)) &&
-    fileFilters.isSourceFile(filePath)
+    fileFilters.isSourceFile(filePath, includedConfigDirectories)
   ) {
     return 'code';
   }
   return undefined;
 }
 
-/** A JavaScript string or template literal starting at `start` (the quote), unescaped. */
-function readStringLiteral(content: string, start: number): string | undefined {
+interface StringLiteral {
+  /** The unescaped text; undefined for a template literal with an interpolation. */
+  readonly value: string | undefined;
+  readonly start: number;
+  /** The offset just past the closing quote. */
+  readonly end: number;
+}
+
+/** A JavaScript escape sequence at `index` (the backslash): its text and length. */
+function readEscape(content: string, index: number): { text: string; length: number } {
+  const next = content[index + 1] ?? '';
+  if (next === '\n') return { text: '', length: 2 };
+  if (next === '\r') return { text: '', length: content[index + 2] === '\n' ? 3 : 2 };
+  const simple = simpleEscapes[next];
+  if (simple !== undefined) return { text: simple, length: 2 };
+  const hex = /^x(?<code>[\da-f]{2})|^u(?<code4>[\da-f]{4})|^u\{(?<codePoint>[\da-f]+)\}/iu.exec(
+    content.slice(index + 1, index + 12),
+  );
+  const code = hex?.groups?.['code'] ?? hex?.groups?.['code4'] ?? hex?.groups?.['codePoint'];
+  if (hex !== null && code !== undefined) {
+    return { text: String.fromCodePoint(Number.parseInt(code, 16)), length: 1 + hex[0].length };
+  }
+  return { text: next, length: 2 };
+}
+
+/** The offset just past the quote that closes the plain string opened at `start`. */
+function skipQuoted(content: string, start: number): number {
   const quote = content[start];
-  if (quote !== "'" && quote !== '"' && quote !== '`') return undefined;
-  let value = '';
+  let index = start + 1;
+  while (index < content.length && content[index] !== quote) {
+    index += content[index] === '\\' ? 2 : 1;
+  }
+  return index + 1;
+}
+
+/**
+ * The offset just past the `}` that closes a template interpolation opened before `start`.
+ * Strings inside it are skipped as plain quoted text.
+ */
+function skipInterpolation(content: string, start: number): number {
+  let depth = 1;
+  let index = start;
+  while (index < content.length && depth > 0) {
+    const character = content[index];
+    if (isQuote(character)) {
+      index = skipQuoted(content, index);
+      continue;
+    }
+    if (character === '{') depth += 1;
+    if (character === '}') depth -= 1;
+    index += 1;
+  }
+  return index;
+}
+
+/** The JavaScript string or template literal whose opening quote is at `start`. */
+function readStringLiteral(content: string, start: number): StringLiteral | undefined {
+  const quote = content[start];
+  if (quote === undefined || !isQuote(quote)) return undefined;
+  let value: string | undefined = '';
   let index = start + 1;
   while (index < content.length) {
     const character = content[index];
     if (character === '\\') {
-      value += content[index + 1] ?? '';
-      index += 2;
+      const escape = readEscape(content, index);
+      if (value !== undefined) value += escape.text;
+      index += escape.length;
       continue;
     }
-    if (character === quote) return value;
+    if (character === quote) return { value, start, end: index + 1 };
     // A template literal with an interpolation is not a constant.
-    if (quote === '`' && character === '$' && content[index + 1] === '{') return undefined;
-    value += character ?? '';
+    if (quote === '`' && character === '$' && content[index + 1] === '{') {
+      value = undefined;
+      index = skipInterpolation(content, index + 2);
+      continue;
+    }
+    if (value !== undefined) value += character ?? '';
     index += 1;
   }
   return undefined;
 }
 
-/** The first string literal in `content` that looks like a CSP (has a script or default source). */
-function findContentSecurityPolicyLiteral(content: string): string | undefined {
-  for (const match of content.matchAll(/['"`]/gu)) {
-    const literal = readStringLiteral(content, match.index);
-    if (literal !== undefined && /\b(?:default|script)-src\b/u.test(literal)) return literal;
+function lineCommentEnd(content: string, start: number): number {
+  const newline = content.indexOf('\n', start);
+  return newline === -1 ? content.length : newline;
+}
+
+function blockCommentEnd(content: string, start: number): number {
+  const close = content.indexOf('*/', start + 2);
+  return close === -1 ? content.length : close + 2;
+}
+
+/** `content` with every comment replaced by spaces (newlines kept), so offsets stay valid. */
+function blankComments(content: string): string {
+  let result = '';
+  let index = 0;
+  while (index < content.length) {
+    const character = content[index] ?? '';
+    const next = content[index + 1];
+    if (isQuote(character)) {
+      const end = readStringLiteral(content, index)?.end ?? content.length;
+      result += content.slice(index, end);
+      index = end;
+    } else if (character === '/' && (next === '/' || next === '*')) {
+      const end = next === '/' ? lineCommentEnd(content, index) : blockCommentEnd(content, index);
+      result += content.slice(index, end).replaceAll(/[^\n]/gu, ' ');
+      index = end;
+    } else {
+      result += character;
+      index += 1;
+    }
+  }
+  return result;
+}
+
+function* stringLiterals(code: string): Generator<StringLiteral> {
+  let index = 0;
+  while (index < code.length) {
+    const character = code[index];
+    if (isQuote(character)) {
+      const literal = readStringLiteral(code, index);
+      if (literal === undefined) return;
+      yield literal;
+      index = literal.end;
+    } else {
+      index += 1;
+    }
+  }
+}
+
+/**
+ * Whether the expression ends after the literal ending at `end` (no `+` concatenation or
+ * `.join`), allowing a trailing `.trim()`/`.replace(...)` that only normalizes whitespace.
+ */
+function endsExpression(code: string, end: number): boolean {
+  const rest = code.slice(end).trimStart();
+  if (rest === '' || /^[,;)}\]]/u.test(rest)) return true;
+  return /^\.(?:trim|replace|replaceAll)\(/u.test(rest);
+}
+
+/** The string literal assigned to a variable that looks like a CSP (has a script or default source). */
+function findContentSecurityPolicyLiteral(code: string): StringLiteral | undefined {
+  for (const literal of stringLiterals(code)) {
+    if (literal.value === undefined || !/\b(?:default|script)-src\b/u.test(literal.value)) {
+      continue;
+    }
+    const isAssigned = code.slice(0, literal.start).trimEnd().endsWith('=');
+    if (isAssigned && endsExpression(code, literal.end)) return literal;
   }
   return undefined;
 }
 
 /**
- * Header entries in a Next.js config: the key/value objects returned from its headers
- * function. A CSP value built in a variable falls back to the CSP-like literal in the file.
+ * The header value written at `offset`: a complete string literal, or — for a CSP held in a
+ * variable — the CSP literal assigned in the file. Any other expression, such as a
+ * concatenation or a function call, is left unknown rather than read as a partial policy.
+ */
+function readHeaderValue(
+  code: string,
+  offset: number,
+  name: string,
+): { value: string | undefined; offset: number | undefined } {
+  const literal = readStringLiteral(code, offset);
+  if (literal !== undefined) {
+    const isComplete = literal.value !== undefined && endsExpression(code, literal.end);
+    return isComplete ? { value: literal.value, offset } : { value: undefined, offset };
+  }
+  if (name === contentSecurityPolicy && /^[A-Za-z_$]/u.test(code.slice(offset, offset + 1))) {
+    const fallback = findContentSecurityPolicyLiteral(code);
+    if (fallback !== undefined) return { value: fallback.value, offset: fallback.start };
+  }
+  return { value: undefined, offset: undefined };
+}
+
+/** The offset of the `close` that matches the `open` just before `start`, skipping strings. */
+function findClosing(code: string, start: number, open: string, close: string): number {
+  let depth = 0;
+  let index = start;
+  while (index < code.length) {
+    const character = code[index];
+    if (isQuote(character)) {
+      index = readStringLiteral(code, index)?.end ?? code.length;
+      continue;
+    }
+    if (character === open) depth += 1;
+    if (character === close) {
+      if (depth === 0) return index;
+      depth -= 1;
+    }
+    index += 1;
+  }
+  return code.length;
+}
+
+/**
+ * Header entries in a Next.js config: the `{ key, value }` objects (in either order) returned
+ * from its headers function, outside comments. A CSP value held in a variable is read from
+ * the CSP literal assigned in the file.
  */
 function parseNextConfig(filePath: string, content: string): ReadonlyArray<ConfiguredHeader> {
+  const code = blankComments(content);
   const headers: Array<ConfiguredHeader> = [];
-  for (const match of content.matchAll(/\bkey\s*:\s*(?<quote>['"`])(?<name>[\w-]+)\k<quote>/gu)) {
+  for (const match of code.matchAll(/\bkey\s*:\s*(?<quote>['"`])(?<name>[\w-]+)\k<quote>/gu)) {
     const name = (match.groups?.['name'] ?? '').toLowerCase();
-    const rest = content.slice(match.index + match[0].length, match.index + match[0].length + 400);
-    const valueMatch = /^\s*,\s*value\s*:\s*/u.exec(rest);
-    let value =
+    const objectStart = code.lastIndexOf('{', match.index) + 1;
+    const objectEnd = findClosing(code, objectStart, '{', '}');
+    const objectText = code.slice(objectStart, objectEnd);
+    const valueMatch = /(?:^|[,{\s])value\s*:\s*/u.exec(objectText);
+    const value =
       valueMatch === null
-        ? undefined
-        : readStringLiteral(content, match.index + match[0].length + valueMatch[0].length);
-    if (value === undefined && name === contentSecurityPolicy) {
-      value = findContentSecurityPolicyLiteral(content);
-    }
-    headers.push({ name, value, filePath, line: lineAt(content, match.index) });
+        ? { value: undefined, offset: undefined }
+        : readHeaderValue(code, objectStart + valueMatch.index + valueMatch[0].length, name);
+    headers.push({
+      name,
+      value: value.value,
+      filePath,
+      line: lineAt(content, value.offset ?? match.index),
+    });
   }
   return headers;
 }
@@ -164,33 +382,74 @@ function parseVercelConfig(filePath: string, content: string): ReadonlyArray<Con
   for (const route of config.routes ?? []) {
     pairs.push(...Object.entries(route.headers ?? {}));
   }
-  return pairs.map(([name, value]) => ({
-    name: name.toLowerCase(),
-    value: typeof value === 'string' ? value : undefined,
-    filePath,
-    line: lineOfText(content, `"${name}"`),
-  }));
+  return pairs.map(([name, value]) => {
+    const stringValue = typeof value === 'string' ? value : undefined;
+    const valueLine =
+      stringValue === undefined ? undefined : lineOfText(content, JSON.stringify(stringValue));
+    return {
+      name: name.toLowerCase(),
+      value: stringValue,
+      filePath,
+      line: valueLine ?? lineOfText(content, JSON.stringify(name)),
+    };
+  });
 }
 
-/** The name/value lines inside the headers.values tables of a netlify.toml. */
+/** A TOML string value starting `rest` (basic, literal or multi-line), or undefined. */
+function readTomlString(
+  lines: ReadonlyArray<string>,
+  lineIndex: number,
+  rest: string,
+): { value: string; lastLine: number } | undefined {
+  const delimiter = ['"""', "'''"].find((candidate) => rest.startsWith(candidate));
+  if (delimiter !== undefined) {
+    const parts: Array<string> = [];
+    let current = rest.slice(3);
+    for (let index = lineIndex; index < lines.length; index += 1) {
+      const closing = current.indexOf(delimiter);
+      if (closing !== -1) {
+        parts.push(current.slice(0, closing));
+        return { value: parts.join('\n').trim(), lastLine: index };
+      }
+      parts.push(current);
+      current = lines[index + 1] ?? '';
+    }
+    return undefined;
+  }
+  if (rest.startsWith("'")) {
+    const closing = rest.indexOf("'", 1);
+    return closing === -1 ? undefined : { value: rest.slice(1, closing), lastLine: lineIndex };
+  }
+  const literal = readStringLiteral(rest, 0);
+  return rest.startsWith('"') && literal?.value !== undefined
+    ? { value: literal.value, lastLine: lineIndex }
+    : undefined;
+}
+
+/** The name/value entries inside the headers.values tables of a netlify.toml. */
 function parseNetlifyToml(filePath: string, content: string): ReadonlyArray<ConfiguredHeader> {
   const headers: Array<ConfiguredHeader> = [];
+  const lines = splitLines(content);
   let isInsideValues = false;
-  for (const [index, rawLine] of content.split('\n').entries()) {
-    const line = rawLine.trim();
+  let index = 0;
+  while (index < lines.length) {
+    const line = (lines[index] ?? '').trim();
+    const lineIndex = index;
+    index += 1;
     if (line.startsWith('[')) {
-      isInsideValues = line === '[headers.values]';
+      isInsideValues = /^\[\s*headers\.values\s*\]/u.test(line);
       continue;
     }
-    if (!isInsideValues) continue;
-    const entry = /^"?(?<name>[\w-]+)"?\s*=\s*(?<quote>["'])(?<value>.*)\k<quote>$/u.exec(line);
-    if (entry?.groups === undefined) continue;
-    headers.push({
-      name: (entry.groups['name'] ?? '').toLowerCase(),
-      value: entry.groups['value'],
-      filePath,
-      line: index + 1,
-    });
+    const separator = line.indexOf('=');
+    if (!isInsideValues || separator === -1) continue;
+    const key = /^"(?<name>[^"]+)"$|^'(?<quotedName>[^']+)'$|^(?<bareName>[\w-]+)$/u.exec(
+      line.slice(0, separator).trim(),
+    )?.groups;
+    if (key === undefined) continue;
+    const name = key['name'] ?? key['quotedName'] ?? key['bareName'] ?? '';
+    const value = readTomlString(lines, lineIndex, line.slice(separator + 1).trimStart());
+    headers.push({ name: name.toLowerCase(), value: value?.value, filePath, line: lineIndex + 1 });
+    if (value !== undefined) index = value.lastLine + 1;
   }
   return headers;
 }
@@ -198,8 +457,7 @@ function parseNetlifyToml(filePath: string, content: string): ReadonlyArray<Conf
 /** Indented `Name: value` lines under a path in a Netlify / Cloudflare Pages `_headers` file. */
 function parseHeadersFile(filePath: string, content: string): ReadonlyArray<ConfiguredHeader> {
   const headers: Array<ConfiguredHeader> = [];
-  for (const [index, line] of content.split('\n').entries()) {
-    if (!/^\s/u.test(line)) continue;
+  for (const [index, line] of splitLines(content).entries()) {
     const entry = /^\s+(?<name>[\w-]+):(?<value>.*)$/u.exec(line);
     if (entry?.groups === undefined) continue;
     headers.push({
@@ -212,19 +470,29 @@ function parseHeadersFile(filePath: string, content: string): ReadonlyArray<Conf
   return headers;
 }
 
-/** The add_header directives of an nginx config, with their (unquoted) values. */
+/**
+ * The value of an nginx `add_header`, unquoted; undefined when it uses a variable or a quoted
+ * value continues past the line, since neither is a literal that can be analyzed.
+ */
+function nginxLiteralValue(rawValue: string): string | undefined {
+  const quote = rawValue[0];
+  const isQuoted = quote === '"' || quote === "'";
+  if (isQuoted && (rawValue.length < 2 || !rawValue.endsWith(quote))) return undefined;
+  const value = isQuoted ? rawValue.slice(1, -1) : rawValue;
+  return value.includes('$') ? undefined : value;
+}
+
+/** The add_header directives of an nginx config. */
 function parseNginxConfig(filePath: string, content: string): ReadonlyArray<ConfiguredHeader> {
   const headers: Array<ConfiguredHeader> = [];
-  for (const [index, line] of content.split('\n').entries()) {
+  for (const [index, line] of splitLines(content).entries()) {
     const code = line.split('#', 1)[0] ?? '';
-    const directive = /\badd_header\s+(?<name>[\w-]+)\s+(?<value>"[^"]*"|'[^']*'|[^\s;]+)/u.exec(
-      code,
-    );
+    const directive =
+      /\badd_header\s+(?<name>[\w-]+)\s+(?<value>"[^"]*"|'[^']*'|["'].*|[^\s;]+)/u.exec(code);
     if (directive?.groups === undefined) continue;
-    const value = directive.groups['value'] ?? '';
     headers.push({
       name: (directive.groups['name'] ?? '').toLowerCase(),
-      value: /^["']/u.test(value) ? value.slice(1, -1) : value,
+      value: nginxLiteralValue((directive.groups['value'] ?? '').trim()),
       filePath,
       line: index + 1,
     });
@@ -236,126 +504,273 @@ function toKebabCase(name: string): string {
   return name.replaceAll(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`);
 }
 
+/** The text of a helmet call's arguments, with its offset in the file. */
+interface HelmetCall {
+  readonly start: number;
+  readonly text: string;
+}
+
 /**
- * The CSP helmet sends for a configured contentSecurityPolicy, built from the source lists
- * (string literals only) of the directives written out in the file, such as scriptSrc.
+ * The calls that apply helmet: `helmet(...)` (by the imported binding) and
+ * `fastify.register(fastifyHelmet, ...)` / `register(import('@fastify/helmet'), ...)`.
+ * An import alone, a type-only import or a single helper such as `helmet.hsts()` is not one.
  */
-function readHelmetDirectives(content: string): { value: string; line: number } | undefined {
-  const directives: Array<string> = [];
-  let firstLine: number | undefined;
-  const directivePattern =
-    /(?<name>\b[a-z]+Src\b|['"][a-z-]+-src['"])\s*:\s*\[(?<sources>[^\]]*)\]/gu;
-  for (const match of content.matchAll(directivePattern)) {
-    const name = toKebabCase((match.groups?.['name'] ?? '').replaceAll(/['"]/gu, ''));
-    const sources = [...(match.groups?.['sources'] ?? '').matchAll(/(["'`])(.*?)\1/gu)].map(
-      (source) => source[2] ?? '',
-    );
-    directives.push([name, ...sources].join(' '));
-    firstLine ??= lineAt(content, match.index);
+function findHelmetCalls(code: string): ReadonlyArray<HelmetCall> {
+  const bindings = [
+    ...[...code.matchAll(/\bfrom\s+['"](?:helmet|@fastify\/helmet)['"]/gu)].map((match) =>
+      /^import\s+(?!type\b)(?<name>[A-Za-z_$][\w$]*)/u.exec(
+        code.slice(code.lastIndexOf('import', match.index)),
+      ),
+    ),
+    ...code.matchAll(
+      /\b(?:const|let|var)\s+(?<name>[A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"](?:helmet|@fastify\/helmet)['"]\s*\)/gu,
+    ),
+  ]
+    .map((match) => match?.groups?.['name'])
+    .filter((name) => name !== undefined)
+    .map((name) => name.replaceAll('$', String.raw`\$`));
+  const callees = [
+    ...bindings.map((name) => String.raw`(?<![.\w$])${name}\s*\(`),
+    ...bindings.map((name) => String.raw`\bregister\(\s*${name}\b`),
+    String.raw`\bregister\(\s*(?:await\s+)?(?:import|require)\(\s*['"]@fastify\/helmet['"]\s*\)`,
+  ];
+  const calls: Array<HelmetCall> = [];
+  for (const callee of callees) {
+    for (const match of code.matchAll(new RegExp(callee, 'gu'))) {
+      const argumentsStart = code.indexOf('(', match.index) + 1;
+      const argumentsEnd = findClosing(code, argumentsStart, '(', ')');
+      calls.push({ start: argumentsStart, text: code.slice(argumentsStart, argumentsEnd) });
+    }
   }
-  return firstLine === undefined ? undefined : { value: directives.join('; '), line: firstLine };
+  return calls;
 }
 
-function isHelmetFile(content: string): boolean {
-  return /(?:from\s+|require\(\s*)['"](?:helmet|@fastify\/helmet)['"]/u.test(content);
+/** A written helmet CSP directive: its kebab-case name, sources (null removes it) and line. */
+interface HelmetDirective {
+  readonly name: string;
+  readonly sources: ReadonlyArray<string> | undefined;
+  readonly line: number;
+}
+
+/** A CSP directive name such as `scriptSrc`, `'script-src-elem'` or `frameAncestors`. */
+function isDirectiveName(kebabName: string): boolean {
+  return /-(?:src|src-elem|src-attr|ancestors)$/u.test(kebabName);
+}
+
+/** The identifier (letters, digits, `_`, `$`, `-`) that `text` ends with. */
+function trailingIdentifier(text: string): string {
+  let start = text.length;
+  while (start > 0 && /[\w$-]/u.test(text[start - 1] ?? '')) start -= 1;
+  return text.slice(start);
+}
+
+function readHelmetDirectives(content: string, call: HelmetCall): ReadonlyArray<HelmetDirective> {
+  const directives: Array<HelmetDirective> = [];
+  for (const match of call.text.matchAll(/:/gu)) {
+    const key = call.text.slice(0, match.index).trimEnd().replace(/['"]$/u, '');
+    const name = toKebabCase(trailingIdentifier(key));
+    if (!isDirectiveName(name)) continue;
+    const afterColon = match.index + 1;
+    const valueStart =
+      afterColon +
+      (call.text.slice(afterColon).length - call.text.slice(afterColon).trimStart().length);
+    const line = lineAt(content, call.start + match.index);
+    if (call.text.startsWith('null', valueStart)) {
+      directives.push({ name, sources: undefined, line });
+    } else if (call.text[valueStart] === '[') {
+      const list = call.text.slice(valueStart + 1, call.text.indexOf(']', valueStart));
+      const sources = [...list.matchAll(/(["'`])(.*?)\1/gu)].map((source) => source[2] ?? '');
+      directives.push({ name, sources, line });
+    }
+  }
+  return directives;
 }
 
 /**
- * The headers `helmet()` / `@fastify/helmet` sets: all four by default, minus the ones an
- * option such as `frameguard: false` switches off. A configured CSP is read from its directives.
+ * The CSP helmet sends: its default directives (unless `useDefaults: false`) overridden by
+ * the ones written out, such as `scriptSrc`. The line is the directive that governs scripts.
  */
-function parseHelmetUsage(filePath: string, content: string): HeaderSource {
+function buildHelmetPolicy(
+  content: string,
+  calls: ReadonlyArray<HelmetCall>,
+): { value: string; line: number | undefined } {
+  const usesDefaults = !calls.some((call) => /\buseDefaults\s*:\s*false\b/u.test(call.text));
+  const directives = new Map<string, string>(usesDefaults ? helmetDefaultDirectives : []);
+  const written = calls.flatMap((call) => readHelmetDirectives(content, call));
+  for (const directive of written) {
+    if (directive.sources === undefined) directives.delete(directive.name);
+    else directives.set(directive.name, directive.sources.join(' '));
+  }
+  const governing =
+    written.find((directive) => directive.name === 'script-src') ??
+    written.find((directive) => directive.name === 'default-src') ??
+    written[0];
+  return {
+    value: [...directives].map(([name, sources]) => `${name} ${sources}`.trim()).join('; '),
+    line: governing?.line,
+  };
+}
+
+/** A literal `maxAge` in helmet's `strictTransportSecurity` / `hsts` options. */
+function readHelmetHsts(
+  content: string,
+  calls: ReadonlyArray<HelmetCall>,
+): { value: string; line: number } | undefined {
+  for (const call of calls) {
+    const options = /\b(?:strictTransportSecurity|hsts)\s*:\s*\{(?<body>[^}]*)\}/u.exec(call.text);
+    const body = options?.groups?.['body'];
+    if (options === null || body === undefined) continue;
+    const maxAge = /\bmaxAge\s*:\s*(?<seconds>[\d_]+)/u.exec(body);
+    const seconds = maxAge?.groups?.['seconds'];
+    if (maxAge === null || seconds === undefined) continue;
+    const bodyStart = options.index + options[0].indexOf('{') + 1;
+    return {
+      value: `max-age=${seconds.replaceAll('_', '')}`,
+      line: lineAt(content, call.start + bodyStart + maxAge.index),
+    };
+  }
+  return undefined;
+}
+
+function findDisablingOption(
+  content: string,
+  calls: ReadonlyArray<HelmetCall>,
+  options: ReadonlyArray<string>,
+): { option: string; line: number } | undefined {
+  for (const call of calls) {
+    for (const option of options) {
+      const match = new RegExp(String.raw`\b${option}\s*:\s*false\b`, 'u').exec(call.text);
+      if (match !== null) return { option, line: lineAt(content, call.start + match.index) };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The headers applied `helmet()` / `@fastify/helmet` sets: all four by default, minus the ones
+ * an option such as `frameguard: false` switches off, with the configured CSP and HSTS.
+ */
+function parseHelmetUsage(
+  filePath: string,
+  content: string,
+  calls: ReadonlyArray<HelmetCall>,
+): { headers: Array<ConfiguredHeader>; disabledHeaders: Array<DisabledHelmetHeader> } {
   const headers: Array<ConfiguredHeader> = [];
   const disabledHeaders: Array<DisabledHelmetHeader> = [];
   for (const header of helmetDefaultHeaders) {
-    const disabling = header.options
-      .map((option) => ({
-        option,
-        match: new RegExp(String.raw`\b${option}\s*:\s*false\b`, 'u').exec(content),
-      }))
-      .find((candidate) => candidate.match !== null);
-    if (disabling?.match === undefined || disabling.match === null) {
-      headers.push({ name: header.name, value: undefined, filePath, line: undefined });
+    const disabling = findDisablingOption(content, calls, header.options);
+    if (disabling !== undefined) {
+      disabledHeaders.push({ name: header.name, filePath, ...disabling });
+      continue;
+    }
+    if (header.name === contentSecurityPolicy) {
+      const policy = buildHelmetPolicy(content, calls);
+      headers.push({ name: header.name, value: policy.value, filePath, line: policy.line });
+    } else if (header.name === strictTransportSecurity) {
+      const hsts = readHelmetHsts(content, calls);
+      headers.push({ name: header.name, value: hsts?.value, filePath, line: hsts?.line });
     } else {
-      disabledHeaders.push({
-        name: header.name,
-        option: disabling.option,
-        filePath,
-        line: lineAt(content, disabling.match.index),
-      });
+      headers.push({ name: header.name, value: undefined, filePath, line: undefined });
     }
   }
-  const directives = readHelmetDirectives(content);
-  if (directives !== undefined) {
-    const index = headers.findIndex((header) => header.name === contentSecurityPolicy);
-    if (index !== -1) {
-      headers[index] = {
-        name: contentSecurityPolicy,
-        value: directives.value,
-        filePath,
-        line: directives.line,
-      };
-    }
-  }
-  return { kind: 'helmet', filePath, headers, disabledHeaders };
+  return { headers, disabledHeaders };
 }
 
 /**
- * Headers set directly in code: `res.setHeader('X-Frame-Options', 'DENY')`,
- * `response.headers.set('Content-Security-Policy', csp)`, `reply.header(...)`.
+ * Whether the callee before a header call's `(` writes a response header: `.setHeader`, or
+ * `set`/`append`/`header` on a response object (`res`, `response.headers`, `reply`, `ctx`, `c`).
  */
-function parseHeaderCalls(filePath: string, content: string): ReadonlyArray<ConfiguredHeader> {
+function isResponseHeaderCall(callee: string): boolean {
+  if (callee.endsWith('.setHeader')) return true;
+  const method = /\.(?:set|append|header)$/u.exec(callee);
+  if (method === null) return false;
+  const objectPath = callee.slice(0, method.index);
+  const receiver = trailingIdentifier(
+    objectPath.endsWith('.headers') ? objectPath.slice(0, -'.headers'.length) : objectPath,
+  );
+  return /^(?:res|response|reply|ctx|context|c)$|(?:Res|Response|Reply)$/u.test(receiver);
+}
+
+/**
+ * Response headers set directly in code: `res.setHeader('X-Frame-Options', 'DENY')`,
+ * `response.headers.set('Content-Security-Policy', csp)`, `reply.header(...)`. Request
+ * headers built with `new Headers()` for `fetch` are not response headers and are skipped.
+ */
+function parseHeaderCalls(
+  filePath: string,
+  content: string,
+  code: string,
+): ReadonlyArray<ConfiguredHeader> {
   const headers: Array<ConfiguredHeader> = [];
   const callPattern =
-    /\.(?:setHeader|set|header|append)\(\s*(?<quote>['"`])(?<name>(?:content-security-policy|strict-transport-security|x-frame-options|referrer-policy))\k<quote>\s*,\s*/giu;
-  for (const match of content.matchAll(callPattern)) {
+    /\(\s*(?<quote>['"`])(?<name>content-security-policy|strict-transport-security|x-frame-options|referrer-policy)\k<quote>\s*,\s*/giu;
+  for (const match of code.matchAll(callPattern)) {
+    if (!isResponseHeaderCall(code.slice(Math.max(0, match.index - 120), match.index))) continue;
     const name = (match.groups?.['name'] ?? '').toLowerCase();
-    let value = readStringLiteral(content, match.index + match[0].length);
-    if (value === undefined && name === contentSecurityPolicy) {
-      value = findContentSecurityPolicyLiteral(content);
-    }
-    headers.push({ name, value, filePath, line: lineAt(content, match.index) });
+    const value = readHeaderValue(code, match.index + match[0].length, name);
+    headers.push({
+      name,
+      value: value.value,
+      filePath,
+      line: lineAt(content, value.offset ?? match.index),
+    });
   }
   return headers;
 }
 
-function headersOnly(
+function parseCodeFile(filePath: string, content: string): HeaderSource | undefined {
+  const code = blankComments(content);
+  const headerCalls = parseHeaderCalls(filePath, content, code);
+  const helmetCalls = findHelmetCalls(code);
+  if (helmetCalls.length > 0) {
+    const helmet = parseHelmetUsage(filePath, content, helmetCalls);
+    return {
+      kind: 'helmet',
+      filePath,
+      headers: [...helmet.headers, ...headerCalls],
+      disabledHeaders: helmet.disabledHeaders,
+    };
+  }
+  return headerCalls.length === 0
+    ? undefined
+    : { kind: 'code', filePath, headers: headerCalls, disabledHeaders: [] };
+}
+
+function parseHeaders(
   kind: HeaderSourceKind,
   filePath: string,
-  headers: ReadonlyArray<ConfiguredHeader>,
-): HeaderSource | undefined {
-  return headers.length === 0 ? undefined : { kind, filePath, headers, disabledHeaders: [] };
+  content: string,
+): ReadonlyArray<ConfiguredHeader> {
+  switch (kind) {
+    case 'next-config': {
+      return parseNextConfig(filePath, content);
+    }
+    case 'vercel': {
+      return parseVercelConfig(filePath, content);
+    }
+    case 'netlify': {
+      return parseNetlifyToml(filePath, content);
+    }
+    case 'headers-file': {
+      return parseHeadersFile(filePath, content);
+    }
+    default: {
+      return parseNginxConfig(filePath, content);
+    }
+  }
 }
 
 /**
  * Reads the security-header configuration in one file, or undefined when it configures none.
- * A code file counts when it uses helmet or sets one of the security headers itself.
+ * A code file counts when it applies helmet or sets one of the security headers itself; a
+ * Vercel, Netlify or `_headers` configuration counts even without headers, since it shows
+ * where the project is hosted.
  */
 export function parseHeaderSource(filePath: string, content: string): HeaderSource | undefined {
   const kind = headerSourceKindOfPath(filePath);
-  switch (kind) {
-    case 'next-config': {
-      return headersOnly(kind, filePath, parseNextConfig(filePath, content));
-    }
-    case 'vercel': {
-      return headersOnly(kind, filePath, parseVercelConfig(filePath, content));
-    }
-    case 'netlify': {
-      return headersOnly(kind, filePath, parseNetlifyToml(filePath, content));
-    }
-    case 'headers-file': {
-      return headersOnly(kind, filePath, parseHeadersFile(filePath, content));
-    }
-    case 'nginx': {
-      return headersOnly(kind, filePath, parseNginxConfig(filePath, content));
-    }
-    case 'code':
-    case 'helmet': {
-      if (isHelmetFile(content)) return parseHelmetUsage(filePath, content);
-      return headersOnly('code', filePath, parseHeaderCalls(filePath, content));
-    }
-    default: {
-      return undefined;
-    }
-  }
+  if (kind === undefined) return undefined;
+  if (kind === 'code' || kind === 'helmet') return parseCodeFile(filePath, content);
+  const headers = parseHeaders(kind, filePath, content);
+  if (headers.length === 0 && !hostingKinds.has(kind)) return undefined;
+  return { kind, filePath, headers, disabledHeaders: [] };
 }
