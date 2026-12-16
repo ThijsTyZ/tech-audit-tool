@@ -1,6 +1,7 @@
 import path from 'node:path';
 
 import { fileFilters } from '../../utils/fileFilters';
+import { findRegularExpressionEnd, startsRegularExpression } from '../../utils/typeSafetyCounts';
 
 /** Where a project configures the HTTP response headers it sends. */
 export type HeaderSourceKind =
@@ -14,6 +15,8 @@ export interface ConfiguredHeader {
   readonly filePath: string;
   /** The line of the value (or of the directive that governs scripts), else of the name. */
   readonly line: number | undefined;
+  /** For a CSP written as separate directives (helmet): the line of each directive. */
+  readonly directiveLines?: ReadonlyMap<string, number>;
 }
 
 /** A header that helmet would set by default but the configuration switches off. */
@@ -49,6 +52,16 @@ const codeExtensions: ReadonlyArray<string> = [
 const nextConfigPattern = /(?:^|\/)next\.config\.(?:js|mjs|cjs|ts|mts)$/u;
 /** Server setup such as helmet registration often lives in a config directory. */
 const includedConfigDirectories: ReadonlyArray<string> = ['config', 'configs'];
+/** Directories whose configuration is test data, not what the project deploys. */
+const testDirectories: ReadonlySet<string> = new Set([
+  'test',
+  'tests',
+  '__tests__',
+  'fixtures',
+  '__fixtures__',
+  '__mocks__',
+  'e2e',
+]);
 /** Hosting configurations that stay a source even when they set no headers. */
 const hostingKinds: ReadonlySet<HeaderSourceKind> = new Set(['vercel', 'netlify', 'headers-file']);
 
@@ -114,6 +127,10 @@ function toPosix(filePath: string): string {
 export function headerSourceKindOfPath(filePath: string): HeaderSourceKind | undefined {
   const posixPath = toPosix(filePath);
   const baseName = path.posix.basename(posixPath);
+  const directories = posixPath.split('/').slice(0, -1);
+  if (directories.some((directory) => testDirectories.has(directory.toLowerCase()))) {
+    return undefined;
+  }
   if (nextConfigPattern.test(posixPath)) return 'next-config';
   if (baseName === 'vercel.json') return 'vercel';
   if (baseName === 'netlify.toml') return 'netlify';
@@ -235,6 +252,12 @@ function blankComments(content: string): string {
       const end = next === '/' ? lineCommentEnd(content, index) : blockCommentEnd(content, index);
       result += content.slice(index, end).replaceAll(/[^\n]/gu, ' ');
       index = end;
+    } else if (character === '/' && startsRegularExpression(result)) {
+      // A regular-expression literal is kept whole, so quotes inside it are not strings.
+      const lineEnd = lineCommentEnd(content, index);
+      const end = findRegularExpressionEnd(content.slice(0, lineEnd), index) ?? index + 1;
+      result += content.slice(index, end);
+      index = end;
     } else {
       result += character;
       index += 1;
@@ -259,45 +282,56 @@ function* stringLiterals(code: string): Generator<StringLiteral> {
 }
 
 /**
- * Whether the expression ends after the literal ending at `end` (no `+` concatenation or
- * `.join`), allowing a trailing `.trim()`/`.replace(...)` that only normalizes whitespace.
+ * Whether the expression ends after the operand ending at `end`: a delimiter, a line break
+ * before a new statement (automatic semicolon insertion), or a `.trim()` that keeps the
+ * policy. A concatenation, `.replace(...)` or any other continuation does not end it.
  */
 function endsExpression(code: string, end: number): boolean {
-  const rest = code.slice(end).trimStart();
-  if (rest === '' || /^[,;)}\]]/u.test(rest)) return true;
-  return /^\.(?:trim|replace|replaceAll)\(/u.test(rest);
+  let rest = code.slice(end);
+  while (rest.trimStart().startsWith('.trim()')) {
+    rest = rest.trimStart().slice('.trim()'.length);
+  }
+  const trimmed = rest.trimStart();
+  if (trimmed === '' || /^[,;)}\]]/u.test(trimmed)) return true;
+  const hasLineBreak = /^[ \t]*\r?\n/u.test(rest);
+  return hasLineBreak && !/^[-+*/%.?:&|^[(`<>=!]/u.test(trimmed);
 }
 
-/** The string literal assigned to a variable that looks like a CSP (has a script or default source). */
-function findContentSecurityPolicyLiteral(code: string): StringLiteral | undefined {
-  for (const literal of stringLiterals(code)) {
-    if (literal.value === undefined || !/\b(?:default|script)-src\b/u.test(literal.value)) {
-      continue;
-    }
-    const isAssigned = code.slice(0, literal.start).trimEnd().endsWith('=');
-    if (isAssigned && endsExpression(code, literal.end)) return literal;
-  }
-  return undefined;
+/** The string literal a `const`/`let`/`var` binding named `name` is initialized with. */
+function resolveBinding(code: string, name: string): StringLiteral | undefined {
+  const escapedName = name.replaceAll('$', String.raw`\$`);
+  const declaration = new RegExp(String.raw`\b(?:const|let|var)\s+${escapedName}\b`, 'u').exec(
+    code,
+  );
+  if (declaration === null) return undefined;
+  const afterName = code.slice(declaration.index + declaration[0].length);
+  const initializer = afterName.trimStart();
+  if (!initializer.startsWith('=') || initializer.startsWith('==')) return undefined;
+  const afterEquals = initializer.slice(1);
+  const literalStart =
+    code.length - afterEquals.length + (afterEquals.length - afterEquals.trimStart().length);
+  const literal = readStringLiteral(code, literalStart);
+  return literal?.value !== undefined && endsExpression(code, literal.end) ? literal : undefined;
 }
 
 /**
- * The header value written at `offset`: a complete string literal, or — for a CSP held in a
- * variable — the CSP literal assigned in the file. Any other expression, such as a
- * concatenation or a function call, is left unknown rather than read as a partial policy.
+ * The header value written at `offset`: a complete string literal, or a variable bound to one
+ * (optionally `.trim()`med). Any other expression, such as a concatenation, a function call
+ * or a conditional, is left unknown rather than read as a partial policy.
  */
 function readHeaderValue(
   code: string,
   offset: number,
-  name: string,
 ): { value: string | undefined; offset: number | undefined } {
   const literal = readStringLiteral(code, offset);
   if (literal !== undefined) {
     const isComplete = literal.value !== undefined && endsExpression(code, literal.end);
     return isComplete ? { value: literal.value, offset } : { value: undefined, offset };
   }
-  if (name === contentSecurityPolicy && /^[A-Za-z_$]/u.test(code.slice(offset, offset + 1))) {
-    const fallback = findContentSecurityPolicyLiteral(code);
-    if (fallback !== undefined) return { value: fallback.value, offset: fallback.start };
+  const identifier = /^[A-Za-z_$][\w$]*/u.exec(code.slice(offset))?.[0];
+  if (identifier !== undefined && endsExpression(code, offset + identifier.length)) {
+    const bound = resolveBinding(code, identifier);
+    if (bound !== undefined) return { value: bound.value, offset: bound.start };
   }
   return { value: undefined, offset: undefined };
 }
@@ -335,11 +369,13 @@ function parseNextConfig(filePath: string, content: string): ReadonlyArray<Confi
     const objectStart = code.lastIndexOf('{', match.index) + 1;
     const objectEnd = findClosing(code, objectStart, '{', '}');
     const objectText = code.slice(objectStart, objectEnd);
+    // `has`/`missing` conditions of redirects and rewrites match request headers.
+    if (/(?:^|[,{\s])type\s*:/u.test(objectText)) continue;
     const valueMatch = /(?:^|[,{\s])value\s*:\s*/u.exec(objectText);
     const value =
       valueMatch === null
         ? { value: undefined, offset: undefined }
-        : readHeaderValue(code, objectStart + valueMatch.index + valueMatch[0].length, name);
+        : readHeaderValue(code, objectStart + valueMatch.index + valueMatch[0].length);
     headers.push({
       name,
       value: value.value,
@@ -482,11 +518,23 @@ function nginxLiteralValue(rawValue: string): string | undefined {
   return value.includes('$') ? undefined : value;
 }
 
+/** An nginx line without its `#` comment; a `#` inside a quoted value is kept. */
+function stripNginxComment(line: string): string {
+  let quote: string | undefined;
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index];
+    if (quote === undefined && character === '#') return line.slice(0, index);
+    if (character === quote) quote = undefined;
+    else if (quote === undefined && (character === '"' || character === "'")) quote = character;
+  }
+  return line;
+}
+
 /** The add_header directives of an nginx config. */
 function parseNginxConfig(filePath: string, content: string): ReadonlyArray<ConfiguredHeader> {
   const headers: Array<ConfiguredHeader> = [];
   for (const [index, line] of splitLines(content).entries()) {
-    const code = line.split('#', 1)[0] ?? '';
+    const code = stripNginxComment(line);
     const directive =
       /\badd_header\s+(?<name>[\w-]+)\s+(?<value>"[^"]*"|'[^']*'|["'].*|[^\s;]+)/u.exec(code);
     if (directive?.groups === undefined) continue;
@@ -549,7 +597,24 @@ function findHelmetCalls(code: string): ReadonlyArray<HelmetCall> {
 interface HelmetDirective {
   readonly name: string;
   readonly sources: ReadonlyArray<string> | undefined;
+  /** The list holds a computed element, such as a per-request nonce callback. */
+  readonly isDynamic: boolean;
   readonly line: number;
+}
+
+/** The string sources of a helmet directive array, and whether it holds anything else. */
+function readSourceList(list: string): { sources: ReadonlyArray<string>; isDynamic: boolean } {
+  const sources: Array<string> = [];
+  let remainder = '';
+  let index = 0;
+  for (const literal of stringLiterals(list)) {
+    remainder += list.slice(index, literal.start);
+    index = literal.end;
+    if (literal.value === undefined) remainder += 'dynamic';
+    else sources.push(literal.value);
+  }
+  remainder += list.slice(index);
+  return { sources, isDynamic: !/^[\s,]*$/u.test(remainder) };
 }
 
 /** A CSP directive name such as `scriptSrc`, `'script-src-elem'` or `frameAncestors`. */
@@ -576,11 +641,12 @@ function readHelmetDirectives(content: string, call: HelmetCall): ReadonlyArray<
       (call.text.slice(afterColon).length - call.text.slice(afterColon).trimStart().length);
     const line = lineAt(content, call.start + match.index);
     if (call.text.startsWith('null', valueStart)) {
-      directives.push({ name, sources: undefined, line });
+      directives.push({ name, sources: undefined, isDynamic: false, line });
     } else if (call.text[valueStart] === '[') {
-      const list = call.text.slice(valueStart + 1, call.text.indexOf(']', valueStart));
-      const sources = [...list.matchAll(/(["'`])(.*?)\1/gu)].map((source) => source[2] ?? '');
-      directives.push({ name, sources, line });
+      const listEnd = findClosing(call.text, valueStart + 1, '[', ']');
+      directives.push({ name, ...readSourceList(call.text.slice(valueStart + 1, listEnd)), line });
+    } else {
+      directives.push({ name, sources: [], isDynamic: true, line });
     }
   }
   return directives;
@@ -588,12 +654,15 @@ function readHelmetDirectives(content: string, call: HelmetCall): ReadonlyArray<
 
 /**
  * The CSP helmet sends: its default directives (unless `useDefaults: false`) overridden by
- * the ones written out, such as `scriptSrc`. The line is the directive that governs scripts.
+ * the ones written out, such as `scriptSrc`, with the line of each written directive. The
+ * value is unknown when a directive is computed (a nonce callback, a variable).
  */
 function buildHelmetPolicy(
   content: string,
   calls: ReadonlyArray<HelmetCall>,
-): { value: string; line: number | undefined } {
+): Pick<ConfiguredHeader, 'value' | 'line'> & {
+  readonly directiveLines: ReadonlyMap<string, number>;
+} {
   const usesDefaults = !calls.some((call) => /\buseDefaults\s*:\s*false\b/u.test(call.text));
   const directives = new Map<string, string>(usesDefaults ? helmetDefaultDirectives : []);
   const written = calls.flatMap((call) => readHelmetDirectives(content, call));
@@ -605,10 +674,21 @@ function buildHelmetPolicy(
     written.find((directive) => directive.name === 'script-src') ??
     written.find((directive) => directive.name === 'default-src') ??
     written[0];
+  const isDynamic = written.some((directive) => directive.isDynamic);
   return {
-    value: [...directives].map(([name, sources]) => `${name} ${sources}`.trim()).join('; '),
+    value: isDynamic
+      ? undefined
+      : [...directives].map(([name, sources]) => `${name} ${sources}`.trim()).join('; '),
     line: governing?.line,
+    directiveLines: new Map(written.map((directive) => [directive.name, directive.line])),
   };
+}
+
+/** The seconds of a `maxAge` written as a number or a product of numbers, else undefined. */
+function evaluateSeconds(expression: string): number | undefined {
+  const factors = expression.split('*').map((factor) => factor.trim().replaceAll('_', ''));
+  if (factors.some((factor) => !/^\d+$/u.test(factor))) return undefined;
+  return factors.reduce((product, factor) => product * Number(factor), 1);
 }
 
 /** A literal `maxAge` in helmet's `strictTransportSecurity` / `hsts` options. */
@@ -620,12 +700,14 @@ function readHelmetHsts(
     const options = /\b(?:strictTransportSecurity|hsts)\s*:\s*\{(?<body>[^}]*)\}/u.exec(call.text);
     const body = options?.groups?.['body'];
     if (options === null || body === undefined) continue;
-    const maxAge = /\bmaxAge\s*:\s*(?<seconds>[\d_]+)/u.exec(body);
-    const seconds = maxAge?.groups?.['seconds'];
-    if (maxAge === null || seconds === undefined) continue;
+    const maxAge = /\bmaxAge\s*:(?<expression>[^,]*)/u.exec(body);
+    const expression = maxAge?.groups?.['expression'];
+    if (maxAge === null || expression === undefined) continue;
+    const seconds = evaluateSeconds(expression);
+    if (seconds === undefined) return undefined;
     const bodyStart = options.index + options[0].indexOf('{') + 1;
     return {
-      value: `max-age=${seconds.replaceAll('_', '')}`,
+      value: `max-age=${seconds.toString()}`,
       line: lineAt(content, call.start + bodyStart + maxAge.index),
     };
   }
@@ -665,7 +747,13 @@ function parseHelmetUsage(
     }
     if (header.name === contentSecurityPolicy) {
       const policy = buildHelmetPolicy(content, calls);
-      headers.push({ name: header.name, value: policy.value, filePath, line: policy.line });
+      // `reportOnly: true` sends Content-Security-Policy-Report-Only, which enforces nothing.
+      const isReportOnly = calls.some((call) => /\breportOnly\s*:\s*true\b/u.test(call.text));
+      headers.push({
+        name: isReportOnly ? `${contentSecurityPolicy}-report-only` : contentSecurityPolicy,
+        filePath,
+        ...policy,
+      });
     } else if (header.name === strictTransportSecurity) {
       const hsts = readHelmetHsts(content, calls);
       headers.push({ name: header.name, value: hsts?.value, filePath, line: hsts?.line });
@@ -707,7 +795,7 @@ function parseHeaderCalls(
   for (const match of code.matchAll(callPattern)) {
     if (!isResponseHeaderCall(code.slice(Math.max(0, match.index - 120), match.index))) continue;
     const name = (match.groups?.['name'] ?? '').toLowerCase();
-    const value = readHeaderValue(code, match.index + match[0].length, name);
+    const value = readHeaderValue(code, match.index + match[0].length);
     headers.push({
       name,
       value: value.value,
