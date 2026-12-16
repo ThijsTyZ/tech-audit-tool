@@ -539,7 +539,8 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     value: 'security-headers',
     category: 'security',
     isPullRequestRelevant: true,
-    relevance: (profile) => profile.hasUi || profile.hasServer,
+    // No relevance gate: a static site with only _headers, vercel.json or nginx config has no
+    // detected framework, and the aspect reports clean when it finds no header source.
     create: () => new SecurityHeadersAspect(),
   },
   {

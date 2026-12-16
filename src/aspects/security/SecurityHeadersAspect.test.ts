@@ -151,13 +151,24 @@ module.exports = {
 
   describe('_headers', () => {
     it('reads indented header lines and lets frame-ancestors stand in for X-Frame-Options', async () => {
-      const headersFile = `/*
-  Content-Security-Policy: ${strongPolicy}
-  Referrer-Policy: same-origin
-`;
+      const headersFile = `/*\r\n  Content-Security-Policy: ${strongPolicy}\r\n  Referrer-Policy: same-origin\r\n`;
       const result = await run({ 'public/_headers': headersFile });
 
-      expect(result.issues).toEqual([]);
+      // `_headers` alone may be Cloudflare Pages, which does not add HSTS by itself.
+      expect(messages(result)).toEqual(['Missing security header: Strict-Transport-Security']);
+    });
+
+    it('does not credit a frame-ancestors that allows any origin', async () => {
+      const result = await run({
+        'netlify.toml': `[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "default-src 'self'; frame-ancestors *"
+    Referrer-Policy = "no-referrer"
+`,
+      });
+
+      expect(messages(result)).toEqual(['Missing security header: X-Frame-Options']);
     });
   });
 
@@ -200,6 +211,7 @@ app.use(
   helmet({
     frameguard: false,
     contentSecurityPolicy: {
+      useDefaults: false,
       directives: {
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'", "'unsafe-inline'"],
@@ -213,10 +225,76 @@ app.use(
       expect(messages(result)).toEqual([
         'helmet is configured with `frameguard: false`, so X-Frame-Options is not sent',
         "Content-Security-Policy allows inline scripts ('unsafe-inline')",
-        'Missing security header: X-Frame-Options',
       ]);
       expect(result.issues[0]?.line).toBe(5);
-      expect(result.issues[1]?.line).toBe(8);
+      expect(result.issues[1]?.line).toBe(10);
+    });
+
+    it("merges helmet's default directives, so its frame-ancestors still protects framing", async () => {
+      const server = `import helmet from 'helmet';
+app.use(helmet({ frameguard: false, contentSecurityPolicy: { directives: { imgSrc: ["'self'"] } } }));
+`;
+      const result = await run({ 'src/app.ts': server });
+
+      expect(result.issues).toEqual([]);
+    });
+
+    it('checks a configured HSTS maxAge and ignores commented-out options', async () => {
+      const server = `import helmet from 'helmet';
+// app.use(helmet({ frameguard: false }));
+app.use(helmet({ hsts: { maxAge: 0 } }));
+`;
+      const result = await run({ 'src/app.ts': server });
+
+      expect(messages(result)).toEqual(['Strict-Transport-Security max-age is short (0 seconds)']);
+      expect(result.issues[0]?.line).toBe(3);
+    });
+
+    it('does not credit helmet that is imported but never applied', async () => {
+      const result = await run({
+        'src/app.ts':
+          "import type helmet from 'helmet';\nimport other from 'helmet';\nother.hsts();\n",
+      });
+
+      expect(result.summary).toBe('No security header configuration found.');
+    });
+
+    it('analyzes headers set next to helmet, and does not report a header sent elsewhere as disabled', async () => {
+      const server = `import helmet from 'helmet';
+app.use(helmet({ hsts: false }));
+app.use((req, res, next) => {
+  res.setHeader('Content-Security-Policy', "script-src * 'unsafe-inline'");
+  next();
+});
+`;
+      const nginx = 'add_header Strict-Transport-Security "max-age=31536000";\n';
+      const result = await run({ 'src/server.mts': server, 'deploy/site.conf': nginx });
+
+      expect(messages(result)).toEqual([
+        "Content-Security-Policy allows inline scripts ('unsafe-inline')",
+        'Content-Security-Policy allows scripts from any origin (*)',
+      ]);
+    });
+
+    it('flags a Fastify server whose @fastify/helmet is installed but not registered', async () => {
+      const result = await run({
+        'package.json': JSON.stringify({
+          dependencies: { fastify: '5.0.0', '@fastify/helmet': '12.0.0' },
+        }),
+        'src/server.ts': "import Fastify from 'fastify';\nconst app = Fastify();\n",
+      });
+
+      expect(messages(result)).toEqual(['Fastify server sends no security headers']);
+    });
+
+    it('reads @fastify/helmet registered in a config directory', async () => {
+      const result = await run({
+        'package.json': JSON.stringify({ dependencies: { fastify: '5.0.0' } }),
+        'src/config/security.ts':
+          "export async function setup(app) {\n  await app.register(import('@fastify/helmet'));\n}\n",
+      });
+
+      expect(result.issues).toEqual([]);
     });
 
     it('flags a Fastify server without @fastify/helmet or other headers', async () => {
@@ -226,6 +304,115 @@ app.use(
       });
 
       expect(messages(result)).toEqual(['Fastify server sends no security headers']);
+    });
+  });
+
+  describe('value parsing', () => {
+    it('reads a Next.js value written before its key, on the value line', async () => {
+      const config = `module.exports = {
+  async headers() {
+    return [{ source: '/(.*)', headers: [
+      {
+        value: 'max-age=3600',
+        key: 'Strict-Transport-Security',
+      },
+    ] }];
+  },
+};
+`;
+      const result = await run({ 'next.config.js': config });
+
+      expect(result.issues[0]).toMatchObject({
+        message: 'Strict-Transport-Security max-age is short (3600 seconds)',
+        line: 5,
+      });
+    });
+
+    it('ignores commented-out Next.js headers', async () => {
+      const result = await run({
+        'package.json': JSON.stringify({ dependencies: { next: '15.0.0' } }),
+        'next.config.js':
+          "module.exports = {\n  // headers: [{ key: 'X-Frame-Options', value: 'DENY' }],\n};\n",
+      });
+
+      expect(messages(result)).toEqual(['Next.js project sends no security headers']);
+    });
+
+    it('leaves a concatenated CSP unknown instead of reading only its first part', async () => {
+      const config = `module.exports = { headers: [
+  { key: 'Content-Security-Policy', value: "img-src 'self'; " + "script-src 'unsafe-inline'" },
+] };
+`;
+      const result = await run({ 'next.config.js': config });
+
+      expect(
+        messages(result).some((message) => message.startsWith('Content-Security-Policy')),
+      ).toBe(false);
+    });
+
+    it('decodes escapes and skips other literals when reading a CSP from a variable', async () => {
+      const config = String.raw`import { withX } from 'x';
+const label = "it's";
+const csp = "default-src 'self';\nscript-src *";
+module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp }] };
+`;
+      const result = await run({ 'next.config.mjs': config });
+
+      expect(messages(result)).toContain(
+        'Content-Security-Policy allows scripts from any origin (*)',
+      );
+      expect(result.issues[0]?.line).toBe(3);
+    });
+
+    it('reports a vercel.json value on its own line', async () => {
+      const vercel = `{
+  "headers": [{ "source": "/(.*)", "headers": [
+    {
+      "key": "Content-Security-Policy",
+      "value": "script-src 'self' 'unsafe-eval'"
+    }
+  ] }]
+}`;
+      const result = await run({ 'vercel.json': vercel });
+
+      expect(result.issues[0]).toMatchObject({ line: 5 });
+    });
+
+    it('reads multi-line, commented and quoted-key netlify.toml values', async () => {
+      const toml = `[[headers]]
+  for = "/*"
+  [headers.values]
+    "Content-Security-Policy" = '''
+      default-src 'self';
+      script-src 'self' 'unsafe-eval'
+    '''
+    'X-Frame-Options' = "DENY" # clickjacking
+    Referrer-Policy = "no-referrer"
+`;
+      const result = await run({ 'netlify.toml': toml });
+
+      expect(messages(result)).toEqual(["Content-Security-Policy allows eval() ('unsafe-eval')"]);
+    });
+
+    it('leaves nginx variables unknown', async () => {
+      const nginx = `add_header Content-Security-Policy $csp always;
+add_header Strict-Transport-Security $hsts;
+add_header X-Frame-Options DENY;
+add_header Referrer-Policy no-referrer;
+`;
+      const result = await run({ 'nginx.conf': nginx });
+
+      expect(result.issues).toEqual([]);
+    });
+
+    it('reports a rewrites-only vercel.json, without requiring HSTS', async () => {
+      const result = await run({ 'vercel.json': '{ "rewrites": [] }' });
+
+      expect(messages(result)).toEqual([
+        'Missing security header: Content-Security-Policy',
+        'Missing security header: X-Frame-Options',
+        'Missing security header: Referrer-Policy',
+      ]);
     });
   });
 
@@ -242,6 +429,16 @@ app.use(
       const result = await run({ 'src/middleware.ts': middleware });
 
       expect(result.issues).toEqual([]);
+    });
+
+    it('does not count request headers built for fetch', async () => {
+      const client = `const headers = new Headers();
+headers.set('X-Frame-Options', 'DENY');
+await fetch(url, { headers });
+`;
+      const result = await run({ 'src/client.ts': client });
+
+      expect(result.summary).toBe('No security header configuration found.');
     });
   });
 
@@ -294,6 +491,42 @@ app.use(
 
       expect(messages(result)).toContain('Missing security header: Content-Security-Policy');
     });
+
+    it('checks a PR that removes the last header from a source, and reports against it', async () => {
+      const result = await run(
+        {
+          'next.config.js': `module.exports = { headers: [
+  { key: 'Content-Security-Policy', value: "${strongPolicy}" },
+  { key: 'Referrer-Policy', value: 'no-referrer' },
+] };`,
+          'deploy/nginx.conf': 'server {\n  listen 443 ssl;\n}\n',
+        },
+        {
+          isPullRequestMode: true,
+          getChangedFiles: () => Promise.resolve(['/test/deploy/nginx.conf']),
+        },
+      );
+
+      expect(result.issues).toEqual([
+        expect.objectContaining({
+          message: 'Missing security header: Strict-Transport-Security',
+          filePath: 'deploy/nginx.conf',
+        }),
+      ]);
+    });
+
+    it('checks a PR that removes header code from a code file', async () => {
+      const result = await run(
+        { 'vercel.json': '{}', 'src/server.ts': 'export {};\n' },
+        {
+          isPullRequestMode: true,
+          getChangedFiles: () => Promise.resolve(['/test/src/server.ts']),
+          getDiff: () => Promise.resolve('-app.use(helmet());\n+export {};'),
+        },
+      );
+
+      expect(messages(result)).toContain('Missing security header: Content-Security-Policy');
+    });
   });
 });
 
@@ -308,6 +541,29 @@ describe('analyzeContentSecurityPolicy', () => {
 
   it('falls back to default-src for scripts', () => {
     expect(analyzeContentSecurityPolicy("default-src *; img-src 'self'")).toHaveLength(1);
+  });
+
+  it('does not accept a malformed nonce as a reason to ignore unsafe-inline', () => {
+    expect(
+      analyzeContentSecurityPolicy("script-src 'unsafe-inline' 'nonce-not@base64'"),
+    ).toHaveLength(1);
+  });
+
+  it('checks script-src-elem and script-src-attr next to script-src', () => {
+    expect(analyzeContentSecurityPolicy("script-src 'self'; script-src-elem *")).toEqual([
+      expect.objectContaining({
+        message: 'Content-Security-Policy allows scripts from any origin (*)',
+      }),
+    ]);
+    expect(
+      analyzeContentSecurityPolicy("script-src 'self'; script-src-attr 'unsafe-inline'"),
+    ).toEqual([expect.objectContaining({ severity: 'high' })]);
+  });
+
+  it("ignores host and scheme sources under 'strict-dynamic' with a nonce", () => {
+    expect(
+      analyzeContentSecurityPolicy("script-src 'nonce-YWJjMTIz' 'strict-dynamic' https:"),
+    ).toEqual([]);
   });
 });
 
