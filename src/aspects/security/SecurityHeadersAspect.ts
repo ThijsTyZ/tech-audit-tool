@@ -125,7 +125,10 @@ function governingDirective(
  * `script-src` and then `default-src`; `eval` is governed by `script-src` / `default-src`
  * alone, and only elements can load external scripts.
  */
-export function analyzeContentSecurityPolicy(policy: string): ReadonlyArray<PolicyFinding> {
+export function analyzeContentSecurityPolicy(
+  policy: string,
+  unknownDirectives: ReadonlySet<string> = new Set(),
+): ReadonlyArray<PolicyFinding> {
   const directives = parseDirectives(policy);
   const scriptDirective = governingDirective(directives, ['script-src', 'default-src']);
   const elementDirective = governingDirective(directives, [
@@ -139,11 +142,13 @@ export function analyzeContentSecurityPolicy(policy: string): ReadonlyArray<Poli
     'default-src',
   ]);
   const findings: Array<PolicyFinding> = [];
-  if (elementDirective === undefined || attributeDirective === undefined) {
+  // Without script-src / default-src, eval() is unrestricted even when script-src-elem and
+  // script-src-attr cover every script element and attribute.
+  if (scriptDirective === undefined) {
     findings.push({
       severity: 'medium',
       message:
-        'Content-Security-Policy has no `script-src` or `default-src`, so scripts are not restricted',
+        'Content-Security-Policy has no `script-src` or `default-src`, so scripts are not fully restricted',
       recommendation:
         "Add `default-src 'self'` (and a `script-src` for the origins you load scripts from).",
     });
@@ -152,9 +157,15 @@ export function analyzeContentSecurityPolicy(policy: string): ReadonlyArray<Poli
     directive === undefined ? undefined : analyzeScriptSources(directives.get(directive) ?? []);
   const element = sourcesOf(elementDirective);
   const attribute = sourcesOf(attributeDirective);
+  // A computed source (such as a nonce) can neutralize 'unsafe-inline' and host wildcards.
+  const isKnown = (directive: string | undefined): boolean =>
+    directive !== undefined && !unknownDirectives.has(directive);
   let inlineDirective: string | undefined;
-  if (element?.isInlineAllowed === true) inlineDirective = elementDirective;
-  else if (attribute?.isInlineAllowed === true) inlineDirective = attributeDirective;
+  if (element?.isInlineAllowed === true && isKnown(elementDirective)) {
+    inlineDirective = elementDirective;
+  } else if (attribute?.isInlineAllowed === true && isKnown(attributeDirective)) {
+    inlineDirective = attributeDirective;
+  }
   if (inlineDirective !== undefined) {
     findings.push({
       directive: inlineDirective,
@@ -173,7 +184,12 @@ export function analyzeContentSecurityPolicy(policy: string): ReadonlyArray<Poli
         "Remove 'unsafe-eval' and replace eval/new Function in the code that needs it.",
     });
   }
-  if (elementDirective !== undefined && element !== undefined && element.wildcards.length > 0) {
+  if (
+    elementDirective !== undefined &&
+    isKnown(elementDirective) &&
+    element !== undefined &&
+    element.wildcards.length > 0
+  ) {
     findings.push({
       directive: elementDirective,
       severity: 'medium',
@@ -187,7 +203,13 @@ export function analyzeContentSecurityPolicy(policy: string): ReadonlyArray<Poli
 
 /** A finding for an HSTS value whose max-age is missing or shorter than 180 days. */
 export function analyzeStrictTransportSecurity(value: string): PolicyFinding | undefined {
-  const maxAge = /max-age\s*=\s*"?(?<seconds>\d+)/iu.exec(value)?.groups?.['seconds'];
+  // Only a whole `max-age=<digits>` directive (optionally quoted) counts.
+  const maxAge = value
+    .split(';')
+    .map((directive) =>
+      /^max-age\s*=\s*(?<quote>"?)(?<seconds>\d+)\k<quote>$/iu.exec(directive.trim()),
+    )
+    .find((match) => match !== null)?.groups?.['seconds'];
   if (maxAge !== undefined && Number(maxAge) >= minimumHstsMaxAgeSeconds) return undefined;
   return {
     severity: 'low',
@@ -200,30 +222,53 @@ export function analyzeStrictTransportSecurity(value: string): PolicyFinding | u
   };
 }
 
-function issueAt(header: ConfiguredHeader, finding: PolicyFinding): AuditIssue {
+/** Lines a PR added, by project-relative POSIX path. */
+type AddedLines = ReadonlyMap<string, ReadonlySet<number>>;
+
+/**
+ * An issue for a weak header value, on the line of its directive or value. When the PR added
+ * a line the value depends on elsewhere (such as where a variable holding it is applied), the
+ * issue is marked as introduced by the change, since diff-aware mode only sees its own line.
+ */
+function issueAt(
+  header: ConfiguredHeader,
+  finding: PolicyFinding,
+  addedLines: ReadonlySet<number> | undefined,
+): AuditIssue {
   const directiveLine =
     finding.directive === undefined ? undefined : header.directiveLines?.get(finding.directive);
   const line = directiveLine ?? header.line;
+  const isIntroducedByChange = (header.relatedLines ?? []).some(
+    (relatedLine) => addedLines?.has(relatedLine) === true,
+  );
   return {
     severity: finding.severity,
     message: finding.message,
     filePath: header.filePath,
     ...(line === undefined ? {} : { line }),
+    ...(isIntroducedByChange ? { isIntroducedByChange } : {}),
     recommendation: finding.recommendation,
   };
 }
 
-function analyzeHeaderValues(headers: ReadonlyArray<ConfiguredHeader>): ReadonlyArray<AuditIssue> {
+function analyzeHeaderValues(
+  context: AuditContext,
+  headers: ReadonlyArray<ConfiguredHeader>,
+  addedLines: AddedLines,
+): ReadonlyArray<AuditIssue> {
   const issues: Array<AuditIssue> = [];
   for (const header of headers) {
     if (header.value === undefined) continue;
+    const added = addedLines.get(toRelativePosixPath(header.filePath, context.projectRoot));
     if (header.name === contentSecurityPolicy) {
       issues.push(
-        ...analyzeContentSecurityPolicy(header.value).map((finding) => issueAt(header, finding)),
+        ...analyzeContentSecurityPolicy(header.value, header.unknownDirectives).map((finding) =>
+          issueAt(header, finding, added),
+        ),
       );
     } else if (header.name === strictTransportSecurity) {
       const finding = analyzeStrictTransportSecurity(header.value);
-      if (finding !== undefined) issues.push(issueAt(header, finding));
+      if (finding !== undefined) issues.push(issueAt(header, finding, added));
     }
   }
   return issues;
@@ -233,6 +278,8 @@ function analyzeHeaderValues(headers: ReadonlyArray<ConfiguredHeader>): Readonly
 function hasRestrictiveFrameAncestors(headers: ReadonlyArray<ConfiguredHeader>): boolean {
   return headers.some((header) => {
     if (header.name !== contentSecurityPolicy || header.value === undefined) return false;
+    // A computed frame-ancestors is given the benefit of the doubt, like any computed header.
+    if (header.unknownDirectives?.has('frame-ancestors') === true) return true;
     const ancestors = parseDirectives(header.value).get('frame-ancestors');
     return (
       ancestors !== undefined &&
@@ -242,10 +289,38 @@ function hasRestrictiveFrameAncestors(headers: ReadonlyArray<ConfiguredHeader>):
   });
 }
 
+const referrerPolicyTokens: ReadonlySet<string> = new Set([
+  'no-referrer',
+  'no-referrer-when-downgrade',
+  'origin',
+  'origin-when-cross-origin',
+  'same-origin',
+  'strict-origin',
+  'strict-origin-when-cross-origin',
+  'unsafe-url',
+]);
+
+/**
+ * Whether a header with a known literal value is one browsers ignore: an X-Frame-Options
+ * other than DENY / SAMEORIGIN (ALLOW-FROM included, which current browsers drop), or a
+ * Referrer-Policy without a single valid token. Unknown values are not judged.
+ */
+function isIgnoredByBrowsers(header: ConfiguredHeader): boolean {
+  if (header.value === undefined) return false;
+  const value = header.value.trim().toLowerCase();
+  if (header.name === xFrameOptions) return value !== 'deny' && value !== 'sameorigin';
+  if (header.name === referrerPolicy) {
+    return !value.split(',').some((token) => referrerPolicyTokens.has(token.trim()));
+  }
+  return false;
+}
+
 /** Which of the four security headers the project's sources together send. */
 function findSentHeaders(sources: ReadonlyArray<HeaderSource>): ReadonlySet<string> {
   const headers = sources.flatMap((source) => source.headers);
-  const sent = new Set(headers.map((header) => header.name));
+  const sent = new Set(
+    headers.filter((header) => !isIgnoredByBrowsers(header)).map((header) => header.name),
+  );
   if (hasRestrictiveFrameAncestors(headers)) sent.add(xFrameOptions);
   if (sources.some((source) => hstsProvidingKinds.has(source.kind))) {
     sent.add(strictTransportSecurity);
@@ -295,6 +370,8 @@ interface ChangedHeaderPath {
   /** Project-relative POSIX path. */
   readonly path: string;
   readonly removedHeaders: ReadonlySet<string>;
+  /** Post-image line numbers the diff adds to the file. */
+  readonly addedLines: ReadonlySet<number>;
 }
 
 /**
@@ -345,16 +422,45 @@ async function collectSources(context: AuditContext): Promise<ReadonlyArray<Head
   return sources;
 }
 
+/**
+ * A removed line that applied helmet: a call such as `helmet(...)` or `fastifyHelmet(...)`, or
+ * a `register(...)` of it. Removing an import or a type reference applies nothing.
+ */
+function removesHelmetMiddleware(line: string): boolean {
+  if (/^\s*import\b/u.test(line)) return false;
+  return /helmet\s*\(/u.test(line) || /\bregister\([^)]*helmet/u.test(line);
+}
+
 /** The security headers whose configuration the removed lines of a file's diff mention. */
 function findRemovedHeaders(diffSection: string): ReadonlySet<string> {
   const removedLines = diffSection
     .split('\n')
     .filter((line) => line.startsWith('-') && !line.startsWith('---'))
-    .map((line) => line.toLowerCase());
-  if (removedLines.some((line) => line.includes('helmet'))) return new Set(removableHeaderNames);
+    .map((line) => line.slice(1).toLowerCase());
+  if (removedLines.some((line) => removesHelmetMiddleware(line))) {
+    return new Set(removableHeaderNames);
+  }
   return new Set(
     removableHeaderNames.filter((name) => removedLines.some((line) => line.includes(name))),
   );
+}
+
+/** The post-image line numbers a file's diff section adds. */
+function findAddedLines(diffSection: string): ReadonlySet<number> {
+  const added = new Set<number>();
+  let line = 0;
+  for (const diffLine of diffSection.split('\n')) {
+    const hunk = /^@@ -\d+(?:,\d+)? \+(?<start>\d+)/u.exec(diffLine);
+    if (hunk !== null) {
+      line = Number(hunk.groups?.['start'] ?? '0');
+    } else if (line > 0 && diffLine.startsWith('+') && !diffLine.startsWith('+++')) {
+      added.add(line);
+      line += 1;
+    } else if (line > 0 && diffLine.startsWith(' ')) {
+      line += 1;
+    }
+  }
+  return added;
 }
 
 /** The per-file sections of a unified diff, keyed by absolute post-image path. */
@@ -395,10 +501,11 @@ async function findChangedHeaderPaths(
   const changed: Array<ChangedHeaderPath> = [];
   for (const { absolutePath, relativePath } of candidates) {
     const kind = headerSourceKindOfPath(relativePath);
-    const removedHeaders = findRemovedHeaders(diffSections.get(absolutePath) ?? '');
+    const diffSection = diffSections.get(absolutePath) ?? '';
+    const removedHeaders = findRemovedHeaders(diffSection);
     const isAlwaysRelevant = kind !== 'code' && kind !== 'nginx';
     if (isAlwaysRelevant || sourcePaths.has(relativePath) || removedHeaders.size > 0) {
-      changed.push({ path: relativePath, removedHeaders });
+      changed.push({ path: relativePath, removedHeaders, addedLines: findAddedLines(diffSection) });
     }
   }
   return changed;
@@ -496,7 +603,11 @@ export class SecurityHeadersAspect implements AuditAspect {
     const sentHeaders = findSentHeaders(sources);
     const issues = [
       ...findDisabledHelmetHeaders(sources, sentHeaders),
-      ...analyzeHeaderValues(sources.flatMap((source) => source.headers)),
+      ...analyzeHeaderValues(
+        context,
+        sources.flatMap((source) => source.headers),
+        new Map(changedPaths.map((changed) => [changed.path, changed.addedLines])),
+      ),
       ...findMissingHeaders(
         sources,
         sentHeaders,
