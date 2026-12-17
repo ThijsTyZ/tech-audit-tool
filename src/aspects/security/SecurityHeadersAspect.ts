@@ -11,6 +11,7 @@ import {
   xFrameOptions,
 } from './securityHeaderSources';
 import {
+  type AspectCacheInput,
   type AspectId,
   type AspectResult,
   type AuditAspect,
@@ -21,6 +22,7 @@ import {
 import { toRelativePosixPath } from '../../utils/fileFilters';
 import { readPackageJson } from '../../utils/packageDependencies';
 import { parseDiffHeaderPath } from '../../utils/typeSafetyCounts';
+import { extractAddedLines } from '../../utils/unifiedDiff';
 
 const severityPenalty: Readonly<Record<Severity, number>> = {
   critical: 25,
@@ -422,6 +424,18 @@ async function collectSources(context: AuditContext): Promise<ReadonlyArray<Head
   return sources;
 }
 
+/** The removed lines inside a file's diff hunks (`---count;` is content there, not a header). */
+function findRemovedLines(diffSection: string): ReadonlyArray<string> {
+  const removed: Array<string> = [];
+  let isInsideHunk = false;
+  for (const line of diffSection.split('\n')) {
+    if (line.startsWith('@@')) isInsideHunk = true;
+    else if (line.startsWith('diff ')) isInsideHunk = false;
+    else if (isInsideHunk && line.startsWith('-')) removed.push(line.slice(1));
+  }
+  return removed;
+}
+
 /**
  * A removed line that applied helmet: a call such as `helmet(...)` or `fastifyHelmet(...)`, or
  * a `register(...)` of it. Removing an import or a type reference applies nothing.
@@ -431,36 +445,40 @@ function removesHelmetMiddleware(line: string): boolean {
   return /helmet\s*\(/u.test(line) || /\bregister\([^)]*helmet/u.test(line);
 }
 
-/** The security headers whose configuration the removed lines of a file's diff mention. */
-function findRemovedHeaders(diffSection: string): ReadonlySet<string> {
-  const removedLines = diffSection
-    .split('\n')
-    .filter((line) => line.startsWith('-') && !line.startsWith('---'))
-    .map((line) => line.slice(1).toLowerCase());
+const commentLinePattern = /^\s*(?:\/\/|\/\*|\*|#)/u;
+
+/**
+ * The security headers the removed lines of a file's diff mention, by complete header name
+ * and outside comments. Only a fallback for when the pre-change file cannot be read.
+ */
+function findRemovedHeadersInDiff(diffSection: string): ReadonlySet<string> {
+  const removedLines = findRemovedLines(diffSection)
+    .filter((line) => !commentLinePattern.test(line))
+    .map((line) => line.toLowerCase());
   if (removedLines.some((line) => removesHelmetMiddleware(line))) {
     return new Set(removableHeaderNames);
   }
   return new Set(
-    removableHeaderNames.filter((name) => removedLines.some((line) => line.includes(name))),
+    removableHeaderNames.filter((name) => {
+      const pattern = new RegExp(String.raw`(?<![\w-])${name}(?![\w-])`, 'u');
+      return removedLines.some((line) => pattern.test(line));
+    }),
   );
 }
 
-/** The post-image line numbers a file's diff section adds. */
-function findAddedLines(diffSection: string): ReadonlySet<number> {
-  const added = new Set<number>();
-  let line = 0;
-  for (const diffLine of diffSection.split('\n')) {
-    const hunk = /^@@ -\d+(?:,\d+)? \+(?<start>\d+)/u.exec(diffLine);
-    if (hunk !== null) {
-      line = Number(hunk.groups?.['start'] ?? '0');
-    } else if (line > 0 && diffLine.startsWith('+') && !diffLine.startsWith('+++')) {
-      added.add(line);
-      line += 1;
-    } else if (line > 0 && diffLine.startsWith(' ')) {
-      line += 1;
-    }
-  }
-  return added;
+/** The security headers one source sends on its own, by exact header name. */
+function sentHeaderNames(source: HeaderSource | undefined): ReadonlySet<string> {
+  return source === undefined ? new Set() : findSentHeaders([source]);
+}
+
+/** The header configuration a file had at `commit`, or undefined when it had none. */
+async function readBaseSource(
+  context: AuditContext,
+  commit: string,
+  relativePath: string,
+): Promise<HeaderSource | undefined> {
+  const content = await context.execCommandWithArgs('git', ['show', `${commit}:./${relativePath}`]);
+  return content === '' ? undefined : parseHeaderSource(relativePath, content);
 }
 
 /** The per-file sections of a unified diff, keyed by absolute post-image path. */
@@ -483,9 +501,6 @@ async function findChangedHeaderPaths(
   context: AuditContext,
   sources: ReadonlyArray<HeaderSource>,
 ): Promise<ReadonlyArray<ChangedHeaderPath>> {
-  const sourcePaths = new Set(
-    sources.map((source) => toRelativePosixPath(source.filePath, context.projectRoot)),
-  );
   const changedFiles = await context.getChangedFiles();
   const candidates = changedFiles
     .map((changedPath) => ({
@@ -498,38 +513,48 @@ async function findChangedHeaderPaths(
     await context.getDiff(),
     context.monorepoRoot ?? context.projectRoot,
   );
+  const diffBase = await context.getPullRequestDiffBase?.();
+  const baseCommit = diffBase?.commit;
   const changed: Array<ChangedHeaderPath> = [];
   for (const { absolutePath, relativePath } of candidates) {
     const kind = headerSourceKindOfPath(relativePath);
     const diffSection = diffSections.get(absolutePath) ?? '';
-    const removedHeaders = findRemovedHeaders(diffSection);
+    const currentSource = sources.find(
+      (source) => toRelativePosixPath(source.filePath, context.projectRoot) === relativePath,
+    );
+    let removedHeaders: ReadonlySet<string>;
+    let hadHeaderSource = false;
+    if (baseCommit === undefined) {
+      removedHeaders = findRemovedHeadersInDiff(diffSection);
+    } else {
+      // Compare what the file sent before and after, parsed the same way.
+      const baseSource = await readBaseSource(context, baseCommit, relativePath);
+      hadHeaderSource = baseSource !== undefined;
+      const currentNames = sentHeaderNames(currentSource);
+      removedHeaders = new Set(
+        [...sentHeaderNames(baseSource)].filter(
+          (name) => removableHeaderNames.includes(name) && !currentNames.has(name),
+        ),
+      );
+    }
     const isAlwaysRelevant = kind !== 'code' && kind !== 'nginx';
-    if (isAlwaysRelevant || sourcePaths.has(relativePath) || removedHeaders.size > 0) {
-      changed.push({ path: relativePath, removedHeaders, addedLines: findAddedLines(diffSection) });
+    if (
+      isAlwaysRelevant ||
+      currentSource !== undefined ||
+      hadHeaderSource ||
+      removedHeaders.size > 0
+    ) {
+      const addedLines = new Set(extractAddedLines(diffSection).map((line) => line.lineNumber));
+      changed.push({ path: relativePath, removedHeaders, addedLines });
     }
   }
   return changed;
 }
 
 /**
- * The file a missing-header finding is reported against: in a PR the changed source (or a
- * changed config that no longer sets headers), otherwise the first source by path.
- */
-function attributionPath(
-  context: AuditContext,
-  sources: ReadonlyArray<HeaderSource>,
-  changedPaths: ReadonlyArray<ChangedHeaderPath>,
-): string | undefined {
-  const changed = new Set(changedPaths.map((changedPath) => changedPath.path));
-  const changedSource = sources.find((source) =>
-    changed.has(toRelativePosixPath(source.filePath, context.projectRoot)),
-  );
-  return changedSource?.filePath ?? changedPaths[0]?.path ?? sources[0]?.filePath;
-}
-
-/**
- * A Next.js or Fastify project that sets no security headers anywhere. Express without
- * helmet is already reported by `auth-security`. An installed `@fastify/helmet` that is
+ * A Next.js, Express or Fastify project that sets no security headers anywhere. Express
+ * without helmet is already reported by `auth-security`; Express with helmet installed but
+ * never applied is reported here. An installed `@fastify/helmet` that is
  * never registered sends nothing, so the dependency alone does not count. Only runtime
  * `dependencies` count: a plugin or library with `next` as a peer or dev dependency is not a
  * deployed app.
@@ -550,6 +575,14 @@ async function findUnconfiguredFramework(context: AuditContext): Promise<AuditIs
         'Return Content-Security-Policy, Strict-Transport-Security, X-Frame-Options and Referrer-Policy from `headers()` in next.config (or set them in middleware or at the host).',
     };
   }
+  if (dependencies.has('express') && dependencies.has('helmet')) {
+    return {
+      severity: 'medium',
+      message: 'Express app has helmet installed but never applies it',
+      filePath: 'package.json',
+      recommendation: 'Apply it with `app.use(helmet())` before your routes.',
+    };
+  }
   if (dependencies.has('fastify')) {
     return {
       severity: 'medium',
@@ -565,6 +598,8 @@ async function findUnconfiguredFramework(context: AuditContext): Promise<AuditIs
 export class SecurityHeadersAspect implements AuditAspect {
   public readonly id = 'security-headers' as AspectId;
   public readonly name = 'Security Headers & CSP';
+  /** PR mode reads the pre-change header files from git. */
+  public readonly cacheInputs: ReadonlyArray<AspectCacheInput> = ['git-head'];
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const sources = await collectSources(context);
@@ -578,7 +613,7 @@ export class SecurityHeadersAspect implements AuditAspect {
 
     if (sources.length === 0 && changedPaths.some((changed) => changed.removedHeaders.size > 0)) {
       // The PR removed the last header source: every header it configured is now missing.
-      const issues = findMissingHeaders(sources, new Set(), changedPaths[0]?.path, changedPaths);
+      const issues = findMissingHeaders(sources, new Set(), undefined, changedPaths);
       const penalty = issues.reduce((total, issue) => total + severityPenalty[issue.severity], 0);
       return this.result(
         Math.max(0, 100 - penalty),
@@ -611,7 +646,8 @@ export class SecurityHeadersAspect implements AuditAspect {
       ...findMissingHeaders(
         sources,
         sentHeaders,
-        attributionPath(context, sources, changedPaths),
+        // In a PR, only a header the PR removed is attributed to it; other gaps pre-exist.
+        context.isPullRequestMode ? undefined : sources[0]?.filePath,
         changedPaths,
       ),
     ];
