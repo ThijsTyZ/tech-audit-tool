@@ -507,6 +507,28 @@ function readLiteralExpression(code: string, start: number): LiteralExpression |
 }
 
 /**
+ * Whether `name` is assigned anywhere but its initializer (whose `=` is at `initializerEquals`),
+ * or, with `isObject`, has a property assigned or is passed to `Object.assign`.
+ */
+function isAssignedElsewhere(
+  code: string,
+  name: string,
+  initializerEquals: number,
+  isObject = false,
+): boolean {
+  const escapedName = name.replaceAll('$', String.raw`\$`);
+  const assignment = new RegExp(String.raw`(?<![\w$.])${escapedName}\s*\+?=(?![=>])`, 'gu');
+  const isReassigned = [...code.matchAll(assignment)].some(
+    (match) => match.index + match[0].length - 1 !== initializerEquals,
+  );
+  if (isReassigned || !isObject) return isReassigned;
+  return new RegExp(
+    String.raw`(?<![\w$.])${escapedName}\s*(?:\.[\w$]+|\[[^\]]*\])\s*=(?![=>])|Object\.assign\(\s*${escapedName}\b`,
+    'u',
+  ).test(code);
+}
+
+/**
  * The value the only `const`/`let`/`var` binding named `name` is initialized with (a
  * `: string` annotation allowed), with the span of its literal. A name declared more than
  * once (possibly in different scopes) or assigned again later is ambiguous and left unknown.
@@ -523,12 +545,9 @@ function resolveBinding(
   ];
   const declaration = declarations[0];
   if (declaration === undefined || declarations.length > 1) return undefined;
-  const assignments = code.matchAll(
-    new RegExp(String.raw`(?<![\w$.])${escapedName}\s*\+?=(?![=>])`, 'gu'),
-  );
-  if ([...assignments].length > 1) return undefined;
   const equals = skipWhitespace(code, declaration.index + declaration[0].length);
   if (code[equals] !== '=' || code[equals + 1] === '=') return undefined;
+  if (isAssignedElsewhere(code, name, equals)) return undefined;
   const literalStart = skipWhitespace(code, equals + 1);
   const expression = readLiteralExpression(code, literalStart);
   if (expression?.value === undefined && expression?.partialValue === undefined) return undefined;
@@ -595,10 +614,16 @@ function relatedLinesOf(
   return lines.length === 0 ? {} : { relatedLines: lines };
 }
 
+/** A nonce or hash source with a computed value, such as `'nonce-${nonce}'`. */
+const computedNoncePattern = /^'(?<kind>nonce|sha256|sha384|sha512)-[^']*'$/iu;
+
 /**
- * A CSP whose template interpolations sit inside source lists, such as `'nonce-${nonce}'`:
- * the static sources are kept and each directive with an interpolation is marked unknown.
- * Undefined when an interpolation could be a directive name or a whole directive.
+ * A CSP whose template interpolations sit inside source lists, such as `'nonce-${nonce}'`,
+ * with each computed source kept by the shape it can take: a computed nonce or hash becomes
+ * a well-formed one, a computed host such as `https://${cdn}` is dropped (it cannot
+ * neutralize anything), and a source that is an interpolation as a whole could be anything,
+ * so its directive is marked unknown. Undefined when an interpolation could be a directive
+ * name or a whole directive.
  */
 function readPartialPolicy(
   partialValue: string,
@@ -609,10 +634,15 @@ function readPartialPolicy(
     const tokens = part.trim().split(/\s+/u);
     const [name, ...sources] = tokens;
     if (name === undefined || name.includes(dynamicPlaceholder)) return undefined;
-    if (sources.some((source) => source.includes(dynamicPlaceholder))) {
-      unknownDirectives.add(name.toLowerCase());
+    const known: Array<string> = [name];
+    for (const source of sources) {
+      const nonceKind = computedNoncePattern.exec(source)?.groups?.['kind'];
+      if (!source.includes(dynamicPlaceholder)) known.push(source);
+      else if (nonceKind !== undefined) known.push(`'${nonceKind}-computed'`);
+      else if (source.replace(/^'/u, '').startsWith(dynamicPlaceholder)) {
+        unknownDirectives.add(name.toLowerCase());
+      }
     }
-    const known = [name, ...sources.filter((source) => !source.includes(dynamicPlaceholder))];
     directives.push(known.join(' '));
   }
   return { value: directives.join('; '), unknownDirectives };
@@ -863,15 +893,17 @@ function parseNginxConfig(filePath: string, content: string): ReadonlyArray<Conf
   const headers: Array<ConfiguredHeader> = [];
   for (const [index, line] of splitLines(content).entries()) {
     const code = stripNginxComment(line);
-    const directive =
-      /\badd_header\s+(?<name>[\w-]+)\s+(?<value>"[^"]*"|'[^']*'|["'].*|[^\s;]+)/u.exec(code);
-    if (directive?.groups === undefined) continue;
-    headers.push({
-      name: (directive.groups['name'] ?? '').toLowerCase(),
-      value: nginxLiteralValue((directive.groups['value'] ?? '').trim()),
-      filePath,
-      line: index + 1,
-    });
+    // A line can hold several directives: `add_header A x; add_header B y;`.
+    for (const directive of code.matchAll(
+      /\badd_header\s+(?<name>[\w-]+)\s+(?<value>"[^"]*"|'[^']*'|["'].*|[^\s;]+)/gu,
+    )) {
+      headers.push({
+        name: (directive.groups?.['name'] ?? '').toLowerCase(),
+        value: nginxLiteralValue((directive.groups?.['value'] ?? '').trim()),
+        filePath,
+        line: index + 1,
+      });
+    }
   }
   return headers;
 }
@@ -888,7 +920,21 @@ interface HelmetCall {
 
 const helmetModulePattern = String.raw`['"](?:helmet|@fastify\/helmet)['"]`;
 
-/** The local names helmet is imported or required as, including `{ default as name }`. */
+/** The local name of `default as name`, `helmet` or `helmet as name` in a named-import list. */
+function helmetNamedImport(namedImports: string): string | undefined {
+  for (const specifier of namedImports.split(',')) {
+    const [imported, keyword, local] = specifier.split(/\s/u).filter((part) => part !== '');
+    const alias = keyword === 'as' ? local : undefined;
+    if (imported === 'default' && alias !== undefined) return alias;
+    if (imported === 'helmet') return alias ?? imported;
+  }
+  return undefined;
+}
+
+/**
+ * The local names helmet is imported or required as: a default import, `{ default as name }`,
+ * or the named `{ helmet }` / `{ helmet as name }`.
+ */
 function findHelmetBindings(blanked: BlankedCode): ReadonlyArray<string> {
   const { code } = blanked;
   const imports = [...code.matchAll(new RegExp(String.raw`\bfrom\s+${helmetModulePattern}`, 'gu'))]
@@ -896,11 +942,10 @@ function findHelmetBindings(blanked: BlankedCode): ReadonlyArray<string> {
     .map((match) => {
       const statement = code.slice(code.lastIndexOf('import', match.index), match.index);
       if (/^import\s+type\b/u.test(statement)) return undefined;
-      const groups =
-        /^import\s+(?:(?<name>[A-Za-z_$][\w$]*)|\{\s*default\s+as\s+(?<alias>[A-Za-z_$][\w$]*))/u.exec(
-          statement,
-        )?.groups;
-      return groups?.['name'] ?? groups?.['alias'];
+      const defaultName = /^import\s+(?<name>[A-Za-z_$][\w$]*)/u.exec(statement)?.groups?.['name'];
+      if (defaultName !== undefined) return defaultName;
+      const namedImports = /^import\s*\{(?<names>[^}]*)\}/u.exec(statement)?.groups?.['names'];
+      return namedImports === undefined ? undefined : helmetNamedImport(namedImports);
     });
   const requires = [
     ...code.matchAll(
@@ -940,7 +985,7 @@ function isUnusedMiddleware(blanked: BlankedCode, offset: number): boolean {
 /**
  * A call whose options are a variable (`helmet(options)`, `register(fastifyHelmet, options)`)
  * read from the object literal that variable is initialized with, when the file declares it
- * once. Otherwise the call is kept as written.
+ * once and never reassigns or mutates it. Otherwise the call is kept as written.
  */
 function resolveOptionsVariable(blanked: BlankedCode, call: HelmetCall): HelmetCall {
   const argumentsList = call.text.split(',').map((argument) => argument.trim());
@@ -956,24 +1001,30 @@ function resolveOptionsVariable(blanked: BlankedCode, call: HelmetCall): HelmetC
   const declaration = declarations[0];
   if (declaration === undefined || declarations.length > 1) return call;
   const objectStart = declaration.index + declaration[0].length;
+  // Options changed after their initializer are no longer what the literal says.
+  if (isAssignedElsewhere(code, optionsName, code.lastIndexOf('=', objectStart), true)) {
+    return call;
+  }
   const objectEnd = findClosing(code, objectStart, '{', '}');
   return { start: objectStart, text: code.slice(objectStart, objectEnd) };
 }
 
 /**
  * `@fastify/helmet` registered with `global: false` only sends headers on routes that opt in
- * (a `helmet` route option or `reply.helmet()`); without any, it sends nothing.
+ * (a `helmet` route option other than `false`, or `reply.helmet()`); without any in the same
+ * file, it is not credited.
  */
 function isOnlyRouteLevel(code: string, call: HelmetCall): boolean {
   if (!new RegExp(String.raw`${propertyKeyPattern('global')}false\b`, 'u').test(call.text)) {
     return false;
   }
-  return !/\.helmet\(|[{,]\s*helmet\s*:/u.test(code);
+  return !/\.helmet\(|[{,]\s*helmet\s*:(?!\s*false\b)/u.test(code);
 }
 
 /**
- * The calls that apply helmet: `helmet(...)` (by the imported binding) and
- * `fastify.register(fastifyHelmet, ...)` / `register(import('@fastify/helmet'), ...)`.
+ * The calls that apply helmet: `helmet(...)` (by the imported binding), an inline
+ * `require('helmet')(...)`, and `fastify.register(fastifyHelmet, ...)` /
+ * `register(import('@fastify/helmet'), ...)`.
  * An import alone, a type-only import, a single helper such as `helmet.hsts()`, text inside
  * a string, or a middleware stored in a variable that is never used is not one.
  */
@@ -984,6 +1035,8 @@ function findHelmetCalls(blanked: BlankedCode): ReadonlyArray<HelmetCall> {
     ...bindings.map((name) => String.raw`(?<![.\w$])${name}\s*\(`),
     ...bindings.map((name) => String.raw`\bregister\(\s*${name}\b`),
     String.raw`\bregister\(\s*(?:await\s+)?(?:import|require)\(\s*['"]@fastify\/helmet['"]\s*\)`,
+    // Inline Express middleware: `app.use(require('helmet')(options))`.
+    String.raw`(?<![.\w$])require\(\s*['"]helmet['"]\s*\)\s*\(`,
   ];
   const calls: Array<HelmetCall> = [];
   for (const callee of callees) {
@@ -991,7 +1044,10 @@ function findHelmetCalls(blanked: BlankedCode): ReadonlyArray<HelmetCall> {
       if (isInsideString(blanked, match.index) || isUnusedMiddleware(blanked, match.index)) {
         continue;
       }
-      const argumentsStart = code.indexOf('(', match.index) + 1;
+      // A callee ending in `(` is the call itself; `register(` takes the plugin first.
+      const argumentsStart = match[0].endsWith('(')
+        ? match.index + match[0].length
+        : code.indexOf('(', match.index) + 1;
       const argumentsEnd = findClosing(code, argumentsStart, '(', ')');
       const call = resolveOptionsVariable(blanked, {
         start: argumentsStart,
@@ -1073,6 +1129,23 @@ function readHelmetDirectives(content: string, call: HelmetCall): ReadonlyArray<
 }
 
 /**
+ * Whether a helmet call's CSP comes from somewhere this parser cannot read: options or
+ * `directives` held in a variable or built by a call, or `directives` with an object spread.
+ */
+function hasUnreadableDirectives(optionsText: string): boolean {
+  for (const key of ['contentSecurityPolicy', 'directives']) {
+    const match = new RegExp(propertyKeyPattern(key), 'u').exec(optionsText);
+    if (match === null) continue;
+    const valueStart = skipWhitespace(optionsText, match.index + match[0].length);
+    if (/^(?:true|false)\b/u.test(optionsText.slice(valueStart))) continue;
+    if (optionsText[valueStart] !== '{') return true;
+    const objectEnd = findClosing(optionsText, valueStart + 1, '{', '}');
+    if (optionsText.slice(valueStart, objectEnd).includes('...')) return true;
+  }
+  return false;
+}
+
+/**
  * The CSP one helmet call sends: its default directives (unless `useDefaults: false`)
  * overridden by the ones written out, such as `scriptSrc`, with the line of each written
  * directive. A directive with a computed source (a nonce callback, a variable) keeps its
@@ -1088,6 +1161,9 @@ function buildHelmetPolicy(
     String.raw`${propertyKeyPattern('useDefaults')}false\b`,
     'u',
   ).test(call.text);
+  if (hasUnreadableDirectives(call.text)) {
+    return { value: undefined, line: undefined, directiveLines: new Map() };
+  }
   const directives = new Map<string, string>(usesDefaults ? helmetDefaultDirectives : []);
   const unknownDirectives = new Set<string>();
   const written = readHelmetDirectives(content, call);
@@ -1192,14 +1268,38 @@ function parseHelmetUsage(
 }
 
 /**
+ * The root of a method chain such as `reply.code(200)` or `res\n  .status(200)`: `reply`,
+ * `res`. A plain function call such as `getResponse()` is kept as it is.
+ */
+function stripCallChain(objectPath: string): string {
+  let chain = objectPath.trimEnd();
+  while (chain.endsWith(')')) {
+    let depth = 0;
+    let open = chain.length - 1;
+    for (; open >= 0; open -= 1) {
+      if (chain[open] === ')') depth += 1;
+      else if (chain[open] === '(') depth -= 1;
+      if (depth === 0) break;
+    }
+    if (open < 0) return chain;
+    const callee = chain.slice(0, open).trimEnd();
+    const method = /\.\s*[A-Za-z_$][\w$]*$/u.exec(callee);
+    if (method === null) return chain;
+    chain = callee.slice(0, method.index).trimEnd();
+  }
+  return chain;
+}
+
+/**
  * Whether the callee before a header call's `(` writes a response header: `setHeader`, `set`,
  * `append` or `header` on a response object (`res`, `response.headers`, `reply`, `reply.raw`,
- * `ctx`, `c`). An outgoing request's `request.setHeader(...)` is not one.
+ * `ctx`, `c`), also through a chain such as `reply.code(200).header`. An outgoing request's
+ * `request.setHeader(...)` is not one.
  */
 function isResponseHeaderCall(callee: string): boolean {
   const method = /\.(?:setHeader|set|append|header)$/u.exec(callee);
   if (method === null) return false;
-  const objectPath = callee.slice(0, method.index);
+  const objectPath = stripCallChain(callee.slice(0, method.index));
   const receiver = trailingIdentifier(
     objectPath.endsWith('.headers') ? objectPath.slice(0, -'.headers'.length) : objectPath,
   );
@@ -1233,6 +1333,14 @@ function parseHeaderCalls(
 /** Text a code file must contain to configure a security header at all. */
 const codeHeaderHint =
   /helmet|content-security-policy|strict-transport-security|x-frame-options|referrer-policy/iu;
+
+/**
+ * Whether a file's text mentions header configuration at all (helmet, a security header name
+ * or nginx `add_header`); a file without it neither sends nor removes security headers.
+ */
+export function mentionsHeaderConfiguration(content: string): boolean {
+  return codeHeaderHint.test(content) || content.includes('add_header');
+}
 
 function parseCodeFile(filePath: string, content: string): HeaderSource | undefined {
   // Most source files configure no headers; skip them before scanning.

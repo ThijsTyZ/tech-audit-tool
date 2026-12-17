@@ -101,6 +101,12 @@ describe('selectLiveAspects', () => {
     ).toEqual(['tooling']);
   });
 
+  it('never selects a project-wide aspect, even when requested explicitly', () => {
+    const aspects = [buildAspectMetadata({ id: 'security-headers' as AspectId })];
+
+    expect(selectLiveAspects(aspects, alwaysRelevant, {}, ['security-headers'])).toEqual([]);
+  });
+
   it('drops aspects the project profile considers irrelevant', () => {
     const aspects = [
       buildAspectMetadata({ id: 'fast' as AspectId }),
