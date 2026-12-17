@@ -1057,6 +1057,242 @@ module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp }] };
   });
 });
 
+describe('SecurityHeadersAspect fifth review follow-ups', () => {
+  const inlineMessage = "Content-Security-Policy allows inline scripts ('unsafe-inline')";
+  const cspMessages = (result: AspectResult): ReadonlyArray<string> =>
+    messages(result).filter((message) => message.startsWith('Content-Security'));
+
+  it('keeps known weaknesses next to a computed host and a computed whole source', async () => {
+    const interpolation = ['$', '{cdn}'].join('');
+    const result = await run({
+      'src/middleware.ts': `export function middleware(response) {
+  response.headers.set('Content-Security-Policy', \`script-src 'unsafe-inline' * https://${interpolation}\`);
+}
+`,
+    });
+
+    expect(cspMessages(result)).toEqual([
+      inlineMessage,
+      'Content-Security-Policy allows scripts from any origin (*)',
+    ]);
+    expect(
+      analyzeContentSecurityPolicy("script-src 'unsafe-inline' *", new Set(['script-src'])),
+    ).toEqual([
+      expect.objectContaining({
+        message: 'Content-Security-Policy allows scripts from any origin (*)',
+      }),
+    ]);
+    expect(
+      analyzeContentSecurityPolicy(
+        "script-src 'unsafe-inline' 'strict-dynamic' *",
+        new Set(['script-src']),
+      ),
+    ).toEqual([]);
+  });
+
+  it('treats any bare scheme, such as blob:, as any origin', () => {
+    expect(analyzeContentSecurityPolicy('script-src blob:')).toEqual([
+      expect.objectContaining({
+        message: 'Content-Security-Policy allows scripts from any origin (blob:)',
+      }),
+    ]);
+  });
+
+  it('leaves a typed binding that is assigned again unknown', async () => {
+    const result = await run({
+      'next.config.js': `let csp: string = "script-src *";
+csp = "script-src 'self'";
+module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp }] };`,
+    });
+
+    expect(cspMessages(result)).toEqual([]);
+  });
+
+  it('reads every add_header on an nginx line', async () => {
+    const result = await run({
+      'nginx.conf':
+        'add_header X-Frame-Options DENY; add_header Referrer-Policy no-referrer;\nadd_header Content-Security-Policy "default-src \'self\'";\nadd_header Strict-Transport-Security "max-age=63072000";\n',
+    });
+
+    expect(result.issues).toEqual([]);
+  });
+
+  it('recognizes named and inline helmet, and stale or opted-out options', async () => {
+    const named = await run({
+      'src/app.ts': "import { helmet as secure } from 'helmet';\napp.use(secure());\n",
+    });
+    const inline = await run({
+      'src/app.js': "app.use(require('helmet')({ contentSecurityPolicy: false }));\n",
+      'package.json': JSON.stringify({ dependencies: { express: '5.0.0', helmet: '8.0.0' } }),
+    });
+    const reassigned = await run({
+      'src/app.ts':
+        "import helmet from 'helmet';\nlet options = { contentSecurityPolicy: false };\noptions = {};\napp.use(helmet(options));\n",
+    });
+    const optedOut = await run({
+      'src/server.ts':
+        "import fastifyHelmet from '@fastify/helmet';\nawait app.register(fastifyHelmet, { global: false });\napp.get('/', { helmet: false }, handler);\n",
+      'package.json': JSON.stringify({ dependencies: { fastify: '5.0.0' } }),
+    });
+
+    expect(named.issues).toEqual([]);
+    expect(messages(inline)).toEqual([
+      'helmet is configured with `contentSecurityPolicy: false`, so Content-Security-Policy is not sent',
+    ]);
+    expect(reassigned.issues).toEqual([]);
+    expect(messages(optedOut)).toEqual(['Fastify server sends no security headers']);
+  });
+
+  it('leaves helmet directives from a variable or spread unknown', async () => {
+    const fromVariable = await run({
+      'src/app.ts':
+        "import helmet from 'helmet';\napp.use(helmet({ contentSecurityPolicy: { useDefaults: false, directives: cspDirectives } }));\n",
+    });
+    const spread = await run({
+      'src/app.ts':
+        "import helmet from 'helmet';\napp.use(helmet({ contentSecurityPolicy: { useDefaults: false, directives: { ...base, imgSrc: [\"'self'\"] } } }));\n",
+    });
+
+    expect(cspMessages(fromVariable)).toEqual([]);
+    expect(cspMessages(spread)).toEqual([]);
+  });
+
+  it('traces the response receiver through chained calls', async () => {
+    const result = await run({
+      'src/server.ts': `export function handler(req, res, reply) {
+  res.status(200).set('X-Frame-Options', 'DENY');
+  reply
+    .code(200)
+    .header('Referrer-Policy', 'no-referrer');
+  request.code(1).header('Content-Security-Policy', "default-src 'self'");
+}
+`,
+    });
+
+    expect(messages(result)).toEqual([
+      'Missing security header: Content-Security-Policy',
+      'Missing security header: Strict-Transport-Security',
+    ]);
+  });
+
+  describe('PR mode', () => {
+    const baseRef = { baseRef: 'main', headRef: 'HEAD', commit: 'abc', isMergeBase: true };
+    const prContext = (
+      changedFiles: ReadonlyArray<string>,
+      diff: string,
+      baseContents: Readonly<Record<string, string>>,
+    ): Partial<AuditContext> => ({
+      isPullRequestMode: true,
+      getChangedFiles: () => Promise.resolve(changedFiles.map((file) => `/test/${file}`)),
+      getDiff: () => Promise.resolve(diff),
+      getPullRequestDiffBase: () => Promise.resolve(baseRef),
+      execCommandWithArgs: (_command, commandArguments) =>
+        Promise.resolve(baseContents[(commandArguments[1] ?? '').replace('abc:./', '')] ?? ''),
+    });
+
+    it('reads a renamed file at its old path', async () => {
+      const result = await run(
+        { 'src/server.ts': 'export {};\n' },
+        prContext(
+          ['src/server.ts'],
+          [
+            'diff --git a/src/app.ts b/src/server.ts',
+            'rename from src/app.ts',
+            'rename to src/server.ts',
+            '@@ -1,2 +1 @@',
+            "-import helmet from 'helmet';",
+            '-app.use(helmet());',
+            '+export {};',
+          ].join('\n'),
+          { 'src/app.ts': "import helmet from 'helmet';\napp.use(helmet());\n" },
+        ),
+      );
+
+      expect(result.issues).toHaveLength(4);
+      expect(result.issues.every((issue) => issue.isIntroducedByChange === true)).toBe(true);
+    });
+
+    it('skips changed files outside the audited files', async () => {
+      const result = await run(
+        { 'src/app.ts': "import helmet from 'helmet';\napp.use(helmet());\n" },
+        prContext(
+          ['legacy/server.ts'],
+          'diff --git a/legacy/server.ts b/legacy/server.ts\n@@ -1 +1 @@\n-app.use(helmet());\n+app.use(helmet());',
+          { 'legacy/server.ts': "import helmet from 'helmet';\napp.use(helmet());\n" },
+        ),
+      );
+
+      expect(result.summary).toBe('No security header configuration changes in this PR.');
+    });
+
+    it('reports a removed header once, even when helmet also switches it off', async () => {
+      const result = await run(
+        {
+          'src/app.ts': "import helmet from 'helmet';\napp.use(helmet({ hsts: false }));\n",
+          'nginx.conf': 'add_header X-Content-Type-Options nosniff;\n',
+        },
+        prContext(
+          ['nginx.conf'],
+          'diff --git a/nginx.conf b/nginx.conf\n@@ -1,2 +1 @@\n-add_header Strict-Transport-Security "max-age=63072000";',
+          {
+            'nginx.conf':
+              'add_header X-Content-Type-Options nosniff;\nadd_header Strict-Transport-Security "max-age=63072000";\n',
+          },
+        ),
+      );
+
+      expect(result.issues).toEqual([
+        expect.objectContaining({
+          message: 'Missing security header: Strict-Transport-Security',
+          filePath: 'nginx.conf',
+          isIntroducedByChange: true,
+        }),
+      ]);
+    });
+
+    it('attributes the gaps of a project the PR adds, and not an old unconfigured project', async () => {
+      const csp = `module.exports = { headers: [{ key: 'Content-Security-Policy', value: "default-src 'self'" }] };`;
+      const newProject = await run(
+        {
+          'next.config.js': csp,
+          'package.json': JSON.stringify({ dependencies: { next: '15.0.0' } }),
+        },
+        prContext(
+          ['next.config.js', 'package.json'],
+          [
+            'diff --git a/next.config.js b/next.config.js',
+            'new file mode 100644',
+            '@@ -0,0 +1 @@',
+            `+${csp}`,
+            'diff --git a/package.json b/package.json',
+            'new file mode 100644',
+            '@@ -0,0 +1 @@',
+            '+{}',
+          ].join('\n'),
+          {},
+        ),
+      );
+      const unconfigured = await run(
+        {
+          'next.config.js': 'module.exports = { reactStrictMode: true };\n',
+          'package.json': JSON.stringify({ dependencies: { next: '15.0.0' } }),
+        },
+        prContext(
+          ['next.config.js'],
+          'diff --git a/next.config.js b/next.config.js\n@@ -1 +1 @@\n+module.exports = { reactStrictMode: true };',
+          { 'next.config.js': 'module.exports = {};\n' },
+        ),
+      );
+
+      const missing = newProject.issues.filter((issue) => issue.message.startsWith('Missing'));
+      expect(missing).toHaveLength(3);
+      expect(missing.every((issue) => issue.isIntroducedByChange === true)).toBe(true);
+      expect(messages(unconfigured)).toEqual(['Next.js project sends no security headers']);
+      expect(unconfigured.issues[0]?.filePath).toBeUndefined();
+    });
+  });
+});
+
 describe('analyzeContentSecurityPolicy', () => {
   it('ignores unsafe-inline next to a nonce or hash, and host wildcards', () => {
     expect(

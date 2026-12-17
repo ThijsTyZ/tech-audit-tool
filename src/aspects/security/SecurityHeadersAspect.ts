@@ -5,6 +5,7 @@ import {
   type HeaderSource,
   contentSecurityPolicy,
   headerSourceKindOfPath,
+  mentionsHeaderConfiguration,
   parseHeaderSource,
   referrerPolicy,
   strictTransportSecurity,
@@ -21,7 +22,7 @@ import {
 } from '../../types';
 import { toRelativePosixPath } from '../../utils/fileFilters';
 import { readPackageJson } from '../../utils/packageDependencies';
-import { parseDiffHeaderPath } from '../../utils/typeSafetyCounts';
+import { createProjectDiffFileFilter, parseDiffHeaderPath } from '../../utils/typeSafetyCounts';
 import { extractAddedLines } from '../../utils/unifiedDiff';
 
 const severityPenalty: Readonly<Record<Severity, number>> = {
@@ -83,12 +84,13 @@ function isNonceOrHash(source: string): boolean {
 }
 
 /**
- * A source that lets any origin (or inline data) serve scripts: `*`, a bare scheme, or a
- * wildcard host such as `https://*` or `https://*:443/path` (but not `https://*.example.com`).
+ * A source that lets any origin (or inline data) serve scripts: `*`, a bare scheme such as
+ * `https:`, `data:` or `blob:`, or a wildcard host such as `https://*` or `https://*:443/path`
+ * (but not `https://*.example.com`).
  */
 function isWildcardSource(source: string): boolean {
   const lowerCaseSource = source.toLowerCase();
-  if (['*', 'http:', 'https:', 'data:'].includes(lowerCaseSource)) return true;
+  if (lowerCaseSource === '*' || /^[a-z][a-z\d+.-]*:$/u.test(lowerCaseSource)) return true;
   const host = lowerCaseSource.replace(/^[a-z][a-z\d+.-]*:\/\//u, '').split('/', 1)[0] ?? '';
   return host.split(':', 1)[0] === '*';
 }
@@ -99,10 +101,18 @@ interface ScriptSourceWeaknesses {
   readonly wildcards: ReadonlyArray<string>;
 }
 
-function analyzeScriptSources(sources: ReadonlyArray<string>): ScriptSourceWeaknesses {
+/**
+ * The weaknesses of a directive's sources. `hasComputedSource` marks a source computed as a
+ * whole (such as a nonce callback), which may be a nonce or hash: it can neutralize
+ * 'unsafe-inline', and host wildcards only together with 'strict-dynamic'.
+ */
+function analyzeScriptSources(
+  sources: ReadonlyArray<string>,
+  hasComputedSource: boolean,
+): ScriptSourceWeaknesses {
   const lowerCaseSources = new Set(sources.map((source) => source.toLowerCase()));
   // With a nonce or hash, CSP2+ browsers ignore 'unsafe-inline'; it is only a CSP1 fallback.
-  const hasNonceOrHash = sources.some((source) => isNonceOrHash(source));
+  const hasNonceOrHash = hasComputedSource || sources.some((source) => isNonceOrHash(source));
   // With 'strict-dynamic' next to a nonce or hash, CSP3 browsers ignore host and scheme sources.
   const ignoresHostSources = hasNonceOrHash && lowerCaseSources.has("'strict-dynamic'");
   return {
@@ -156,16 +166,15 @@ export function analyzeContentSecurityPolicy(
     });
   }
   const sourcesOf = (directive: string | undefined): ScriptSourceWeaknesses | undefined =>
-    directive === undefined ? undefined : analyzeScriptSources(directives.get(directive) ?? []);
+    directive === undefined
+      ? undefined
+      : analyzeScriptSources(directives.get(directive) ?? [], unknownDirectives.has(directive));
   const element = sourcesOf(elementDirective);
   const attribute = sourcesOf(attributeDirective);
-  // A computed source (such as a nonce) can neutralize 'unsafe-inline' and host wildcards.
-  const isKnown = (directive: string | undefined): boolean =>
-    directive !== undefined && !unknownDirectives.has(directive);
   let inlineDirective: string | undefined;
-  if (element?.isInlineAllowed === true && isKnown(elementDirective)) {
+  if (element?.isInlineAllowed === true) {
     inlineDirective = elementDirective;
-  } else if (attribute?.isInlineAllowed === true && isKnown(attributeDirective)) {
+  } else if (attribute?.isInlineAllowed === true) {
     inlineDirective = attributeDirective;
   }
   if (inlineDirective !== undefined) {
@@ -186,12 +195,7 @@ export function analyzeContentSecurityPolicy(
         "Remove 'unsafe-eval' and replace eval/new Function in the code that needs it.",
     });
   }
-  if (
-    elementDirective !== undefined &&
-    isKnown(elementDirective) &&
-    element !== undefined &&
-    element.wildcards.length > 0
-  ) {
+  if (elementDirective !== undefined && element !== undefined && element.wildcards.length > 0) {
     findings.push({
       directive: elementDirective,
       severity: 'medium',
@@ -334,10 +338,12 @@ function findSentHeaders(sources: ReadonlyArray<HeaderSource>): ReadonlySet<stri
 function findDisabledHelmetHeaders(
   sources: ReadonlyArray<HeaderSource>,
   sentHeaders: ReadonlySet<string>,
+  removedHeaders: ReadonlySet<string>,
 ): ReadonlyArray<AuditIssue> {
   return sources.flatMap((source) =>
     source.disabledHeaders
-      .filter((disabled) => !sentHeaders.has(disabled.name))
+      // A header the PR removed elsewhere is reported once, as removed by the PR.
+      .filter((disabled) => !sentHeaders.has(disabled.name) && !removedHeaders.has(disabled.name))
       .map((disabled) => ({
         severity: 'medium' as const,
         message: `helmet is configured with \`${disabled.option}: false\`, so ${headerLabels[disabled.name] ?? disabled.name} is not sent`,
@@ -367,6 +373,13 @@ const requiredHeaders: ReadonlyArray<{
   },
 ];
 
+/** The header configuration files a PR changes, and whether the PR adds the whole project. */
+interface HeaderChanges {
+  readonly paths: ReadonlyArray<ChangedHeaderPath>;
+  /** The PR adds the project's `package.json`: every gap it has is new. */
+  readonly isNewProject: boolean;
+}
+
 /** A header configuration file a PR changes, with the headers its diff removed. */
 interface ChangedHeaderPath {
   /** Project-relative POSIX path. */
@@ -376,31 +389,39 @@ interface ChangedHeaderPath {
   readonly addedLines: ReadonlySet<number>;
 }
 
+/** Every header some changed file used to send and no longer does. */
+function removedHeaderNames(changedPaths: ReadonlyArray<ChangedHeaderPath>): ReadonlySet<string> {
+  return new Set(changedPaths.flatMap((changed) => [...changed.removedHeaders]));
+}
+
 /**
  * Issues for the security headers no source sends. A header a PR removed is reported against
  * the file it was removed from and marked as introduced by the change (a deletion has no added
- * line for diff-aware mode to match); any other against `filePath`. A header a helmet option
- * switches off is left to its disabled-option finding.
+ * line for diff-aware mode to match), even when a helmet option also switches it off; any
+ * other against `filePath`, marked as introduced when `isNewProject`. A header a helmet option
+ * switches off is otherwise left to its disabled-option finding.
  */
 function findMissingHeaders(
   sources: ReadonlyArray<HeaderSource>,
   sentHeaders: ReadonlySet<string>,
   filePath: string | undefined,
-  changedPaths: ReadonlyArray<ChangedHeaderPath>,
+  changes: HeaderChanges,
 ): ReadonlyArray<AuditIssue> {
   const disabled = new Set(
     sources.flatMap((source) => source.disabledHeaders).map((header) => header.name),
   );
+  const removed = removedHeaderNames(changes.paths);
   return requiredHeaders
-    .filter(({ name }) => !sentHeaders.has(name) && !disabled.has(name))
+    .filter(({ name }) => !sentHeaders.has(name) && (!disabled.has(name) || removed.has(name)))
     .map(({ name, severity, why }) => {
-      const removedFrom = changedPaths.find((changed) => changed.removedHeaders.has(name))?.path;
+      const removedFrom = changes.paths.find((changed) => changed.removedHeaders.has(name))?.path;
       const reportedPath = removedFrom ?? filePath;
+      const isIntroduced = removedFrom !== undefined || changes.isNewProject;
       return {
         severity,
         message: `Missing security header: ${headerLabels[name] ?? name}`,
         ...(reportedPath === undefined ? {} : { filePath: reportedPath }),
-        ...(removedFrom === undefined ? {} : { isIntroducedByChange: true }),
+        ...(isIntroduced ? { isIntroducedByChange: true } : {}),
         recommendation: `Send ${headerLabels[name] ?? name}: ${why}.`,
       };
     });
@@ -471,13 +492,17 @@ function sentHeaderNames(source: HeaderSource | undefined): ReadonlySet<string> 
   return source === undefined ? new Set() : findSentHeaders([source]);
 }
 
-/** The header configuration a file had at `commit`, or undefined when it had none. */
+/**
+ * The header configuration a file had at `commit` (read at `basePath`, its pre-image path),
+ * or undefined when it had none.
+ */
 async function readBaseSource(
   context: AuditContext,
   commit: string,
+  basePath: string,
   relativePath: string,
 ): Promise<HeaderSource | undefined> {
-  const content = await context.execCommandWithArgs('git', ['show', `${commit}:./${relativePath}`]);
+  const content = await context.execCommandWithArgs('git', ['show', `${commit}:./${basePath}`]);
   return content === '' ? undefined : parseHeaderSource(relativePath, content);
 }
 
@@ -492,15 +517,76 @@ function splitDiffByFile(diffText: string, gitRoot: string): ReadonlyMap<string,
   return sections;
 }
 
+/** The project-relative path a renamed file had before the PR, from its diff section. */
+function renamedFrom(
+  diffSection: string,
+  gitRoot: string,
+  projectRoot: string,
+): string | undefined {
+  const previousPath = /^rename from (?<path>[^"\n].*)$/mu.exec(diffSection)?.groups?.['path'];
+  return previousPath === undefined
+    ? undefined
+    : toRelativePosixPath(path.resolve(gitRoot, previousPath), projectRoot);
+}
+
+/** Whether a file's diff section creates or deletes it. */
+function hasFileMode(diffSection: string, mode: 'new' | 'deleted'): boolean {
+  return new RegExp(`^${mode} file mode`, 'mu').test(diffSection);
+}
+
+/**
+ * Whether a changed code or nginx file can have sent or removed headers: it sends some now, or
+ * its current text or diff mentions header configuration (an aliased helmet's import stays in
+ * the file, or its removal shows in the diff). Other files are not read from git.
+ */
+async function canAffectHeaders(
+  context: AuditContext,
+  relativePath: string,
+  diffSection: string,
+): Promise<boolean> {
+  if (mentionsHeaderConfiguration(diffSection)) return true;
+  try {
+    return mentionsHeaderConfiguration(await context.readFile(relativePath));
+  } catch {
+    return false;
+  }
+}
+
+/** The removed headers of one changed file, by comparing it with its pre-image when known. */
+async function findRemovedHeaders(
+  context: AuditContext,
+  file: { readonly relativePath: string; readonly diffSection: string; readonly basePath: string },
+  currentSource: HeaderSource | undefined,
+  baseCommit: string | undefined,
+): Promise<{ readonly removedHeaders: ReadonlySet<string>; readonly hasBaseSource: boolean }> {
+  if (baseCommit === undefined) {
+    return { removedHeaders: findRemovedHeadersInDiff(file.diffSection), hasBaseSource: false };
+  }
+  // Compare what the file sent before and after, parsed the same way.
+  const baseSource = await readBaseSource(context, baseCommit, file.basePath, file.relativePath);
+  const currentNames = sentHeaderNames(currentSource);
+  return {
+    removedHeaders: new Set(
+      [...sentHeaderNames(baseSource)].filter(
+        (name) => removableHeaderNames.includes(name) && !currentNames.has(name),
+      ),
+    ),
+    hasBaseSource: baseSource !== undefined,
+  };
+}
+
 /**
  * The header configuration files a PR changes: every changed Next.js, Vercel, Netlify or
  * `_headers` config, and nginx or code files that still set headers or whose diff removes
- * header configuration. One whole-PR diff is read, only when such a file needs it.
+ * header configuration. Only files the audit covers count (the same ignore and sub-project
+ * rules as `context.files`, deleted files included); a renamed file is compared with its
+ * pre-image path. One whole-PR diff is read, only when such a file needs it.
  */
 async function findChangedHeaderPaths(
   context: AuditContext,
   sources: ReadonlyArray<HeaderSource>,
-): Promise<ReadonlyArray<ChangedHeaderPath>> {
+): Promise<HeaderChanges> {
+  const gitRoot = context.monorepoRoot ?? context.projectRoot;
   const changedFiles = await context.getChangedFiles();
   const candidates = changedFiles
     .map((changedPath) => ({
@@ -508,47 +594,50 @@ async function findChangedHeaderPaths(
       relativePath: toRelativePosixPath(changedPath, context.projectRoot),
     }))
     .filter(({ relativePath }) => headerSourceKindOfPath(relativePath) !== undefined);
-  if (candidates.length === 0) return [];
-  const diffSections = splitDiffByFile(
-    await context.getDiff(),
-    context.monorepoRoot ?? context.projectRoot,
-  );
+  if (candidates.length === 0) return { paths: [], isNewProject: false };
+  const diffSections = splitDiffByFile(await context.getDiff(), gitRoot);
+  const isInScope = createProjectDiffFileFilter(context);
   const diffBase = await context.getPullRequestDiffBase?.();
   const baseCommit = diffBase?.commit;
   const changed: Array<ChangedHeaderPath> = [];
   for (const { absolutePath, relativePath } of candidates) {
     const kind = headerSourceKindOfPath(relativePath);
     const diffSection = diffSections.get(absolutePath) ?? '';
+    const isDeleted = hasFileMode(diffSection, 'deleted');
+    if (!isInScope({ path: path.relative(gitRoot, absolutePath), isDeleted })) continue;
     const currentSource = sources.find(
       (source) => toRelativePosixPath(source.filePath, context.projectRoot) === relativePath,
     );
-    let removedHeaders: ReadonlySet<string>;
-    let hadHeaderSource = false;
-    if (baseCommit === undefined) {
-      removedHeaders = findRemovedHeadersInDiff(diffSection);
-    } else {
-      // Compare what the file sent before and after, parsed the same way.
-      const baseSource = await readBaseSource(context, baseCommit, relativePath);
-      hadHeaderSource = baseSource !== undefined;
-      const currentNames = sentHeaderNames(currentSource);
-      removedHeaders = new Set(
-        [...sentHeaderNames(baseSource)].filter(
-          (name) => removableHeaderNames.includes(name) && !currentNames.has(name),
-        ),
-      );
-    }
     const isAlwaysRelevant = kind !== 'code' && kind !== 'nginx';
+    if (
+      !isAlwaysRelevant &&
+      currentSource === undefined &&
+      !(await canAffectHeaders(context, relativePath, diffSection))
+    ) {
+      continue;
+    }
+    const basePath = renamedFrom(diffSection, gitRoot, context.projectRoot) ?? relativePath;
+    const { removedHeaders, hasBaseSource } = await findRemovedHeaders(
+      context,
+      { relativePath, diffSection, basePath },
+      currentSource,
+      baseCommit,
+    );
     if (
       isAlwaysRelevant ||
       currentSource !== undefined ||
-      hadHeaderSource ||
+      hasBaseSource ||
       removedHeaders.size > 0
     ) {
       const addedLines = new Set(extractAddedLines(diffSection).map((line) => line.lineNumber));
       changed.push({ path: relativePath, removedHeaders, addedLines });
     }
   }
-  return changed;
+  const packageJsonSection = diffSections.get(path.resolve(context.projectRoot, 'package.json'));
+  return {
+    paths: changed,
+    isNewProject: packageJsonSection !== undefined && hasFileMode(packageJsonSection, 'new'),
+  };
 }
 
 /**
@@ -557,12 +646,23 @@ async function findChangedHeaderPaths(
  * never applied is reported here. An installed `@fastify/helmet` that is
  * never registered sends nothing, so the dependency alone does not count. Only runtime
  * `dependencies` count: a plugin or library with `next` as a peer or dev dependency is not a
- * deployed app.
+ * deployed app. `isNewProject` is set in PR mode: a project the PR adds gets a finding marked
+ * as introduced; for any other the finding is detached from its file, so an unrelated edit to
+ * that file does not make it look new.
  */
-async function findUnconfiguredFramework(context: AuditContext): Promise<AuditIssue | undefined> {
+async function findUnconfiguredFramework(
+  context: AuditContext,
+  isNewProject: boolean | undefined,
+): Promise<AuditIssue | undefined> {
   const packageJson = await readPackageJson(context);
   if (packageJson === undefined) return undefined;
   const dependencies = new Set(Object.keys(packageJson.dependencies ?? {}));
+  const locate = (
+    filePath: string | undefined,
+  ): Pick<AuditIssue, 'filePath' | 'isIntroducedByChange'> => {
+    if (isNewProject === false || filePath === undefined) return {};
+    return { filePath, ...(isNewProject === true ? { isIntroducedByChange: true } : {}) };
+  };
   if (dependencies.has('next')) {
     const nextConfig = context.files.find(
       (filePath) => headerSourceKindOfPath(filePath) === 'next-config',
@@ -570,7 +670,7 @@ async function findUnconfiguredFramework(context: AuditContext): Promise<AuditIs
     return {
       severity: 'medium',
       message: 'Next.js project sends no security headers',
-      ...(nextConfig === undefined ? {} : { filePath: nextConfig }),
+      ...locate(nextConfig),
       recommendation:
         'Return Content-Security-Policy, Strict-Transport-Security, X-Frame-Options and Referrer-Policy from `headers()` in next.config (or set them in middleware or at the host).',
     };
@@ -579,7 +679,7 @@ async function findUnconfiguredFramework(context: AuditContext): Promise<AuditIs
     return {
       severity: 'medium',
       message: 'Express app has helmet installed but never applies it',
-      filePath: 'package.json',
+      ...locate('package.json'),
       recommendation: 'Apply it with `app.use(helmet())` before your routes.',
     };
   }
@@ -587,7 +687,7 @@ async function findUnconfiguredFramework(context: AuditContext): Promise<AuditIs
     return {
       severity: 'medium',
       message: 'Fastify server sends no security headers',
-      filePath: 'package.json',
+      ...locate('package.json'),
       recommendation:
         'Register @fastify/helmet to send CSP, HSTS, X-Frame-Options and Referrer-Policy.',
     };
@@ -603,9 +703,10 @@ export class SecurityHeadersAspect implements AuditAspect {
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const sources = await collectSources(context);
-    const changedPaths = context.isPullRequestMode
+    const changes: HeaderChanges = context.isPullRequestMode
       ? await findChangedHeaderPaths(context, sources)
-      : [];
+      : { paths: [], isNewProject: false };
+    const changedPaths = changes.paths;
 
     if (context.isPullRequestMode && changedPaths.length === 0) {
       return this.result(100, 'No security header configuration changes in this PR.', '', []);
@@ -613,7 +714,7 @@ export class SecurityHeadersAspect implements AuditAspect {
 
     if (sources.length === 0 && changedPaths.some((changed) => changed.removedHeaders.size > 0)) {
       // The PR removed the last header source: every header it configured is now missing.
-      const issues = findMissingHeaders(sources, new Set(), undefined, changedPaths);
+      const issues = findMissingHeaders(sources, new Set(), undefined, changes);
       const penalty = issues.reduce((total, issue) => total + severityPenalty[issue.severity], 0);
       return this.result(
         Math.max(0, 100 - penalty),
@@ -624,7 +725,12 @@ export class SecurityHeadersAspect implements AuditAspect {
     }
 
     if (sources.length === 0) {
-      const issue = await findUnconfiguredFramework(context);
+      // In a PR that removed nothing, the project sent no headers before either: the finding
+      // is new only when the PR adds the project.
+      const issue = await findUnconfiguredFramework(
+        context,
+        context.isPullRequestMode ? changes.isNewProject : undefined,
+      );
       return this.result(
         issue === undefined ? 100 : 100 - severityPenalty[issue.severity],
         issue === undefined
@@ -637,7 +743,7 @@ export class SecurityHeadersAspect implements AuditAspect {
 
     const sentHeaders = findSentHeaders(sources);
     const issues = [
-      ...findDisabledHelmetHeaders(sources, sentHeaders),
+      ...findDisabledHelmetHeaders(sources, sentHeaders, removedHeaderNames(changedPaths)),
       ...analyzeHeaderValues(
         context,
         sources.flatMap((source) => source.headers),
@@ -646,9 +752,10 @@ export class SecurityHeadersAspect implements AuditAspect {
       ...findMissingHeaders(
         sources,
         sentHeaders,
-        // In a PR, only a header the PR removed is attributed to it; other gaps pre-exist.
-        context.isPullRequestMode ? undefined : sources[0]?.filePath,
-        changedPaths,
+        // In a PR, only a header the PR removed (or every gap of a project the PR adds) is
+        // attributed to it; other gaps pre-exist.
+        context.isPullRequestMode && !changes.isNewProject ? undefined : sources[0]?.filePath,
+        changes,
       ),
     ];
     const penalty = issues.reduce((total, issue) => total + severityPenalty[issue.severity], 0);
