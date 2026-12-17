@@ -533,7 +533,7 @@ await fetch(url, { headers });
           getChangedFiles: () => Promise.resolve(['/test/src/server.ts']),
           getDiff: () =>
             Promise.resolve(
-              'diff --git a/src/server.ts b/src/server.ts\n-app.use(helmet());\n+export {};',
+              'diff --git a/src/server.ts b/src/server.ts\n@@ -1 +1 @@\n-app.use(helmet());\n+export {};',
             ),
         },
       );
@@ -670,7 +670,7 @@ app.use(helmet({
         getChangedFiles: () => Promise.resolve(['/test/deploy/redis.conf']),
         getDiff: () =>
           Promise.resolve(
-            'diff --git a/deploy/redis.conf b/deploy/redis.conf\n-maxmemory 2gb\n+maxmemory 1gb',
+            'diff --git a/deploy/redis.conf b/deploy/redis.conf\n@@ -1 +1 @@\n-maxmemory 2gb\n+maxmemory 1gb',
           ),
       },
     );
@@ -686,7 +686,7 @@ app.use(helmet({
         getChangedFiles: () => Promise.resolve(['/test/deploy/nginx.conf']),
         getDiff: () =>
           Promise.resolve(
-            'diff --git a/deploy/nginx.conf b/deploy/nginx.conf\n-  add_header X-Frame-Options DENY;',
+            'diff --git a/deploy/nginx.conf b/deploy/nginx.conf\n@@ -1,2 +1,1 @@\n-  add_header X-Frame-Options DENY;',
           ),
       },
     );
@@ -860,7 +860,7 @@ app.use('/admin', helmet({ contentSecurityPolicy: { directives: { scriptSrc: ["'
         getChangedFiles: () => Promise.resolve(['/test/src/types.ts']),
         getDiff: () =>
           Promise.resolve(
-            "diff --git a/src/types.ts b/src/types.ts\n-import type { HelmetOptions } from 'helmet';",
+            "diff --git a/src/types.ts b/src/types.ts\n@@ -1 +0,0 @@\n-import type { HelmetOptions } from 'helmet';",
           ),
       },
     );
@@ -877,6 +877,183 @@ module.exports = { headers: [
     const result = await run({ 'next.config.js': config });
 
     expect(result.issues.find((issue) => issue.message.includes('unsafe-eval'))?.line).toBe(3);
+  });
+});
+
+describe('SecurityHeadersAspect fourth review follow-ups', () => {
+  const evalMessage = "Content-Security-Policy allows eval() ('unsafe-eval')";
+
+  it('keeps the static part of a CSP with a nonce interpolation', async () => {
+    const middleware = [
+      'export function middleware(response) {',
+      "  response.headers.set('Content-Security-Policy', `default-src 'self'; script-src 'unsafe-eval' 'unsafe-inline' 'nonce-" +
+        '$' +
+        "{nonce}'`);",
+      '}',
+    ].join('\n');
+    const result = await run({ 'src/middleware.ts': middleware });
+
+    expect(messages(result)).toContain(evalMessage);
+    expect(messages(result)).not.toContain(
+      "Content-Security-Policy allows inline scripts ('unsafe-inline')",
+    );
+  });
+
+  it('reads quoted Next.js keys and finds the object around a regex value', async () => {
+    const quoted = await run({
+      'next.config.js':
+        'module.exports = { headers: [{ "key": "Content-Security-Policy", "value": "script-src *" }] };',
+    });
+    const valueFirst = await run({
+      'next.config.js': String.raw`const csp = "script-src 'unsafe-eval'";
+module.exports = { headers: [{ value: csp.replace(/\s{2,}/g, ' ').trim(), key: 'Content-Security-Policy' }] };`,
+    });
+
+    expect(messages(quoted)).toContain(
+      'Content-Security-Policy allows scripts from any origin (*)',
+    );
+    expect(messages(valueFirst)).toContain(evalMessage);
+  });
+
+  it('leaves nested-quantifier replacements, reassigned and shadowed bindings unknown', async () => {
+    const nested = await run({
+      'next.config.js': String.raw`const csp = "script-src 'unsafe-eval'";
+module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp.replace(/(\s+)+\t/g, ' ') }] };`,
+    });
+    const reassigned = await run({
+      'next.config.js': `let csp = "script-src *";
+csp = "script-src 'self'";
+module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp }] };`,
+    });
+    const shadowed = await run({
+      'next.config.js': `const csp = "script-src 'self'";
+function build() { const csp = "script-src *"; return [{ key: 'Content-Security-Policy', value: csp }]; }`,
+    });
+
+    for (const result of [nested, reassigned, shadowed]) {
+      expect(messages(result).filter((message) => message.startsWith('Content-Security'))).toEqual(
+        [],
+      );
+    }
+  });
+
+  it('reads helmet string directives and quoted option keys', async () => {
+    const result = await run({
+      'src/app.ts': `import helmet from 'helmet';
+app.use(helmet({
+  'useDefaults': false,
+  'hsts': { 'maxAge': 0 },
+  'frameguard': false,
+  'contentSecurityPolicy': { directives: { defaultSrc: "'self'", scriptSrc: "'self' 'unsafe-eval'" } },
+}));
+`,
+    });
+    const reportOnly = await run({
+      'src/app.ts':
+        "import helmet from 'helmet';\napp.use(helmet({ contentSecurityPolicy: { 'reportOnly': true } }));\n",
+    });
+
+    expect(messages(result)).toEqual([
+      'helmet is configured with `frameguard: false`, so X-Frame-Options is not sent',
+      evalMessage,
+      'Strict-Transport-Security max-age is short (0 seconds)',
+    ]);
+    expect(messages(reportOnly)).toEqual(['Missing security header: Content-Security-Policy']);
+  });
+
+  it('reads helmet options from a variable and ignores route-level-only registration', async () => {
+    const options = await run({
+      'src/app.ts':
+        "import helmet from 'helmet';\nconst options = { contentSecurityPolicy: false };\napp.use(helmet(options));\n",
+    });
+    const routeOnly = await run({
+      'src/server.ts':
+        "import fastifyHelmet from '@fastify/helmet';\nawait app.register(fastifyHelmet, { global: false });\n",
+      'package.json': JSON.stringify({ dependencies: { fastify: '5.0.0' } }),
+    });
+
+    expect(messages(options)).toEqual([
+      'helmet is configured with `contentSecurityPolicy: false`, so Content-Security-Policy is not sent',
+    ]);
+    expect(messages(routeOnly)).toEqual(['Fastify server sends no security headers']);
+  });
+
+  it('skips vercel.json of an unexpected shape and reports Express with unused helmet', async () => {
+    const vercel = await run({ 'vercel.json': '{"headers": {}, "routes": [null]}' });
+    const express = await run({
+      'src/app.ts': 'export const app = express();\n',
+      'package.json': JSON.stringify({ dependencies: { express: '5.0.0', helmet: '8.0.0' } }),
+    });
+
+    expect(vercel.issues).toHaveLength(3);
+    expect(messages(express)).toEqual(['Express app has helmet installed but never applies it']);
+  });
+
+  it('compares the pre-change file in PR mode, ignoring comments and report-only headers', async () => {
+    const baseContents: Readonly<Record<string, string>> = {
+      'src/server.ts':
+        "import security from 'helmet';\n// app.use(security());\nres.setHeader('Content-Security-Policy-Report-Only', \"default-src 'self'\");\n",
+      'src/app.ts': "import security from 'helmet';\napp.use(security());\n",
+    };
+    const prContext = (changedFile: string, diff: string): Partial<AuditContext> => ({
+      isPullRequestMode: true,
+      getChangedFiles: () => Promise.resolve([`/test/${changedFile}`]),
+      getDiff: () => Promise.resolve(diff),
+      getPullRequestDiffBase: () =>
+        Promise.resolve({ baseRef: 'main', headRef: 'HEAD', commit: 'abc', isMergeBase: true }),
+      execCommandWithArgs: (_command, commandArguments) =>
+        Promise.resolve(baseContents[(commandArguments[1] ?? '').replace('abc:./', '')] ?? ''),
+    });
+    const commentOnly = await run(
+      { 'src/server.ts': 'export {};\n', 'vercel.json': '{}' },
+      prContext(
+        'src/server.ts',
+        'diff --git a/src/server.ts b/src/server.ts\n@@ -1,3 +1 @@\n-// app.use(security());',
+      ),
+    );
+    const aliasRemoved = await run(
+      { 'src/app.ts': "import security from 'helmet';\n" },
+      prContext(
+        'src/app.ts',
+        'diff --git a/src/app.ts b/src/app.ts\n@@ -1,2 +1 @@\n-app.use(security());',
+      ),
+    );
+
+    expect(commentOnly.summary).toBe('No security header configuration changes in this PR.');
+    expect(aliasRemoved.issues).toHaveLength(4);
+    expect(aliasRemoved.issues.every((issue) => issue.isIntroducedByChange === true)).toBe(true);
+  });
+
+  it('numbers added lines after a `+++count;` line and leaves old gaps unattributed', async () => {
+    const config = `let count = 0;
+++count;
+const csp = "script-src 'unsafe-eval'";
+module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp }] };
+`;
+    const result = await run(
+      { 'next.config.js': config },
+      {
+        isPullRequestMode: true,
+        getChangedFiles: () => Promise.resolve(['/test/next.config.js']),
+        getDiff: () =>
+          Promise.resolve(
+            [
+              'diff --git a/next.config.js b/next.config.js',
+              '@@ -1,3 +1,4 @@',
+              ' let count = 0;',
+              '+++count;',
+              '+const csp = "script-src \'unsafe-eval\'";',
+            ].join('\n'),
+          ),
+      },
+    );
+
+    expect(result.issues.find((issue) => issue.message === evalMessage)).toEqual(
+      expect.objectContaining({ line: 3, isIntroducedByChange: true }),
+    );
+    const missing = result.issues.filter((issue) => issue.message.startsWith('Missing'));
+    expect(missing).toHaveLength(3);
+    expect(missing.every((issue) => issue.filePath === undefined)).toBe(true);
   });
 });
 
