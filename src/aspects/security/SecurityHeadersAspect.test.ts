@@ -143,7 +143,7 @@ module.exports = {
       const result = await run({ 'netlify.toml': toml });
 
       expect(messages(result)).toEqual([
-        'Content-Security-Policy has no `script-src` or `default-src`, so scripts are not restricted',
+        'Content-Security-Policy has no `script-src` or `default-src`, so scripts are not fully restricted',
       ]);
       expect(result.issues[0]?.line).toBe(7);
     });
@@ -703,6 +703,183 @@ app.use(helmet({
   });
 });
 
+describe('SecurityHeadersAspect third review follow-ups', () => {
+  const nextConfigWith = (body: string, valueExpression = 'csp'): string => `${body}
+module.exports = {
+  async headers() {
+    return [{ source: '/(.*)', headers: [
+      { key: 'Content-Security-Policy', value: ${valueExpression} },
+      { key: 'X-Frame-Options', value: 'DENY' },
+      { key: 'Referrer-Policy', value: 'no-referrer' },
+      { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
+    ] }];
+  },
+};
+`;
+
+  it('reads whitespace-only replacements and string-annotated bindings', async () => {
+    const atUse = await run({
+      'next.config.ts': nextConfigWith(
+        String.raw`const csp: string = "default-src 'self';\n  script-src 'self' 'unsafe-eval'";`,
+        String.raw`csp.replace(/\s{2,}/g, ' ').trim()`,
+      ),
+    });
+    const atDeclaration = await run({
+      'next.config.mjs': nextConfigWith(
+        "const csp = `script-src 'self'\n  'unsafe-eval'`.replaceAll('\\n', ' ');",
+      ),
+    });
+
+    expect(messages(atUse)).toEqual(["Content-Security-Policy allows eval() ('unsafe-eval')"]);
+    expect(messages(atDeclaration)).toEqual([
+      "Content-Security-Policy allows eval() ('unsafe-eval')",
+    ]);
+  });
+
+  it('leaves a replacement that can change directives unknown', async () => {
+    const result = await run({
+      'next.config.js': nextConfigWith(
+        "const csp = \"script-src 'unsafe-eval'\".replace('unsafe-eval', 'self');",
+      ),
+    });
+
+    expect(result.issues).toEqual([]);
+  });
+
+  it('marks a weak value as introduced when the PR changes where its variable is applied', async () => {
+    const config = `const weakCsp = "script-src 'unsafe-eval'";
+module.exports = { headers: [
+  { key: 'Content-Security-Policy', value: weakCsp },
+  { key: 'X-Frame-Options', value: 'DENY' },
+  { key: 'Referrer-Policy', value: 'no-referrer' },
+  { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
+] };
+`;
+    const result = await run(
+      { 'next.config.js': config },
+      {
+        isPullRequestMode: true,
+        getChangedFiles: () => Promise.resolve(['/test/next.config.js']),
+        getDiff: () =>
+          Promise.resolve(
+            [
+              'diff --git a/next.config.js b/next.config.js',
+              '@@ -2,2 +2,2 @@',
+              ' module.exports = { headers: [',
+              "-  { key: 'Content-Security-Policy', value: safeCsp },",
+              "+  { key: 'Content-Security-Policy', value: weakCsp },",
+            ].join('\n'),
+          ),
+      },
+    );
+
+    expect(result.issues).toEqual([
+      expect.objectContaining({ line: 1, isIntroducedByChange: true }),
+    ]);
+  });
+
+  it('locates each repeated vercel.json value at its own entry', async () => {
+    const policy = "script-src 'unsafe-eval'";
+    const vercel = JSON.stringify(
+      {
+        headers: [
+          {
+            source: '/a',
+            headers: [{ key: 'Content-Security-Policy-Report-Only', value: policy }],
+          },
+          { source: '/b', headers: [{ key: 'Content-Security-Policy', value: policy }] },
+        ],
+      },
+      undefined,
+      2,
+    );
+    const result = await run({ 'vercel.json': vercel });
+
+    const evalIssue = result.issues.find((issue) => issue.message.includes('unsafe-eval'));
+    expect(evalIssue?.line).toBe(
+      vercel.split('\n').findIndex((line, index) => index > 8 && line.includes('unsafe-eval')) + 1,
+    );
+  });
+
+  it('only credits helmet middleware that is applied, and ignores helmet inside strings', async () => {
+    const unused = await run({
+      'src/app.ts': "import helmet from 'helmet';\nconst unused = helmet();\n",
+      'package.json': JSON.stringify({ dependencies: { fastify: '5.0.0' } }),
+    });
+    const inString = await run({
+      'src/docs.ts':
+        "export const example = `import helmet from 'helmet'; app.use(helmet()); res.setHeader('X-Frame-Options', 'DENY')`;\n",
+    });
+    const applied = await run({
+      'src/app.ts':
+        "import helmet from 'helmet';\nconst security = helmet();\napp.use(security);\n",
+    });
+    const aliased = await run({
+      'src/server.ts':
+        "import { default as fastifyHelmet } from '@fastify/helmet';\nawait app.register(fastifyHelmet);\n",
+    });
+
+    expect(messages(unused)).toEqual(['Fastify server sends no security headers']);
+    expect(inString.issues).toEqual([]);
+    expect(inString.summary).toBe('No security header configuration found.');
+    expect(applied.issues).toEqual([]);
+    expect(aliased.issues).toEqual([]);
+  });
+
+  it('keeps per-directive uncertainty and reads each helmet call on its own', async () => {
+    const server = `import helmet from 'helmet';
+app.use(helmet({ contentSecurityPolicy: { directives: {
+  scriptSrc: ["'self'", "'unsafe-eval'", (req, res) => \`'nonce-\${res.locals.nonce}'\`],
+  imgSrc: imageSources,
+} } }));
+app.use('/admin', helmet({ contentSecurityPolicy: { directives: { scriptSrc: ["'self'"] } } }));
+`;
+    const result = await run({ 'src/app.ts': server });
+
+    expect(messages(result)).toEqual(["Content-Security-Policy allows eval() ('unsafe-eval')"]);
+  });
+
+  it('does not credit an outgoing request header or values browsers ignore', async () => {
+    const result = await run({
+      'src/client.ts': "request.setHeader('Content-Security-Policy', \"default-src 'self'\");\n",
+      _headers:
+        "/*\n  X-Frame-Options: ALLOWALL\n  Referrer-Policy: sometimes\n  Content-Security-Policy: default-src 'self'\n  Strict-Transport-Security: max-age=31536000\n",
+    });
+
+    expect(messages(result)).toEqual([
+      'Missing security header: X-Frame-Options',
+      'Missing security header: Referrer-Policy',
+    ]);
+  });
+
+  it('does not treat a removed helmet type import as removed middleware', async () => {
+    const result = await run(
+      { 'src/types.ts': 'export type Options = object;\n' },
+      {
+        isPullRequestMode: true,
+        getChangedFiles: () => Promise.resolve(['/test/src/types.ts']),
+        getDiff: () =>
+          Promise.resolve(
+            "diff --git a/src/types.ts b/src/types.ts\n-import type { HelmetOptions } from 'helmet';",
+          ),
+      },
+    );
+
+    expect(result.summary).toBe('No security header configuration changes in this PR.');
+  });
+
+  it('keeps comment blanking aligned with emoji', async () => {
+    const config = `// 🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒
+module.exports = { headers: [
+  { key: 'Content-Security-Policy', value: "script-src 'unsafe-eval'" },
+] };
+`;
+    const result = await run({ 'next.config.js': config });
+
+    expect(result.issues.find((issue) => issue.message.includes('unsafe-eval'))?.line).toBe(3);
+  });
+});
+
 describe('analyzeContentSecurityPolicy', () => {
   it('ignores unsafe-inline next to a nonce or hash, and host wildcards', () => {
     expect(
@@ -755,6 +932,12 @@ describe('analyzeContentSecurityPolicy', () => {
     expect(analyzeContentSecurityPolicy("script-src 'self'; script-src-attr *")).toEqual([]);
   });
 
+  it('reports unrestricted eval when only the specialized directives exist', () => {
+    expect(analyzeContentSecurityPolicy("script-src-elem 'self'; script-src-attr 'none'")).toEqual([
+      expect.objectContaining({ severity: 'medium' }),
+    ]);
+  });
+
   it("ignores host and scheme sources under 'strict-dynamic' with a nonce", () => {
     expect(
       analyzeContentSecurityPolicy("script-src 'nonce-YWJjMTIz' 'strict-dynamic' https:"),
@@ -768,5 +951,12 @@ describe('analyzeStrictTransportSecurity', () => {
     expect(analyzeStrictTransportSecurity('includeSubDomains')?.message).toBe(
       'Strict-Transport-Security has no max-age',
     );
+    expect(analyzeStrictTransportSecurity('max-age=31536000ms')?.message).toBe(
+      'Strict-Transport-Security has no max-age',
+    );
+    expect(analyzeStrictTransportSecurity('not-max-age=31536000')?.message).toBe(
+      'Strict-Transport-Security has no max-age',
+    );
+    expect(analyzeStrictTransportSecurity('includeSubDomains; max-age="31536000"')).toBeUndefined();
   });
 });

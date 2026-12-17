@@ -17,6 +17,10 @@ export interface ConfiguredHeader {
   readonly line: number | undefined;
   /** For a CSP written as separate directives (helmet): the line of each directive. */
   readonly directiveLines?: ReadonlyMap<string, number>;
+  /** CSP directives whose sources are partly computed (a nonce callback, a variable). */
+  readonly unknownDirectives?: ReadonlySet<string>;
+  /** Other lines the value depends on, such as where a variable holding it is applied. */
+  readonly relatedLines?: ReadonlyArray<number>;
 }
 
 /** A header that helmet would set by default but the configuration switches off. */
@@ -113,6 +117,13 @@ function lineAt(content: string, offset: number): number {
     if (content[index] === '\n') line += 1;
   }
   return line;
+}
+
+/** The identifier (letters, digits, `_`, `$`, `-`) that `text` ends with. */
+function trailingIdentifier(text: string): string {
+  let start = text.length;
+  while (start > 0 && /[\w$-]/u.test(text[start - 1] ?? '')) start -= 1;
+  return text.slice(start);
 }
 
 function splitLines(content: string): ReadonlyArray<string> {
@@ -237,33 +248,64 @@ function blockCommentEnd(content: string, start: number): number {
   return close === -1 ? content.length : close + 2;
 }
 
-/** `content` with every comment replaced by spaces (newlines kept), so offsets stay valid. */
-function blankComments(content: string): string {
-  let result = '';
+/** Code with its comments blanked, and the ranges of its string and template literals. */
+interface BlankedCode {
+  readonly code: string;
+  readonly stringRanges: ReadonlyArray<readonly [number, number]>;
+}
+
+/** How much preceding code `startsRegularExpression` needs to judge a slash. */
+const regexContextLength = 64;
+
+/**
+ * `content` with every comment replaced by spaces (newlines kept, one space per UTF-16 unit),
+ * so offsets stay valid. A slash is judged against a short, whitespace-collapsed tail of the
+ * preceding code, which keeps the scan linear.
+ */
+function blankComments(content: string): BlankedCode {
+  const parts: Array<string> = [];
+  const stringRanges: Array<readonly [number, number]> = [];
+  let recent = '';
+  const note = (text: string): void => {
+    const isWhitespace = text.trim() === '';
+    if (isWhitespace && (recent === '' || recent.endsWith(' '))) return;
+    recent = `${recent}${isWhitespace ? ' ' : text}`.slice(-regexContextLength);
+  };
+  const keep = (text: string): void => {
+    parts.push(text);
+    note(text);
+  };
   let index = 0;
   while (index < content.length) {
     const character = content[index] ?? '';
     const next = content[index + 1];
     if (isQuote(character)) {
       const end = readStringLiteral(content, index)?.end ?? content.length;
-      result += content.slice(index, end);
+      stringRanges.push([index, end]);
+      keep(content.slice(index, end));
       index = end;
     } else if (character === '/' && (next === '/' || next === '*')) {
       const end = next === '/' ? lineCommentEnd(content, index) : blockCommentEnd(content, index);
-      result += content.slice(index, end).replaceAll(/[^\n]/gu, ' ');
+      const comment = content.slice(index, end);
+      parts.push(comment.replaceAll(/[^\n]/gu, (match) => ' '.repeat(match.length)));
+      note(' ');
       index = end;
-    } else if (character === '/' && startsRegularExpression(result)) {
+    } else if (character === '/' && startsRegularExpression(recent)) {
       // A regular-expression literal is kept whole, so quotes inside it are not strings.
-      const lineEnd = lineCommentEnd(content, index);
-      const end = findRegularExpressionEnd(content.slice(0, lineEnd), index) ?? index + 1;
-      result += content.slice(index, end);
+      const line = content.slice(index, lineCommentEnd(content, index));
+      const end = index + (findRegularExpressionEnd(line, 0) ?? 1);
+      keep(content.slice(index, end));
       index = end;
     } else {
-      result += character;
+      keep(character);
       index += 1;
     }
   }
-  return result;
+  return { code: parts.join(''), stringRanges };
+}
+
+function isInsideString(blanked: BlankedCode, offset: number): boolean {
+  return blanked.stringRanges.some(([start, end]) => offset > start && offset < end);
 }
 
 function* stringLiterals(code: string): Generator<StringLiteral> {
@@ -281,59 +323,184 @@ function* stringLiterals(code: string): Generator<StringLiteral> {
   }
 }
 
+/** A policy-preserving method call on a header value, and the offset just past it. */
+interface ValueTransform {
+  readonly apply: (value: string) => string;
+  readonly end: number;
+}
+
+const identityTransform = (value: string): string => value;
+
+function skipWhitespace(code: string, start: number): number {
+  let index = start;
+  while (index < code.length && /\s/u.test(code[index] ?? '')) index += 1;
+  return index;
+}
+
+/** A regular-expression body built only from whitespace escapes, spaces, classes and counts. */
+function isWhitespacePattern(body: string): boolean {
+  const remainder = body.replaceAll(/\\[nrst]/gu, '').replaceAll(/\{\d+(?:,\d*)?\}/gu, '');
+  return body !== '' && /^[ \t[\]+*?|()]*$/u.test(remainder);
+}
+
+/** The whitespace-only search argument (a regex or string literal) of a `.replace` call. */
+function readWhitespaceSearch(
+  code: string,
+  start: number,
+): { pattern: RegExp | string; end: number } | undefined {
+  if (code[start] === '/') {
+    const line = code.slice(start, lineCommentEnd(code, start));
+    const length = findRegularExpressionEnd(line, 0);
+    if (length === undefined) return undefined;
+    const literal = line.slice(0, length);
+    const closingSlash = literal.lastIndexOf('/');
+    const body = literal.slice(1, closingSlash);
+    const flags = literal.slice(closingSlash + 1);
+    if (!isWhitespacePattern(body) || !/^[gimsuy]*$/u.test(flags)) return undefined;
+    return { pattern: new RegExp(body, flags), end: start + length };
+  }
+  const literal = readStringLiteral(code, start);
+  if (literal?.value === undefined || literal.value === '' || literal.value.trim() !== '') {
+    return undefined;
+  }
+  return { pattern: literal.value, end: literal.end };
+}
+
+/** A `.replace(whitespace, whitespace)` / `.replaceAll(...)` call opened just before `start`. */
+function readWhitespaceReplacement(
+  code: string,
+  start: number,
+  isReplaceAll: boolean,
+): ValueTransform | undefined {
+  const search = readWhitespaceSearch(code, skipWhitespace(code, start));
+  if (search === undefined) return undefined;
+  const comma = skipWhitespace(code, search.end);
+  if (code[comma] !== ',') return undefined;
+  const replacement = readStringLiteral(code, skipWhitespace(code, comma + 1));
+  if (replacement?.value?.trim() !== '') return undefined;
+  const close = skipWhitespace(code, replacement.end);
+  if (code[close] !== ')') return undefined;
+  const { pattern } = search;
+  if (isReplaceAll && pattern instanceof RegExp && !pattern.global) return undefined;
+  const text = replacement.value;
+  return {
+    apply: (value) =>
+      isReplaceAll ? value.replaceAll(pattern, text) : value.replace(pattern, text),
+    end: close + 1,
+  };
+}
+
 /**
- * Whether the expression ends after the operand ending at `end`: a delimiter, a line break
- * before a new statement (automatic semicolon insertion), or a `.trim()` that keeps the
- * policy. A concatenation, `.replace(...)` or any other continuation does not end it.
+ * The `.trim()` and whitespace-only `.replace(...)` calls after the operand ending at `end`:
+ * they only reformat a policy, so its directives stay known. Any other call is not one.
+ */
+function readPolicyPreservingCalls(code: string, end: number): ValueTransform {
+  let apply = identityTransform;
+  let index = end;
+  for (;;) {
+    const call = /^\s*\.(?<method>trim|replace|replaceAll)\(/u.exec(code.slice(index, index + 40));
+    const method = call?.groups?.['method'];
+    if (call === null || method === undefined) return { apply, end: index };
+    const argumentsStart = index + call[0].length;
+    let step: ValueTransform | undefined;
+    if (method === 'trim') {
+      const close = skipWhitespace(code, argumentsStart);
+      step =
+        code[close] === ')'
+          ? { apply: (value): string => value.trim(), end: close + 1 }
+          : undefined;
+    } else {
+      step = readWhitespaceReplacement(code, argumentsStart, method === 'replaceAll');
+    }
+    if (step === undefined) return { apply, end: index };
+    const previous = apply;
+    const next = step.apply;
+    apply = (value): string => next(previous(value));
+    index = step.end;
+  }
+}
+
+/**
+ * Whether the expression ends after the operand ending at `end`: a delimiter, or a line break
+ * before a new statement (automatic semicolon insertion). A concatenation, a call or any
+ * other continuation does not end it.
  */
 function endsExpression(code: string, end: number): boolean {
-  let rest = code.slice(end);
-  while (rest.trimStart().startsWith('.trim()')) {
-    rest = rest.trimStart().slice('.trim()'.length);
-  }
+  const rest = code.slice(end);
   const trimmed = rest.trimStart();
   if (trimmed === '' || /^[,;)}\]]/u.test(trimmed)) return true;
   const hasLineBreak = /^[ \t]*\r?\n/u.test(rest);
   return hasLineBreak && !/^[-+*/%.?:&|^[(`<>=!]/u.test(trimmed);
 }
 
-/** The string literal a `const`/`let`/`var` binding named `name` is initialized with. */
-function resolveBinding(code: string, name: string): StringLiteral | undefined {
-  const escapedName = name.replaceAll('$', String.raw`\$`);
-  const declaration = new RegExp(String.raw`\b(?:const|let|var)\s+${escapedName}\b`, 'u').exec(
-    code,
-  );
-  if (declaration === null) return undefined;
-  const afterName = code.slice(declaration.index + declaration[0].length);
-  const initializer = afterName.trimStart();
-  if (!initializer.startsWith('=') || initializer.startsWith('==')) return undefined;
-  const afterEquals = initializer.slice(1);
-  const literalStart =
-    code.length - afterEquals.length + (afterEquals.length - afterEquals.trimStart().length);
-  const literal = readStringLiteral(code, literalStart);
-  return literal?.value !== undefined && endsExpression(code, literal.end) ? literal : undefined;
+/** A string literal followed by policy-preserving calls only, with the resulting value. */
+function readLiteralExpression(
+  code: string,
+  start: number,
+): { value: string | undefined } | undefined {
+  const literal = readStringLiteral(code, start);
+  if (literal === undefined) return undefined;
+  const calls = readPolicyPreservingCalls(code, literal.end);
+  if (literal.value === undefined || !endsExpression(code, calls.end)) {
+    return { value: undefined };
+  }
+  return { value: calls.apply(literal.value) };
 }
 
 /**
- * The header value written at `offset`: a complete string literal, or a variable bound to one
- * (optionally `.trim()`med). Any other expression, such as a concatenation, a function call
- * or a conditional, is left unknown rather than read as a partial policy.
+ * The value a `const`/`let`/`var` binding named `name` is initialized with (a `: string`
+ * annotation allowed), and the offset of its literal.
  */
-function readHeaderValue(
-  code: string,
-  offset: number,
-): { value: string | undefined; offset: number | undefined } {
-  const literal = readStringLiteral(code, offset);
-  if (literal !== undefined) {
-    const isComplete = literal.value !== undefined && endsExpression(code, literal.end);
-    return isComplete ? { value: literal.value, offset } : { value: undefined, offset };
-  }
-  const identifier = /^[A-Za-z_$][\w$]*/u.exec(code.slice(offset))?.[0];
-  if (identifier !== undefined && endsExpression(code, offset + identifier.length)) {
-    const bound = resolveBinding(code, identifier);
-    if (bound !== undefined) return { value: bound.value, offset: bound.start };
-  }
-  return { value: undefined, offset: undefined };
+function resolveBinding(code: string, name: string): { value: string; start: number } | undefined {
+  const escapedName = name.replaceAll('$', String.raw`\$`);
+  const declaration = new RegExp(
+    String.raw`\b(?:const|let|var)\s+${escapedName}\b(?:\s*:\s*string\b)?`,
+    'u',
+  ).exec(code);
+  if (declaration === null) return undefined;
+  const equals = skipWhitespace(code, declaration.index + declaration[0].length);
+  if (code[equals] !== '=' || code[equals + 1] === '=') return undefined;
+  const literalStart = skipWhitespace(code, equals + 1);
+  const expression = readLiteralExpression(code, literalStart);
+  return expression?.value === undefined
+    ? undefined
+    : { value: expression.value, start: literalStart };
+}
+
+/** A header value: its text if known, the offset of that text, and where it is applied. */
+interface HeaderValue {
+  readonly value: string | undefined;
+  readonly offset: number | undefined;
+  /** For a value held in a variable: the offset where the variable is used. */
+  readonly usageOffset?: number;
+}
+
+/**
+ * The header value written at `offset`: a complete string literal, or a variable bound to one,
+ * optionally reformatted by `.trim()` or a whitespace-only `.replace(...)`. Any other
+ * expression, such as a concatenation, a function call or a conditional, is left unknown
+ * rather than read as a partial policy.
+ */
+function readHeaderValue(code: string, offset: number): HeaderValue {
+  const literal = readLiteralExpression(code, offset);
+  if (literal !== undefined) return { value: literal.value, offset };
+  const identifier = /^[A-Za-z_$][\w$]*/u.exec(code.slice(offset, offset + 200))?.[0];
+  if (identifier === undefined) return { value: undefined, offset: undefined };
+  const calls = readPolicyPreservingCalls(code, offset + identifier.length);
+  if (!endsExpression(code, calls.end)) return { value: undefined, offset: undefined };
+  const bound = resolveBinding(code, identifier);
+  if (bound === undefined) return { value: undefined, offset: undefined };
+  return { value: calls.apply(bound.value), offset: bound.start, usageOffset: offset };
+}
+
+/** The `relatedLines` entry for a value read through a variable. */
+function relatedLinesOf(
+  content: string,
+  value: HeaderValue,
+): Pick<ConfiguredHeader, 'relatedLines'> {
+  return value.usageOffset === undefined
+    ? {}
+    : { relatedLines: [lineAt(content, value.usageOffset)] };
 }
 
 /** The offset of the `close` that matches the `open` just before `start`, skipping strings. */
@@ -362,7 +529,7 @@ function findClosing(code: string, start: number, open: string, close: string): 
  * the CSP literal assigned in the file.
  */
 function parseNextConfig(filePath: string, content: string): ReadonlyArray<ConfiguredHeader> {
-  const code = blankComments(content);
+  const { code } = blankComments(content);
   const headers: Array<ConfiguredHeader> = [];
   for (const match of code.matchAll(/\bkey\s*:\s*(?<quote>['"`])(?<name>[\w-]+)\k<quote>/gu)) {
     const name = (match.groups?.['name'] ?? '').toLowerCase();
@@ -372,7 +539,7 @@ function parseNextConfig(filePath: string, content: string): ReadonlyArray<Confi
     // `has`/`missing` conditions of redirects and rewrites match request headers.
     if (/(?:^|[,{\s])type\s*:/u.test(objectText)) continue;
     const valueMatch = /(?:^|[,{\s])value\s*:\s*/u.exec(objectText);
-    const value =
+    const value: HeaderValue =
       valueMatch === null
         ? { value: undefined, offset: undefined }
         : readHeaderValue(code, objectStart + valueMatch.index + valueMatch[0].length);
@@ -381,6 +548,7 @@ function parseNextConfig(filePath: string, content: string): ReadonlyArray<Confi
       value: value.value,
       filePath,
       line: lineAt(content, value.offset ?? match.index),
+      ...relatedLinesOf(content, value),
     });
   }
   return headers;
@@ -396,9 +564,18 @@ interface VercelConfig {
   readonly routes?: ReadonlyArray<{ readonly headers?: Readonly<Record<string, unknown>> }>;
 }
 
-function lineOfText(content: string, text: string): number | undefined {
-  const offset = content.indexOf(text);
-  return offset === -1 ? undefined : lineAt(content, offset);
+/**
+ * Finds the line of each successive occurrence of a JSON text, so entries with the same name
+ * or value are each located at their own position rather than at the first one.
+ */
+function createTextLocator(content: string): (text: string) => number | undefined {
+  const nextSearchStart = new Map<string, number>();
+  return (text) => {
+    const offset = content.indexOf(text, nextSearchStart.get(text) ?? 0);
+    if (offset === -1) return undefined;
+    nextSearchStart.set(text, offset + text.length);
+    return lineAt(content, offset);
+  };
 }
 
 /** `headers[].headers[]` entries and the legacy `routes[].headers` objects of `vercel.json`. */
@@ -418,16 +595,12 @@ function parseVercelConfig(filePath: string, content: string): ReadonlyArray<Con
   for (const route of config.routes ?? []) {
     pairs.push(...Object.entries(route.headers ?? {}));
   }
+  const locate = createTextLocator(content);
   return pairs.map(([name, value]) => {
     const stringValue = typeof value === 'string' ? value : undefined;
-    const valueLine =
-      stringValue === undefined ? undefined : lineOfText(content, JSON.stringify(stringValue));
-    return {
-      name: name.toLowerCase(),
-      value: stringValue,
-      filePath,
-      line: valueLine ?? lineOfText(content, JSON.stringify(name)),
-    };
+    const nameLine = locate(JSON.stringify(name));
+    const valueLine = stringValue === undefined ? undefined : locate(JSON.stringify(stringValue));
+    return { name: name.toLowerCase(), value: stringValue, filePath, line: valueLine ?? nameLine };
   });
 }
 
@@ -558,25 +731,66 @@ interface HelmetCall {
   readonly text: string;
 }
 
+const helmetModulePattern = String.raw`['"](?:helmet|@fastify\/helmet)['"]`;
+
+/** The local names helmet is imported or required as, including `{ default as name }`. */
+function findHelmetBindings(blanked: BlankedCode): ReadonlyArray<string> {
+  const { code } = blanked;
+  const imports = [...code.matchAll(new RegExp(String.raw`\bfrom\s+${helmetModulePattern}`, 'gu'))]
+    .filter((match) => !isInsideString(blanked, match.index))
+    .map((match) => {
+      const statement = code.slice(code.lastIndexOf('import', match.index), match.index);
+      if (/^import\s+type\b/u.test(statement)) return undefined;
+      const groups =
+        /^import\s+(?:(?<name>[A-Za-z_$][\w$]*)|\{\s*default\s+as\s+(?<alias>[A-Za-z_$][\w$]*))/u.exec(
+          statement,
+        )?.groups;
+      return groups?.['name'] ?? groups?.['alias'];
+    });
+  const requires = [
+    ...code.matchAll(
+      new RegExp(
+        String.raw`\b(?:const|let|var)\s+(?<name>[A-Za-z_$][\w$]*)\s*=\s*require\(\s*${helmetModulePattern}\s*\)`,
+        'gu',
+      ),
+    ),
+  ]
+    .filter((match) => !isInsideString(blanked, match.index))
+    .map((match) => match.groups?.['name']);
+  return [...imports, ...requires].filter((name) => name !== undefined);
+}
+
+/**
+ * Whether the helmet call at `offset` only initializes a local, unexported variable that the
+ * file never uses again, so the middleware it creates is never applied.
+ */
+function isUnusedMiddleware(blanked: BlankedCode, offset: number): boolean {
+  const { code } = blanked;
+  const before = code.slice(Math.max(0, offset - 200), offset).trimEnd();
+  if (!before.endsWith('=') || /[=!<>]=$/u.test(before)) return false;
+  const target = before.slice(0, -1).trimEnd();
+  const name = trailingIdentifier(target);
+  if (name === '' || name.includes('-')) return false;
+  const declaration = target.slice(0, -name.length).trimEnd();
+  const keyword = trailingIdentifier(declaration);
+  if (!['const', 'let', 'var'].includes(keyword)) return false;
+  if (declaration.slice(0, -keyword.length).trimEnd().endsWith('export')) return false;
+  const escapedName = name.replaceAll('$', String.raw`\$`);
+  const references = [
+    ...code.matchAll(new RegExp(String.raw`(?<![\w$])${escapedName}(?![\w$])`, 'gu')),
+  ].filter((match) => !isInsideString(blanked, match.index));
+  return references.length <= 1;
+}
+
 /**
  * The calls that apply helmet: `helmet(...)` (by the imported binding) and
  * `fastify.register(fastifyHelmet, ...)` / `register(import('@fastify/helmet'), ...)`.
- * An import alone, a type-only import or a single helper such as `helmet.hsts()` is not one.
+ * An import alone, a type-only import, a single helper such as `helmet.hsts()`, text inside
+ * a string, or a middleware stored in a variable that is never used is not one.
  */
-function findHelmetCalls(code: string): ReadonlyArray<HelmetCall> {
-  const bindings = [
-    ...[...code.matchAll(/\bfrom\s+['"](?:helmet|@fastify\/helmet)['"]/gu)].map((match) =>
-      /^import\s+(?!type\b)(?<name>[A-Za-z_$][\w$]*)/u.exec(
-        code.slice(code.lastIndexOf('import', match.index)),
-      ),
-    ),
-    ...code.matchAll(
-      /\b(?:const|let|var)\s+(?<name>[A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"](?:helmet|@fastify\/helmet)['"]\s*\)/gu,
-    ),
-  ]
-    .map((match) => match?.groups?.['name'])
-    .filter((name) => name !== undefined)
-    .map((name) => name.replaceAll('$', String.raw`\$`));
+function findHelmetCalls(blanked: BlankedCode): ReadonlyArray<HelmetCall> {
+  const { code } = blanked;
+  const bindings = findHelmetBindings(blanked).map((name) => name.replaceAll('$', String.raw`\$`));
   const callees = [
     ...bindings.map((name) => String.raw`(?<![.\w$])${name}\s*\(`),
     ...bindings.map((name) => String.raw`\bregister\(\s*${name}\b`),
@@ -585,6 +799,9 @@ function findHelmetCalls(code: string): ReadonlyArray<HelmetCall> {
   const calls: Array<HelmetCall> = [];
   for (const callee of callees) {
     for (const match of code.matchAll(new RegExp(callee, 'gu'))) {
+      if (isInsideString(blanked, match.index) || isUnusedMiddleware(blanked, match.index)) {
+        continue;
+      }
       const argumentsStart = code.indexOf('(', match.index) + 1;
       const argumentsEnd = findClosing(code, argumentsStart, '(', ')');
       calls.push({ start: argumentsStart, text: code.slice(argumentsStart, argumentsEnd) });
@@ -622,13 +839,6 @@ function isDirectiveName(kebabName: string): boolean {
   return /-(?:src|src-elem|src-attr|ancestors)$/u.test(kebabName);
 }
 
-/** The identifier (letters, digits, `_`, `$`, `-`) that `text` ends with. */
-function trailingIdentifier(text: string): string {
-  let start = text.length;
-  while (start > 0 && /[\w$-]/u.test(text[start - 1] ?? '')) start -= 1;
-  return text.slice(start);
-}
-
 function readHelmetDirectives(content: string, call: HelmetCall): ReadonlyArray<HelmetDirective> {
   const directives: Array<HelmetDirective> = [];
   for (const match of call.text.matchAll(/:/gu)) {
@@ -653,34 +863,36 @@ function readHelmetDirectives(content: string, call: HelmetCall): ReadonlyArray<
 }
 
 /**
- * The CSP helmet sends: its default directives (unless `useDefaults: false`) overridden by
- * the ones written out, such as `scriptSrc`, with the line of each written directive. The
- * value is unknown when a directive is computed (a nonce callback, a variable).
+ * The CSP one helmet call sends: its default directives (unless `useDefaults: false`)
+ * overridden by the ones written out, such as `scriptSrc`, with the line of each written
+ * directive. A directive with a computed source (a nonce callback, a variable) keeps its
+ * literal sources and is marked unknown, so only checks that do not depend on it run.
  */
 function buildHelmetPolicy(
   content: string,
-  calls: ReadonlyArray<HelmetCall>,
-): Pick<ConfiguredHeader, 'value' | 'line'> & {
+  call: HelmetCall,
+): Pick<ConfiguredHeader, 'value' | 'line' | 'unknownDirectives'> & {
   readonly directiveLines: ReadonlyMap<string, number>;
 } {
-  const usesDefaults = !calls.some((call) => /\buseDefaults\s*:\s*false\b/u.test(call.text));
+  const usesDefaults = !/\buseDefaults\s*:\s*false\b/u.test(call.text);
   const directives = new Map<string, string>(usesDefaults ? helmetDefaultDirectives : []);
-  const written = calls.flatMap((call) => readHelmetDirectives(content, call));
+  const unknownDirectives = new Set<string>();
+  const written = readHelmetDirectives(content, call);
   for (const directive of written) {
     if (directive.sources === undefined) directives.delete(directive.name);
     else directives.set(directive.name, directive.sources.join(' '));
+    if (directive.isDynamic) unknownDirectives.add(directive.name);
+    else unknownDirectives.delete(directive.name);
   }
   const governing =
     written.find((directive) => directive.name === 'script-src') ??
     written.find((directive) => directive.name === 'default-src') ??
     written[0];
-  const isDynamic = written.some((directive) => directive.isDynamic);
   return {
-    value: isDynamic
-      ? undefined
-      : [...directives].map(([name, sources]) => `${name} ${sources}`.trim()).join('; '),
+    value: [...directives].map(([name, sources]) => `${name} ${sources}`.trim()).join('; '),
     line: governing?.line,
     directiveLines: new Map(written.map((directive) => [directive.name, directive.line])),
+    ...(unknownDirectives.size === 0 ? {} : { unknownDirectives }),
   };
 }
 
@@ -691,46 +903,42 @@ function evaluateSeconds(expression: string): number | undefined {
   return factors.reduce((product, factor) => product * Number(factor), 1);
 }
 
-/** A literal `maxAge` in helmet's `strictTransportSecurity` / `hsts` options. */
+/** A literal `maxAge` in one helmet call's `strictTransportSecurity` / `hsts` options. */
 function readHelmetHsts(
   content: string,
-  calls: ReadonlyArray<HelmetCall>,
+  call: HelmetCall,
 ): { value: string; line: number } | undefined {
-  for (const call of calls) {
-    const options = /\b(?:strictTransportSecurity|hsts)\s*:\s*\{(?<body>[^}]*)\}/u.exec(call.text);
-    const body = options?.groups?.['body'];
-    if (options === null || body === undefined) continue;
-    const maxAge = /\bmaxAge\s*:(?<expression>[^,]*)/u.exec(body);
-    const expression = maxAge?.groups?.['expression'];
-    if (maxAge === null || expression === undefined) continue;
-    const seconds = evaluateSeconds(expression);
-    if (seconds === undefined) return undefined;
-    const bodyStart = options.index + options[0].indexOf('{') + 1;
-    return {
-      value: `max-age=${seconds.toString()}`,
-      line: lineAt(content, call.start + bodyStart + maxAge.index),
-    };
-  }
-  return undefined;
+  const options = /\b(?:strictTransportSecurity|hsts)\s*:\s*\{(?<body>[^}]*)\}/u.exec(call.text);
+  const body = options?.groups?.['body'];
+  if (options === null || body === undefined) return undefined;
+  const maxAge = /\bmaxAge\s*:(?<expression>[^,]*)/u.exec(body);
+  const expression = maxAge?.groups?.['expression'];
+  if (maxAge === null || expression === undefined) return undefined;
+  const seconds = evaluateSeconds(expression);
+  if (seconds === undefined) return undefined;
+  const bodyStart = options.index + options[0].indexOf('{') + 1;
+  return {
+    value: `max-age=${seconds.toString()}`,
+    line: lineAt(content, call.start + bodyStart + maxAge.index),
+  };
 }
 
 function findDisablingOption(
   content: string,
-  calls: ReadonlyArray<HelmetCall>,
+  call: HelmetCall,
   options: ReadonlyArray<string>,
 ): { option: string; line: number } | undefined {
-  for (const call of calls) {
-    for (const option of options) {
-      const match = new RegExp(String.raw`\b${option}\s*:\s*false\b`, 'u').exec(call.text);
-      if (match !== null) return { option, line: lineAt(content, call.start + match.index) };
-    }
+  for (const option of options) {
+    const match = new RegExp(String.raw`\b${option}\s*:\s*false\b`, 'u').exec(call.text);
+    if (match !== null) return { option, line: lineAt(content, call.start + match.index) };
   }
   return undefined;
 }
 
 /**
- * The headers applied `helmet()` / `@fastify/helmet` sets: all four by default, minus the ones
- * an option such as `frameguard: false` switches off, with the configured CSP and HSTS.
+ * The headers each applied `helmet()` / `@fastify/helmet` call sets: all four by default,
+ * minus the ones an option such as `frameguard: false` switches off, with the configured CSP
+ * and HSTS. Each call is read on its own, so one route's options do not mask another's.
  */
 function parseHelmetUsage(
   filePath: string,
@@ -739,44 +947,43 @@ function parseHelmetUsage(
 ): { headers: Array<ConfiguredHeader>; disabledHeaders: Array<DisabledHelmetHeader> } {
   const headers: Array<ConfiguredHeader> = [];
   const disabledHeaders: Array<DisabledHelmetHeader> = [];
-  for (const header of helmetDefaultHeaders) {
-    const disabling = findDisablingOption(content, calls, header.options);
-    if (disabling !== undefined) {
-      disabledHeaders.push({ name: header.name, filePath, ...disabling });
-      continue;
-    }
-    if (header.name === contentSecurityPolicy) {
-      const policy = buildHelmetPolicy(content, calls);
-      // `reportOnly: true` sends Content-Security-Policy-Report-Only, which enforces nothing.
-      const isReportOnly = calls.some((call) => /\breportOnly\s*:\s*true\b/u.test(call.text));
-      headers.push({
-        name: isReportOnly ? `${contentSecurityPolicy}-report-only` : contentSecurityPolicy,
-        filePath,
-        ...policy,
-      });
-    } else if (header.name === strictTransportSecurity) {
-      const hsts = readHelmetHsts(content, calls);
-      headers.push({ name: header.name, value: hsts?.value, filePath, line: hsts?.line });
-    } else {
-      headers.push({ name: header.name, value: undefined, filePath, line: undefined });
+  for (const call of calls) {
+    for (const header of helmetDefaultHeaders) {
+      const disabling = findDisablingOption(content, call, header.options);
+      if (disabling !== undefined) {
+        disabledHeaders.push({ name: header.name, filePath, ...disabling });
+      } else if (header.name === contentSecurityPolicy) {
+        // `reportOnly: true` sends Content-Security-Policy-Report-Only, which enforces nothing.
+        const isReportOnly = /\breportOnly\s*:\s*true\b/u.test(call.text);
+        headers.push({
+          name: isReportOnly ? `${contentSecurityPolicy}-report-only` : contentSecurityPolicy,
+          filePath,
+          ...buildHelmetPolicy(content, call),
+        });
+      } else if (header.name === strictTransportSecurity) {
+        const hsts = readHelmetHsts(content, call);
+        headers.push({ name: header.name, value: hsts?.value, filePath, line: hsts?.line });
+      } else {
+        headers.push({ name: header.name, value: undefined, filePath, line: undefined });
+      }
     }
   }
   return { headers, disabledHeaders };
 }
 
 /**
- * Whether the callee before a header call's `(` writes a response header: `.setHeader`, or
- * `set`/`append`/`header` on a response object (`res`, `response.headers`, `reply`, `ctx`, `c`).
+ * Whether the callee before a header call's `(` writes a response header: `setHeader`, `set`,
+ * `append` or `header` on a response object (`res`, `response.headers`, `reply`, `reply.raw`,
+ * `ctx`, `c`). An outgoing request's `request.setHeader(...)` is not one.
  */
 function isResponseHeaderCall(callee: string): boolean {
-  if (callee.endsWith('.setHeader')) return true;
-  const method = /\.(?:set|append|header)$/u.exec(callee);
+  const method = /\.(?:setHeader|set|append|header)$/u.exec(callee);
   if (method === null) return false;
   const objectPath = callee.slice(0, method.index);
   const receiver = trailingIdentifier(
     objectPath.endsWith('.headers') ? objectPath.slice(0, -'.headers'.length) : objectPath,
   );
-  return /^(?:res|response|reply|ctx|context|c)$|(?:Res|Response|Reply)$/u.test(receiver);
+  return /^(?:res|response|reply|raw|ctx|context|c)$|(?:Res|Response|Reply)$/u.test(receiver);
 }
 
 /**
@@ -787,12 +994,14 @@ function isResponseHeaderCall(callee: string): boolean {
 function parseHeaderCalls(
   filePath: string,
   content: string,
-  code: string,
+  blanked: BlankedCode,
 ): ReadonlyArray<ConfiguredHeader> {
+  const { code } = blanked;
   const headers: Array<ConfiguredHeader> = [];
   const callPattern =
     /\(\s*(?<quote>['"`])(?<name>content-security-policy|strict-transport-security|x-frame-options|referrer-policy)\k<quote>\s*,\s*/giu;
   for (const match of code.matchAll(callPattern)) {
+    if (isInsideString(blanked, match.index)) continue;
     if (!isResponseHeaderCall(code.slice(Math.max(0, match.index - 120), match.index))) continue;
     const name = (match.groups?.['name'] ?? '').toLowerCase();
     const value = readHeaderValue(code, match.index + match[0].length);
@@ -801,15 +1010,22 @@ function parseHeaderCalls(
       value: value.value,
       filePath,
       line: lineAt(content, value.offset ?? match.index),
+      ...relatedLinesOf(content, value),
     });
   }
   return headers;
 }
 
+/** Text a code file must contain to configure a security header at all. */
+const codeHeaderHint =
+  /helmet|content-security-policy|strict-transport-security|x-frame-options|referrer-policy/iu;
+
 function parseCodeFile(filePath: string, content: string): HeaderSource | undefined {
-  const code = blankComments(content);
-  const headerCalls = parseHeaderCalls(filePath, content, code);
-  const helmetCalls = findHelmetCalls(code);
+  // Most source files configure no headers; skip them before scanning.
+  if (!codeHeaderHint.test(content)) return undefined;
+  const blanked = blankComments(content);
+  const headerCalls = parseHeaderCalls(filePath, content, blanked);
+  const helmetCalls = findHelmetCalls(blanked);
   if (helmetCalls.length > 0) {
     const helmet = parseHelmetUsage(filePath, content, helmetCalls);
     return {
