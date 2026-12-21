@@ -5,6 +5,7 @@
     { "aspect": "container-iac-quality", "file": "Dockerfile", "line": 1, "severity": "medium", "messageIncludes": "base image is not pinned", "note": "node:latest" },
     { "aspect": "container-iac-quality", "file": "Dockerfile", "line": 3, "severity": "medium", "messageIncludes": "ARG NPM_TOKEN", "note": "build token in a build argument" },
     { "aspect": "container-iac-quality", "file": "Dockerfile", "line": 7, "severity": "high", "messageIncludes": "hardcodes a secret in ENV DATABASE_PASSWORD", "note": "password baked into the image" },
+    { "aspect": "container-iac-quality", "file": "Dockerfile", "line": 1, "severity": "medium", "messageIncludes": "final stage runs as root", "note": "no USER instruction" },
     { "aspect": "container-iac-quality", "file": "Dockerfile", "severity": "low", "messageIncludes": "no HEALTHCHECK", "note": "no HEALTHCHECK instruction" },
     { "aspect": "container-iac-quality", "file": "Dockerfile", "severity": "low", "messageIncludes": "no .dockerignore", "note": "no .dockerignore in the build context" },
     { "aspect": "container-iac-quality", "file": "k8s/deployment.yaml", "line": 11, "severity": "medium", "messageIncludes": "unpinned image", "note": "untagged image" },
