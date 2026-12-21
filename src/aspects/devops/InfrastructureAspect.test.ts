@@ -44,12 +44,12 @@ describe('InfrastructureAspect', () => {
     expect(result.issues.some((issue) => issue.message.includes('multi-stage'))).toBe(true);
   });
 
-  it('should detect Dockerfile running as root', async () => {
+  it('leaves the runtime user to the container-iac-quality aspect', async () => {
     const context = mockContext(['Dockerfile', '.env.example'], {
       Dockerfile: 'FROM node:18\nCOPY . .\nCMD ["node", "dist/index.js"]',
     });
     const result = await aspect.run(context);
-    expect(result.issues.some((issue) => issue.message.includes('root user'))).toBe(true);
+    expect(result.issues.some((issue) => issue.message.includes('root user'))).toBe(false);
   });
 
   it('should not flag Dockerfile with multi-stage and non-root user', async () => {

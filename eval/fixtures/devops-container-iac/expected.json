@@ -1,0 +1,17 @@
+{
+  "description": "An Express service with a Dockerfile on node:latest that leaks a build token and a database password through ARG/ENV, runs as root without a HEALTHCHECK or .dockerignore; a Kubernetes deployment with an untagged privileged container and no limits; and Terraform with a hardcoded database password and Postgres open to the internet. The pinned, limited worker deployment, the public HTTPS ingress, the open egress and the sensitive variable must not be flagged.",
+  "aspects": ["container-iac-quality"],
+  "issues": [
+    { "aspect": "container-iac-quality", "file": "Dockerfile", "line": 1, "severity": "medium", "messageIncludes": "base image is not pinned", "note": "node:latest" },
+    { "aspect": "container-iac-quality", "file": "Dockerfile", "line": 3, "severity": "medium", "messageIncludes": "ARG NPM_TOKEN", "note": "build token in a build argument" },
+    { "aspect": "container-iac-quality", "file": "Dockerfile", "line": 7, "severity": "high", "messageIncludes": "hardcodes a secret in ENV DATABASE_PASSWORD", "note": "password baked into the image" },
+    { "aspect": "container-iac-quality", "file": "Dockerfile", "line": 1, "severity": "medium", "messageIncludes": "final stage runs as root", "note": "no USER instruction" },
+    { "aspect": "container-iac-quality", "file": "Dockerfile", "severity": "low", "messageIncludes": "no HEALTHCHECK", "note": "no HEALTHCHECK instruction" },
+    { "aspect": "container-iac-quality", "file": "Dockerfile", "severity": "low", "messageIncludes": "no .dockerignore", "note": "no .dockerignore in the build context" },
+    { "aspect": "container-iac-quality", "file": "k8s/deployment.yaml", "line": 11, "severity": "medium", "messageIncludes": "unpinned image", "note": "untagged image" },
+    { "aspect": "container-iac-quality", "file": "k8s/deployment.yaml", "line": 13, "severity": "high", "messageIncludes": "runs privileged", "note": "privileged: true" },
+    { "aspect": "container-iac-quality", "file": "k8s/deployment.yaml", "line": 10, "severity": "medium", "messageIncludes": "no resource limits", "note": "orders container has no limits" },
+    { "aspect": "container-iac-quality", "file": "infra/main.tf", "line": 9, "severity": "high", "messageIncludes": "hardcodes a secret in \"password\"", "note": "literal database password" },
+    { "aspect": "container-iac-quality", "file": "infra/main.tf", "line": 17, "severity": "high", "messageIncludes": "ingress from anywhere", "note": "Postgres open to 0.0.0.0/0" }
+  ]
+}

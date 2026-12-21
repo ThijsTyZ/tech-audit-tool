@@ -7,6 +7,7 @@ import { DependenciesAspect } from '../aspects/architecture/DependenciesAspect';
 import { DependencyFreshnessAspect } from '../aspects/architecture/DependencyFreshnessAspect';
 import { DependencyHygieneAspect } from '../aspects/architecture/DependencyHygieneAspect';
 import { SqlMigrationQualityAspect } from '../aspects/architecture/SqlMigrationQualityAspect';
+import { ContainerIacQualityAspect } from '../aspects/devops/ContainerIacQualityAspect';
 import { CostRiskAspect } from '../aspects/devops/CostRiskAspect';
 import { ErrorMonitoringAspect } from '../aspects/devops/ErrorMonitoringAspect';
 import { InfrastructureAspect } from '../aspects/devops/InfrastructureAspect';
@@ -936,6 +937,18 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     category: 'devops',
     relevance: (profile) => profile.hasDocker || profile.hasServer,
     create: () => new InfrastructureAspect(),
+  },
+  {
+    id: 'container-iac-quality' as AspectId,
+    name: 'Container & IaC Quality',
+    description:
+      'Checks Dockerfiles (unpinned base images, secrets in ENV/ARG, root final stage, missing HEALTHCHECK or .dockerignore), Kubernetes workloads (missing resource limits, privileged containers, unpinned images) and Terraform (hardcoded secrets, security groups open to the internet)',
+    value: 'container-iac-quality',
+    category: 'devops',
+    isPullRequestRelevant: true,
+    // No relevance gate: Kubernetes and Terraform files are not in the project profile, and
+    // the aspect reports clean when it finds no Dockerfile, manifest or Terraform file.
+    create: () => new ContainerIacQualityAspect(),
   },
   {
     id: 'error-monitoring' as AspectId,
