@@ -517,6 +517,18 @@
       "recall": 1,
       "f1": 1
     },
+    "security-headers": {
+      "truePositives": 5,
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "cleanRuns": 2,
+      "cleanFalsePositives": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1
+    },
     "seo-metadata": {
       "truePositives": 6,
       "falsePositives": 0,

@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { filterAspectsByConfig, skipUnavailableDockerAspects } from './shared';
 import { applyAspectFailureGate, evaluateAspectFailures, hasNoAuditResult } from '../cli/gating';
 import { getAvailableAspects } from '../config/aspects';
-import { isFastModeEligible } from '../config/fastAspects';
+import { isFastModeEligible, isProjectWideAspect } from '../config/fastAspects';
 import { FileSystemAuditContext } from '../core/AuditContext';
 import { AuditRunner } from '../core/AuditRunner';
 import { loadConfig } from '../core/ConfigLoader';
@@ -198,7 +198,10 @@ export async function runPrecommitAudit(options: PrecommitOptions): Promise<void
   const availableAspects = getAvailableAspects();
   const candidateAspects =
     options.allPrAspects === true
-      ? availableAspects.filter((aspect) => aspect.isPullRequestRelevant)
+      ? availableAspects.filter(
+          // Staged files alone cannot show what a project-wide aspect needs.
+          (aspect) => aspect.isPullRequestRelevant && !isProjectWideAspect(aspect.id),
+        )
       : availableAspects.filter((aspect) => isFastModeEligible(aspect));
 
   const projectProfile = await detectProjectProfile(projectRoot);
