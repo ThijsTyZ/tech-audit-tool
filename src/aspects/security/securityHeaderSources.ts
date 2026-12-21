@@ -265,7 +265,6 @@ function blockCommentEnd(content: string, start: number): number {
 /** Code with its comments blanked, and the ranges of its string and template literals. */
 interface BlankedCode {
   readonly code: string;
-  readonly stringRanges: ReadonlyArray<readonly [number, number]>;
   /** String, template and regular-expression literals, in source order. */
   readonly literalRanges: ReadonlyArray<readonly [number, number]>;
 }
@@ -280,7 +279,6 @@ const regexContextLength = 64;
  */
 function blankComments(content: string): BlankedCode {
   const parts: Array<string> = [];
-  const stringRanges: Array<readonly [number, number]> = [];
   const literalRanges: Array<readonly [number, number]> = [];
   let recent = '';
   const note = (text: string): void => {
@@ -298,7 +296,6 @@ function blankComments(content: string): BlankedCode {
     const next = content[index + 1];
     if (isQuote(character)) {
       const end = readStringLiteral(content, index)?.end ?? content.length;
-      stringRanges.push([index, end]);
       literalRanges.push([index, end]);
       keep(content.slice(index, end));
       index = end;
@@ -320,7 +317,7 @@ function blankComments(content: string): BlankedCode {
       index += 1;
     }
   }
-  return { code: parts.join(''), stringRanges, literalRanges };
+  return { code: parts.join(''), literalRanges };
 }
 
 /**
@@ -350,8 +347,62 @@ function findEnclosingBrace(blanked: BlankedCode, offset: number): number {
   return -1;
 }
 
+/** Whether `offset` lies inside a string, template or regular-expression literal. */
 function isInsideString(blanked: BlankedCode, offset: number): boolean {
-  return blanked.stringRanges.some(([start, end]) => offset > start && offset < end);
+  return blanked.literalRanges.some(([start, end]) => offset > start && offset < end);
+}
+
+/** The top-level comma-separated elements of an array, object or argument list body. */
+function splitTopLevel(text: string): ReadonlyArray<string> {
+  const parts: Array<string> = [];
+  let depth = 0;
+  let partStart = 0;
+  let index = 0;
+  while (index < text.length) {
+    const character = text[index] ?? '';
+    if (isQuote(character)) {
+      index = skipQuoted(text, index);
+      continue;
+    }
+    if ('([{'.includes(character)) depth += 1;
+    else if (')]}'.includes(character)) depth -= 1;
+    else if (character === ',' && depth === 0) {
+      parts.push(text.slice(partStart, index));
+      partStart = index + 1;
+    }
+    index += 1;
+  }
+  parts.push(text.slice(partStart));
+  return parts.map((part) => part.trim()).filter((part) => part !== '');
+}
+
+/** Recently masked files; a file's header values are resolved one after another. */
+const maskedLiteralCache = new Map<string, string>();
+
+/**
+ * `code` with the inside of every string, template and regular-expression literal replaced by
+ * spaces (delimiters and offsets kept), so text in a literal never looks like a declaration
+ * or an assignment.
+ */
+function maskLiterals(code: string): string {
+  const cached = maskedLiteralCache.get(code);
+  if (cached !== undefined) return cached;
+  const parts: Array<string> = [];
+  let index = 0;
+  for (const [start, end] of blankComments(code).literalRanges) {
+    const innerEnd = Math.max(start + 1, end - 1);
+    parts.push(
+      code.slice(index, start + 1),
+      ' '.repeat(innerEnd - start - 1),
+      code.slice(innerEnd, end),
+    );
+    index = end;
+  }
+  parts.push(code.slice(index));
+  const masked = parts.join('');
+  if (maskedLiteralCache.size >= 8) maskedLiteralCache.clear();
+  maskedLiteralCache.set(code, masked);
+  return masked;
 }
 
 /** A policy-preserving method call on a header value, and the offset just past it. */
@@ -502,21 +553,23 @@ function isAssignedElsewhere(
   isObject = false,
 ): boolean {
   const escapedName = name.replaceAll('$', String.raw`\$`);
+  const executableCode = maskLiterals(code);
   const assignment = new RegExp(String.raw`(?<![\w$.])${escapedName}\s*\+?=(?![=>])`, 'gu');
-  const isReassigned = [...code.matchAll(assignment)].some(
+  const isReassigned = [...executableCode.matchAll(assignment)].some(
     (match) => match.index + match[0].length - 1 !== initializerEquals,
   );
   if (isReassigned || !isObject) return isReassigned;
   return new RegExp(
     String.raw`(?<![\w$.])${escapedName}(?:\.[\w$]+|\[[^\]]*\])+\s*=(?![=>])|Object\.assign\(\s*${escapedName}\b`,
     'u',
-  ).test(code);
+  ).test(executableCode);
 }
 
 /**
  * The value the only `const`/`let`/`var` binding named `name` is initialized with (a
  * `: string` annotation allowed), with the span of its literal. A name declared more than
- * once (possibly in different scopes) or assigned again later is ambiguous and left unknown.
+ * once (possibly in different scopes) or assigned again later is ambiguous and left unknown;
+ * text inside literals is neither.
  */
 function resolveBinding(
   code: string,
@@ -524,7 +577,7 @@ function resolveBinding(
 ): (LiteralExpression & { readonly start: number }) | undefined {
   const escapedName = name.replaceAll('$', String.raw`\$`);
   const declarations = [
-    ...code.matchAll(
+    ...maskLiterals(code).matchAll(
       new RegExp(String.raw`\b(?:const|let|var)\s+${escapedName}\b(?:\s*:\s*string\b)?`, 'gu'),
     ),
   ];
@@ -615,10 +668,14 @@ function readPartialPolicy(
 ): { value: string; unknownDirectives: ReadonlySet<string> } | undefined {
   const unknownDirectives = new Set<string>();
   const directives: Array<string> = [];
+  const seenNames = new Set<string>();
   for (const part of partialValue.split(';')) {
     const tokens = part.trim().split(/\s+/u);
     const [name, ...sources] = tokens;
     if (name === undefined || name.includes(dynamicPlaceholder)) return undefined;
+    // Browsers ignore a repeated directive, and so does its uncertainty.
+    if (name !== '' && seenNames.has(name.toLowerCase())) continue;
+    seenNames.add(name.toLowerCase());
     const known: Array<string> = [name];
     for (const source of sources) {
       const nonceKind = computedNoncePattern.exec(source)?.groups?.['kind'];
@@ -975,13 +1032,14 @@ function isUnusedMiddleware(blanked: BlankedCode, offset: number): boolean {
  * once and never reassigns or mutates it. Otherwise the call is kept as written.
  */
 function resolveOptionsVariable(blanked: BlankedCode, call: HelmetCall): HelmetCall {
-  const argumentsList = call.text.split(',').map((argument) => argument.trim());
+  // splitTopLevel drops the empty element a trailing comma leaves.
+  const argumentsList = splitTopLevel(call.text);
   const optionsName = argumentsList.at(-1) ?? '';
   if (!/^[A-Za-z_$][\w$]*$/u.test(optionsName) || argumentsList.length > 2) return call;
   const { code } = blanked;
   const escapedName = optionsName.replaceAll('$', String.raw`\$`);
   const declarations = [
-    ...code.matchAll(
+    ...maskLiterals(code).matchAll(
       new RegExp(String.raw`\b(?:const|let|var)\s+${escapedName}\b\s*(?::\s*\w+\s*)?=\s*\{`, 'gu'),
     ),
   ];
@@ -1069,30 +1127,6 @@ interface HelmetDirective {
   readonly line: number;
   /** The last line of the directive's value. */
   readonly endLine: number;
-}
-
-/** The top-level comma-separated elements of an array, object or argument list body. */
-function splitTopLevel(text: string): ReadonlyArray<string> {
-  const parts: Array<string> = [];
-  let depth = 0;
-  let partStart = 0;
-  let index = 0;
-  while (index < text.length) {
-    const character = text[index] ?? '';
-    if (isQuote(character)) {
-      index = skipQuoted(text, index);
-      continue;
-    }
-    if ('([{'.includes(character)) depth += 1;
-    else if (')]}'.includes(character)) depth -= 1;
-    else if (character === ',' && depth === 0) {
-      parts.push(text.slice(partStart, index));
-      partStart = index + 1;
-    }
-    index += 1;
-  }
-  parts.push(text.slice(partStart));
-  return parts.map((part) => part.trim()).filter((part) => part !== '');
 }
 
 /** What a callback element returns: an arrow's expression body, or a lone `return` statement. */
