@@ -354,21 +354,6 @@ function isInsideString(blanked: BlankedCode, offset: number): boolean {
   return blanked.stringRanges.some(([start, end]) => offset > start && offset < end);
 }
 
-function* stringLiterals(code: string): Generator<StringLiteral> {
-  let index = 0;
-  while (index < code.length) {
-    const character = code[index];
-    if (isQuote(character)) {
-      const literal = readStringLiteral(code, index);
-      if (literal === undefined) return;
-      yield literal;
-      index = literal.end;
-    } else {
-      index += 1;
-    }
-  }
-}
-
 /** A policy-preserving method call on a header value, and the offset just past it. */
 interface ValueTransform {
   readonly apply: (value: string) => string;
@@ -508,7 +493,7 @@ function readLiteralExpression(code: string, start: number): LiteralExpression |
 
 /**
  * Whether `name` is assigned anywhere but its initializer (whose `=` is at `initializerEquals`),
- * or, with `isObject`, has a property assigned or is passed to `Object.assign`.
+ * or, with `isObject`, has a (nested) property assigned or is passed to `Object.assign`.
  */
 function isAssignedElsewhere(
   code: string,
@@ -523,7 +508,7 @@ function isAssignedElsewhere(
   );
   if (isReassigned || !isObject) return isReassigned;
   return new RegExp(
-    String.raw`(?<![\w$.])${escapedName}\s*(?:\.[\w$]+|\[[^\]]*\])\s*=(?![=>])|Object\.assign\(\s*${escapedName}\b`,
+    String.raw`(?<![\w$.])${escapedName}(?:\.[\w$]+|\[[^\]]*\])+\s*=(?![=>])|Object\.assign\(\s*${escapedName}\b`,
     'u',
   ).test(code);
 }
@@ -916,6 +901,8 @@ function toKebabCase(name: string): string {
 interface HelmetCall {
   readonly start: number;
   readonly text: string;
+  /** For options read from a variable: the offset of the call that applies them. */
+  readonly usageOffset?: number;
 }
 
 const helmetModulePattern = String.raw`['"](?:helmet|@fastify\/helmet)['"]`;
@@ -1006,7 +993,17 @@ function resolveOptionsVariable(blanked: BlankedCode, call: HelmetCall): HelmetC
     return call;
   }
   const objectEnd = findClosing(code, objectStart, '{', '}');
-  return { start: objectStart, text: code.slice(objectStart, objectEnd) };
+  return { start: objectStart, text: code.slice(objectStart, objectEnd), usageOffset: call.start };
+}
+
+/**
+ * Whether the call at `offset` is a statement of its own, such as `helmet();`: it builds a
+ * middleware and throws it away. `register(...)` installs what it is given, so it is never one.
+ */
+function isDiscardedCall(code: string, offset: number): boolean {
+  if (code.startsWith('register', offset)) return false;
+  const before = code.slice(Math.max(0, offset - 200), offset).trimEnd();
+  return before === '' || /[;{}]$/u.test(before);
 }
 
 /**
@@ -1041,7 +1038,11 @@ function findHelmetCalls(blanked: BlankedCode): ReadonlyArray<HelmetCall> {
   const calls: Array<HelmetCall> = [];
   for (const callee of callees) {
     for (const match of code.matchAll(new RegExp(callee, 'gu'))) {
-      if (isInsideString(blanked, match.index) || isUnusedMiddleware(blanked, match.index)) {
+      if (
+        isInsideString(blanked, match.index) ||
+        isUnusedMiddleware(blanked, match.index) ||
+        isDiscardedCall(code, match.index)
+      ) {
         continue;
       }
       // A callee ending in `(` is the call itself; `register(` takes the plugin first.
@@ -1070,19 +1071,63 @@ interface HelmetDirective {
   readonly endLine: number;
 }
 
-/** The string sources of a helmet directive array, and whether it holds anything else. */
+/** The top-level comma-separated elements of an array, object or argument list body. */
+function splitTopLevel(text: string): ReadonlyArray<string> {
+  const parts: Array<string> = [];
+  let depth = 0;
+  let partStart = 0;
+  let index = 0;
+  while (index < text.length) {
+    const character = text[index] ?? '';
+    if (isQuote(character)) {
+      index = skipQuoted(text, index);
+      continue;
+    }
+    if ('([{'.includes(character)) depth += 1;
+    else if (')]}'.includes(character)) depth -= 1;
+    else if (character === ',' && depth === 0) {
+      parts.push(text.slice(partStart, index));
+      partStart = index + 1;
+    }
+    index += 1;
+  }
+  parts.push(text.slice(partStart));
+  return parts.map((part) => part.trim()).filter((part) => part !== '');
+}
+
+/** What a callback element returns: an arrow's expression body, or a lone `return` statement. */
+function callbackResult(element: string): string | undefined {
+  const arrow = /^(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/u.exec(element);
+  const declaration = /^(?:async\s+)?function\b[^(]*\([^)]*\)/u.exec(element);
+  const head = arrow ?? declaration;
+  if (head === null) return undefined;
+  const body = element.slice(head[0].length).trim();
+  if (!body.startsWith('{')) return declaration === null ? body : undefined;
+  const statement = body.slice(1, -1).trim().replace(/;$/u, '').trimEnd();
+  return statement.startsWith('return') ? statement.slice('return'.length).trim() : undefined;
+}
+
+/**
+ * The value an element of a helmet source list statically has: a whole string literal, or a
+ * callback that only returns one. Undefined for anything computed, such as a nonce callback,
+ * a spread or a literal changed by a call.
+ */
+function staticElementValue(element: string): string | undefined {
+  const expression = callbackResult(element) ?? element;
+  const literal = readLiteralExpression(expression, 0);
+  return literal?.end === expression.length ? literal.value : undefined;
+}
+
+/** The static sources of a helmet directive array, and whether it holds any other element. */
 function readSourceList(list: string): { sources: ReadonlyArray<string>; isDynamic: boolean } {
   const sources: Array<string> = [];
-  let remainder = '';
-  let index = 0;
-  for (const literal of stringLiterals(list)) {
-    remainder += list.slice(index, literal.start);
-    index = literal.end;
-    if (literal.value === undefined) remainder += 'dynamic';
-    else sources.push(literal.value);
+  let isDynamic = false;
+  for (const element of splitTopLevel(list)) {
+    const value = staticElementValue(element);
+    if (value === undefined) isDynamic = true;
+    else sources.push(value);
   }
-  remainder += list.slice(index);
-  return { sources, isDynamic: !/^[\s,]*$/u.test(remainder) };
+  return { sources, isDynamic };
 }
 
 /** A CSP directive name such as `scriptSrc`, `'script-src-elem'` or `frameAncestors`. */
@@ -1104,6 +1149,12 @@ function readHelmetDirectives(content: string, call: HelmetCall): ReadonlyArray<
     const literal = readLiteralExpression(call.text, valueStart);
     if (call.text.startsWith('null', valueStart)) {
       directives.push({ name, sources: undefined, isDynamic: false, line, endLine: line });
+    } else if (
+      call.text[valueStart] === '[' &&
+      !endsExpression(call.text, findClosing(call.text, valueStart + 1, '[', ']') + 1)
+    ) {
+      // An array changed by a call, such as `[...].filter(...)`, is not what it lists.
+      directives.push({ name, sources: [], isDynamic: true, line, endLine: line });
     } else if (call.text[valueStart] === '[') {
       const listEnd = findClosing(call.text, valueStart + 1, '[', ']');
       directives.push({
@@ -1130,7 +1181,7 @@ function readHelmetDirectives(content: string, call: HelmetCall): ReadonlyArray<
 
 /**
  * Whether a helmet call's CSP comes from somewhere this parser cannot read: options or
- * `directives` held in a variable or built by a call, or `directives` with an object spread.
+ * `directives` held in a variable or built by a call, or an object spread among them.
  */
 function hasUnreadableDirectives(optionsText: string): boolean {
   for (const key of ['contentSecurityPolicy', 'directives']) {
@@ -1139,8 +1190,11 @@ function hasUnreadableDirectives(optionsText: string): boolean {
     const valueStart = skipWhitespace(optionsText, match.index + match[0].length);
     if (/^(?:true|false)\b/u.test(optionsText.slice(valueStart))) continue;
     if (optionsText[valueStart] !== '{') return true;
+    // Only a spread of the object itself can replace directive keys; one inside a source
+    // array is left to that directive.
     const objectEnd = findClosing(optionsText, valueStart + 1, '{', '}');
-    if (optionsText.slice(valueStart, objectEnd).includes('...')) return true;
+    const properties = splitTopLevel(optionsText.slice(valueStart + 1, objectEnd));
+    if (properties.some((property) => property.startsWith('...'))) return true;
   }
   return false;
 }
@@ -1241,6 +1295,8 @@ function parseHelmetUsage(
   const headers: Array<ConfiguredHeader> = [];
   const disabledHeaders: Array<DisabledHelmetHeader> = [];
   for (const call of calls) {
+    // Options read from a variable also depend on the call that applies them.
+    const usageLines = call.usageOffset === undefined ? [] : [lineAt(content, call.usageOffset)];
     for (const header of helmetDefaultHeaders) {
       const disabling = findDisablingOption(content, call, header.options);
       if (disabling !== undefined) {
@@ -1251,14 +1307,22 @@ function parseHelmetUsage(
           String.raw`${propertyKeyPattern('reportOnly')}true\b`,
           'u',
         ).test(call.text);
+        const policy = buildHelmetPolicy(content, call);
         headers.push({
           name: isReportOnly ? `${contentSecurityPolicy}-report-only` : contentSecurityPolicy,
           filePath,
-          ...buildHelmetPolicy(content, call),
+          ...policy,
+          relatedLines: [...(policy.relatedLines ?? []), ...usageLines],
         });
       } else if (header.name === strictTransportSecurity) {
         const hsts = readHelmetHsts(content, call);
-        headers.push({ name: header.name, value: hsts?.value, filePath, line: hsts?.line });
+        headers.push({
+          name: header.name,
+          value: hsts?.value,
+          filePath,
+          line: hsts?.line,
+          relatedLines: [...(hsts === undefined ? [] : [hsts.line]), ...usageLines],
+        });
       } else {
         headers.push({ name: header.name, value: undefined, filePath, line: undefined });
       }

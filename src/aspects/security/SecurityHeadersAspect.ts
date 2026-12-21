@@ -21,8 +21,9 @@ import {
   type Severity,
 } from '../../types';
 import { toRelativePosixPath } from '../../utils/fileFilters';
+import { globToRegExp, matchesAnyGlob } from '../../utils/glob';
 import { readPackageJson } from '../../utils/packageDependencies';
-import { createProjectDiffFileFilter, parseDiffHeaderPath } from '../../utils/typeSafetyCounts';
+import { parseDiffHeaderPath } from '../../utils/typeSafetyCounts';
 import { extractAddedLines } from '../../utils/unifiedDiff';
 
 const severityPenalty: Readonly<Record<Severity, number>> = {
@@ -284,14 +285,13 @@ function analyzeHeaderValues(
 function hasRestrictiveFrameAncestors(headers: ReadonlyArray<ConfiguredHeader>): boolean {
   return headers.some((header) => {
     if (header.name !== contentSecurityPolicy || header.value === undefined) return false;
+    const ancestors = parseDirectives(header.value).get('frame-ancestors');
+    // A known wildcard allows framing whatever a computed source adds.
+    if (ancestors?.some((source) => isWildcardSource(source)) === true) return false;
     // A computed frame-ancestors is given the benefit of the doubt, like any computed header.
     if (header.unknownDirectives?.has('frame-ancestors') === true) return true;
-    const ancestors = parseDirectives(header.value).get('frame-ancestors');
-    return (
-      ancestors !== undefined &&
-      ancestors.length > 0 &&
-      !ancestors.some((source) => isWildcardSource(source))
-    );
+    // An empty source list matches no ancestor, so it blocks framing like 'none'.
+    return ancestors !== undefined;
   });
 }
 
@@ -487,9 +487,17 @@ function findRemovedHeadersInDiff(diffSection: string): ReadonlySet<string> {
   );
 }
 
-/** The security headers one source sends on its own, by exact header name. */
+/**
+ * The security headers one source sends on its own, by exact header name. HSTS a hosting
+ * platform adds by itself is not the file's: deleting the file does not remove it.
+ */
 function sentHeaderNames(source: HeaderSource | undefined): ReadonlySet<string> {
-  return source === undefined ? new Set() : findSentHeaders([source]);
+  if (source === undefined) return new Set();
+  const sent = new Set(findSentHeaders([source]));
+  if (!source.headers.some((header) => header.name === strictTransportSecurity)) {
+    sent.delete(strictTransportSecurity);
+  }
+  return sent;
 }
 
 /**
@@ -500,10 +508,10 @@ async function readBaseSource(
   context: AuditContext,
   commit: string,
   basePath: string,
-  relativePath: string,
 ): Promise<HeaderSource | undefined> {
   const content = await context.execCommandWithArgs('git', ['show', `${commit}:./${basePath}`]);
-  return content === '' ? undefined : parseHeaderSource(relativePath, content);
+  // Parsed by its pre-image name, so a renamed-away config keeps its kind.
+  return content === '' ? undefined : parseHeaderSource(basePath, content);
 }
 
 /** The per-file sections of a unified diff, keyed by absolute post-image path. */
@@ -563,7 +571,7 @@ async function findRemovedHeaders(
     return { removedHeaders: findRemovedHeadersInDiff(file.diffSection), hasBaseSource: false };
   }
   // Compare what the file sent before and after, parsed the same way.
-  const baseSource = await readBaseSource(context, baseCommit, file.basePath, file.relativePath);
+  const baseSource = await readBaseSource(context, baseCommit, file.basePath);
   const currentNames = sentHeaderNames(currentSource);
   return {
     removedHeaders: new Set(
@@ -572,6 +580,30 @@ async function findRemovedHeaders(
       ),
     ),
     hasBaseSource: baseSource !== undefined,
+  };
+}
+
+/**
+ * Whether a changed file (project-relative POSIX path) is one the audit covers: an existing
+ * file must be one of `context.files`; a deleted one, which that list no longer holds, must lie
+ * outside the project's sub-projects and the configured `ignore` globs. Unlike source-code
+ * filters, `public/`, `docker/` and `config/` directories count: header configs live there.
+ */
+function createHeaderScopeFilter(
+  context: AuditContext,
+): (relativePath: string, isDeleted: boolean) => boolean {
+  const auditedFiles = new Set(context.files.map((file) => toRelativePosixPath(file, '.')));
+  const workspacePrefixes = (context.workspacePaths ?? []).map(
+    (workspacePath) => `${toRelativePosixPath(workspacePath, '.')}/`,
+  );
+  const ignoreGlobs = (context.config.ignore ?? []).map((pattern) => globToRegExp(pattern));
+  return (relativePath, isDeleted) => {
+    if (relativePath === '' || relativePath.startsWith('../')) return false;
+    if (!isDeleted) return auditedFiles.has(relativePath);
+    return (
+      !workspacePrefixes.some((prefix) => relativePath.startsWith(prefix)) &&
+      !matchesAnyGlob(relativePath, ignoreGlobs)
+    );
   };
 }
 
@@ -588,23 +620,30 @@ async function findChangedHeaderPaths(
 ): Promise<HeaderChanges> {
   const gitRoot = context.monorepoRoot ?? context.projectRoot;
   const changedFiles = await context.getChangedFiles();
-  const candidates = changedFiles
-    .map((changedPath) => ({
-      absolutePath: path.resolve(context.projectRoot, changedPath),
-      relativePath: toRelativePosixPath(changedPath, context.projectRoot),
-    }))
-    .filter(({ relativePath }) => headerSourceKindOfPath(relativePath) !== undefined);
-  if (candidates.length === 0) return { paths: [], isNewProject: false };
+  if (changedFiles.length === 0) return { paths: [], isNewProject: false };
   const diffSections = splitDiffByFile(await context.getDiff(), gitRoot);
-  const isInScope = createProjectDiffFileFilter(context);
+  // A file renamed away from a header config name (`next.config.mjs` → `.disabled`) counts too.
+  const candidates = changedFiles
+    .map((changedPath) => {
+      const absolutePath = path.resolve(context.projectRoot, changedPath);
+      const diffSection = diffSections.get(absolutePath) ?? '';
+      const relativePath = toRelativePosixPath(changedPath, context.projectRoot);
+      const basePath = renamedFrom(diffSection, gitRoot, context.projectRoot) ?? relativePath;
+      return { relativePath, basePath, diffSection };
+    })
+    .filter(
+      ({ relativePath, basePath }) =>
+        headerSourceKindOfPath(relativePath) !== undefined ||
+        headerSourceKindOfPath(basePath) !== undefined,
+    );
+  if (candidates.length === 0) return { paths: [], isNewProject: false };
+  const isInScope = createHeaderScopeFilter(context);
   const diffBase = await context.getPullRequestDiffBase?.();
   const baseCommit = diffBase?.commit;
   const changed: Array<ChangedHeaderPath> = [];
-  for (const { absolutePath, relativePath } of candidates) {
-    const kind = headerSourceKindOfPath(relativePath);
-    const diffSection = diffSections.get(absolutePath) ?? '';
-    const isDeleted = hasFileMode(diffSection, 'deleted');
-    if (!isInScope({ path: path.relative(gitRoot, absolutePath), isDeleted })) continue;
+  for (const { relativePath, basePath, diffSection } of candidates) {
+    const kind = headerSourceKindOfPath(relativePath) ?? headerSourceKindOfPath(basePath);
+    if (!isInScope(relativePath, hasFileMode(diffSection, 'deleted'))) continue;
     const currentSource = sources.find(
       (source) => toRelativePosixPath(source.filePath, context.projectRoot) === relativePath,
     );
@@ -616,7 +655,6 @@ async function findChangedHeaderPaths(
     ) {
       continue;
     }
-    const basePath = renamedFrom(diffSection, gitRoot, context.projectRoot) ?? relativePath;
     const { removedHeaders, hasBaseSource } = await findRemovedHeaders(
       context,
       { relativePath, diffSection, basePath },

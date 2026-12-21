@@ -1293,6 +1293,153 @@ module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp }] };`
   });
 });
 
+describe('SecurityHeadersAspect sixth review follow-ups', () => {
+  const evalMessage = "Content-Security-Policy allows eval() ('unsafe-eval')";
+  const inlineMessage = "Content-Security-Policy allows inline scripts ('unsafe-inline')";
+  const helmetApp = (options: string): Record<string, string> => ({
+    'src/app.ts': `import helmet from 'helmet';\napp.use(helmet(${options}));\n`,
+  });
+
+  it('reads helmet source-list elements as whole values only', async () => {
+    const staticCallback = await run(
+      helmetApp(
+        `{ contentSecurityPolicy: { directives: { scriptSrc: ["'unsafe-inline'", () => 'https://cdn.example.com'] } } }`,
+      ),
+    );
+    const nonceCallback = await run(
+      helmetApp(
+        `{ contentSecurityPolicy: { directives: { scriptSrc: ["'unsafe-inline'", (req, res) => \`'nonce-${[
+          '$',
+          '{res.locals.nonce}',
+        ].join('')}'\`] } } }`,
+      ),
+    );
+    const replaced = await run(
+      helmetApp(
+        `{ contentSecurityPolicy: { directives: { scriptSrc: [() => "'unsafe-eval'".replace('unsafe-eval', 'self')] } } }`,
+      ),
+    );
+    const filtered = await run(
+      helmetApp(
+        `{ contentSecurityPolicy: { directives: { scriptSrc: ["'self'", "'unsafe-eval'"].filter((source) => source !== "'unsafe-eval'") } } }`,
+      ),
+    );
+    const nestedSpread = await run(
+      helmetApp(
+        `{ contentSecurityPolicy: { directives: { scriptSrc: ["'self'", "'unsafe-eval'"], imgSrc: ["'self'", ...imageSources] } } }`,
+      ),
+    );
+
+    expect(messages(staticCallback)).toContain(inlineMessage);
+    expect(messages(nonceCallback)).not.toContain(inlineMessage);
+    expect(messages(replaced)).not.toContain(evalMessage);
+    expect(messages(filtered)).not.toContain(evalMessage);
+    expect(messages(nestedSpread)).toContain(evalMessage);
+  });
+
+  it('leaves nested-mutated options unknown and does not credit a discarded helmet()', async () => {
+    const mutated = await run({
+      'src/app.ts':
+        "import helmet from 'helmet';\nconst options = { hsts: { maxAge: 0 } };\noptions.hsts.maxAge = 63072000;\napp.use(helmet(options));\n",
+    });
+    const discarded = await run({
+      'src/app.ts': "import helmet from 'helmet';\nhelmet();\n",
+      'package.json': JSON.stringify({ dependencies: { express: '5.0.0', helmet: '8.0.0' } }),
+    });
+
+    expect(mutated.issues).toEqual([]);
+    expect(messages(discarded)).toEqual(['Express app has helmet installed but never applies it']);
+  });
+
+  it('does not credit a frame-ancestors wildcard next to a computed source', async () => {
+    const policy = (value: string): Record<string, string> => ({
+      'src/middleware.ts': `export function middleware(response) {\n  response.headers.set('Content-Security-Policy', \`default-src 'self'; ${value}\`);\n}\n`,
+    });
+    const computed = await run(policy(`frame-ancestors * ${['$', '{parent}'].join('')}`));
+    const empty = await run(policy('frame-ancestors'));
+
+    expect(messages(computed)).toContain('Missing security header: X-Frame-Options');
+    expect(messages(empty)).not.toContain('Missing security header: X-Frame-Options');
+  });
+
+  describe('PR mode', () => {
+    const prContext = (
+      changedFiles: ReadonlyArray<string>,
+      diff: string,
+      baseContents: Readonly<Record<string, string>>,
+    ): Partial<AuditContext> => ({
+      isPullRequestMode: true,
+      getChangedFiles: () => Promise.resolve(changedFiles.map((file) => `/test/${file}`)),
+      getDiff: () => Promise.resolve(diff),
+      getPullRequestDiffBase: () =>
+        Promise.resolve({ baseRef: 'main', headRef: 'HEAD', commit: 'abc', isMergeBase: true }),
+      execCommandWithArgs: (_command, commandArguments) =>
+        Promise.resolve(baseContents[(commandArguments[1] ?? '').replace('abc:./', '')] ?? ''),
+    });
+
+    it('attributes options applied by a changed call site to the PR', async () => {
+      const app =
+        "import helmet from 'helmet';\nconst options = { hsts: { maxAge: 60 } };\napp.use(helmet(options));\n";
+      const result = await run(
+        { 'src/app.ts': app },
+        prContext(
+          ['src/app.ts'],
+          'diff --git a/src/app.ts b/src/app.ts\n@@ -3 +3 @@\n-app.use(helmet());\n+app.use(helmet(options));',
+          { 'src/app.ts': app.replace('helmet(options)', 'helmet()') },
+        ),
+      );
+
+      expect(result.issues).toEqual([
+        expect.objectContaining({
+          message: 'Strict-Transport-Security max-age is short (60 seconds)',
+          line: 2,
+          isIntroducedByChange: true,
+        }),
+      ]);
+    });
+
+    it('reports a header config renamed to an inactive name', async () => {
+      const result = await run(
+        { 'next.config.disabled': cleanNextConfig },
+        prContext(
+          ['next.config.disabled'],
+          'diff --git a/next.config.js b/next.config.disabled\nsimilarity index 100%\nrename from next.config.js\nrename to next.config.disabled',
+          { 'next.config.js': cleanNextConfig },
+        ),
+      );
+
+      expect(result.issues).toHaveLength(4);
+      expect(result.issues.every((issue) => issue.isIntroducedByChange === true)).toBe(true);
+    });
+
+    it('keeps header configs in public/ in scope', async () => {
+      const result = await run(
+        { 'public/_headers': '/*\n  X-Frame-Options: DENY\n' },
+        prContext(
+          ['public/_headers'],
+          'diff --git a/public/_headers b/public/_headers\n@@ -1,2 +1,2 @@\n+  X-Frame-Options: DENY',
+          { 'public/_headers': '/*\n  X-Frame-Options: SAMEORIGIN\n' },
+        ),
+      );
+
+      expect(result.summary).not.toBe('No security header configuration changes in this PR.');
+    });
+
+    it('does not treat deleting a rewrites-only vercel.json as removing HSTS', async () => {
+      const result = await run(
+        {},
+        prContext(
+          ['vercel.json'],
+          'diff --git a/vercel.json b/vercel.json\ndeleted file mode 100644\n@@ -1 +0,0 @@\n-{"rewrites": []}',
+          { 'vercel.json': '{"rewrites": []}' },
+        ),
+      );
+
+      expect(result.issues).toEqual([]);
+    });
+  });
+});
+
 describe('analyzeContentSecurityPolicy', () => {
   it('ignores unsafe-inline next to a nonce or hash, and host wildcards', () => {
     expect(
