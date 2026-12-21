@@ -437,7 +437,29 @@ function findMissingHeaders(
     });
 }
 
+/**
+ * Whether the project depends on helmet 3 or older, which sends neither CSP nor
+ * Referrer-Policy by default. An unknown version (no dependency, a tag) is taken as current.
+ */
+async function usesLegacyHelmet(context: AuditContext): Promise<boolean> {
+  const packageJson = await readPackageJson(context);
+  const range =
+    packageJson?.dependencies?.['helmet'] ?? packageJson?.devDependencies?.['helmet'] ?? '';
+  const major = /\d+/u.exec(range)?.[0];
+  return major !== undefined && Number(major) < 4;
+}
+
+/** A source without the headers only helmet 4+ sends by default, under legacy helmet. */
+function withHelmetVersion(source: HeaderSource, isLegacyHelmet: boolean): HeaderSource {
+  if (!isLegacyHelmet || source.kind !== 'helmet') return source;
+  return {
+    ...source,
+    headers: source.headers.filter((header) => header.isModernHelmetDefault !== true),
+  };
+}
+
 async function collectSources(context: AuditContext): Promise<ReadonlyArray<HeaderSource>> {
+  const isLegacyHelmet = await usesLegacyHelmet(context);
   const sources: Array<HeaderSource> = [];
   const filePaths = context.files
     .filter((filePath) => headerSourceKindOfPath(filePath) !== undefined)
@@ -450,7 +472,7 @@ async function collectSources(context: AuditContext): Promise<ReadonlyArray<Head
       continue;
     }
     const source = parseHeaderSource(filePath, content);
-    if (source !== undefined) sources.push(source);
+    if (source !== undefined) sources.push(withHelmetVersion(source, isLegacyHelmet));
   }
   return sources;
 }
@@ -520,8 +542,12 @@ async function readBaseSource(
   basePath: string,
 ): Promise<HeaderSource | undefined> {
   const content = await context.execCommandWithArgs('git', ['show', `${commit}:./${basePath}`]);
+  if (content === '') return undefined;
   // Parsed by its pre-image name, so a renamed-away config keeps its kind.
-  return content === '' ? undefined : parseHeaderSource(basePath, content);
+  const source = parseHeaderSource(basePath, content);
+  return source === undefined
+    ? undefined
+    : withHelmetVersion(source, await usesLegacyHelmet(context));
 }
 
 /** The per-file sections of a unified diff, keyed by absolute post-image path. */
