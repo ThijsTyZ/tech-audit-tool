@@ -68,7 +68,7 @@ function endsWithPostfixOperator(code: string): boolean {
 }
 
 /** Whether a `/` after the code extracted so far starts a regular-expression literal. */
-function startsRegularExpression(codeBefore: string): boolean {
+export function startsRegularExpression(codeBefore: string): boolean {
   const trimmed = codeBefore.trimEnd();
   const previous = trimmed.at(-1);
   if (previous === undefined) return true;
@@ -83,7 +83,7 @@ function startsRegularExpression(codeBefore: string): boolean {
  * or undefined when it is not closed on the line. Escapes and character classes are skipped,
  * so `/["/]/` ends at its last slash.
  */
-function findRegularExpressionEnd(line: string, start: number): number | undefined {
+export function findRegularExpressionEnd(line: string, start: number): number | undefined {
   let index = start + 1;
   let isInsideClass = false;
   while (index < line.length) {

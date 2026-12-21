@@ -5,7 +5,7 @@ import { AuditRunner } from './AuditRunner';
 import { loadConfig } from './ConfigLoader';
 import { detectProjectProfile } from './ProjectProfileDetector';
 import { getAvailableAspects, type AspectMetadata } from '../config/aspects';
-import { isFastModeEligible } from '../config/fastAspects';
+import { isFastModeEligible, isProjectWideAspect } from '../config/fastAspects';
 import {
   type AspectId,
   type AuditConfig,
@@ -94,7 +94,8 @@ export function selectLiveAspects(
 
   return availableAspects.filter((aspect) => {
     const isSelected = hasRequestedIds ? requestedSet.has(aspect.id) : isFastModeEligible(aspect);
-    if (!isSelected) return false;
+    // Live diagnostics hand aspects the saved files only; a project-wide aspect cannot run.
+    if (!isSelected || isProjectWideAspect(aspect.id)) return false;
     if (!isRelevant(aspect)) return false;
     if (enabledSet.size > 0 && !enabledSet.has(aspect.id)) return false;
     return !disabledSet.has(aspect.id);

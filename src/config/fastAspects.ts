@@ -9,6 +9,21 @@ import { type AspectMetadata } from './aspects';
 const slowFastModeExclusions = new Set<string>(['transitive-vulnerability-depth', 'bundle-budget']);
 
 /**
+ * Aspects excluded from the fast subset because they judge the project as a whole: the
+ * pre-commit hook and live diagnostics hand them only the staged or saved files, so a
+ * header configured in an untouched file would be reported as missing.
+ */
+const projectWideFastModeExclusions = new Set<string>(['security-headers']);
+
+/**
+ * Whether an aspect judges the whole project and so cannot run on staged or saved files
+ * alone. Every path that hands an aspect only part of the files must skip it.
+ */
+export function isProjectWideAspect(aspectId: string): boolean {
+  return projectWideFastModeExclusions.has(aspectId);
+}
+
+/**
  * Whether an aspect is cheap and self-contained enough for the interactive
  * paths — the pre-commit hook and the editor's live diagnostics — where the
  * developer is waiting for the result.
@@ -18,5 +33,6 @@ export function isFastModeEligible(aspect: AspectMetadata): boolean {
   if (aspect.isDockerRequired === true) return false;
   if (aspect.isLocalToolingRequired === true) return false;
   if (slowFastModeExclusions.has(aspect.id)) return false;
+  if (isProjectWideAspect(aspect.id)) return false;
   return aspect.create().aiMode === undefined;
 }

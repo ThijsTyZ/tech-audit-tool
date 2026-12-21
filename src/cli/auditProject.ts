@@ -67,6 +67,7 @@ import {
   type SkippedAspect,
 } from '../types';
 import { filterResultsByLevel } from '../utils/levelFilter';
+import { defaultProjectIgnorePatterns } from '../utils/projectFileScope';
 import { resolveCacheFilePath, ResultCache } from '../utils/resultCache';
 
 /** The project's `.gitignore` rules, or undefined when it has none. */
@@ -105,17 +106,7 @@ export async function collectProjectFiles(
   const files: Array<string> = [];
   const entries = fastGlob.stream(['**/*'], {
     cwd: project.path,
-    ignore: [
-      '**/node_modules/**',
-      '**/dist/**',
-      '**/build/**',
-      '**/.git/**',
-      '**/coverage/**',
-      '**/.idea/**',
-      '**/.vscode/**',
-      ...subProjectIgnorePatterns,
-      ...configIgnorePatterns,
-    ],
+    ignore: [...defaultProjectIgnorePatterns, ...subProjectIgnorePatterns, ...configIgnorePatterns],
     dot: true,
   });
   for await (const entry of entries) {

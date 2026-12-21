@@ -80,6 +80,7 @@ import { NpmAuditAspect } from '../aspects/security/NpmAuditAspect';
 import { PromptInjectionAspect } from '../aspects/security/PromptInjectionAspect';
 import { SbomAspect } from '../aspects/security/SbomAspect';
 import { SecretsAspect } from '../aspects/security/SecretsAspect';
+import { SecurityHeadersAspect } from '../aspects/security/SecurityHeadersAspect';
 import { TransitiveVulnerabilityAspect } from '../aspects/security/TransitiveVulnerabilityAspect';
 import { PrimitiveObsessionAspect } from '../aspects/typescript/PrimitiveObsessionAspect';
 import { ReadonlyArraySpreadAspect } from '../aspects/typescript/ReadonlyArraySpreadAspect';
@@ -529,6 +530,18 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isPullRequestRelevant: true,
     relevance: (profile) => profile.hasCiPipeline,
     create: () => new ActionsSecurityAspect(),
+  },
+  {
+    id: 'security-headers' as AspectId,
+    name: 'Security Headers & CSP',
+    description:
+      'Checks the security headers configured in next.config, vercel.json, netlify.toml, _headers, nginx and helmet: missing CSP, HSTS, X-Frame-Options or Referrer-Policy, and weak CSP (unsafe-inline, unsafe-eval, wildcard sources)',
+    value: 'security-headers',
+    category: 'security',
+    isPullRequestRelevant: true,
+    // No relevance gate: a static site with only _headers, vercel.json or nginx config has no
+    // detected framework, and the aspect reports clean when it finds no header source.
+    create: () => new SecurityHeadersAspect(),
   },
   {
     id: 'license-check' as AspectId,
