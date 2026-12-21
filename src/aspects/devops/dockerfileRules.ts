@@ -37,6 +37,31 @@ export function isDockerfilePath(filePath: string): boolean {
   );
 }
 
+/** The heredocs an instruction opens, such as `<<EOF` or `<<-"END"`, in order. */
+function heredocDelimiters(
+  text: string,
+): ReadonlyArray<{ readonly delimiter: string; readonly isIndented: boolean }> {
+  return [
+    ...text.matchAll(/<<(?<dash>-?)(?<quote>["']?)(?<delimiter>[A-Za-z_]\w*)\k<quote>/gu),
+  ].map((match) => ({
+    delimiter: match.groups?.['delimiter'] ?? '',
+    isIndented: match.groups?.['dash'] === '-',
+  }));
+}
+
+/** The index of the first line after the heredoc bodies `text` opens, from `index`. */
+function skipHeredocs(lines: ReadonlyArray<string>, startIndex: number, text: string): number {
+  let index = startIndex;
+  for (const { delimiter, isIndented } of heredocDelimiters(text)) {
+    while (index < lines.length) {
+      const bodyLine = lines[index] ?? '';
+      index += 1;
+      if ((isIndented ? bodyLine.trim() : bodyLine.trimEnd()) === delimiter) break;
+    }
+  }
+  return index;
+}
+
 /** The instructions of a Dockerfile, skipping comments and blank lines. */
 export function parseDockerfile(content: string): ReadonlyArray<DockerInstruction> {
   const instructions: Array<DockerInstruction> = [];
@@ -65,6 +90,8 @@ export function parseDockerfile(content: string): ReadonlyArray<DockerInstructio
       .map((segment) => segment.text)
       .join(' ')
       .trim();
+    // A heredoc body (`RUN <<EOF` ... `EOF`) is the instruction's payload, not instructions.
+    index = skipHeredocs(lines, index, text);
     const spaceIndex = text.search(/\s/u);
     const keyword = (spaceIndex === -1 ? text : text.slice(0, spaceIndex)).toUpperCase();
     const instructionArguments = spaceIndex === -1 ? '' : text.slice(spaceIndex + 1).trim();
@@ -78,10 +105,18 @@ export function parseDockerfile(content: string): ReadonlyArray<DockerInstructio
   return instructions;
 }
 
-/** The line of the instruction's physical line that holds `token`, else its first line. */
+function escapeRegExp(text: string): string {
+  return text.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
+}
+
+/**
+ * The physical line holding `token` as a whole word (a name followed by `=`, whitespace or
+ * the line end), else the instruction's first line.
+ */
 function lineOfToken(instruction: DockerInstruction, token: string): number {
+  const pattern = new RegExp(String.raw`(?<![^\s])${escapeRegExp(token)}(?![^\s=])`, 'u');
   return (
-    instruction.segments.find((segment) => segment.text.includes(token))?.line ?? instruction.line
+    instruction.segments.find((segment) => pattern.test(segment.text))?.line ?? instruction.line
   );
 }
 
@@ -126,10 +161,39 @@ function splitStages(instructions: ReadonlyArray<DockerInstruction>): ReadonlyAr
   return stages;
 }
 
-/** The legacy `ENV KEY value` form: a first token without `=`. */
-function isLegacyEnvironmentSyntax(instructionArguments: string): boolean {
-  const firstToken = instructionArguments.split(/\s+/u, 1)[0] ?? '';
-  return !firstToken.includes('=');
+/**
+ * Splits arguments into words like the Dockerfile parser: whitespace separates words, quotes
+ * (with backslash escapes inside double quotes) group text, and a word may mix quoted and
+ * bare parts. Quotes are kept, so a value can still be told quoted or not.
+ */
+export function splitWords(text: string): ReadonlyArray<string> {
+  const words: Array<string> = [];
+  let current = '';
+  let quote: string | undefined;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index] ?? '';
+    if (quote === undefined && /\s/u.test(character)) {
+      if (current !== '') words.push(current);
+      current = '';
+      continue;
+    }
+    current += character;
+    if (character === '\\' && quote !== "'") {
+      current += text[index + 1] ?? '';
+      index += 1;
+    } else if (quote === undefined && (character === '"' || character === "'")) {
+      quote = character;
+    } else if (character === quote) {
+      quote = undefined;
+    }
+  }
+  if (current !== '') words.push(current);
+  return words;
+}
+
+/** The legacy `ENV KEY value` form: a first word without `=`. */
+function isLegacyEnvironmentSyntax(words: ReadonlyArray<string>): boolean {
+  return !(words[0] ?? '').includes('=');
 }
 
 /** The `KEY=value` or `KEY value` pairs of an `ENV` or `ARG` instruction. */
@@ -137,7 +201,8 @@ function readAssignments(
   keyword: string,
   instructionArguments: string,
 ): ReadonlyArray<{ name: string; value: string | undefined }> {
-  if (keyword === 'ENV' && isLegacyEnvironmentSyntax(instructionArguments)) {
+  const words = splitWords(instructionArguments);
+  if (keyword === 'ENV' && isLegacyEnvironmentSyntax(words)) {
     const spaceIndex = instructionArguments.search(/\s/u);
     if (spaceIndex === -1) return [{ name: instructionArguments, value: undefined }];
     return [
@@ -147,10 +212,13 @@ function readAssignments(
       },
     ];
   }
-  // `ENV A=1 B=2` and `ARG A B=default`: every token is one name, with an optional value.
-  return [
-    ...instructionArguments.matchAll(/(?<name>[\w.-]+)(?:=(?<value>"[^"]*"|'[^']*'|\S*))?/gu),
-  ].map((match) => ({ name: match.groups?.['name'] ?? '', value: match.groups?.['value'] }));
+  // `ENV A=1 B=2` and `ARG A B=default`: every word is one name, with an optional value.
+  return words.map((word) => {
+    const equalsIndex = word.indexOf('=');
+    return equalsIndex === -1
+      ? { name: word, value: undefined }
+      : { name: word.slice(0, equalsIndex), value: word.slice(equalsIndex + 1) };
+  });
 }
 
 function isLiteralValue(value: string | undefined): value is string {

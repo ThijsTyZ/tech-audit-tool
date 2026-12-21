@@ -14,9 +14,15 @@ const podSpecPaths: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
   ['cronjob', ['spec', 'jobTemplate', 'spec', 'template', 'spec']],
 ]);
 
-/** Whether YAML text looks like a Kubernetes manifest (and not a Helm template). */
-export function looksLikeKubernetesManifest(content: string): boolean {
-  return /^apiVersion:/mu.test(content) && /^kind:/mu.test(content) && !content.includes('{{');
+/**
+ * Whether a YAML file looks like a Kubernetes manifest and not an unrendered Helm template. A
+ * template lives in a chart's `templates/` directory; `{{` elsewhere is template text inside a
+ * value (such as a Vault Agent annotation) and does not exclude the manifest.
+ */
+export function looksLikeKubernetesManifest(relativePath: string, content: string): boolean {
+  const isHelmTemplate =
+    relativePath.toLowerCase().split('/').includes('templates') && content.includes('{{');
+  return !isHelmTemplate && /^apiVersion:/mu.test(content) && /^kind:/mu.test(content);
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -57,13 +63,17 @@ function lineOf(
 
 function analyzeContainer(
   container: Readonly<Record<string, unknown>>,
+  workload: string,
   locate: (path: ReadonlyArray<string>) => number | undefined,
   isInitContainer: boolean,
 ): Array<IacFinding> {
   const findings: Array<IacFinding> = [];
-  const name = typeof container['name'] === 'string' ? container['name'] : 'unnamed';
+  const containerName = typeof container['name'] === 'string' ? container['name'] : 'unnamed';
+  // The workload makes the message identify the container across a multi-document file.
+  const name = `${containerName}" in "${workload}`;
   const image = container['image'];
-  if (typeof image === 'string' && isUnpinnedImage(image)) {
+  // A templated image is chosen at deploy time and has no tag to check here.
+  if (typeof image === 'string' && !image.includes('{{') && isUnpinnedImage(image)) {
     findings.push({
       severity: 'medium',
       message: `Kubernetes container "${name}" uses an unpinned image: ${image}`,
@@ -119,7 +129,9 @@ export function analyzeKubernetesManifest(content: string): ReadonlyArray<IacFin
     }
     const kind = valueAt(data, ['kind']);
     const podSpecPath = typeof kind === 'string' ? podSpecPaths.get(kind.toLowerCase()) : undefined;
-    if (podSpecPath === undefined) continue;
+    if (podSpecPath === undefined || typeof kind !== 'string') continue;
+    const workloadName = valueAt(data, ['metadata', 'name']);
+    const workload = `${kind}/${typeof workloadName === 'string' ? workloadName : 'unnamed'}`;
     for (const listName of ['containers', 'initContainers']) {
       const listPath = [...podSpecPath, listName];
       const list = valueAt(data, listPath);
@@ -128,7 +140,9 @@ export function analyzeKubernetesManifest(content: string): ReadonlyArray<IacFin
         if (!isRecord(container)) continue;
         const locate = (path: ReadonlyArray<string>): number | undefined =>
           lineOf(document, lineCounter, [...listPath, index, ...path]);
-        findings.push(...analyzeContainer(container, locate, listName === 'initContainers'));
+        findings.push(
+          ...analyzeContainer(container, workload, locate, listName === 'initContainers'),
+        );
       }
     }
   }

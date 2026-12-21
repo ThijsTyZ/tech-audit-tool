@@ -1,8 +1,5 @@
 import { type IacFinding, isSecretName } from './containerIacRules';
 
-/** An attribute assigned a quoted literal, such as a password set to a fixed string. */
-const literalAttributePattern = /^\s*(?<name>[\w-]+)\s*=\s*"(?<value>[^"]*)"/u;
-
 /** The name of an attribute assignment that starts a line. */
 const attributeStartPattern = /^\s*(?<name>[\w-]+)\s*=/u;
 
@@ -58,15 +55,26 @@ export function stripTerraformComments(content: string): string {
   return result;
 }
 
+/** The file's lines, and the same lines with quoted string contents blanked for structure. */
+interface TerraformLines {
+  readonly text: ReadonlyArray<string>;
+  readonly structure: ReadonlyArray<string>;
+}
+
+/** A line with the contents of its quoted strings blanked, so braces inside them don't count. */
+function blankStrings(line: string): string {
+  return line.replaceAll(/"(?:[^"\\]|\\.)*"/gu, (literal) => `"${' '.repeat(literal.length - 2)}"`);
+}
+
 function countOf(text: string, character: string): number {
   return text.split(character).length - 1;
 }
 
 /** The header line index of the block that encloses `lineIndex` (brace depth). */
-function enclosingBlockStart(lines: ReadonlyArray<string>, lineIndex: number): number | undefined {
+function enclosingBlockStart(lines: TerraformLines, lineIndex: number): number | undefined {
   let depth = 0;
   for (let index = lineIndex - 1; index >= 0; index -= 1) {
-    const line = lines[index] ?? '';
+    const line = lines.structure[index] ?? '';
     depth += countOf(line, '}') - countOf(line, '{');
     if (depth < 0) return index;
   }
@@ -74,25 +82,36 @@ function enclosingBlockStart(lines: ReadonlyArray<string>, lineIndex: number): n
 }
 
 /** The header lines of every block around `lineIndex`, innermost first. */
-function enclosingHeaders(lines: ReadonlyArray<string>, lineIndex: number): ReadonlyArray<string> {
+function enclosingHeaders(lines: TerraformLines, lineIndex: number): ReadonlyArray<string> {
   const headers: Array<string> = [];
   for (
     let start = enclosingBlockStart(lines, lineIndex);
     start !== undefined;
     start = enclosingBlockStart(lines, start)
   ) {
-    headers.push(lines[start] ?? '');
+    headers.push(lines.text[start] ?? '');
   }
   return headers;
 }
 
+/** `type.name` of the resource around `lineIndex`, so a message identifies it. */
+function resourceAddress(lines: TerraformLines, lineIndex: number): string | undefined {
+  for (const header of enclosingHeaders(lines, lineIndex)) {
+    const match = /^\s*resource\s+"(?<type>[^"]+)"\s+"(?<name>[^"]+)"/u.exec(header);
+    if (match?.groups !== undefined) {
+      return `${match.groups['type'] ?? ''}.${match.groups['name'] ?? ''}`;
+    }
+  }
+  return undefined;
+}
+
 /** The text of the block whose header is at `startIndex`, up to its closing brace. */
-function blockText(lines: ReadonlyArray<string>, startIndex: number): string {
+function blockText(lines: TerraformLines, startIndex: number): string {
   let depth = 0;
   const collected: Array<string> = [];
-  for (let index = startIndex; index < lines.length; index += 1) {
-    const line = lines[index] ?? '';
-    collected.push(line);
+  for (let index = startIndex; index < lines.text.length; index += 1) {
+    collected.push(lines.text[index] ?? '');
+    const line = lines.structure[index] ?? '';
     depth += countOf(line, '{') - countOf(line, '}');
     if (depth <= 0) break;
   }
@@ -108,10 +127,12 @@ function readNumber(block: string, name: string): number | undefined {
   return value === undefined ? undefined : Number(value);
 }
 
-function readProtocol(block: string): string | undefined {
-  return /^[ \t]*(?:ip_)?protocol[ \t]*=[ \t]*"(?<protocol>[^"]*)"/mu
-    .exec(block)
-    ?.groups?.['protocol']?.toLowerCase();
+/** A string attribute assigned exactly one literal (not an expression starting with one). */
+function readLiteral(block: string, namePattern: string): string | undefined {
+  return new RegExp(
+    String.raw`^[ \t]*(?:${namePattern})[ \t]*=[ \t]*"(?<value>[^"\\]*)"[ \t]*$`,
+    'mu',
+  ).exec(block)?.groups?.['value'];
 }
 
 /**
@@ -123,9 +144,9 @@ function isOpenIngress(header: string, block: string): boolean {
     /^\s*ingress\s*\{/u.test(header) ||
     /resource\s+"aws_vpc_security_group_ingress_rule"/u.test(header) ||
     (/resource\s+"aws_security_group_rule"/u.test(header) &&
-      /^[ \t]*type[ \t]*=[ \t]*"ingress"/mu.test(block));
+      readLiteral(block, 'type') === 'ingress');
   if (!isIngress) return false;
-  const protocol = readProtocol(block);
+  const protocol = readLiteral(block, '(?:ip_)?protocol')?.toLowerCase();
   const fromPort = readNumber(block, 'from_port');
   const toPort = readNumber(block, 'to_port');
   const isWebOnly =
@@ -141,9 +162,9 @@ function isOpenIngress(header: string, block: string): boolean {
  * The name of the attribute a line belongs to: its own assignment, or the one a multi-line
  * list it continues started on.
  */
-function owningAttribute(lines: ReadonlyArray<string>, lineIndex: number): string | undefined {
+function owningAttribute(lines: TerraformLines, lineIndex: number): string | undefined {
   for (let index = lineIndex; index >= 0; index -= 1) {
-    const line = lines[index] ?? '';
+    const line = lines.structure[index] ?? '';
     const name = attributeStartPattern.exec(line)?.groups?.['name'];
     if (name !== undefined) return name;
     if (index !== lineIndex && (line.includes('{') || line.includes('}'))) return undefined;
@@ -151,38 +172,39 @@ function owningAttribute(lines: ReadonlyArray<string>, lineIndex: number): strin
   return undefined;
 }
 
-function findHardcodedSecret(lines: ReadonlyArray<string>, index: number): IacFinding | undefined {
-  const attribute = literalAttributePattern.exec(lines[index] ?? '')?.groups;
-  const name = attribute?.['name'];
-  const value = attribute?.['value'];
-  const isHardcoded =
-    name !== undefined &&
-    value !== undefined &&
-    value !== '' &&
-    !value.includes('${') &&
-    isSecretName(name);
-  if (!isHardcoded) return undefined;
+function findHardcodedSecret(lines: TerraformLines, index: number): IacFinding | undefined {
+  const line = lines.text[index] ?? '';
+  const name = attributeStartPattern.exec(line)?.groups?.['name'];
+  if (name === undefined || !isSecretName(name)) return undefined;
+  // Only a whole plain literal is hardcoded: escapes, interpolations or a longer expression
+  // that merely starts with a string are not.
+  const value = readLiteral(line, name);
+  if (value === undefined || value === '' || value.includes('${')) return undefined;
   if (enclosingHeaders(lines, index).some((header) => nonCredentialBlockPattern.test(header))) {
     return undefined;
   }
+  const address = resourceAddress(lines, index);
   return {
     severity: 'high',
-    message: `Terraform hardcodes a secret in "${name}"`,
+    message: `Terraform hardcodes a secret in "${name}"${address === undefined ? '' : ' of '.concat(address)}`,
     line: index + 1,
     recommendation:
       'Read the value from a sensitive variable, a secrets manager data source or the environment instead of committing it.',
   };
 }
 
-function findOpenIngress(lines: ReadonlyArray<string>, index: number): IacFinding | undefined {
-  if (!openCidrPattern.test(lines[index] ?? '')) return undefined;
+function findOpenIngress(lines: TerraformLines, index: number): IacFinding | undefined {
+  if (!openCidrPattern.test(lines.text[index] ?? '')) return undefined;
   if (owningAttribute(lines, index)?.includes('cidr') !== true) return undefined;
   const blockStart = enclosingBlockStart(lines, index);
   if (blockStart === undefined) return undefined;
-  if (!isOpenIngress(lines[blockStart] ?? '', blockText(lines, blockStart))) return undefined;
+  if (!isOpenIngress(lines.text[blockStart] ?? '', blockText(lines, blockStart))) {
+    return undefined;
+  }
+  const address = resourceAddress(lines, index);
   return {
     severity: 'high',
-    message: 'Terraform security group allows ingress from anywhere (0.0.0.0/0)',
+    message: `Terraform security group${address === undefined ? '' : ' '.concat(address)} allows ingress from anywhere (0.0.0.0/0)`,
     line: index + 1,
     recommendation:
       'Restrict the CIDR to known ranges (a VPN, a bastion or the load balancer) instead of the whole internet.',
@@ -191,9 +213,10 @@ function findOpenIngress(lines: ReadonlyArray<string>, index: number): IacFindin
 
 /** Findings for hardcoded secrets and world-open ingress rules in one Terraform file. */
 export function analyzeTerraform(content: string): ReadonlyArray<IacFinding> {
-  const lines = stripTerraformComments(content).split(/\r?\n/u);
+  const text = stripTerraformComments(content).split(/\r?\n/u);
+  const lines: TerraformLines = { text, structure: text.map((line) => blankStrings(line)) };
   const findings: Array<IacFinding> = [];
-  for (const index of lines.keys()) {
+  for (const index of text.keys()) {
     const secret = findHardcodedSecret(lines, index);
     if (secret !== undefined) findings.push(secret);
     const ingress = findOpenIngress(lines, index);
