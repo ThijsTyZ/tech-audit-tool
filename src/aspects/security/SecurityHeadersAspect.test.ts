@@ -1532,6 +1532,38 @@ app.use((req, res, next) => { res.setHeader('Content-Security-Policy', "default-
   });
 });
 
+describe('SecurityHeadersAspect eighth review follow-ups', () => {
+  it('ignores header entries of a Next.js config without a headers handler', async () => {
+    const result = await run({
+      'next.config.js': `const securityHeaders = [{ key: 'X-Frame-Options', value: 'DENY' }];
+module.exports = { reactStrictMode: true };
+`,
+      'package.json': JSON.stringify({ dependencies: { next: '15.0.0' } }),
+    });
+
+    expect(messages(result)).toEqual(['Next.js project sends no security headers']);
+  });
+
+  it('does not credit CSP and Referrer-Policy defaults to helmet 3', async () => {
+    const helmet3 = JSON.stringify({ dependencies: { express: '4.0.0', helmet: '^3.23.3' } });
+    const defaults = await run({
+      'src/app.ts': "import helmet from 'helmet';\napp.use(helmet());\n",
+      'package.json': helmet3,
+    });
+    const configured = await run({
+      'src/app.ts':
+        "import helmet from 'helmet';\napp.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: [\"'self'\"] } }, referrerPolicy: { policy: 'no-referrer' } }));\n",
+      'package.json': helmet3,
+    });
+
+    expect(messages(defaults)).toEqual([
+      'Missing security header: Content-Security-Policy',
+      'Missing security header: Referrer-Policy',
+    ]);
+    expect(messages(configured)).toEqual([]);
+  });
+});
+
 describe('analyzeContentSecurityPolicy', () => {
   it('ignores unsafe-inline next to a nonce or hash, and host wildcards', () => {
     expect(

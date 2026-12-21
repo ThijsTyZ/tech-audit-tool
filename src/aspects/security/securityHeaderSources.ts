@@ -21,6 +21,11 @@ export interface ConfiguredHeader {
   readonly unknownDirectives?: ReadonlySet<string>;
   /** Other lines the value depends on, such as where a variable holding it is applied. */
   readonly relatedLines?: ReadonlyArray<number>;
+  /**
+   * A header helmet only sends by default since helmet 4 (CSP, Referrer-Policy), credited
+   * without an option that configures it; helmet 3 does not send it.
+   */
+  readonly isModernHelmetDefault?: boolean;
 }
 
 /** A header that helmet would set by default but the configuration switches off. */
@@ -749,10 +754,23 @@ const nextHeaderKeyPattern = new RegExp(
 const nextConditionTypePattern = new RegExp(propertyKeyPattern('type'), 'u');
 const nextValuePattern = new RegExp(propertyKeyPattern('value'), 'u');
 
+/**
+ * A Next.js `headers` handler: `async headers() {`, `headers: async () =>`, `headers: function`,
+ * or a literal `headers: [`. Header entries in a config without one are never sent.
+ */
+const nextHeadersHandlerPattern = new RegExp(
+  String.raw`(?<![\w$.'"])headers\s*\(|${propertyKeyPattern('headers')}(?:async\b|function\b|\(|\[)`,
+  'gu',
+);
+
 function parseNextConfig(filePath: string, content: string): ReadonlyArray<ConfiguredHeader> {
   const blanked = blankComments(content);
   const { code } = blanked;
   const headers: Array<ConfiguredHeader> = [];
+  const hasHeadersHandler = [...code.matchAll(nextHeadersHandlerPattern)].some(
+    (match) => !isInsideString(blanked, match.index),
+  );
+  if (!hasHeadersHandler) return headers;
   for (const match of code.matchAll(nextHeaderKeyPattern)) {
     if (isInsideString(blanked, match.index)) continue;
     const name = (match.groups?.['name'] ?? '').toLowerCase();
@@ -1321,6 +1339,17 @@ function findDisablingOption(
  * minus the ones an option such as `frameguard: false` switches off, with the configured CSP
  * and HSTS. Each call is read on its own, so one route's options do not mask another's.
  */
+/** Marks a CSP or Referrer-Policy that a helmet call sends only through helmet 4+ defaults. */
+function modernDefaultFlag(
+  call: HelmetCall,
+  options: ReadonlyArray<string>,
+): Pick<ConfiguredHeader, 'isModernHelmetDefault'> {
+  const isConfigured = options.some((option) =>
+    new RegExp(propertyKeyPattern(option), 'u').test(call.text),
+  );
+  return isConfigured ? {} : { isModernHelmetDefault: true };
+}
+
 function parseHelmetUsage(
   filePath: string,
   content: string,
@@ -1347,6 +1376,7 @@ function parseHelmetUsage(
           filePath,
           ...policy,
           relatedLines: [...(policy.relatedLines ?? []), ...usageLines],
+          ...modernDefaultFlag(call, header.options),
         });
       } else if (header.name === strictTransportSecurity) {
         const hsts = readHelmetHsts(content, call);
@@ -1358,7 +1388,13 @@ function parseHelmetUsage(
           relatedLines: [...(hsts === undefined ? [] : [hsts.line]), ...usageLines],
         });
       } else {
-        headers.push({ name: header.name, value: undefined, filePath, line: undefined });
+        headers.push({
+          name: header.name,
+          value: undefined,
+          filePath,
+          line: undefined,
+          ...(header.name === referrerPolicy ? modernDefaultFlag(call, header.options) : {}),
+        });
       }
     }
   }
