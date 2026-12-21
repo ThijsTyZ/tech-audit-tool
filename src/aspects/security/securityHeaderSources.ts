@@ -21,11 +21,12 @@ export interface ConfiguredHeader {
   readonly unknownDirectives?: ReadonlySet<string>;
   /** Other lines the value depends on, such as where a variable holding it is applied. */
   readonly relatedLines?: ReadonlyArray<number>;
-  /**
-   * A header helmet only sends by default since helmet 4 (CSP, Referrer-Policy), credited
-   * without an option that configures it; helmet 3 does not send it.
-   */
-  readonly isModernHelmetDefault?: boolean;
+}
+
+/** What parsing needs to know about the project, such as its helmet version. */
+export interface HeaderParseOptions {
+  /** The major version of the project's helmet dependency; undefined means current. */
+  readonly helmetMajor?: number | undefined;
 }
 
 /** A header that helmet would set by default but the configuration switches off. */
@@ -648,13 +649,15 @@ function lineRange(firstLine: number, lastLine: number): Array<number> {
 function relatedLinesOf(
   content: string,
   value: HeaderValue,
+  nameOffset: number,
 ): Pick<ConfiguredHeader, 'relatedLines'> {
   const lines =
     value.offset === undefined || value.end === undefined
       ? []
       : lineRange(lineAt(content, value.offset), lineAt(content, value.end));
   if (value.usageOffset !== undefined) lines.push(lineAt(content, value.usageOffset));
-  return lines.length === 0 ? {} : { relatedLines: lines };
+  lines.push(lineAt(content, nameOffset));
+  return { relatedLines: lines };
 }
 
 /** A nonce or hash source with a computed value, such as `'nonce-${nonce}'`. */
@@ -712,7 +715,8 @@ function toConfiguredHeader(
     value: partial?.value ?? value.value,
     filePath,
     line: lineAt(content, value.offset ?? fallbackOffset),
-    ...relatedLinesOf(content, value),
+    // The name counts too: renaming a report-only policy into an enforced one applies it.
+    ...relatedLinesOf(content, value, fallbackOffset),
     ...(partial === undefined ? {} : { unknownDirectives: partial.unknownDirectives }),
   };
 }
@@ -755,11 +759,12 @@ const nextConditionTypePattern = new RegExp(propertyKeyPattern('type'), 'u');
 const nextValuePattern = new RegExp(propertyKeyPattern('value'), 'u');
 
 /**
- * A Next.js `headers` handler: `async headers() {`, `headers: async () =>`, `headers: function`,
- * or a literal `headers: [`. Header entries in a config without one are never sent.
+ * A Next.js `headers` handler: `async headers() {`, `headers: async () =>` or `headers: function`.
+ * Next.js only calls a function there, so header entries in a config without one are never
+ * sent (a route's own `headers: [` list is not a handler).
  */
 const nextHeadersHandlerPattern = new RegExp(
-  String.raw`(?<![\w$.'"])headers\s*\(|${propertyKeyPattern('headers')}(?:async\b|function\b|\(|\[)`,
+  String.raw`(?<![\w$.'"])headers\s*\(|${propertyKeyPattern('headers')}(?:async\b|function\b|\()`,
   'gu',
 );
 
@@ -1260,13 +1265,20 @@ function hasUnreadableDirectives(optionsText: string): boolean {
 function buildHelmetPolicy(
   content: string,
   call: HelmetCall,
+  helmetMajor: number | undefined,
 ): Pick<ConfiguredHeader, 'value' | 'line' | 'unknownDirectives' | 'relatedLines'> & {
   readonly directiveLines: ReadonlyMap<string, number>;
 } {
-  const usesDefaults = !new RegExp(
-    String.raw`${propertyKeyPattern('useDefaults')}false\b`,
+  const useDefaults = new RegExp(
+    String.raw`${propertyKeyPattern('useDefaults')}(?<flag>true|false)\b`,
     'u',
-  ).test(call.text);
+  ).exec(call.text)?.groups?.['flag'];
+  // Helmet 4 merges the defaults into written-out directives only with `useDefaults: true`.
+  const hasDirectives = new RegExp(propertyKeyPattern('directives'), 'u').test(call.text);
+  const usesDefaults =
+    useDefaults === undefined
+      ? !hasDirectives || helmetMajor === undefined || helmetMajor >= 5
+      : useDefaults === 'true';
   if (hasUnreadableDirectives(call.text)) {
     return { value: undefined, line: undefined, directiveLines: new Map() };
   }
@@ -1339,21 +1351,27 @@ function findDisablingOption(
  * minus the ones an option such as `frameguard: false` switches off, with the configured CSP
  * and HSTS. Each call is read on its own, so one route's options do not mask another's.
  */
-/** Marks a CSP or Referrer-Policy that a helmet call sends only through helmet 4+ defaults. */
-function modernDefaultFlag(
+/**
+ * Whether a helmet call sends a CSP or Referrer-Policy: helmet 3 and older only send one an
+ * option configures; helmet 4 and later send both by default.
+ */
+function sendsModernDefault(
   call: HelmetCall,
   options: ReadonlyArray<string>,
-): Pick<ConfiguredHeader, 'isModernHelmetDefault'> {
-  const isConfigured = options.some((option) =>
-    new RegExp(propertyKeyPattern(option), 'u').test(call.text),
+  helmetMajor: number | undefined,
+): boolean {
+  return (
+    helmetMajor === undefined ||
+    helmetMajor >= 4 ||
+    options.some((option) => new RegExp(propertyKeyPattern(option), 'u').test(call.text))
   );
-  return isConfigured ? {} : { isModernHelmetDefault: true };
 }
 
 function parseHelmetUsage(
   filePath: string,
   content: string,
   calls: ReadonlyArray<HelmetCall>,
+  helmetMajor: number | undefined,
 ): { headers: Array<ConfiguredHeader>; disabledHeaders: Array<DisabledHelmetHeader> } {
   const headers: Array<ConfiguredHeader> = [];
   const disabledHeaders: Array<DisabledHelmetHeader> = [];
@@ -1364,19 +1382,23 @@ function parseHelmetUsage(
       const disabling = findDisablingOption(content, call, header.options);
       if (disabling !== undefined) {
         disabledHeaders.push({ name: header.name, filePath, ...disabling });
+      } else if (
+        (header.name === contentSecurityPolicy || header.name === referrerPolicy) &&
+        !sendsModernDefault(call, header.options, helmetMajor)
+      ) {
+        continue;
       } else if (header.name === contentSecurityPolicy) {
         // `reportOnly: true` sends Content-Security-Policy-Report-Only, which enforces nothing.
         const isReportOnly = new RegExp(
           String.raw`${propertyKeyPattern('reportOnly')}true\b`,
           'u',
         ).test(call.text);
-        const policy = buildHelmetPolicy(content, call);
+        const policy = buildHelmetPolicy(content, call, helmetMajor);
         headers.push({
           name: isReportOnly ? `${contentSecurityPolicy}-report-only` : contentSecurityPolicy,
           filePath,
           ...policy,
           relatedLines: [...(policy.relatedLines ?? []), ...usageLines],
-          ...modernDefaultFlag(call, header.options),
         });
       } else if (header.name === strictTransportSecurity) {
         const hsts = readHelmetHsts(content, call);
@@ -1393,7 +1415,6 @@ function parseHelmetUsage(
           value: undefined,
           filePath,
           line: undefined,
-          ...(header.name === referrerPolicy ? modernDefaultFlag(call, header.options) : {}),
         });
       }
     }
@@ -1476,14 +1497,18 @@ export function mentionsHeaderConfiguration(content: string): boolean {
   return codeHeaderHint.test(content) || content.includes('add_header');
 }
 
-function parseCodeFile(filePath: string, content: string): HeaderSource | undefined {
+function parseCodeFile(
+  filePath: string,
+  content: string,
+  helmetMajor: number | undefined,
+): HeaderSource | undefined {
   // Most source files configure no headers; skip them before scanning.
   if (!codeHeaderHint.test(content)) return undefined;
   const blanked = blankComments(content);
   const headerCalls = parseHeaderCalls(filePath, content, blanked);
   const helmetCalls = findHelmetCalls(blanked);
   if (helmetCalls.length > 0) {
-    const helmet = parseHelmetUsage(filePath, content, helmetCalls);
+    const helmet = parseHelmetUsage(filePath, content, helmetCalls, helmetMajor);
     return {
       kind: 'helmet',
       filePath,
@@ -1526,10 +1551,16 @@ function parseHeaders(
  * Vercel, Netlify or `_headers` configuration counts even without headers, since it shows
  * where the project is hosted.
  */
-export function parseHeaderSource(filePath: string, content: string): HeaderSource | undefined {
+export function parseHeaderSource(
+  filePath: string,
+  content: string,
+  options: HeaderParseOptions = {},
+): HeaderSource | undefined {
   const kind = headerSourceKindOfPath(filePath);
   if (kind === undefined) return undefined;
-  if (kind === 'code' || kind === 'helmet') return parseCodeFile(filePath, content);
+  if (kind === 'code' || kind === 'helmet') {
+    return parseCodeFile(filePath, content, options.helmetMajor);
+  }
   const headers = parseHeaders(kind, filePath, content);
   if (headers.length === 0 && !hostingKinds.has(kind)) return undefined;
   return { kind, filePath, headers, disabledHeaders: [] };

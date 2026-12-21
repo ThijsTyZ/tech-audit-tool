@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import {
   type ConfiguredHeader,
+  type HeaderParseOptions,
   type HeaderSource,
   contentSecurityPolicy,
   headerSourceKindOfPath,
@@ -212,20 +213,30 @@ export function analyzeContentSecurityPolicy(
 
 /** A finding for an HSTS value whose max-age is missing or shorter than 180 days. */
 export function analyzeStrictTransportSecurity(value: string): PolicyFinding | undefined {
-  // Only a whole `max-age=<digits>` directive (optionally quoted) counts.
-  const maxAge = value
+  // Only a whole `max-age=<digits>` directive (optionally quoted) counts, and browsers
+  // ignore a header that repeats a directive.
+  const directives = value
     .split(';')
-    .map((directive) =>
-      /^max-age\s*=\s*(?<quote>"?)(?<seconds>\d+)\k<quote>$/iu.exec(directive.trim()),
-    )
-    .find((match) => match !== null)?.groups?.['seconds'];
+    .map((directive) => directive.trim())
+    .filter((directive) => directive !== '');
+  const names = directives.map((directive) => directive.split('=', 1)[0]?.trim().toLowerCase());
+  const isMalformed = new Set(names).size !== names.length;
+  const maxAge = isMalformed
+    ? undefined
+    : directives
+        .map((directive) =>
+          /^max-age\s*=\s*(?<quote>"?)(?<seconds>\d+)\k<quote>$/iu.exec(directive),
+        )
+        .find((match) => match !== null)?.groups?.['seconds'];
   if (maxAge !== undefined && Number(maxAge) >= minimumHstsMaxAgeSeconds) return undefined;
+  let message = 'Strict-Transport-Security has no max-age';
+  if (isMalformed) message = 'Strict-Transport-Security repeats a directive, so browsers ignore it';
+  else if (maxAge !== undefined) {
+    message = `Strict-Transport-Security max-age is short (${maxAge} seconds)`;
+  }
   return {
     severity: 'low',
-    message:
-      maxAge === undefined
-        ? 'Strict-Transport-Security has no max-age'
-        : `Strict-Transport-Security max-age is short (${maxAge} seconds)`,
+    message,
     recommendation:
       'Use `max-age=31536000; includeSubDomains` (one year) once HTTPS works everywhere.',
   };
@@ -438,28 +449,19 @@ function findMissingHeaders(
 }
 
 /**
- * Whether the project depends on helmet 3 or older, which sends neither CSP nor
- * Referrer-Policy by default. An unknown version (no dependency, a tag) is taken as current.
+ * How to parse the project's header sources: the major version of its helmet dependency,
+ * whose defaults differ per version. An unknown version (no dependency, a tag) is current.
  */
-async function usesLegacyHelmet(context: AuditContext): Promise<boolean> {
+async function readParseOptions(context: AuditContext): Promise<HeaderParseOptions> {
   const packageJson = await readPackageJson(context);
   const range =
     packageJson?.dependencies?.['helmet'] ?? packageJson?.devDependencies?.['helmet'] ?? '';
   const major = /\d+/u.exec(range)?.[0];
-  return major !== undefined && Number(major) < 4;
-}
-
-/** A source without the headers only helmet 4+ sends by default, under legacy helmet. */
-function withHelmetVersion(source: HeaderSource, isLegacyHelmet: boolean): HeaderSource {
-  if (!isLegacyHelmet || source.kind !== 'helmet') return source;
-  return {
-    ...source,
-    headers: source.headers.filter((header) => header.isModernHelmetDefault !== true),
-  };
+  return major === undefined ? {} : { helmetMajor: Number(major) };
 }
 
 async function collectSources(context: AuditContext): Promise<ReadonlyArray<HeaderSource>> {
-  const isLegacyHelmet = await usesLegacyHelmet(context);
+  const parseOptions = await readParseOptions(context);
   const sources: Array<HeaderSource> = [];
   const filePaths = context.files
     .filter((filePath) => headerSourceKindOfPath(filePath) !== undefined)
@@ -471,8 +473,8 @@ async function collectSources(context: AuditContext): Promise<ReadonlyArray<Head
     } catch {
       continue;
     }
-    const source = parseHeaderSource(filePath, content);
-    if (source !== undefined) sources.push(withHelmetVersion(source, isLegacyHelmet));
+    const source = parseHeaderSource(filePath, content, parseOptions);
+    if (source !== undefined) sources.push(source);
   }
   return sources;
 }
@@ -544,10 +546,7 @@ async function readBaseSource(
   const content = await context.execCommandWithArgs('git', ['show', `${commit}:./${basePath}`]);
   if (content === '') return undefined;
   // Parsed by its pre-image name, so a renamed-away config keeps its kind.
-  const source = parseHeaderSource(basePath, content);
-  return source === undefined
-    ? undefined
-    : withHelmetVersion(source, await usesLegacyHelmet(context));
+  return parseHeaderSource(basePath, content, await readParseOptions(context));
 }
 
 /** The per-file sections of a unified diff, keyed by absolute post-image path. */
@@ -638,9 +637,11 @@ async function readGitignore(context: AuditContext): Promise<Ignore | undefined>
 async function createHeaderScopeFilter(
   context: AuditContext,
 ): Promise<(relativePath: string, isDeleted: boolean) => boolean> {
-  const auditedFiles = new Set(context.files.map((file) => toRelativePosixPath(file, '.')));
+  const auditedFiles = new Set(
+    context.files.map((file) => toRelativePosixPath(file, context.projectRoot)),
+  );
   const workspacePrefixes = (context.workspacePaths ?? []).map(
-    (workspacePath) => `${toRelativePosixPath(workspacePath, '.')}/`,
+    (workspacePath) => `${toRelativePosixPath(workspacePath, context.projectRoot)}/`,
   );
   const ignoreGlobs = [...defaultProjectIgnorePatterns, ...(context.config.ignore ?? [])].map(
     (pattern) => globToRegExp(pattern),

@@ -339,9 +339,9 @@ app.use((req, res, next) => {
     });
 
     it('leaves a concatenated CSP unknown instead of reading only its first part', async () => {
-      const config = `module.exports = { headers: [
+      const config = `module.exports = { headers: async () => [{ source: '/(.*)', headers: [
   { key: 'Content-Security-Policy', value: "img-src 'self'; " + "script-src 'unsafe-inline'" },
-] };
+] }] };
 `;
       const result = await run({ 'next.config.js': config });
 
@@ -354,7 +354,7 @@ app.use((req, res, next) => {
       const config = String.raw`import { withX } from 'x';
 const label = "it's";
 const csp = "default-src 'self';\nscript-src *";
-module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp }] };
+module.exports = { headers: async () => [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value: csp }] }] };
 `;
       const result = await run({ 'next.config.mjs': config });
 
@@ -465,7 +465,7 @@ await fetch(url, { headers });
       const result = await run(
         {
           'next.config.js':
-            "module.exports = { headers: [{ key: 'X-Frame-Options', value: 'DENY' }] };",
+            "module.exports = { headers: async () => [{ source: '/(.*)', headers: [{ key: 'X-Frame-Options', value: 'DENY' }] }] };",
         },
         {
           isPullRequestMode: true,
@@ -481,7 +481,7 @@ await fetch(url, { headers });
       const result = await run(
         {
           'next.config.js':
-            "module.exports = { headers: [{ key: 'X-Frame-Options', value: 'DENY' }] };",
+            "module.exports = { headers: async () => [{ source: '/(.*)', headers: [{ key: 'X-Frame-Options', value: 'DENY' }] }] };",
         },
         {
           isPullRequestMode: true,
@@ -495,10 +495,10 @@ await fetch(url, { headers });
     it('checks a PR that removes the last header from a source, and reports against it', async () => {
       const result = await run(
         {
-          'next.config.js': `module.exports = { headers: [
+          'next.config.js': `module.exports = { headers: async () => [{ source: '/(.*)', headers: [
   { key: 'Content-Security-Policy', value: "${strongPolicy}" },
   { key: 'Referrer-Policy', value: 'no-referrer' },
-] };`,
+] }] };`,
           'deploy/nginx.conf': 'server {\n  listen 443 ssl;\n}\n',
         },
         {
@@ -547,7 +547,7 @@ describe('SecurityHeadersAspect review follow-ups', () => {
   it('ignores configuration in test fixtures', async () => {
     const result = await run({
       'tests/fixtures/next.config.js':
-        "module.exports = { headers: [{ key: 'X-Frame-Options', value: 'DENY' }] };",
+        "module.exports = { headers: async () => [{ source: '/(.*)', headers: [{ key: 'X-Frame-Options', value: 'DENY' }] }] };",
     });
 
     expect(result.summary).toBe('No security header configuration found.');
@@ -577,11 +577,11 @@ describe('SecurityHeadersAspect review follow-ups', () => {
     const config = `const safe = "default-src 'self'"
 const csp = "script-src *"
 const other = "script-src 'self'".replace("'self'", '*');
-module.exports = { headers: [
+module.exports = { headers: async () => [{ source: '/(.*)', headers: [
   { key: 'Content-Security-Policy', value: csp },
   { key: 'Content-Security-Policy-Report-Only', value: other },
   { key: 'X-Frame-Options', value: isProduction ? 'DENY' : 'SAMEORIGIN' },
-] };
+] }] };
 `;
     const result = await run({ 'next.config.js': config });
 
@@ -662,7 +662,7 @@ app.use(helmet({
     const result = await run(
       {
         'next.config.js':
-          "module.exports = { headers: [{ key: 'X-Frame-Options', value: 'DENY' }] };",
+          "module.exports = { headers: async () => [{ source: '/(.*)', headers: [{ key: 'X-Frame-Options', value: 'DENY' }] }] };",
         'deploy/redis.conf': 'maxmemory 1gb\n',
       },
       {
@@ -748,12 +748,12 @@ module.exports = {
 
   it('marks a weak value as introduced when the PR changes where its variable is applied', async () => {
     const config = `const weakCsp = "script-src 'unsafe-eval'";
-module.exports = { headers: [
+module.exports = { headers: async () => [{ source: '/(.*)', headers: [
   { key: 'Content-Security-Policy', value: weakCsp },
   { key: 'X-Frame-Options', value: 'DENY' },
   { key: 'Referrer-Policy', value: 'no-referrer' },
   { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
-] };
+] }] };
 `;
     const result = await run(
       { 'next.config.js': config },
@@ -765,7 +765,7 @@ module.exports = { headers: [
             [
               'diff --git a/next.config.js b/next.config.js',
               '@@ -2,2 +2,2 @@',
-              ' module.exports = { headers: [',
+              " module.exports = { headers: async () => [{ source: '/(.*)', headers: [",
               "-  { key: 'Content-Security-Policy', value: safeCsp },",
               "+  { key: 'Content-Security-Policy', value: weakCsp },",
             ].join('\n'),
@@ -870,9 +870,9 @@ app.use('/admin', helmet({ contentSecurityPolicy: { directives: { scriptSrc: ["'
 
   it('keeps comment blanking aligned with emoji', async () => {
     const config = `// 🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒🔒
-module.exports = { headers: [
+module.exports = { headers: async () => [{ source: '/(.*)', headers: [
   { key: 'Content-Security-Policy', value: "script-src 'unsafe-eval'" },
-] };
+] }] };
 `;
     const result = await run({ 'next.config.js': config });
 
@@ -902,11 +902,11 @@ describe('SecurityHeadersAspect fourth review follow-ups', () => {
   it('reads quoted Next.js keys and finds the object around a regex value', async () => {
     const quoted = await run({
       'next.config.js':
-        'module.exports = { headers: [{ "key": "Content-Security-Policy", "value": "script-src *" }] };',
+        'module.exports = { headers: async () => [{ source: "/(.*)", headers: [{ "key": "Content-Security-Policy", "value": "script-src *" }] }] };',
     });
     const valueFirst = await run({
       'next.config.js': String.raw`const csp = "script-src 'unsafe-eval'";
-module.exports = { headers: [{ value: csp.replace(/\s{2,}/g, ' ').trim(), key: 'Content-Security-Policy' }] };`,
+module.exports = { headers: async () => [{ source: '/(.*)', headers: [{ value: csp.replace(/\s{2,}/g, ' ').trim(), key: 'Content-Security-Policy' }] }] };`,
     });
 
     expect(messages(quoted)).toContain(
@@ -918,12 +918,12 @@ module.exports = { headers: [{ value: csp.replace(/\s{2,}/g, ' ').trim(), key: '
   it('leaves nested-quantifier replacements, reassigned and shadowed bindings unknown', async () => {
     const nested = await run({
       'next.config.js': String.raw`const csp = "script-src 'unsafe-eval'";
-module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp.replace(/(\s+)+\t/g, ' ') }] };`,
+module.exports = { headers: async () => [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value: csp.replace(/(\s+)+\t/g, ' ') }] }] };`,
     });
     const reassigned = await run({
       'next.config.js': `let csp = "script-src *";
 csp = "script-src 'self'";
-module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp }] };`,
+module.exports = { headers: async () => [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value: csp }] }] };`,
     });
     const shadowed = await run({
       'next.config.js': `const csp = "script-src 'self'";
@@ -1028,7 +1028,7 @@ app.use(helmet({
     const config = `let count = 0;
 ++count;
 const csp = "script-src 'unsafe-eval'";
-module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp }] };
+module.exports = { headers: async () => [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value: csp }] }] };
 `;
     const result = await run(
       { 'next.config.js': config },
@@ -1102,7 +1102,7 @@ describe('SecurityHeadersAspect fifth review follow-ups', () => {
     const result = await run({
       'next.config.js': `let csp: string = "script-src *";
 csp = "script-src 'self'";
-module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp }] };`,
+module.exports = { headers: async () => [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value: csp }] }] };`,
     });
 
     expect(cspMessages(result)).toEqual([]);
@@ -1251,7 +1251,7 @@ module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp }] };`
     });
 
     it('attributes the gaps of a project the PR adds, and not an old unconfigured project', async () => {
-      const csp = `module.exports = { headers: [{ key: 'Content-Security-Policy', value: "default-src 'self'" }] };`;
+      const csp = `module.exports = { headers: async () => [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value: "default-src 'self'" }] }] };`;
       const newProject = await run(
         {
           'next.config.js': csp,
@@ -1456,12 +1456,12 @@ describe('SecurityHeadersAspect seventh review follow-ups', () => {
   it('ignores declarations and assignments inside literals when resolving bindings', async () => {
     const reportUri = await run({
       'next.config.js': `const csp = "script-src 'unsafe-eval'; report-uri /report?csp=enforce";
-module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp }] };`,
+module.exports = { headers: async () => [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value: csp }] }] };`,
     });
     const example = await run({
       'next.config.js': `const help = "write const csp = ... to configure";
 const csp = "script-src 'unsafe-eval'";
-module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp }] };`,
+module.exports = { headers: async () => [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value: csp }] }] };`,
     });
 
     expect(messages(reportUri)).toContain(evalMessage);
@@ -1561,6 +1561,99 @@ module.exports = { reactStrictMode: true };
       'Missing security header: Referrer-Policy',
     ]);
     expect(messages(configured)).toEqual([]);
+  });
+});
+
+describe('SecurityHeadersAspect ninth review follow-ups', () => {
+  it('rejects an HSTS value that repeats a directive', () => {
+    expect(analyzeStrictTransportSecurity('max-age=31536000; max-age=0')).toEqual(
+      expect.objectContaining({
+        message: 'Strict-Transport-Security repeats a directive, so browsers ignore it',
+      }),
+    );
+    expect(analyzeStrictTransportSecurity('max-age=31536000; includeSubDomains')).toBeUndefined();
+  });
+
+  it('matches absolute project files against the project root in PR mode', async () => {
+    const config = `module.exports = { async headers() { return [{ source: '/(.*)', headers: [
+  { key: 'Content-Security-Policy', value: "script-src 'unsafe-eval'" },
+] }]; } };
+`;
+    const result = await run(
+      { 'next.config.js': config, '/elsewhere/project/next.config.js': config },
+      {
+        projectRoot: '/elsewhere/project',
+        files: ['/elsewhere/project/next.config.js'],
+        isPullRequestMode: true,
+        getChangedFiles: () => Promise.resolve(['/elsewhere/project/next.config.js']),
+      },
+    );
+
+    expect(result.summary).not.toBe('No security header configuration changes in this PR.');
+    expect(messages(result)).toContain("Content-Security-Policy allows eval() ('unsafe-eval')");
+  });
+
+  it('attributes a weak policy to a PR that only renames its header key', async () => {
+    const config = `module.exports = { async headers() { return [{ source: '/(.*)', headers: [
+  {
+    key: 'Content-Security-Policy',
+    value: "script-src 'unsafe-eval'",
+  },
+] }]; } };
+`;
+    const result = await run(
+      { 'next.config.js': config },
+      {
+        isPullRequestMode: true,
+        getChangedFiles: () => Promise.resolve(['/test/next.config.js']),
+        getDiff: () =>
+          Promise.resolve(
+            [
+              'diff --git a/next.config.js b/next.config.js',
+              '@@ -3,1 +3,1 @@',
+              "-    key: 'Content-Security-Policy-Report-Only',",
+              "+    key: 'Content-Security-Policy',",
+            ].join('\n'),
+          ),
+      },
+    );
+
+    const evalIssue = result.issues.find((issue) => issue.message.includes('unsafe-eval'));
+    expect(evalIssue?.isIntroducedByChange).toBe(true);
+  });
+
+  it('does not take a literal headers array for a Next.js headers handler', async () => {
+    const result = await run({
+      'next.config.js':
+        "module.exports = { headers: [{ key: 'X-Frame-Options', value: 'DENY' }] };\n",
+      'package.json': JSON.stringify({ dependencies: { next: '15.0.0' } }),
+    });
+
+    expect(messages(result)).toEqual(['Next.js project sends no security headers']);
+  });
+
+  it('merges helmet defaults into written directives only where that helmet version does', async () => {
+    const app =
+      "import helmet from 'helmet';\napp.use(helmet({ contentSecurityPolicy: { directives: { imgSrc: [\"'self'\"] } } }));\n";
+    const helmet4 = await run({
+      'src/app.ts': app,
+      'package.json': JSON.stringify({ dependencies: { express: '4.0.0', helmet: '^4.6.0' } }),
+    });
+    const helmet4WithDefaults = await run({
+      'src/app.ts': app.replace('directives:', 'useDefaults: true, directives:'),
+      'package.json': JSON.stringify({ dependencies: { express: '4.0.0', helmet: '^4.6.0' } }),
+    });
+    const helmet7 = await run({
+      'src/app.ts': app,
+      'package.json': JSON.stringify({ dependencies: { express: '4.0.0', helmet: '^7.1.0' } }),
+    });
+
+    const unrestricted = 'Content-Security-Policy has no `script-src` or `default-src`';
+    const isUnrestricted = (result: AspectResult): boolean =>
+      messages(result).some((message) => message.startsWith(unrestricted));
+    expect(isUnrestricted(helmet4)).toBe(true);
+    expect(isUnrestricted(helmet4WithDefaults)).toBe(false);
+    expect(isUnrestricted(helmet7)).toBe(false);
   });
 });
 
