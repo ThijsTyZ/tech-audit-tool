@@ -766,3 +766,38 @@ describe('ContainerIacQualityAspect', () => {
     expect(named.issues).toEqual([]);
   });
 });
+
+describe('third review follow-ups', () => {
+  it('only reads complete unquoted heredoc words of RUN, COPY or ADD as heredocs', () => {
+    const dockerfile = [
+      'FROM node:22',
+      'ENV NOTE="<<EOF"',
+      'RUN echo "<<EOF"',
+      'RUN ["sh", "-c", "<<EOF"]',
+      'RUN cat <<EOF',
+      'ENV DB_PASSWORD=hunter2',
+    ].join('\n');
+    expect(parseDockerfile(dockerfile).map((instruction) => instruction.keyword)).toEqual([
+      'FROM',
+      'ENV',
+      'RUN',
+      'RUN',
+      'RUN',
+      'ENV',
+    ]);
+    expect(analyzeDockerfile(dockerfile).map((finding) => finding.message)).toContain(
+      'Dockerfile hardcodes a secret in ENV DB_PASSWORD',
+    );
+  });
+
+  it('reports hardcoded Terraform credentials with escapes but not interpolations', () => {
+    const terraform = String.raw`resource "aws_db_instance" "main" {
+  password = "pa\\ss\"word"
+  master_password = "${'$$'}{literal}"
+  db_password = "${'$'}{var.password}"
+  admin_password = "%{if true}x%{endif}"
+}
+`;
+    expect(analyzeTerraform(terraform).map((finding) => finding.line)).toEqual([2, 3]);
+  });
+});

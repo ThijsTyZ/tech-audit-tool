@@ -37,27 +37,77 @@ export function isDockerfilePath(filePath: string): boolean {
   );
 }
 
-/** The heredocs an instruction opens, such as `<<EOF` or `<<-"END"`, in order. */
-function heredocDelimiters(
-  text: string,
-): ReadonlyArray<{ readonly delimiter: string; readonly isIndented: boolean }> {
-  return [
-    ...text.matchAll(/<<(?<dash>-?)(?<quote>["']?)(?<delimiter>[A-Za-z_]\w*)\k<quote>/gu),
-  ].map((match) => ({
-    delimiter: match.groups?.['delimiter'] ?? '',
-    isIndented: match.groups?.['dash'] === '-',
-  }));
+/**
+ * Splits arguments into words like the Dockerfile parser: whitespace separates words, quotes
+ * (with backslash escapes inside double quotes) group text, and a word may mix quoted and
+ * bare parts. Quotes are kept, so a value can still be told quoted or not.
+ */
+export function splitWords(text: string): ReadonlyArray<string> {
+  const words: Array<string> = [];
+  let current = '';
+  let quote: string | undefined;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index] ?? '';
+    if (quote === undefined && /\s/u.test(character)) {
+      if (current !== '') words.push(current);
+      current = '';
+      continue;
+    }
+    current += character;
+    if (character === '\\' && quote !== "'") {
+      current += text[index + 1] ?? '';
+      index += 1;
+    } else if (quote === undefined && (character === '"' || character === "'")) {
+      quote = character;
+    } else if (character === quote) {
+      quote = undefined;
+    }
+  }
+  if (current !== '') words.push(current);
+  return words;
 }
 
-/** The index of the first line after the heredoc bodies `text` opens, from `index`. */
-function skipHeredocs(lines: ReadonlyArray<string>, startIndex: number, text: string): number {
+/** Instructions that accept heredocs (BuildKit). */
+const heredocKeywords = new Set(['RUN', 'COPY', 'ADD']);
+
+/**
+ * The heredocs an instruction opens, such as `<<EOF` or `<<-"END"`, in order. Only unquoted
+ * whole words of a shell-form RUN, COPY or ADD count; a quoted `<<EOF` in an ENV value or an
+ * echo argument opens none.
+ */
+function heredocDelimiters(
+  keyword: string,
+  instructionArguments: string,
+): ReadonlyArray<{ readonly delimiter: string; readonly isIndented: boolean }> {
+  if (!heredocKeywords.has(keyword) || instructionArguments.startsWith('[')) return [];
+  return splitWords(instructionArguments).flatMap((word) => {
+    const match = /^<<(?<dash>-?)(?<quote>["']?)(?<delimiter>[A-Za-z_]\w*)\k<quote>$/u.exec(word);
+    return match?.groups === undefined
+      ? []
+      : [{ delimiter: match.groups['delimiter'] ?? '', isIndented: match.groups['dash'] === '-' }];
+  });
+}
+
+/**
+ * The index of the first line after the heredoc bodies an instruction opens, from
+ * `startIndex`. A heredoc without its terminator is not one: nothing is skipped then.
+ */
+function skipHeredocs(
+  lines: ReadonlyArray<string>,
+  startIndex: number,
+  delimiters: ReturnType<typeof heredocDelimiters>,
+): number {
   let index = startIndex;
-  for (const { delimiter, isIndented } of heredocDelimiters(text)) {
-    while (index < lines.length) {
-      const bodyLine = lines[index] ?? '';
-      index += 1;
-      if ((isIndented ? bodyLine.trim() : bodyLine.trimEnd()) === delimiter) break;
+  for (const { delimiter, isIndented } of delimiters) {
+    let end = index;
+    let isTerminated = false;
+    while (end < lines.length && !isTerminated) {
+      const bodyLine = lines[end] ?? '';
+      end += 1;
+      isTerminated = (isIndented ? bodyLine.trim() : bodyLine.trimEnd()) === delimiter;
     }
+    if (!isTerminated) return startIndex;
+    index = end;
   }
   return index;
 }
@@ -90,11 +140,11 @@ export function parseDockerfile(content: string): ReadonlyArray<DockerInstructio
       .map((segment) => segment.text)
       .join(' ')
       .trim();
-    // A heredoc body (`RUN <<EOF` ... `EOF`) is the instruction's payload, not instructions.
-    index = skipHeredocs(lines, index, text);
     const spaceIndex = text.search(/\s/u);
     const keyword = (spaceIndex === -1 ? text : text.slice(0, spaceIndex)).toUpperCase();
     const instructionArguments = spaceIndex === -1 ? '' : text.slice(spaceIndex + 1).trim();
+    // A heredoc body (`RUN <<EOF` ... `EOF`) is the instruction's payload, not instructions.
+    index = skipHeredocs(lines, index, heredocDelimiters(keyword, instructionArguments));
     instructions.push({
       keyword,
       arguments: instructionArguments,
@@ -159,36 +209,6 @@ function splitStages(instructions: ReadonlyArray<DockerInstruction>): ReadonlyAr
   }
   close();
   return stages;
-}
-
-/**
- * Splits arguments into words like the Dockerfile parser: whitespace separates words, quotes
- * (with backslash escapes inside double quotes) group text, and a word may mix quoted and
- * bare parts. Quotes are kept, so a value can still be told quoted or not.
- */
-export function splitWords(text: string): ReadonlyArray<string> {
-  const words: Array<string> = [];
-  let current = '';
-  let quote: string | undefined;
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index] ?? '';
-    if (quote === undefined && /\s/u.test(character)) {
-      if (current !== '') words.push(current);
-      current = '';
-      continue;
-    }
-    current += character;
-    if (character === '\\' && quote !== "'") {
-      current += text[index + 1] ?? '';
-      index += 1;
-    } else if (quote === undefined && (character === '"' || character === "'")) {
-      quote = character;
-    } else if (character === quote) {
-      quote = undefined;
-    }
-  }
-  if (current !== '') words.push(current);
-  return words;
 }
 
 /** The legacy `ENV KEY value` form: a first word without `=`. */

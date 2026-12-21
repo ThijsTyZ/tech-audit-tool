@@ -6,6 +6,9 @@ const attributeStartPattern = /^\s*(?<name>[\w-]+)\s*=/u;
 /** A CIDR that opens a rule to every address. */
 const openCidrPattern = /"(?:0\.0\.0\.0\/0|::\/0)"/u;
 
+/** An interpolation or directive in a string literal; `$${` and `%%{` are escaped text. */
+const templatePattern = /(?<!\$)\$\{|(?<!%)%\{/u;
+
 /** Ports anyone may reach on purpose: HTTP and HTTPS. */
 const publicPorts = new Set([80, 443]);
 
@@ -127,10 +130,13 @@ function readNumber(block: string, name: string): number | undefined {
   return value === undefined ? undefined : Number(value);
 }
 
-/** A string attribute assigned exactly one literal (not an expression starting with one). */
+/**
+ * A string attribute assigned exactly one literal (not an expression starting with one), with
+ * its escapes (`\\`, `\"`) as written.
+ */
 function readLiteral(block: string, namePattern: string): string | undefined {
   return new RegExp(
-    String.raw`^[ \t]*(?:${namePattern})[ \t]*=[ \t]*"(?<value>[^"\\]*)"[ \t]*$`,
+    String.raw`^[ \t]*(?:${namePattern})[ \t]*=[ \t]*"(?<value>(?:[^"\\\n]|\\.)*)"[ \t]*$`,
     'mu',
   ).exec(block)?.groups?.['value'];
 }
@@ -176,10 +182,10 @@ function findHardcodedSecret(lines: TerraformLines, index: number): IacFinding |
   const line = lines.text[index] ?? '';
   const name = attributeStartPattern.exec(line)?.groups?.['name'];
   if (name === undefined || !isSecretName(name)) return undefined;
-  // Only a whole plain literal is hardcoded: escapes, interpolations or a longer expression
-  // that merely starts with a string are not.
+  // Only a whole literal is hardcoded: an interpolation or directive (`${`, `%{`, unless
+  // escaped as `$${`/`%%{`) or a longer expression that merely starts with a string is not.
   const value = readLiteral(line, name);
-  if (value === undefined || value === '' || value.includes('${')) return undefined;
+  if (value === undefined || value === '' || templatePattern.test(value)) return undefined;
   if (enclosingHeaders(lines, index).some((header) => nonCredentialBlockPattern.test(header))) {
     return undefined;
   }
