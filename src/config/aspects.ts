@@ -55,6 +55,7 @@ import { LocalePitfallsAspect } from '../aspects/quality/LocalePitfallsAspect';
 import { MagicValuesAspect } from '../aspects/quality/MagicValuesAspect';
 import { MutationTestingAspect } from '../aspects/quality/MutationTestingAspect';
 import { NamingAnalysisAspect } from '../aspects/quality/NamingAnalysisAspect';
+import { NextjsPatternsAspect } from '../aspects/quality/NextjsPatternsAspect';
 import { OnboardingReadinessAspect } from '../aspects/quality/OnboardingReadinessAspect';
 import { OrmAntiPatternsAspect } from '../aspects/quality/OrmAntiPatternsAspect';
 import { PerformanceAntiPatternAspect } from '../aspects/quality/PerformanceAntiPatternAspect';
@@ -919,6 +920,17 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isPullRequestRelevant: true,
     relevance: (profile) => profile.hasReact,
     create: () => new RenderPerformanceAspect(),
+  },
+  {
+    id: 'nextjs-patterns' as AspectId,
+    name: 'Next.js Patterns',
+    description:
+      'Flags Next.js pitfalls: misplaced "use client" directives, client components that export metadata, are async, import server-only modules or read server environment variables, <img> instead of next/image, server fetch calls without a caching strategy and dynamic routes without generateMetadata',
+    value: 'nextjs-patterns',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasNextJs,
+    create: () => new NextjsPatternsAspect(),
   },
   {
     id: 'resilience' as AspectId,
