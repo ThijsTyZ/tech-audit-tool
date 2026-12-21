@@ -1440,6 +1440,98 @@ describe('SecurityHeadersAspect sixth review follow-ups', () => {
   });
 });
 
+describe('SecurityHeadersAspect seventh review follow-ups', () => {
+  const evalMessage = "Content-Security-Policy allows eval() ('unsafe-eval')";
+  const inlineMessage = "Content-Security-Policy allows inline scripts ('unsafe-inline')";
+
+  it('does not read a helmet call inside a regular-expression literal', async () => {
+    const result = await run({
+      'src/app.ts': "import helmet from 'helmet';\nconst matcher = /helmet()/;\n",
+      'package.json': JSON.stringify({ dependencies: { express: '5.0.0', helmet: '8.0.0' } }),
+    });
+
+    expect(messages(result)).toEqual(['Express app has helmet installed but never applies it']);
+  });
+
+  it('ignores declarations and assignments inside literals when resolving bindings', async () => {
+    const reportUri = await run({
+      'next.config.js': `const csp = "script-src 'unsafe-eval'; report-uri /report?csp=enforce";
+module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp }] };`,
+    });
+    const example = await run({
+      'next.config.js': `const help = "write const csp = ... to configure";
+const csp = "script-src 'unsafe-eval'";
+module.exports = { headers: [{ key: 'Content-Security-Policy', value: csp }] };`,
+    });
+
+    expect(messages(reportUri)).toContain(evalMessage);
+    expect(messages(example)).toContain(evalMessage);
+  });
+
+  it('ignores the uncertainty of a repeated directive', async () => {
+    const result = await run({
+      'src/middleware.ts': `export function middleware(response) {
+  response.headers.set('Content-Security-Policy', \`script-src 'unsafe-inline'; script-src ${['$', '{sources}'].join('')}\`);
+}
+`,
+    });
+
+    expect(messages(result)).toContain(inlineMessage);
+  });
+
+  it('resolves helmet options passed with a trailing comma', async () => {
+    const result = await run({
+      'src/app.ts':
+        "import helmet from 'helmet';\nconst options = { contentSecurityPolicy: false };\napp.use(helmet(options,));\n",
+    });
+
+    expect(messages(result)).toEqual([
+      'helmet is configured with `contentSecurityPolicy: false`, so Content-Security-Policy is not sent',
+    ]);
+  });
+
+  it('does not credit frame-ancestors when another CSP may replace the one that has it', async () => {
+    const result = await run({
+      'src/app.ts': `import helmet from 'helmet';
+app.use(helmet({ frameguard: false }));
+app.use((req, res, next) => { res.setHeader('Content-Security-Policy', "default-src 'self'"); next(); });
+`,
+    });
+
+    expect(messages(result)).toContain(
+      'helmet is configured with `frameguard: false`, so X-Frame-Options is not sent',
+    );
+  });
+
+  it('keeps deleted build output and gitignored files out of PR scope', async () => {
+    const nginx = 'add_header Strict-Transport-Security "max-age=63072000";\n';
+    const result = await run(
+      {
+        'src/app.ts': "import helmet from 'helmet';\napp.use(helmet());\n",
+        '.gitignore': 'out/\n',
+      },
+      {
+        isPullRequestMode: true,
+        getChangedFiles: () => Promise.resolve(['/test/dist/nginx.conf', '/test/out/nginx.conf']),
+        getDiff: () =>
+          Promise.resolve(
+            ['dist', 'out']
+              .map(
+                (directory) =>
+                  `diff --git a/${directory}/nginx.conf b/${directory}/nginx.conf\ndeleted file mode 100644\n@@ -1 +0,0 @@\n-${nginx}`,
+              )
+              .join('\n'),
+          ),
+        getPullRequestDiffBase: () =>
+          Promise.resolve({ baseRef: 'main', headRef: 'HEAD', commit: 'abc', isMergeBase: true }),
+        execCommandWithArgs: () => Promise.resolve(nginx),
+      },
+    );
+
+    expect(result.summary).toBe('No security header configuration changes in this PR.');
+  });
+});
+
 describe('analyzeContentSecurityPolicy', () => {
   it('ignores unsafe-inline next to a nonce or hash, and host wildcards', () => {
     expect(

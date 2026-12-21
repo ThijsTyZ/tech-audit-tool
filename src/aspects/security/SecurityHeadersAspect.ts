@@ -1,3 +1,4 @@
+import ignore, { type Ignore } from 'ignore';
 import path from 'node:path';
 
 import {
@@ -23,6 +24,7 @@ import {
 import { toRelativePosixPath } from '../../utils/fileFilters';
 import { globToRegExp, matchesAnyGlob } from '../../utils/glob';
 import { readPackageJson } from '../../utils/packageDependencies';
+import { defaultProjectIgnorePatterns } from '../../utils/projectFileScope';
 import { parseDiffHeaderPath } from '../../utils/typeSafetyCounts';
 import { extractAddedLines } from '../../utils/unifiedDiff';
 
@@ -281,18 +283,26 @@ function analyzeHeaderValues(
   return issues;
 }
 
-/** A CSP `frame-ancestors` that actually restricts framing (no wildcard or bare scheme). */
+/**
+ * Whether every CSP the project sends has a `frame-ancestors` that actually restricts framing
+ * (no wildcard or bare scheme). Which of several policies a response ends up with (a later
+ * `setHeader` replaces helmet's) is not traced, so one without it withholds the credit.
+ */
 function hasRestrictiveFrameAncestors(headers: ReadonlyArray<ConfiguredHeader>): boolean {
-  return headers.some((header) => {
-    if (header.name !== contentSecurityPolicy || header.value === undefined) return false;
-    const ancestors = parseDirectives(header.value).get('frame-ancestors');
-    // A known wildcard allows framing whatever a computed source adds.
-    if (ancestors?.some((source) => isWildcardSource(source)) === true) return false;
-    // A computed frame-ancestors is given the benefit of the doubt, like any computed header.
-    if (header.unknownDirectives?.has('frame-ancestors') === true) return true;
-    // An empty source list matches no ancestor, so it blocks framing like 'none'.
-    return ancestors !== undefined;
-  });
+  const policies = headers.filter((header) => header.name === contentSecurityPolicy);
+  return (
+    policies.length > 0 &&
+    policies.every((header) => {
+      if (header.value === undefined) return false;
+      const ancestors = parseDirectives(header.value).get('frame-ancestors');
+      // A known wildcard allows framing whatever a computed source adds.
+      if (ancestors?.some((source) => isWildcardSource(source)) === true) return false;
+      // A computed frame-ancestors is given the benefit of the doubt, like any computed header.
+      if (header.unknownDirectives?.has('frame-ancestors') === true) return true;
+      // An empty source list matches no ancestor, so it blocks framing like 'none'.
+      return ancestors !== undefined;
+    })
+  );
 }
 
 const referrerPolicyTokens: ReadonlySet<string> = new Set([
@@ -583,26 +593,40 @@ async function findRemovedHeaders(
   };
 }
 
+/** The project's `.gitignore` rules, or undefined when it has none. */
+async function readGitignore(context: AuditContext): Promise<Ignore | undefined> {
+  try {
+    return ignore().add(await context.readFile('.gitignore'));
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Whether a changed file (project-relative POSIX path) is one the audit covers: an existing
- * file must be one of `context.files`; a deleted one, which that list no longer holds, must lie
- * outside the project's sub-projects and the configured `ignore` globs. Unlike source-code
- * filters, `public/`, `docker/` and `config/` directories count: header configs live there.
+ * file must be one of `context.files`; a deleted one, which that list no longer holds, is
+ * judged by the same rules the file collector applies: no build output or tooling directories,
+ * sub-projects, configured `ignore` globs or `.gitignore`d paths. Unlike source-code filters,
+ * `public/`, `docker/` and `config/` directories count: header configs live there.
  */
-function createHeaderScopeFilter(
+async function createHeaderScopeFilter(
   context: AuditContext,
-): (relativePath: string, isDeleted: boolean) => boolean {
+): Promise<(relativePath: string, isDeleted: boolean) => boolean> {
   const auditedFiles = new Set(context.files.map((file) => toRelativePosixPath(file, '.')));
   const workspacePrefixes = (context.workspacePaths ?? []).map(
     (workspacePath) => `${toRelativePosixPath(workspacePath, '.')}/`,
   );
-  const ignoreGlobs = (context.config.ignore ?? []).map((pattern) => globToRegExp(pattern));
+  const ignoreGlobs = [...defaultProjectIgnorePatterns, ...(context.config.ignore ?? [])].map(
+    (pattern) => globToRegExp(pattern),
+  );
+  const gitignore = await readGitignore(context);
   return (relativePath, isDeleted) => {
     if (relativePath === '' || relativePath.startsWith('../')) return false;
     if (!isDeleted) return auditedFiles.has(relativePath);
     return (
       !workspacePrefixes.some((prefix) => relativePath.startsWith(prefix)) &&
-      !matchesAnyGlob(relativePath, ignoreGlobs)
+      !matchesAnyGlob(relativePath, ignoreGlobs) &&
+      gitignore?.ignores(relativePath) !== true
     );
   };
 }
@@ -637,7 +661,7 @@ async function findChangedHeaderPaths(
         headerSourceKindOfPath(basePath) !== undefined,
     );
   if (candidates.length === 0) return { paths: [], isNewProject: false };
-  const isInScope = createHeaderScopeFilter(context);
+  const isInScope = await createHeaderScopeFilter(context);
   const diffBase = await context.getPullRequestDiffBase?.();
   const baseCommit = diffBase?.commit;
   const changed: Array<ChangedHeaderPath> = [];
