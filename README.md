@@ -8,7 +8,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 92 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 93 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -120,6 +120,7 @@ The tool currently ships 92 audit aspects, organized by category. The canonical 
 ### DevOps
 
 - **Infrastructure & Deployment** (`infrastructure`) — Checks Dockerfile quality, health endpoints, monitoring, environment config
+- **Container & IaC Quality** (`container-iac-quality`) — Checks Dockerfiles (unpinned base images, secrets in ENV/ARG, root final stage, missing HEALTHCHECK or .dockerignore), Kubernetes workloads (missing resource limits, privileged containers, unpinned images) and Terraform (hardcoded secrets, security groups open to the internet)
 - **Error Monitoring Integration** (`error-monitoring`) — Checks for an error monitoring SDK, its initialization and error boundary wiring
 - **Web Vitals / RUM Instrumentation** (`web-vitals`) — Checks for web-vitals or RUM instrumentation and that collected metrics are reported to an endpoint or analytics
 - **Cost & Operational Risk** (`cost-risk`) — Detects paid APIs, vendor lock-in, missing usage limits
