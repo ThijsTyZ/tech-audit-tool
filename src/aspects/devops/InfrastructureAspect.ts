@@ -46,18 +46,8 @@ export class InfrastructureAspect implements AuditAspect {
             });
             score -= 3;
           }
-
-          // Check for non-root user
-          if (!/^USER\s/m.test(content)) {
-            issues.push({
-              severity: 'medium',
-              message: 'Dockerfile runs as root user',
-              filePath: dockerfilePath,
-              recommendation:
-                'Add a USER instruction to run the container as a non-root user for security.',
-            });
-            score -= 5;
-          }
+          // A root runtime user is checked, per Dockerfile and in PR mode too, by the
+          // container-iac-quality aspect.
         }
       } catch {
         // Ignore read errors

@@ -182,7 +182,7 @@
       "f1": 1
     },
     "container-iac-quality": {
-      "truePositives": 10,
+      "truePositives": 11,
       "falsePositives": 0,
       "falseNegatives": 0,
       "severityMismatches": 0,

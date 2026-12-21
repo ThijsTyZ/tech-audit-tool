@@ -1,14 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { ContainerIacQualityAspect } from './ContainerIacQualityAspect';
-import {
-  analyzeDockerfile,
-  analyzeKubernetesManifest,
-  analyzeTerraform,
-  isDockerfilePath,
-  isUnpinnedImage,
-  parseDockerfile,
-} from './containerIacRules';
+import { isSecretName, isUnpinnedImage } from './containerIacRules';
+import { analyzeDockerfile, isDockerfilePath, parseDockerfile } from './dockerfileRules';
+import { analyzeKubernetesManifest } from './kubernetesRules';
+import { analyzeTerraform, stripTerraformComments } from './terraformRules';
 import { createFakeAuditContext } from '../../testUtils/fakeAuditContext';
 import { type AspectResult } from '../../types';
 
@@ -112,8 +108,12 @@ describe('parseDockerfile', () => {
         '# c\nRUN apt-get update \\\n  # note\n  && apt-get install -y curl\nUSER app\n',
       ),
     ).toEqual([
-      { keyword: 'RUN', arguments: 'apt-get update && apt-get install -y curl', line: 2 },
-      { keyword: 'USER', arguments: 'app', line: 5 },
+      expect.objectContaining({
+        keyword: 'RUN',
+        arguments: 'apt-get update && apt-get install -y curl',
+        line: 2,
+      }),
+      expect.objectContaining({ keyword: 'USER', arguments: 'app', line: 5 }),
     ]);
   });
 });
@@ -257,6 +257,206 @@ resource "aws_security_group_rule" "ssh" {
   });
 });
 
+describe('first review follow-ups', () => {
+  it('matches credential names by component', () => {
+    expect(isSecretName('NPM_TOKEN')).toBe(true);
+    expect(isSecretName('access_key')).toBe(true);
+    expect(isSecretName('apiKey')).toBe(true);
+    expect(isSecretName('TOKENIZERS_PARALLELISM')).toBe(false);
+    expect(isSecretName('secret_id')).toBe(false);
+    expect(isSecretName('TOKEN_FILE')).toBe(false);
+  });
+
+  it('does not take per-Dockerfile ignore files for Dockerfiles', () => {
+    expect(isDockerfilePath('Dockerfile.dockerignore')).toBe(false);
+    expect(isDockerfilePath('docker/Dockerfile.prod.dockerignore')).toBe(false);
+  });
+
+  it('reads legacy ENV values and every ARG name', () => {
+    const findings = analyzeDockerfile(
+      'FROM node:22\nENV DB_PASSWORD abc=def\nENV COMMENT token=example\nARG CACHE_DIR GITHUB_TOKEN\nUSER node\nHEALTHCHECK NONE\n',
+    );
+    expect(findings).toEqual([
+      expect.objectContaining({
+        severity: 'high',
+        message: 'Dockerfile hardcodes a secret in ENV DB_PASSWORD',
+      }),
+      expect.objectContaining({ message: 'Dockerfile passes a secret through ARG GITHUB_TOKEN' }),
+    ]);
+  });
+
+  it('reports a secret or image on the physical line of a continued instruction', () => {
+    const findings = analyzeDockerfile(
+      'FROM --platform=linux/amd64 \\\n  node\nENV NODE_ENV=production \\\n  API_TOKEN=abc\nUSER node\nHEALTHCHECK NONE\n',
+    );
+    expect(findings).toEqual([
+      expect.objectContaining({ message: 'Dockerfile base image is not pinned: node', line: 2 }),
+      expect.objectContaining({
+        message: 'Dockerfile hardcodes a secret in ENV API_TOKEN',
+        line: 4,
+      }),
+    ]);
+  });
+
+  it('reports a final stage without any USER', () => {
+    expect(messages(analyzeDockerfile('FROM node:22\nHEALTHCHECK NONE\n'))).toEqual([
+      'Dockerfile final stage runs as root',
+    ]);
+  });
+
+  it('resolves USER and HEALTHCHECK through the final stage parent chain', () => {
+    const inherits = 'FROM node:22 AS base\nUSER node\nHEALTHCHECK NONE\nFROM base\nCMD ["node"]\n';
+    const unrelated =
+      'FROM node:22 AS build\nUSER node\nHEALTHCHECK NONE\nFROM node:22-slim\nUSER node\n';
+    expect(analyzeDockerfile(inherits)).toEqual([]);
+    expect(messages(analyzeDockerfile(unrelated))).toEqual(['Dockerfile has no HEALTHCHECK']);
+  });
+
+  it('resolves YAML aliases before checking containers', () => {
+    const manifest = `apiVersion: v1
+kind: Pod
+metadata:
+  name: api
+x-limits: &limits
+  limits:
+    memory: 256Mi
+spec:
+  containers:
+    - name: api
+      image: api:1.0.0
+      resources: *limits
+`;
+    expect(analyzeKubernetesManifest(manifest)).toEqual([]);
+  });
+
+  it('ignores Terraform comments but keeps line numbers', () => {
+    expect(stripTerraformComments('a = 1 # x\n/* p = "q"\n */ b = "#not"\n')).toBe(
+      'a = 1 \n          \n    b = "#not"\n',
+    );
+    const terraform = `resource "aws_security_group" "db" {
+  ingress {
+    from_port = 5432
+    to_port   = 5432
+    # cidr_blocks = ["0.0.0.0/0"]
+    cidr_blocks = ["10.0.0.0/8"]
+  }
+}
+/* password = "old" */
+`;
+    expect(analyzeTerraform(terraform)).toEqual([]);
+  });
+
+  it('finds world-open addresses in multi-line CIDR lists', () => {
+    const terraform = `resource "aws_security_group" "ssh" {
+  ingress {
+    from_port = 22
+    to_port   = 22
+    protocol  = "tcp"
+    cidr_blocks = [
+      "10.0.0.0/8",
+      "0.0.0.0/0",
+    ]
+  }
+}
+`;
+    expect(analyzeTerraform(terraform)).toEqual([expect.objectContaining({ line: 8 })]);
+  });
+
+  it('exempts only literal single web ports over TCP', () => {
+    const ingress = (body: string): string =>
+      `resource "aws_security_group" "web" {\n  ingress {\n${body}\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n`;
+    expect(
+      analyzeTerraform(ingress('    from_port = 443\n    to_port = 443\n    protocol = "tcp"')),
+    ).toEqual([]);
+    expect(
+      analyzeTerraform(ingress('    from_port = 443\n    to_port = 443\n    protocol = "-1"')),
+    ).toHaveLength(1);
+    expect(analyzeTerraform(ingress('    from_port = 443\n    protocol = "tcp"'))).toHaveLength(1);
+    expect(
+      analyzeTerraform(ingress('    from_port = 443\n    to_port = 443 + 1\n    protocol = "tcp"')),
+    ).toHaveLength(1);
+  });
+
+  it('does not treat secret lookups or token validity units as credentials', () => {
+    const terraform = `data "aws_secretsmanager_secret_version" "db" {
+  secret_id = "prod/db"
+}
+
+resource "aws_cognito_user_pool_client" "app" {
+  token_validity_units {
+    access_token = "hours"
+  }
+}
+`;
+    expect(analyzeTerraform(terraform)).toEqual([]);
+  });
+});
+
+describe('ContainerIacQualityAspect in PR mode', () => {
+  const dockerfile = 'FROM node:22\nUSER node\nHEALTHCHECK NONE\n';
+
+  it('checks only changed files', async () => {
+    const result = await aspect.run(
+      createFakeAuditContext({
+        fileContents: { Dockerfile: dockerfile, 'infra/main.tf': 'x {\n  password = "p"\n}\n' },
+        overrides: {
+          isPullRequestMode: true,
+          getChangedFiles: () => Promise.resolve(['/test/src/index.ts']),
+        },
+      }),
+    );
+
+    expect(result.issues).toEqual([]);
+    expect(result.score).toBe(100);
+    expect(result.summary).toBe('No container or IaC changes in this PR.');
+  });
+
+  it('checks a Dockerfile whose .dockerignore the PR deleted, and marks the new finding', async () => {
+    const result = await aspect.run(
+      createFakeAuditContext({
+        fileContents: { Dockerfile: dockerfile },
+        commands: (_command, commandArguments) => ({
+          stdout: commandArguments.join(' ').includes('Dockerfile') ? dockerfile : 'node_modules\n',
+        }),
+        overrides: {
+          isPullRequestMode: true,
+          getChangedFiles: () => Promise.resolve(['/test/.dockerignore']),
+          getPullRequestDiffBase: () =>
+            Promise.resolve({ baseRef: 'main', headRef: 'HEAD', commit: 'abc', isMergeBase: true }),
+        },
+      }),
+    );
+
+    expect(result.issues).toEqual([
+      expect.objectContaining({
+        message: 'Docker build context has no .dockerignore',
+        isIntroducedByChange: true,
+      }),
+    ]);
+  });
+
+  it('keeps findings the base already had unmarked', async () => {
+    const weak = 'FROM node\nUSER node\nHEALTHCHECK NONE\n';
+    const result = await aspect.run(
+      createFakeAuditContext({
+        fileContents: { Dockerfile: `${weak}EXPOSE 3000\n`, '.dockerignore': '.git\n' },
+        commands: (_command, commandArguments) => ({
+          stdout: commandArguments.join(' ').includes('Dockerfile') ? weak : '.git\n',
+        }),
+        overrides: {
+          isPullRequestMode: true,
+          getChangedFiles: () => Promise.resolve(['/test/Dockerfile']),
+          getPullRequestDiffBase: () =>
+            Promise.resolve({ baseRef: 'main', headRef: 'HEAD', commit: 'abc', isMergeBase: true }),
+        },
+      }),
+    );
+
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]?.isIntroducedByChange).toBeUndefined();
+  });
+});
+
 describe('ContainerIacQualityAspect', () => {
   it('reports clean when the project has no container or IaC files', async () => {
     const result = await run({ 'src/index.ts': 'export {};\n' });
@@ -291,13 +491,14 @@ describe('ContainerIacQualityAspect', () => {
 
     expect(messages(result.issues)).toEqual([
       'Dockerfile base image is not pinned: node',
+      'Dockerfile final stage runs as root',
       'Docker build context has no .dockerignore',
       'Terraform hardcodes a secret in "api_key"',
     ]);
     expect(result.issues[0]).toEqual(
       expect.objectContaining({ filePath: 'docker/Dockerfile', line: 1 }),
     );
-    expect(result.score).toBe(100 - 5 - 2 - 10);
+    expect(result.score).toBe(100 - 5 - 5 - 2 - 10);
   });
 
   it('accepts a .dockerignore next to the Dockerfile or one named after it', async () => {
