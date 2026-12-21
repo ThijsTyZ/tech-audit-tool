@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import { ContainerIacQualityAspect } from './ContainerIacQualityAspect';
 import { isSecretName, isUnpinnedImage } from './containerIacRules';
-import { analyzeDockerfile, isDockerfilePath, parseDockerfile } from './dockerfileRules';
+import {
+  analyzeDockerfile,
+  isDockerfilePath,
+  parseDockerfile,
+  splitWords,
+} from './dockerfileRules';
 import { analyzeKubernetesManifest } from './kubernetesRules';
 import { analyzeTerraform, stripTerraformComments } from './terraformRules';
 import { createFakeAuditContext } from '../../testUtils/fakeAuditContext';
@@ -200,16 +205,17 @@ spec:
 `;
     expect(analyzeKubernetesManifest(manifest)).toEqual([
       expect.objectContaining({
-        message: 'Kubernetes container "cleanup" uses an unpinned image: busybox',
+        message:
+          'Kubernetes container "cleanup" in "CronJob/cleanup" uses an unpinned image: busybox',
         line: 17,
       }),
       expect.objectContaining({
         severity: 'high',
-        message: 'Kubernetes container "cleanup" runs privileged',
+        message: 'Kubernetes container "cleanup" in "CronJob/cleanup" runs privileged',
         line: 19,
       }),
       expect.objectContaining({
-        message: 'Kubernetes container "cleanup" has no resource limits',
+        message: 'Kubernetes container "cleanup" in "CronJob/cleanup" has no resource limits',
         line: 16,
       }),
     ]);
@@ -246,7 +252,10 @@ resource "aws_security_group_rule" "ssh" {
 }
 `;
     expect(analyzeTerraform(terraform)).toEqual([
-      expect.objectContaining({ message: 'Terraform hardcodes a secret in "password"', line: 2 }),
+      expect.objectContaining({
+        message: 'Terraform hardcodes a secret in "password" of aws_db_instance.main',
+        line: 2,
+      }),
       expect.objectContaining({ severity: 'high', line: 9 }),
       expect.objectContaining({ severity: 'high', line: 17 }),
     ]);
@@ -392,6 +401,17 @@ resource "aws_cognito_user_pool_client" "app" {
   });
 });
 
+/** A fake `git` that answers `git show` with `head` for Dockerfiles and `other` otherwise. */
+function gitShow(
+  dockerfile: string,
+  other: string,
+): (command: string, commandArguments: ReadonlyArray<string>) => string {
+  return (_command, commandArguments) => {
+    if (commandArguments[0] !== 'show') return '';
+    return commandArguments.join(' ').includes('Dockerfile') ? dockerfile : other;
+  };
+}
+
 describe('ContainerIacQualityAspect in PR mode', () => {
   const dockerfile = 'FROM node:22\nUSER node\nHEALTHCHECK NONE\n';
 
@@ -415,9 +435,7 @@ describe('ContainerIacQualityAspect in PR mode', () => {
     const result = await aspect.run(
       createFakeAuditContext({
         fileContents: { Dockerfile: dockerfile },
-        commands: (_command, commandArguments) => ({
-          stdout: commandArguments.join(' ').includes('Dockerfile') ? dockerfile : 'node_modules\n',
-        }),
+        commands: gitShow(dockerfile, 'node_modules\n'),
         overrides: {
           isPullRequestMode: true,
           getChangedFiles: () => Promise.resolve(['/test/.dockerignore']),
@@ -440,9 +458,7 @@ describe('ContainerIacQualityAspect in PR mode', () => {
     const result = await aspect.run(
       createFakeAuditContext({
         fileContents: { Dockerfile: `${weak}EXPOSE 3000\n`, '.dockerignore': '.git\n' },
-        commands: (_command, commandArguments) => ({
-          stdout: commandArguments.join(' ').includes('Dockerfile') ? weak : '.git\n',
-        }),
+        commands: gitShow(weak, '.git\n'),
         overrides: {
           isPullRequestMode: true,
           getChangedFiles: () => Promise.resolve(['/test/Dockerfile']),
@@ -454,6 +470,241 @@ describe('ContainerIacQualityAspect in PR mode', () => {
 
     expect(result.issues).toHaveLength(1);
     expect(result.issues[0]?.isIntroducedByChange).toBeUndefined();
+  });
+});
+
+describe('second review follow-ups', () => {
+  it('treats credential policy and configuration names as non-secrets', () => {
+    expect(isSecretName('TOKEN_TTL')).toBe(false);
+    expect(isSecretName('PASSWORD_MIN_LENGTH')).toBe(false);
+    expect(isSecretName('auth_token_update_strategy')).toBe(false);
+    expect(isSecretName('DB_PASSWORD_PROD')).toBe(true);
+  });
+
+  it('skips heredoc bodies when reading Dockerfile instructions', () => {
+    const dockerfile =
+      'FROM node:22\nCOPY <<EOF /tmp/query.sql\nSELECT * FROM users\nEOF\nUSER node\nHEALTHCHECK NONE\n';
+    expect(analyzeDockerfile(dockerfile)).toEqual([]);
+    expect(parseDockerfile(dockerfile).map((instruction) => instruction.keyword)).toEqual([
+      'FROM',
+      'COPY',
+      'USER',
+      'HEALTHCHECK',
+    ]);
+  });
+
+  it('locates an assignment by its whole name, not a longer name containing it', () => {
+    const findings = analyzeDockerfile(
+      'FROM node:22\nENV API_TOKEN_FILE=/run/token \\\n  API_TOKEN=secret\nUSER node\nHEALTHCHECK NONE\n',
+    );
+    expect(findings).toEqual([
+      expect.objectContaining({
+        message: 'Dockerfile hardcodes a secret in ENV API_TOKEN',
+        line: 3,
+      }),
+    ]);
+  });
+
+  it('does not split escaped or quoted values into extra assignments', () => {
+    expect(splitWords(String.raw`HELP="a \"B=c\"" X='y z'`)).toEqual([
+      String.raw`HELP="a \"B=c\""`,
+      "X='y z'",
+    ]);
+    const dockerfile = String.raw`FROM node:22
+ENV HELP_TEXT="example: \"API_TOKEN=placeholder\""
+USER node
+HEALTHCHECK NONE
+`;
+    expect(analyzeDockerfile(dockerfile)).toEqual([]);
+  });
+
+  it('checks manifests with template text in values, but not Helm chart templates', async () => {
+    const manifest = `apiVersion: v1
+kind: Pod
+metadata:
+  name: api
+  annotations:
+    vault.hashicorp.com/agent-inject-template-db: |
+      {{- with secret "database/creds/app" -}}{{ .Data.password }}{{- end }}
+spec:
+  containers:
+    - name: api
+      image: api:1.0.0
+      securityContext:
+        privileged: true
+      resources:
+        limits:
+          memory: 128Mi
+`;
+    const plain = await run({ 'k8s/pod.yaml': manifest });
+    const chart = await run({ 'chart/templates/pod.yaml': manifest });
+
+    expect(plain.issues).toEqual([
+      expect.objectContaining({
+        message: 'Kubernetes container "api" in "Pod/api" runs privileged',
+      }),
+    ]);
+    expect(chart.issues).toEqual([]);
+  });
+
+  it('requires complete Terraform literals for secrets, protocols and rule types', () => {
+    const terraform = String.raw`resource "aws_secretsmanager_secret_version" "db" {
+  secret_string = "{\"password\":\"${'$'}{var.password}\"}"
+}
+
+resource "aws_db_instance" "main" {
+  password = "prod" == var.env ? var.prod_password : var.dev_password
+}
+
+resource "aws_security_group" "web" {
+  ingress {
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp" == "udp" ? "tcp" : "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_security_group_rule" "out" {
+  type        = "ingress" == "x" ? "ingress" : "egress"
+  from_port   = 22
+  to_port     = 22
+  cidr_blocks = ["0.0.0.0/0"]
+}
+`;
+    expect(analyzeTerraform(terraform)).toEqual([
+      expect.objectContaining({
+        message:
+          'Terraform security group aws_security_group.web allows ingress from anywhere (0.0.0.0/0)',
+      }),
+    ]);
+  });
+
+  it('ignores braces inside Terraform strings when finding the enclosing block', () => {
+    const terraform = `resource "aws_security_group" "ssh" {
+  ingress {
+    description = "Allow }"
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+`;
+    expect(analyzeTerraform(terraform)).toEqual([expect.objectContaining({ line: 7 })]);
+  });
+});
+
+describe('ContainerIacQualityAspect review follow-ups in PR mode', () => {
+  const dockerfile = 'FROM node:22\nUSER node\nHEALTHCHECK NONE\n';
+
+  it('counts an empty .dockerignore at the base as present', async () => {
+    const result = await aspect.run(
+      createFakeAuditContext({
+        fileContents: { Dockerfile: dockerfile },
+        commands: gitShow(dockerfile, ''),
+        overrides: {
+          isPullRequestMode: true,
+          getChangedFiles: () => Promise.resolve(['/test/.dockerignore']),
+          getPullRequestDiffBase: () =>
+            Promise.resolve({ baseRef: 'main', headRef: 'HEAD', commit: 'abc', isMergeBase: true }),
+        },
+      }),
+    );
+
+    expect(result.issues).toEqual([expect.objectContaining({ isIntroducedByChange: true })]);
+  });
+
+  it('counts an empty staged .dockerignore as present', async () => {
+    const result = await aspect.run(
+      createFakeAuditContext({
+        fileContents: { Dockerfile: dockerfile },
+        commands: (_command, commandArguments) =>
+          commandArguments[0] === 'ls-files' ? '.dockerignore\n' : '',
+      }),
+    );
+
+    expect(result.issues).toEqual([]);
+  });
+
+  it('compares staged changes with HEAD when there is no diff base', async () => {
+    const base =
+      'resource "aws_security_group" "db" {\n  ingress {\n    from_port = 443\n    to_port = 443\n    protocol = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n';
+    const commands: Array<string> = [];
+    const result = await aspect.run(
+      createFakeAuditContext({
+        fileContents: { 'infra/main.tf': base.replaceAll('443', '5432') },
+        commands: (_command, commandArguments) => {
+          commands.push(commandArguments.join(' '));
+          return commandArguments[0] === 'show' ? base : '';
+        },
+        overrides: {
+          isPullRequestMode: true,
+          getChangedFiles: () => Promise.resolve(['/test/infra/main.tf']),
+        },
+      }),
+    );
+
+    expect(commands).toContain('show HEAD:./infra/main.tf');
+    expect(result.issues).toEqual([expect.objectContaining({ isIntroducedByChange: true })]);
+  });
+
+  it('compares a renamed file with its pre-rename path', async () => {
+    const weak = 'FROM node\nUSER node\nHEALTHCHECK NONE\n';
+    const shown: Array<string> = [];
+    const result = await aspect.run(
+      createFakeAuditContext({
+        fileContents: { 'docker/Dockerfile': weak, '.dockerignore': '.git\n' },
+        commands: (_command, commandArguments) => {
+          shown.push(commandArguments.join(' '));
+          return commandArguments[1] === 'abc:./Dockerfile' ? weak : { exitCode: 128 };
+        },
+        overrides: {
+          isPullRequestMode: true,
+          getChangedFiles: () => Promise.resolve(['/test/docker/Dockerfile']),
+          getDiff: () =>
+            Promise.resolve(
+              'diff --git a/Dockerfile b/docker/Dockerfile\nsimilarity index 100%\nrename from Dockerfile\nrename to docker/Dockerfile\n',
+            ),
+          getPullRequestDiffBase: () =>
+            Promise.resolve({ baseRef: 'main', headRef: 'HEAD', commit: 'abc', isMergeBase: true }),
+        },
+      }),
+    );
+
+    expect(shown).toContain('show abc:./Dockerfile');
+    expect(result.issues).toEqual([
+      expect.objectContaining({ message: 'Dockerfile base image is not pinned: node' }),
+    ]);
+    expect(result.issues[0]?.isIntroducedByChange).toBeUndefined();
+  });
+
+  it('tells containers of different workloads apart when comparing with the base', async () => {
+    const workload = (name: string, hasLimits: boolean): string =>
+      `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: ${name}\nspec:\n  template:\n    spec:\n      containers:\n        - name: app\n          image: app:1.0.0\n${hasLimits ? '          resources:\n            limits:\n              memory: 1Gi\n' : ''}`;
+    const base = `${workload('a', false)}---\n${workload('b', true)}`;
+    const head = `${workload('a', true)}---\n${workload('b', false)}`;
+    const result = await aspect.run(
+      createFakeAuditContext({
+        fileContents: { 'k8s/apps.yaml': head },
+        commands: (_command, commandArguments) => (commandArguments[0] === 'show' ? base : ''),
+        overrides: {
+          isPullRequestMode: true,
+          getChangedFiles: () => Promise.resolve(['/test/k8s/apps.yaml']),
+        },
+      }),
+    );
+
+    expect(result.issues).toEqual([
+      expect.objectContaining({
+        message: 'Kubernetes container "app" in "Deployment/b" has no resource limits',
+        isIntroducedByChange: true,
+      }),
+    ]);
+  });
+
+  it('is not cached, since .dockerignore files can lie outside the audited files', () => {
+    expect(aspect.isResultCacheable).toBe(false);
   });
 });
 
@@ -493,7 +744,7 @@ describe('ContainerIacQualityAspect', () => {
       'Dockerfile base image is not pinned: node',
       'Dockerfile final stage runs as root',
       'Docker build context has no .dockerignore',
-      'Terraform hardcodes a secret in "api_key"',
+      'Terraform hardcodes a secret in "api_key" of x.y',
     ]);
     expect(result.issues[0]).toEqual(
       expect.objectContaining({ filePath: 'docker/Dockerfile', line: 1 }),

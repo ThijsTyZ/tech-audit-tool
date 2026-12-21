@@ -5,7 +5,6 @@ import { analyzeDockerfile, isDockerfilePath } from './dockerfileRules';
 import { analyzeKubernetesManifest, looksLikeKubernetesManifest } from './kubernetesRules';
 import { analyzeTerraform } from './terraformRules';
 import {
-  type AspectCacheInput,
   type AspectId,
   type AspectResult,
   type AuditAspect,
@@ -13,6 +12,7 @@ import {
   type AuditIssue,
 } from '../../types';
 import { toRelativePosixPath } from '../../utils/fileFilters';
+import { parseDiffHeaderPath } from '../../utils/typeSafetyCounts';
 
 const severityPenalties: Readonly<Record<AuditIssue['severity'], number>> = {
   critical: 15,
@@ -56,30 +56,47 @@ function dockerignoreCandidates(relativePath: string): ReadonlyArray<string> {
 
 /**
  * Reads the working copy through `context.readFile`, which in pre-commit mode is the staged
- * snapshot: an untracked or unstaged file does not count. An empty read is confirmed with
- * `fileExists`, since an empty file is valid.
+ * snapshot: an untracked or unstaged file does not count. An empty file is valid, so an empty
+ * read counts when the file is on disk or in the index (staged, even if removed from disk).
  */
 function createCurrentReader(context: AuditContext): FileReader {
   return async (relativePath) => {
+    let content: string;
     try {
-      const content = await context.readFile(relativePath);
-      if (content !== '' || (await context.fileExists(relativePath))) return content;
+      content = await context.readFile(relativePath);
     } catch {
-      // Missing (or not staged).
+      return undefined;
     }
-    return undefined;
+    if (content !== '' || (await context.fileExists(relativePath))) return content;
+    const indexed = await context.runCommand('git', ['ls-files', '--cached', '--', relativePath]);
+    return indexed.exitCode === 0 && indexed.stdout.trim() !== '' ? content : undefined;
   };
 }
 
-/** Reads files as they were at `commit`; an empty or failed `git show` counts as missing. */
+/** Reads files as they were at `commit`; `git show` failing means the file did not exist. */
 function createCommitReader(context: AuditContext, commit: string): FileReader {
   return async (relativePath) => {
-    const content = await context.execCommandWithArgs('git', [
-      'show',
-      `${commit}:./${relativePath}`,
-    ]);
-    return content === '' ? undefined : content;
+    const result = await context.runCommand('git', ['show', `${commit}:./${relativePath}`]);
+    return result.exitCode === 0 ? result.stdout : undefined;
   };
+}
+
+/** The project-relative path each renamed file had before the change, by its current path. */
+async function readRenames(context: AuditContext): Promise<ReadonlyMap<string, string>> {
+  const gitRoot = context.monorepoRoot ?? context.projectRoot;
+  const renames = new Map<string, string>();
+  const diff = await context.getDiff();
+  for (const section of diff.split(/^(?=diff --git )/mu)) {
+    const header = section.split('\n', 1)[0] ?? '';
+    const currentPath = parseDiffHeaderPath(header);
+    const previousPath = /^rename from (?<path>[^"\n].*)$/mu.exec(section)?.groups?.['path'];
+    if (currentPath === undefined || previousPath === undefined) continue;
+    renames.set(
+      toRelativePosixPath(path.resolve(gitRoot, currentPath), context.projectRoot),
+      toRelativePosixPath(path.resolve(gitRoot, previousPath), context.projectRoot),
+    );
+  }
+  return renames;
 }
 
 async function analyzeFile(
@@ -92,7 +109,7 @@ async function analyzeFile(
   const { kind, relativePath } = candidate;
   if (kind === 'terraform') return { kind, findings: analyzeTerraform(content) };
   if (kind === 'yaml') {
-    return looksLikeKubernetesManifest(content)
+    return looksLikeKubernetesManifest(relativePath, content)
       ? { kind: 'kubernetes', findings: analyzeKubernetesManifest(content) }
       : undefined;
   }
@@ -188,8 +205,11 @@ async function selectCandidates(context: AuditContext): Promise<ReadonlyArray<Ca
 export class ContainerIacQualityAspect implements AuditAspect {
   public readonly id = 'container-iac-quality' as AspectId;
   public readonly name = 'Container & IaC Quality';
-  /** PR mode reads files at the diff base, and `.dockerignore` files outside `context.files`. */
-  public readonly cacheInputs: ReadonlyArray<AspectCacheInput> = ['git-head'];
+  /**
+   * Not cached: `.dockerignore` files may lie outside `context.files` (ignored by git or the
+   * audit config), so the cache key cannot see them change.
+   */
+  public readonly isResultCacheable = false;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const issues: Array<AuditIssue> = [];
@@ -198,8 +218,10 @@ export class ContainerIacQualityAspect implements AuditAspect {
     const diffBase = context.isPullRequestMode
       ? await context.getPullRequestDiffBase?.()
       : undefined;
-    const baseCommit = diffBase?.commit;
+    // Staged changes (pre-commit) have no diff base: they are compared with HEAD.
+    const baseCommit = context.isPullRequestMode ? (diffBase?.commit ?? 'HEAD') : undefined;
     const readBase = baseCommit === undefined ? undefined : createCommitReader(context, baseCommit);
+    const renames = readBase === undefined ? new Map<string, string>() : await readRenames(context);
 
     for (const candidate of await selectCandidates(context)) {
       let content: string;
@@ -214,11 +236,13 @@ export class ContainerIacQualityAspect implements AuditAspect {
       let findings: ReadonlyArray<IacFinding & { readonly isIntroducedByChange?: true }> =
         analyzed.findings;
       if (readBase !== undefined) {
-        const baseContent = await readBase(candidate.relativePath);
+        // A renamed file is compared with its pre-rename path.
+        const basePath = renames.get(candidate.relativePath) ?? candidate.relativePath;
+        const baseContent = await readBase(basePath);
         const base =
           baseContent === undefined
             ? undefined
-            : await analyzeFile(candidate, baseContent, readBase);
+            : await analyzeFile({ ...candidate, relativePath: basePath }, baseContent, readBase);
         findings = markIntroduced(findings, base?.findings ?? []);
       }
       issues.push(...findings.map((finding) => toIssue(finding, candidate.relativePath)));
