@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { Node, type SourceFile, SyntaxKind } from 'ts-morph';
+import { type ImportDeclaration, Node, type SourceFile, SyntaxKind } from 'ts-morph';
 
 import { type Severity } from '../../types';
 import { disposeSourceFile, getNodeLine, parseSourceFile } from '../../utils/astParser';
@@ -11,6 +11,14 @@ export interface NextjsFinding {
   /** 1-based line, when the problem sits on one. */
   readonly line?: number | undefined;
   readonly recommendation: string;
+}
+
+/** Project facts a single file's analysis depends on. */
+export interface NextjsAnalysisOptions {
+  /** Variables `next.config` exposes to the browser through its `env` setting. */
+  readonly exposedEnvironmentVariables?: ReadonlySet<string>;
+  /** Whether an enclosing layout sets the segment's caching (`dynamic`, `revalidate`, ...). */
+  readonly isSegmentCachingConfigured?: boolean;
 }
 
 /** Modules that only work on the server; a client component importing one breaks or leaks. */
@@ -42,26 +50,54 @@ const cachingOptionNames = new Set(['cache', 'next']);
 /** File names that render with `ImageResponse`, where `<img>` is the only option. */
 const imageResponseFilePattern = /^(?:opengraph-image|twitter-image|icon|apple-icon)(?:\.|\d)/u;
 
-/** A `generateMetadata` export, declared or re-exported. */
-const generateMetadataExportPattern =
-  /export\s+(?:async\s+)?(?:const|let|function)\s+generateMetadata\b|export\s*\{[^}]*\bgenerateMetadata\b/u;
-
 /** The App Router page file of a route, such as `app/blog/[slug]/page.tsx`. */
 const pageFilePattern = /^page\.(?:tsx|jsx|ts|js)$/u;
 
 /** The extensions a layout file may have. */
-export const layoutExtensions: ReadonlyArray<string> = ['tsx', 'jsx', 'ts', 'js'];
+const layoutExtensions: ReadonlyArray<string> = ['tsx', 'jsx', 'ts', 'js'];
 
-/** The directives at the top of a file, such as `use client`. */
-function prologueDirectives(sourceFile: SourceFile): ReadonlyArray<string> {
+/** A name a module exports at run time, with the statement that exports it. */
+interface RuntimeExport {
+  readonly name: string;
+  readonly statement: Node;
+}
+
+/** A module a file loads at run time, with the node that loads it. */
+interface ModuleUse {
+  readonly moduleName: string;
+  readonly node: Node;
+}
+
+/** Parses `content`, runs `use` on it and releases the syntax tree. */
+function withSourceFile<T>(
+  relativePath: string,
+  content: string,
+  fallback: T,
+  use: (sourceFile: SourceFile) => T,
+): T {
+  const sourceFile = parseSourceFile(relativePath, content);
+  if (sourceFile === undefined) return fallback;
+  try {
+    return use(sourceFile);
+  } finally {
+    disposeSourceFile(sourceFile);
+  }
+}
+
+/** The directives that open a list of statements, such as `use client`. */
+function directivesOf(statements: ReadonlyArray<Node>): ReadonlyArray<string> {
   const directives: Array<string> = [];
-  for (const statement of sourceFile.getStatements()) {
+  for (const statement of statements) {
     if (!Node.isExpressionStatement(statement)) break;
     const expression = statement.getExpression();
     if (!Node.isStringLiteral(expression)) break;
     directives.push(expression.getLiteralText());
   }
   return directives;
+}
+
+function isUseCacheDirective(directive: string): boolean {
+  return directive === 'use cache' || directive.startsWith('use cache:');
 }
 
 /**
@@ -73,6 +109,73 @@ export function appRouterSegments(relativePath: string): ReadonlyArray<string> |
   if (segments[0] === 'app') return segments.slice(1);
   if (segments[0] === 'src' && segments[1] === 'app') return segments.slice(2);
   return undefined;
+}
+
+/**
+ * Whether a path lies in the App or Pages Router, whose directory names are route segments
+ * (`app/docs/page.tsx`) rather than tooling folders.
+ */
+export function isRouterPath(relativePath: string): boolean {
+  return /^(?:src\/)?(?:app|pages)\//u.test(relativePath);
+}
+
+/** The names a module exports at run time: declarations and value re-exports, by alias. */
+function runtimeExports(sourceFile: SourceFile): ReadonlyArray<RuntimeExport> {
+  const exports: Array<RuntimeExport> = [];
+  for (const statement of sourceFile.getStatements()) {
+    if (Node.isVariableStatement(statement) && statement.hasExportKeyword()) {
+      for (const declaration of statement.getDeclarations()) {
+        exports.push({ name: declaration.getName(), statement });
+      }
+    } else if (
+      Node.isFunctionDeclaration(statement) &&
+      statement.hasExportKeyword() &&
+      !statement.isDefaultExport()
+    ) {
+      exports.push({ name: statement.getName() ?? '', statement });
+    } else if (Node.isExportDeclaration(statement) && !statement.isTypeOnly()) {
+      for (const specifier of statement.getNamedExports()) {
+        if (specifier.isTypeOnly()) continue;
+        const name = specifier.getAliasNode()?.getText() ?? specifier.getName();
+        exports.push({ name, statement });
+      }
+    }
+  }
+  return exports;
+}
+
+/** Whether an import loads nothing at run time (`import type`, or only `type` specifiers). */
+function isTypeOnlyImport(declaration: ImportDeclaration): boolean {
+  if (declaration.isTypeOnly()) return true;
+  const namedImports = declaration.getNamedImports();
+  return (
+    declaration.getDefaultImport() === undefined &&
+    declaration.getNamespaceImport() === undefined &&
+    namedImports.length > 0 &&
+    namedImports.every((specifier) => specifier.isTypeOnly())
+  );
+}
+
+/** The modules a file loads at run time: value imports, `require()` and `import()`. */
+function runtimeModuleUses(sourceFile: SourceFile): ReadonlyArray<ModuleUse> {
+  const uses: Array<ModuleUse> = sourceFile
+    .getImportDeclarations()
+    .filter((declaration) => !isTypeOnlyImport(declaration))
+    .map((declaration) => ({
+      moduleName: declaration.getModuleSpecifierValue(),
+      node: declaration,
+    }));
+  for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+    const callee = call.getExpression();
+    const isRequire = Node.isIdentifier(callee) && callee.getText() === 'require';
+    const isDynamicImport = callee.getKind() === SyntaxKind.ImportKeyword;
+    const [specifier] = call.getArguments();
+    if (!isRequire && !isDynamicImport) continue;
+    if (Node.isStringLiteral(specifier) || Node.isNoSubstitutionTemplateLiteral(specifier)) {
+      uses.push({ moduleName: specifier.getLiteralText(), node: call });
+    }
+  }
+  return uses;
 }
 
 function findMisplacedDirectives(
@@ -96,121 +199,162 @@ function findMisplacedDirectives(
   return findings;
 }
 
-/** The name and line of each export that a client component may not have. */
+/** Metadata exports a client component may not have, declared or re-exported. */
 function findClientMetadataExports(sourceFile: SourceFile): Array<NextjsFinding> {
-  const findings: Array<NextjsFinding> = [];
+  return runtimeExports(sourceFile)
+    .filter(({ name }) => metadataExportNames.has(name))
+    .map(({ name, statement }) => ({
+      severity: 'high',
+      message: `Client component exports "${name}", which Next.js only allows in server components`,
+      line: getNodeLine(statement),
+      recommendation:
+        'Move the metadata export to a server component (the page or a layout) and keep the interactive part in a child client component.',
+    }));
+}
+
+/** Whether a node is an async function, or a variable initialized with one. */
+function isAsyncFunction(node: Node | undefined): boolean {
+  if (
+    Node.isArrowFunction(node) ||
+    Node.isFunctionExpression(node) ||
+    Node.isFunctionDeclaration(node)
+  ) {
+    return node.isAsync();
+  }
+  if (Node.isVariableDeclaration(node)) return isAsyncFunction(node.getInitializer());
+  if (Node.isParenthesizedExpression(node)) return isAsyncFunction(node.getExpression());
+  return false;
+}
+
+/** The local function or variable a name refers to. */
+function localDeclaration(sourceFile: SourceFile, name: string): Node | undefined {
+  return sourceFile.getFunction(name) ?? sourceFile.getVariableDeclaration(name);
+}
+
+/**
+ * The statement that default-exports an async function: `export default async function`,
+ * `export default async () => ...`, `export default Page` or `export { Page as default }`.
+ */
+function asyncDefaultExport(sourceFile: SourceFile): Node | undefined {
   for (const statement of sourceFile.getStatements()) {
-    const names: Array<string> = [];
-    if (Node.isVariableStatement(statement) && statement.isExported()) {
-      names.push(...statement.getDeclarations().map((declaration) => declaration.getName()));
-    } else if (Node.isFunctionDeclaration(statement) && statement.isExported()) {
-      names.push(statement.getName() ?? '');
-    }
-    for (const name of names.filter((exportName) => metadataExportNames.has(exportName))) {
-      findings.push({
-        severity: 'high',
-        message: `Client component exports "${name}", which Next.js only allows in server components`,
-        line: getNodeLine(statement),
-        recommendation:
-          'Move the metadata export to a server component (the page or a layout) and keep the interactive part in a child client component.',
-      });
+    if (Node.isFunctionDeclaration(statement) && statement.isDefaultExport()) {
+      if (statement.isAsync()) return statement;
+    } else if (Node.isExportAssignment(statement) && !statement.isExportEquals()) {
+      const expression = statement.getExpression();
+      const target = Node.isIdentifier(expression)
+        ? localDeclaration(sourceFile, expression.getText())
+        : expression;
+      if (isAsyncFunction(target)) return statement;
+    } else if (Node.isExportDeclaration(statement) && !statement.hasModuleSpecifier()) {
+      const isAsyncDefault = statement
+        .getNamedExports()
+        .some(
+          (specifier) =>
+            specifier.getAliasNode()?.getText() === 'default' &&
+            isAsyncFunction(localDeclaration(sourceFile, specifier.getName())),
+        );
+      if (isAsyncDefault) return statement;
     }
   }
-  return findings;
+  return undefined;
 }
 
 function findAsyncClientComponent(sourceFile: SourceFile): NextjsFinding | undefined {
-  const asyncDefault = sourceFile
-    .getFunctions()
-    .find((declaration) => declaration.isDefaultExport() && declaration.isAsync());
-  if (asyncDefault === undefined) return undefined;
+  const statement = asyncDefaultExport(sourceFile);
+  if (statement === undefined) return undefined;
   return {
     severity: 'high',
     message: 'Client component is an async function, which React does not support',
-    line: getNodeLine(asyncDefault),
+    line: getNodeLine(statement),
     recommendation:
       'Fetch the data in a server component and pass it as props, or load it in the client component with an effect or a data-fetching hook.',
   };
 }
 
 function findServerOnlyImports(sourceFile: SourceFile): Array<NextjsFinding> {
-  return sourceFile.getImportDeclarations().flatMap((declaration) => {
-    const moduleName = declaration.getModuleSpecifierValue();
-    const isServerOnly = serverOnlyModules.has(moduleName) || moduleName.startsWith('node:');
-    if (!isServerOnly || declaration.isTypeOnly()) return [];
-    return [
-      {
-        severity: 'high' as const,
-        message: `Client component imports server-only module "${moduleName}"`,
-        line: getNodeLine(declaration),
-        recommendation:
-          'Keep server code in server components, route handlers or server actions, and pass only the data the client needs.',
-      },
-    ];
-  });
+  return runtimeModuleUses(sourceFile)
+    .filter(({ moduleName }) => serverOnlyModules.has(moduleName) || moduleName.startsWith('node:'))
+    .map(({ moduleName, node }) => ({
+      severity: 'high',
+      message: `Client component imports server-only module "${moduleName}"`,
+      line: getNodeLine(node),
+      recommendation:
+        'Keep server code in server components, route handlers or server actions, and pass only the data the client needs.',
+    }));
 }
 
-function findServerEnvironmentReads(sourceFile: SourceFile): Array<NextjsFinding> {
-  const findings: Array<NextjsFinding> = [];
-  const reported = new Set<string>();
-  for (const access of sourceFile.getDescendantsOfKind(SyntaxKind.PropertyAccessExpression)) {
-    if (access.getExpression().getText() !== 'process.env') continue;
-    const name = access.getName();
-    if (name.startsWith('NEXT_PUBLIC_') || browserEnvironmentVariables.has(name)) continue;
-    if (reported.has(name)) continue;
-    reported.add(name);
-    findings.push({
+/** Every read of a variable the browser does not get, so each changed read has its own line. */
+function findServerEnvironmentReads(
+  sourceFile: SourceFile,
+  exposedVariables: ReadonlySet<string>,
+): Array<NextjsFinding> {
+  return sourceFile
+    .getDescendantsOfKind(SyntaxKind.PropertyAccessExpression)
+    .filter((access) => access.getExpression().getText() === 'process.env')
+    .filter((access) => {
+      const name = access.getName();
+      return (
+        !name.startsWith('NEXT_PUBLIC_') &&
+        !browserEnvironmentVariables.has(name) &&
+        !exposedVariables.has(name)
+      );
+    })
+    .map((access) => ({
       severity: 'medium',
-      message: `Client component reads process.env.${name}, which is undefined in the browser`,
+      message: `Client component reads process.env.${access.getName()}, which is undefined in the browser`,
       line: getNodeLine(access),
       recommendation:
-        'Only `NEXT_PUBLIC_*` variables reach the browser. Read secrets on the server; expose a value deliberately with the `NEXT_PUBLIC_` prefix when it is safe to publish.',
-    });
-  }
-  return findings;
+        'Only `NEXT_PUBLIC_*` variables and those listed under `env` in next.config reach the browser. Read secrets on the server; expose a value deliberately when it is safe to publish.',
+    }));
 }
 
 /** Whether `<img>` is the right element here: an `ImageResponse` or e-mail template. */
 function isImageElementExpected(relativePath: string, sourceFile: SourceFile): boolean {
   const baseName = path.posix.basename(relativePath);
   if (imageResponseFilePattern.test(baseName) || baseName.startsWith('_document.')) return true;
-  return sourceFile
-    .getImportDeclarations()
-    .some(
-      (declaration) =>
-        ['next/og', '@vercel/og'].includes(declaration.getModuleSpecifierValue()) ||
-        declaration.getModuleSpecifierValue().startsWith('@react-email/'),
-    );
+  return sourceFile.getImportDeclarations().some((declaration) => {
+    const moduleName = declaration.getModuleSpecifierValue();
+    return ['next/og', '@vercel/og'].includes(moduleName) || moduleName.startsWith('@react-email/');
+  });
 }
 
+/** `<img>` elements; JSX in `.js` files counts too, as Next.js compiles it. */
 function findImageElements(relativePath: string, sourceFile: SourceFile): Array<NextjsFinding> {
-  if (!/\.(?:tsx|jsx)$/u.test(relativePath) || isImageElementExpected(relativePath, sourceFile)) {
-    return [];
-  }
-  const elements = [
+  if (isImageElementExpected(relativePath, sourceFile)) return [];
+  return [
     ...sourceFile.getDescendantsOfKind(SyntaxKind.JsxOpeningElement),
     ...sourceFile.getDescendantsOfKind(SyntaxKind.JsxSelfClosingElement),
-  ].filter((element) => element.getTagNameNode().getText() === 'img');
-  return elements.map((element) => ({
-    severity: 'low',
-    message: '<img> is used instead of next/image',
-    line: getNodeLine(element),
-    recommendation:
-      'Use `<Image>` from `next/image` for automatic resizing, modern formats, lazy loading and reserved space against layout shift.',
-  }));
+  ]
+    .filter((element) => element.getTagNameNode().getText() === 'img')
+    .map((element) => ({
+      severity: 'low',
+      message: '<img> is used instead of next/image',
+      line: getNodeLine(element),
+      recommendation:
+        'Use `<Image>` from `next/image` for automatic resizing, modern formats, lazy loading and reserved space against layout shift.',
+    }));
 }
 
 /** Whether a module sets its segment's caching with `export const dynamic`/`revalidate`. */
 function hasCachingConfig(sourceFile: SourceFile): boolean {
-  return sourceFile
-    .getVariableStatements()
-    .some(
-      (statement) =>
-        statement.isExported() &&
-        statement
-          .getDeclarations()
-          .some((declaration) => cachingConfigNames.has(declaration.getName())),
+  return runtimeExports(sourceFile).some(({ name }) => cachingConfigNames.has(name));
+}
+
+/** Whether a node runs inside a function whose body opens with `"use cache"`. */
+function isInCachedFunction(node: Node): boolean {
+  return node.getAncestors().some((ancestor) => {
+    if (!Node.isBlock(ancestor)) return false;
+    const owner = ancestor.getParent();
+    const isFunctionBody =
+      Node.isFunctionDeclaration(owner) ||
+      Node.isFunctionExpression(owner) ||
+      Node.isArrowFunction(owner) ||
+      Node.isMethodDeclaration(owner);
+    return (
+      isFunctionBody &&
+      directivesOf(ancestor.getStatements()).some((directive) => isUseCacheDirective(directive))
     );
+  });
 }
 
 /** Whether a `fetch` call states no caching strategy (no `cache` or `next` option). */
@@ -225,15 +369,23 @@ function lacksCachingStrategy(argumentsList: ReadonlyArray<Node>): boolean {
   });
 }
 
-function findUncachedFetches(sourceFile: SourceFile): Array<NextjsFinding> {
-  if (hasCachingConfig(sourceFile) || sourceFile.getFullText().includes('use cache')) return [];
+function findUncachedFetches(
+  sourceFile: SourceFile,
+  directives: ReadonlyArray<string>,
+  isSegmentCachingConfigured: boolean,
+): Array<NextjsFinding> {
+  const isModuleCached =
+    isSegmentCachingConfigured ||
+    hasCachingConfig(sourceFile) ||
+    directives.some((directive) => isUseCacheDirective(directive));
+  if (isModuleCached) return [];
   return sourceFile
     .getDescendantsOfKind(SyntaxKind.CallExpression)
     .filter((call) => {
       const callee = call.getExpression();
       return Node.isIdentifier(callee) && callee.getText() === 'fetch';
     })
-    .filter((call) => lacksCachingStrategy(call.getArguments()))
+    .filter((call) => lacksCachingStrategy(call.getArguments()) && !isInCachedFunction(call))
     .map((call) => ({
       severity: 'low',
       message: 'fetch() on the server has no caching strategy',
@@ -251,11 +403,10 @@ function findUncachedFetches(sourceFile: SourceFile): Array<NextjsFinding> {
 export function analyzeNextjsFile(
   relativePath: string,
   content: string,
+  options: NextjsAnalysisOptions = {},
 ): ReadonlyArray<NextjsFinding> {
-  const sourceFile = parseSourceFile(relativePath, content);
-  if (sourceFile === undefined) return [];
-  try {
-    const directives = prologueDirectives(sourceFile);
+  return withSourceFile(relativePath, content, [], (sourceFile) => {
+    const directives = directivesOf(sourceFile.getStatements());
     const findings = [
       ...findMisplacedDirectives(sourceFile, directives.length),
       ...findImageElements(relativePath, sourceFile),
@@ -264,7 +415,7 @@ export function analyzeNextjsFile(
       findings.push(
         ...findClientMetadataExports(sourceFile),
         ...findServerOnlyImports(sourceFile),
-        ...findServerEnvironmentReads(sourceFile),
+        ...findServerEnvironmentReads(sourceFile, options.exposedEnvironmentVariables ?? new Set()),
       );
       const asyncComponent = findAsyncClientComponent(sourceFile);
       if (asyncComponent !== undefined) findings.push(asyncComponent);
@@ -272,12 +423,16 @@ export function analyzeNextjsFile(
       !directives.includes('use server') &&
       appRouterSegments(relativePath) !== undefined
     ) {
-      findings.push(...findUncachedFetches(sourceFile));
+      findings.push(
+        ...findUncachedFetches(sourceFile, directives, options.isSegmentCachingConfigured === true),
+      );
     }
     return findings.toSorted((left, right) => (left.line ?? 0) - (right.line ?? 0));
-  } finally {
-    disposeSourceFile(sourceFile);
-  }
+  });
+}
+
+function layoutFilesIn(directory: string): ReadonlyArray<string> {
+  return layoutExtensions.map((extension) => `${directory}/layout.${extension}`);
 }
 
 /**
@@ -300,12 +455,57 @@ export function dynamicPageMetadataLayouts(
       pageDirectory,
       ...Array.from({ length: directories.length - depth }, () => '..'),
     );
-    layouts.push(...layoutExtensions.map((extension) => `${directory}/layout.${extension}`));
+    layouts.push(...layoutFilesIn(directory));
   }
   return layouts;
 }
 
-/** Whether a module exports `generateMetadata`. */
-export function exportsGenerateMetadata(content: string): boolean {
-  return generateMetadataExportPattern.test(content);
+/**
+ * The layouts whose route segment config applies to an App Router file: one per directory from
+ * the router root down to the file's own directory, excluding the file itself.
+ */
+export function enclosingLayoutPaths(relativePath: string): ReadonlyArray<string> {
+  const segments = appRouterSegments(relativePath);
+  if (segments === undefined) return [];
+  const rootDepth = relativePath.split('/').length - segments.length;
+  const parts = relativePath.split('/').slice(0, -1);
+  const layouts: Array<string> = [];
+  for (let length = rootDepth; length <= parts.length; length += 1) {
+    layouts.push(...layoutFilesIn(parts.slice(0, length).join('/')));
+  }
+  return layouts.filter((layout) => layout !== relativePath);
+}
+
+/** Whether a module exports `generateMetadata` at run time (declared or re-exported). */
+export function exportsGenerateMetadata(relativePath: string, content: string): boolean {
+  return withSourceFile(relativePath, content, false, (sourceFile) =>
+    runtimeExports(sourceFile).some(({ name }) => name === 'generateMetadata'),
+  );
+}
+
+/** Whether a module exports route segment caching config (`dynamic`, `revalidate`, ...). */
+export function exportsSegmentCachingConfig(relativePath: string, content: string): boolean {
+  return withSourceFile(relativePath, content, false, hasCachingConfig);
+}
+
+/** The keys of the `env` object literal in a `next.config` file. */
+export function nextConfigEnvironmentKeys(
+  relativePath: string,
+  content: string,
+): ReadonlyArray<string> {
+  return withSourceFile(relativePath, content, [], (sourceFile) =>
+    sourceFile.getDescendantsOfKind(SyntaxKind.PropertyAssignment).flatMap((assignment) => {
+      const initializer = assignment.getInitializer();
+      if (assignment.getName() !== 'env' || !Node.isObjectLiteralExpression(initializer)) {
+        return [];
+      }
+      return initializer
+        .getProperties()
+        .flatMap((property) =>
+          Node.isPropertyAssignment(property) || Node.isShorthandPropertyAssignment(property)
+            ? [property.getName().replaceAll(/["']/gu, '')]
+            : [],
+        );
+    }),
+  );
 }

@@ -3,8 +3,13 @@ import path from 'node:path';
 import {
   analyzeNextjsFile,
   dynamicPageMetadataLayouts,
+  enclosingLayoutPaths,
   exportsGenerateMetadata,
+  exportsSegmentCachingConfig,
+  isRouterPath,
+  type NextjsAnalysisOptions,
   type NextjsFinding,
+  nextConfigEnvironmentKeys,
 } from './nextjsPatternRules';
 import {
   type AspectId,
@@ -15,9 +20,12 @@ import {
 } from '../../types';
 import {
   createGitignoreFilter,
+  fileFilters,
   filterSourceFiles,
+  ignoredDirectories,
   toRelativePosixPath,
 } from '../../utils/fileFilters';
+import { getAllDependencyNames, readPackageJson } from '../../utils/packageDependencies';
 
 const severityPenalties: Readonly<Record<AuditIssue['severity'], number>> = {
   critical: 15,
@@ -29,12 +37,70 @@ const severityPenalties: Readonly<Record<AuditIssue['severity'], number>> = {
 
 const sourceExtensions: ReadonlyArray<string> = ['.ts', '.tsx', '.js', '.jsx', '.mjs'];
 
+const nextConfigFiles: ReadonlyArray<string> = [
+  'next.config.js',
+  'next.config.mjs',
+  'next.config.cjs',
+  'next.config.ts',
+  'next.config.mts',
+];
+
+/**
+ * Tooling folder names (`docs`, `config`, `scripts`, ...) that are ordinary route segments
+ * inside the App or Pages Router, such as `app/docs/[slug]/page.tsx`.
+ */
+const routeSegmentDirectories: ReadonlyArray<string> = ignoredDirectories.filter(
+  (directory) => directory !== 'node_modules' && !directory.startsWith('.'),
+);
+
 async function readOptional(context: AuditContext, relativePath: string): Promise<string> {
   try {
     return await context.readFile(relativePath);
   } catch {
     return '';
   }
+}
+
+/** The source files to scan, keeping route segments that share a name with tooling folders. */
+async function selectFiles(context: AuditContext): Promise<ReadonlyArray<string>> {
+  const ignoreFilter = await createGitignoreFilter(context);
+  const files = await filterSourceFiles(
+    context,
+    ignoreFilter,
+    sourceExtensions,
+    routeSegmentDirectories,
+  );
+  return files.filter(
+    (file) =>
+      isRouterPath(toRelativePosixPath(file, context.projectRoot)) ||
+      fileFilters.isSourceFile(file),
+  );
+}
+
+/** The variables `next.config` exposes to the browser through `env`. */
+async function readExposedEnvironmentVariables(
+  context: AuditContext,
+): Promise<ReadonlySet<string>> {
+  const keys = new Set<string>();
+  for (const configFile of nextConfigFiles) {
+    const content = await readOptional(context, configFile);
+    if (content !== '') {
+      for (const key of nextConfigEnvironmentKeys(configFile, content)) keys.add(key);
+    }
+  }
+  return keys;
+}
+
+/** Whether a layout above an App Router file sets the segment's caching. */
+async function isSegmentCachingConfigured(
+  context: AuditContext,
+  relativePath: string,
+): Promise<boolean> {
+  for (const layout of enclosingLayoutPaths(relativePath)) {
+    const content = await readOptional(context, layout);
+    if (content !== '' && exportsSegmentCachingConfig(layout, content)) return true;
+  }
+  return false;
 }
 
 /**
@@ -47,9 +113,10 @@ async function findMissingDynamicMetadata(
   content: string,
 ): Promise<NextjsFinding | undefined> {
   const layouts = dynamicPageMetadataLayouts(relativePath);
-  if (layouts === undefined || exportsGenerateMetadata(content)) return undefined;
+  if (layouts === undefined || exportsGenerateMetadata(relativePath, content)) return undefined;
   for (const layout of layouts) {
-    if (exportsGenerateMetadata(await readOptional(context, layout))) return undefined;
+    const layoutContent = await readOptional(context, layout);
+    if (layoutContent !== '' && exportsGenerateMetadata(layout, layoutContent)) return undefined;
   }
   const route = path.posix.dirname(relativePath);
   return {
@@ -81,7 +148,8 @@ function densityScore(issues: ReadonlyArray<AuditIssue>, fileCount: number): num
  * Next.js-specific patterns: `"use client"`/`"use server"` directives Next.js ignores, client
  * components that export metadata, are async, import server-only modules or read server
  * environment variables, `<img>` instead of `next/image`, server `fetch` calls without a
- * caching strategy, and dynamic routes without `generateMetadata`.
+ * caching strategy, and dynamic routes without `generateMetadata`. Runs only for projects
+ * that depend on `next`, whichever way the aspect was selected.
  */
 export class NextjsPatternsAspect implements AuditAspect {
   public readonly id = 'nextjs-patterns' as AspectId;
@@ -89,8 +157,22 @@ export class NextjsPatternsAspect implements AuditAspect {
   public readonly canBeSampled = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
-    const ignoreFilter = await createGitignoreFilter(context);
-    const files = await filterSourceFiles(context, ignoreFilter, sourceExtensions);
+    const packageJson = await readPackageJson(context);
+    const isNextProject =
+      packageJson !== undefined && getAllDependencyNames(packageJson).includes('next');
+    if (!isNextProject) {
+      return {
+        aspectId: this.id,
+        aspectName: this.name,
+        score: 100,
+        summary: 'Not a Next.js project; skipped.',
+        details: 'package.json does not depend on next, so the Next.js checks do not apply.',
+        issues: [],
+      };
+    }
+
+    const files = await selectFiles(context);
+    const exposedEnvironmentVariables = await readExposedEnvironmentVariables(context);
     const issues: Array<AuditIssue> = [];
 
     for (const file of files) {
@@ -101,7 +183,11 @@ export class NextjsPatternsAspect implements AuditAspect {
       } catch {
         continue;
       }
-      const findings = [...analyzeNextjsFile(relativePath, content)];
+      const options: NextjsAnalysisOptions = {
+        exposedEnvironmentVariables,
+        isSegmentCachingConfigured: await isSegmentCachingConfigured(context, relativePath),
+      };
+      const findings = [...analyzeNextjsFile(relativePath, content, options)];
       const missingMetadata = await findMissingDynamicMetadata(context, relativePath, content);
       if (missingMetadata !== undefined) findings.push(missingMetadata);
       issues.push(...findings.map((finding) => toIssue(finding, relativePath)));
