@@ -240,6 +240,8 @@ describe('NextjsPatternsAspect', () => {
         'package.json': nextPackageJson,
         'components/Counter.tsx': badClientComponent,
         'components/Avatar.tsx': cleanClientComponent,
+        '/test/components/Avatar.tsx': cleanClientComponent,
+        '/test/components/Counter.tsx': badClientComponent,
       },
       overrides: {
         isPullRequestMode: true,
@@ -406,5 +408,138 @@ export default async function Page() { return [await cached(), await live()]; }
     expect(commented.issues).toHaveLength(1);
     expect(aliasedAway.issues).toHaveLength(1);
     expect(secondBinding.issues).toEqual([]);
+  });
+});
+
+describe('NextjsPatternsAspect second review follow-ups', () => {
+  it('marks client-boundary findings as introduced when the PR added "use client"', async () => {
+    const component = `'use client';
+import { readFileSync } from 'node:fs';
+export default function Panel() { return <img src="/a.png" alt="" />; }
+`;
+    const diffAddingDirective = [
+      'diff --git a/components/Panel.tsx b/components/Panel.tsx',
+      '--- a/components/Panel.tsx',
+      '+++ b/components/Panel.tsx',
+      '@@ -0,0 +1,1 @@',
+      "+'use client';",
+      '',
+    ].join('\n');
+    const runWithDiff = (diff: string): Promise<AspectResult> =>
+      aspect.run(
+        createFakeAuditContext({
+          fileContents: {
+            'package.json': nextPackageJson,
+            'components/Panel.tsx': component,
+            '/test/components/Panel.tsx': component,
+          },
+          overrides: {
+            isPullRequestMode: true,
+            getChangedFiles: () => Promise.resolve(['/test/components/Panel.tsx']),
+            getDiff: () => Promise.resolve(diff),
+          },
+        }),
+      );
+
+    const added = await runWithDiff(diffAddingDirective);
+    expect(
+      added.issues.map(({ message, isIntroducedByChange }) => ({ message, isIntroducedByChange })),
+    ).toEqual([
+      {
+        message: 'Client component imports server-only module "node:fs"',
+        isIntroducedByChange: true,
+      },
+      { message: '<img> is used instead of next/image', isIntroducedByChange: undefined },
+    ]);
+    const unchanged = await runWithDiff('');
+    expect(unchanged.issues.every((issue) => issue.isIntroducedByChange === undefined)).toBe(true);
+  });
+
+  it('only reads env from the exported configuration', async () => {
+    const component =
+      "'use client';\nexport function A() { return <span>{process.env.SECRET}{process.env.LABEL}</span>; }\n";
+    const result = await run({
+      'next.config.mjs': `const serverOptions = { env: { SECRET: 'x' } };
+const nextConfig = { env: { LABEL: 'y' }, nested: { env: { SECRET: 'z' } } };
+export default withBundleAnalyzer(nextConfig satisfies object);
+`,
+      'components/A.tsx': component,
+    });
+    expect(result.issues.map((issue) => issue.message)).toEqual([
+      'Client component reads process.env.SECRET, which is undefined in the browser',
+    ]);
+    const commonJs = await run({
+      'next.config.js': "module.exports = { env: { SECRET: 'x', LABEL: 'y' } };\n",
+      'components/A.tsx': component,
+    });
+    expect(commonJs.issues).toEqual([]);
+  });
+
+  it('does not apply layout segment config to Route Handlers', async () => {
+    const result = await run({
+      'app/layout.tsx': "export const dynamic = 'force-dynamic';\n",
+      'app/api/products/route.ts':
+        "export async function GET() { return fetch('https://a.example'); }\n",
+      'app/shop/page.tsx':
+        "export default async function P() { await fetch('https://b.example'); }\n",
+    });
+    expect(result.issues.map((issue) => issue.filePath)).toEqual(['app/api/products/route.ts']);
+  });
+
+  it('reads each layout once per run, however many files share it', async () => {
+    const reads: Array<string> = [];
+    const files: Record<string, string> = { 'package.json': nextPackageJson };
+    for (const name of ['a', 'b', 'c']) {
+      files[`app/shop/item/${name}.tsx`] = 'export const x = 1;\n';
+    }
+    const context = createFakeAuditContext({ fileContents: files });
+    const readFile = context.readFile.bind(context);
+    const counted = {
+      ...context,
+      readFile: (file: string): Promise<string> => {
+        reads.push(file);
+        return readFile(file);
+      },
+    };
+    await aspect.run(counted);
+    const layoutReads = reads.filter((file) => file.includes('layout.'));
+    expect(layoutReads).toHaveLength(new Set(layoutReads).size);
+    expect(layoutReads).toHaveLength(12);
+  });
+
+  it('flags value re-exports of server-only modules, but not type re-exports', () => {
+    expect(
+      messagesOf(
+        'components/A.tsx',
+        "'use client';\nexport { readFileSync } from 'node:fs';\nexport * from 'server-only';\nexport type { Stats } from 'node:fs';\nexport { type Dirent } from 'fs';\n",
+      ),
+    ).toEqual([
+      'Client component imports server-only module "node:fs"',
+      'Client component imports server-only module "server-only"',
+    ]);
+  });
+
+  it('flags bracket reads of server environment variables', () => {
+    expect(
+      messagesOf(
+        'components/A.tsx',
+        "'use client';\nconst a = process.env['STRIPE_SECRET_KEY'];\nconst b = process.env['NEXT_PUBLIC_KEY'];\n",
+      ),
+    ).toEqual([
+      'Client component reads process.env.STRIPE_SECRET_KEY, which is undefined in the browser',
+    ]);
+  });
+
+  it('exempts fetches inside inline Server Actions only', () => {
+    const content = `export default async function Page() {
+  async function save() {
+    'use server';
+    await fetch('https://a.example', { method: 'POST' });
+  }
+  await fetch('https://b.example');
+  return save;
+}
+`;
+    expect(analyzeNextjsFile('app/page.tsx', content).map((finding) => finding.line)).toEqual([6]);
   });
 });

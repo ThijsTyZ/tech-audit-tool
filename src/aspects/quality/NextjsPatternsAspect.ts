@@ -2,6 +2,7 @@ import path from 'node:path';
 
 import {
   analyzeNextjsFile,
+  clientDirectiveLine,
   dynamicPageMetadataLayouts,
   enclosingLayoutPaths,
   exportsGenerateMetadata,
@@ -26,6 +27,7 @@ import {
   toRelativePosixPath,
 } from '../../utils/fileFilters';
 import { getAllDependencyNames, readPackageJson } from '../../utils/packageDependencies';
+import { extractChangedLineRangesByFile, type LineRange } from '../../utils/unifiedDiff';
 
 const severityPenalties: Readonly<Record<AuditIssue['severity'], number>> = {
   critical: 15,
@@ -61,6 +63,79 @@ async function readOptional(context: AuditContext, relativePath: string): Promis
   }
 }
 
+/** What a layout exports, read once per run however many files share it. */
+interface LayoutExports {
+  readonly hasCachingConfig: boolean;
+  readonly hasGenerateMetadata: boolean;
+}
+
+/**
+ * Reads and parses each layout at most once per run (missing ones included), since every file
+ * of a segment probes the same ancestor layouts and a staged read starts a `git show`.
+ */
+function createLayoutInspector(
+  context: AuditContext,
+): (layoutPath: string) => Promise<LayoutExports> {
+  const inspected = new Map<string, Promise<LayoutExports>>();
+  const inspect = async (layoutPath: string): Promise<LayoutExports> => {
+    const content = await readOptional(context, layoutPath);
+    if (content === '') return { hasCachingConfig: false, hasGenerateMetadata: false };
+    return {
+      hasCachingConfig: exportsSegmentCachingConfig(layoutPath, content),
+      hasGenerateMetadata: exportsGenerateMetadata(layoutPath, content),
+    };
+  };
+  return (layoutPath) => {
+    let result = inspected.get(layoutPath);
+    if (result === undefined) {
+      result = inspect(layoutPath);
+      inspected.set(layoutPath, result);
+    }
+    return result;
+  };
+}
+
+type LayoutInspector = ReturnType<typeof createLayoutInspector>;
+
+/** Changed line ranges of the change under review, keyed by project-relative POSIX path. */
+async function loadChangedLines(
+  context: AuditContext,
+): Promise<ReadonlyMap<string, ReadonlyArray<LineRange>>> {
+  let diffText: string;
+  try {
+    diffText = await context.getDiff();
+  } catch {
+    return new Map();
+  }
+  const gitRoot = context.monorepoRoot ?? context.projectRoot;
+  const changedLines = new Map<string, ReadonlyArray<LineRange>>();
+  for (const [diffPath, ranges] of extractChangedLineRangesByFile(diffText)) {
+    changedLines.set(
+      toRelativePosixPath(path.resolve(gitRoot, diffPath), context.projectRoot),
+      ranges,
+    );
+  }
+  return changedLines;
+}
+
+/**
+ * Marks the client-boundary findings as introduced when the change added the `"use client"`
+ * directive: they sit on lines it did not touch, but exist because of the changed directive.
+ */
+function markClientBoundaryIntroduced(
+  findings: ReadonlyArray<NextjsFinding>,
+  directiveLine: number | undefined,
+  ranges: ReadonlyArray<LineRange> | undefined,
+): ReadonlyArray<NextjsFinding & { readonly isIntroducedByChange?: true }> {
+  const isDirectiveChanged =
+    directiveLine !== undefined &&
+    ranges?.some((range) => directiveLine >= range.start && directiveLine <= range.end) === true;
+  if (!isDirectiveChanged) return findings;
+  return findings.map((finding) =>
+    finding.isClientBoundary === true ? { ...finding, isIntroducedByChange: true } : finding,
+  );
+}
+
 /** The source files to scan, keeping route segments that share a name with tooling folders. */
 async function selectFiles(context: AuditContext): Promise<ReadonlyArray<string>> {
   const ignoreFilter = await createGitignoreFilter(context);
@@ -93,12 +168,12 @@ async function readExposedEnvironmentVariables(
 
 /** Whether a layout above an App Router file sets the segment's caching. */
 async function isSegmentCachingConfigured(
-  context: AuditContext,
+  inspectLayout: LayoutInspector,
   relativePath: string,
 ): Promise<boolean> {
   for (const layout of enclosingLayoutPaths(relativePath)) {
-    const content = await readOptional(context, layout);
-    if (content !== '' && exportsSegmentCachingConfig(layout, content)) return true;
+    const exports = await inspectLayout(layout);
+    if (exports.hasCachingConfig) return true;
   }
   return false;
 }
@@ -108,15 +183,15 @@ async function isSegmentCachingConfigured(
  * a layout between it and its dynamic segment: every route then shares one title.
  */
 async function findMissingDynamicMetadata(
-  context: AuditContext,
+  inspectLayout: LayoutInspector,
   relativePath: string,
   content: string,
 ): Promise<NextjsFinding | undefined> {
   const layouts = dynamicPageMetadataLayouts(relativePath);
   if (layouts === undefined || exportsGenerateMetadata(relativePath, content)) return undefined;
   for (const layout of layouts) {
-    const layoutContent = await readOptional(context, layout);
-    if (layoutContent !== '' && exportsGenerateMetadata(layout, layoutContent)) return undefined;
+    const exports = await inspectLayout(layout);
+    if (exports.hasGenerateMetadata) return undefined;
   }
   const route = path.posix.dirname(relativePath);
   return {
@@ -127,12 +202,16 @@ async function findMissingDynamicMetadata(
   };
 }
 
-function toIssue(finding: NextjsFinding, filePath: string): AuditIssue {
+function toIssue(
+  finding: NextjsFinding & { readonly isIntroducedByChange?: true },
+  filePath: string,
+): AuditIssue {
   return {
     severity: finding.severity,
     message: finding.message,
     filePath,
     ...(finding.line === undefined ? {} : { line: finding.line }),
+    ...(finding.isIntroducedByChange === true ? { isIntroducedByChange: true } : {}),
     recommendation: finding.recommendation,
   };
 }
@@ -173,6 +252,10 @@ export class NextjsPatternsAspect implements AuditAspect {
 
     const files = await selectFiles(context);
     const exposedEnvironmentVariables = await readExposedEnvironmentVariables(context);
+    const inspectLayout = createLayoutInspector(context);
+    const changedLines = context.isPullRequestMode
+      ? await loadChangedLines(context)
+      : new Map<string, ReadonlyArray<LineRange>>();
     const issues: Array<AuditIssue> = [];
 
     for (const file of files) {
@@ -185,12 +268,23 @@ export class NextjsPatternsAspect implements AuditAspect {
       }
       const options: NextjsAnalysisOptions = {
         exposedEnvironmentVariables,
-        isSegmentCachingConfigured: await isSegmentCachingConfigured(context, relativePath),
+        isSegmentCachingConfigured: await isSegmentCachingConfigured(inspectLayout, relativePath),
       };
       const findings = [...analyzeNextjsFile(relativePath, content, options)];
-      const missingMetadata = await findMissingDynamicMetadata(context, relativePath, content);
+      const missingMetadata = await findMissingDynamicMetadata(
+        inspectLayout,
+        relativePath,
+        content,
+      );
       if (missingMetadata !== undefined) findings.push(missingMetadata);
-      issues.push(...findings.map((finding) => toIssue(finding, relativePath)));
+      const marked = context.isPullRequestMode
+        ? markClientBoundaryIntroduced(
+            findings,
+            clientDirectiveLine(relativePath, content),
+            changedLines.get(relativePath),
+          )
+        : findings;
+      issues.push(...marked.map((finding) => toIssue(finding, relativePath)));
     }
 
     let summary = context.isPullRequestMode
