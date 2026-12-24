@@ -410,7 +410,7 @@
       "f1": 1
     },
     "nextjs-patterns": {
-      "truePositives": 6,
+      "truePositives": 7,
       "falsePositives": 0,
       "falseNegatives": 0,
       "severityMismatches": 0,

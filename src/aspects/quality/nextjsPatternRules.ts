@@ -31,6 +31,19 @@ export interface NextjsAnalysisOptions {
   readonly exposedEnvironmentVariables?: ReadonlySet<string>;
   /** Whether an enclosing layout sets the segment's caching (`dynamic`, `revalidate`, ...). */
   readonly isSegmentCachingConfigured?: boolean;
+  /**
+   * The `"use client"` module through whose imports this module joins the client bundle, when
+   * it does not declare the directive itself.
+   */
+  readonly clientEntry?: string;
+}
+
+/** What the client-reachability walk needs from one module. */
+export interface ModuleImportFacts {
+  /** The directives that open the module (`use client`, `use server`, ...). */
+  readonly directives: ReadonlyArray<string>;
+  /** Specifiers of the modules it loads at run time; type-only imports are left out. */
+  readonly runtimeSpecifiers: ReadonlyArray<string>;
 }
 
 /** Modules that only work on the server; a client component importing one breaks or leaks. */
@@ -305,12 +318,19 @@ function findAsyncClientComponent(sourceFile: SourceFile): NextjsFinding | undef
   };
 }
 
-function findServerOnlyImports(sourceFile: SourceFile): Array<NextjsFinding> {
+/** How a finding names the module: the client component itself, or a module it pulls in. */
+function clientSubject(clientEntry: string | undefined): string {
+  return clientEntry === undefined
+    ? 'Client component'
+    : `Module imported into the client bundle by ${clientEntry}`;
+}
+
+function findServerOnlyImports(sourceFile: SourceFile, subject: string): Array<NextjsFinding> {
   return runtimeModuleUses(sourceFile)
     .filter(({ moduleName }) => serverOnlyModules.has(moduleName) || moduleName.startsWith('node:'))
     .map(({ moduleName, node }) => ({
       severity: 'high',
-      message: `Client component imports server-only module "${moduleName}"`,
+      message: `${subject} imports server-only module "${moduleName}"`,
       line: getNodeLine(node),
       recommendation:
         'Keep server code in server components, route handlers or server actions, and pass only the data the client needs.',
@@ -342,6 +362,7 @@ function environmentReads(
 function findServerEnvironmentReads(
   sourceFile: SourceFile,
   exposedVariables: ReadonlySet<string>,
+  subject: string,
 ): Array<NextjsFinding> {
   return environmentReads(sourceFile)
     .filter(
@@ -352,7 +373,7 @@ function findServerEnvironmentReads(
     )
     .map(({ name, node }) => ({
       severity: 'medium',
-      message: `Client component reads process.env.${name}, which is undefined in the browser`,
+      message: `${subject} reads process.env.${name}, which is undefined in the browser`,
       line: getNodeLine(node),
       recommendation:
         'Only `NEXT_PUBLIC_*` variables and those listed under `env` in next.config reach the browser. Read secrets on the server; expose a value deliberately when it is safe to publish.',
@@ -453,10 +474,36 @@ function findUncachedFetches(
     }));
 }
 
+function sortByLine(findings: ReadonlyArray<NextjsFinding>): ReadonlyArray<NextjsFinding> {
+  return findings.toSorted((left, right) => (left.line ?? 0) - (right.line ?? 0));
+}
+
+/** The client-boundary checks: all of them for a client component, the import-safe ones else. */
+function findClientBoundaryProblems(
+  sourceFile: SourceFile,
+  exposedVariables: ReadonlySet<string>,
+  clientEntry: string | undefined,
+): Array<NextjsFinding> {
+  const subject = clientSubject(clientEntry);
+  const findings = [
+    ...findServerOnlyImports(sourceFile, subject),
+    ...findServerEnvironmentReads(sourceFile, exposedVariables, subject),
+  ];
+  // Metadata exports and async default exports only matter for the component that declares the
+  // boundary; an imported helper may well export an async data loader.
+  if (clientEntry === undefined) {
+    findings.push(...findClientMetadataExports(sourceFile));
+    const asyncComponent = findAsyncClientComponent(sourceFile);
+    if (asyncComponent !== undefined) findings.push(asyncComponent);
+  }
+  return findings.map((finding) => ({ ...finding, isClientBoundary: true as const }));
+}
+
 /**
  * Findings for one source file: misplaced directives; for a client component, metadata
- * exports, an async component, server-only imports and server environment variables; `<img>`
- * elements; and in App Router server modules, `fetch` calls without a caching strategy.
+ * exports, an async component, server-only imports and server environment variables (only the
+ * latter two for a module a client component imports); `<img>` elements; and in App Router
+ * server modules, `fetch` calls without a caching strategy.
  */
 export function analyzeNextjsFile(
   relativePath: string,
@@ -465,30 +512,26 @@ export function analyzeNextjsFile(
 ): ReadonlyArray<NextjsFinding> {
   return withSourceFile(relativePath, content, [], (sourceFile) => {
     const directives = directivesOf(sourceFile.getStatements());
+    const exposedVariables = options.exposedEnvironmentVariables ?? new Set<string>();
     const findings = [
       ...findMisplacedDirectives(sourceFile, directives.length),
       ...findImageElements(relativePath, sourceFile),
     ];
     if (directives.includes('use client')) {
-      const clientFindings = [
-        ...findClientMetadataExports(sourceFile),
-        ...findServerOnlyImports(sourceFile),
-        ...findServerEnvironmentReads(sourceFile, options.exposedEnvironmentVariables ?? new Set()),
-      ];
-      const asyncComponent = findAsyncClientComponent(sourceFile);
-      if (asyncComponent !== undefined) clientFindings.push(asyncComponent);
+      findings.push(...findClientBoundaryProblems(sourceFile, exposedVariables, undefined));
+    } else if (directives.includes('use server')) {
+      // A Server Actions module stays on the server, whoever imports it.
+      return sortByLine(findings);
+    } else if (options.clientEntry !== undefined) {
       findings.push(
-        ...clientFindings.map((finding) => ({ ...finding, isClientBoundary: true as const })),
+        ...findClientBoundaryProblems(sourceFile, exposedVariables, options.clientEntry),
       );
-    } else if (
-      !directives.includes('use server') &&
-      appRouterSegments(relativePath) !== undefined
-    ) {
+    } else if (appRouterSegments(relativePath) !== undefined) {
       findings.push(
         ...findUncachedFetches(sourceFile, directives, options.isSegmentCachingConfigured === true),
       );
     }
-    return findings.toSorted((left, right) => (left.line ?? 0) - (right.line ?? 0));
+    return sortByLine(findings);
   });
 }
 
@@ -548,6 +591,19 @@ export function exportsGenerateMetadata(relativePath: string, content: string): 
 /** Whether a module exports route segment caching config (`dynamic`, `revalidate`, ...). */
 export function exportsSegmentCachingConfig(relativePath: string, content: string): boolean {
   return withSourceFile(relativePath, content, false, hasCachingConfig);
+}
+
+/** The directives and run-time module specifiers of one module, for the reachability walk. */
+export function moduleImportFacts(relativePath: string, content: string): ModuleImportFacts {
+  return withSourceFile(
+    relativePath,
+    content,
+    { directives: [], runtimeSpecifiers: [] },
+    (sourceFile) => ({
+      directives: directivesOf(sourceFile.getStatements()),
+      runtimeSpecifiers: runtimeModuleUses(sourceFile).map(({ moduleName }) => moduleName),
+    }),
+  );
 }
 
 /** The line of the `"use client"` directive that opens a module, if any. */
