@@ -313,6 +313,14 @@ describe('extractHunksByFile and revertHunks', () => {
     expect(revertHunks(current, hunks)).toBe(['one', 'two', 'three', 'four', 'five'].join('\n'));
   });
 
+  it('restores deleted lines after the line a deletion-only hunk names', () => {
+    const header = ['diff --git a/d.ts b/d.ts', '--- a/d.ts', '+++ b/d.ts'];
+    const middle = extractHunksByFile([...header, '@@ -2 +1,0 @@', '-B'].join('\n')).get('d.ts');
+    expect(revertHunks('A\nC', middle ?? [])).toBe('A\nB\nC');
+    const top = extractHunksByFile([...header, '@@ -1 +0,0 @@', '-A'].join('\n')).get('d.ts');
+    expect(revertHunks('B\nC', top ?? [])).toBe('A\nB\nC');
+  });
+
   it('rebuilds an empty previous version for an added file', () => {
     const added = ['diff --git a/n.ts b/n.ts', '--- /dev/null', '+++ b/n.ts', '@@ -0,0 +1,2 @@'];
     const hunks = extractHunksByFile([...added, '+a', '+b'].join('\n')).get('n.ts') ?? [];
