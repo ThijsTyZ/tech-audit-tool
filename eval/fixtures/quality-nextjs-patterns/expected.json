@@ -1,5 +1,5 @@
 {
-  "description": "A Next.js App Router project: a client component that imports node:fs, reads a server secret from process.env and renders <img>; a component whose \"use client\" sits below an import; a server page with an uncached fetch; and a dynamic blog route without generateMetadata. The revalidated fetch, next/image, the NEXT_PUBLIC_ variable and the <img> in the ImageResponse of opengraph-image must not be flagged.",
+  "description": "A Next.js App Router project: a client component that imports node:fs, reads a server secret from process.env and renders <img>; a component whose \"use client\" sits below an import; a server page with an uncached fetch; a dynamic blog route without generateMetadata; and a helper that a client component imports, which reads a server secret. The revalidated fetch, next/image, the NEXT_PUBLIC_ variable and the <img> in the ImageResponse of opengraph-image, and the node:fs import of the \"use server\" module that client component also imports, must not be flagged.",
   "aspects": ["nextjs-patterns"],
   "issues": [
     { "aspect": "nextjs-patterns", "file": "components/CheckoutButton.tsx", "line": 2, "severity": "high", "messageIncludes": "server-only module \"node:fs\"", "note": "node builtin in a client component" },
@@ -7,6 +7,7 @@
     { "aspect": "nextjs-patterns", "file": "components/CheckoutButton.tsx", "line": 11, "severity": "low", "messageIncludes": "instead of next/image", "note": "plain <img>" },
     { "aspect": "nextjs-patterns", "file": "components/Counter.tsx", "line": 2, "severity": "medium", "messageIncludes": "\"use client\" is not at the top", "note": "directive below an import is ignored" },
     { "aspect": "nextjs-patterns", "file": "app/products/page.tsx", "line": 6, "severity": "low", "messageIncludes": "no caching strategy", "note": "fetch without cache or next options" },
-    { "aspect": "nextjs-patterns", "file": "app/blog/[slug]/page.tsx", "severity": "low", "messageIncludes": "has no generateMetadata", "note": "dynamic route shares one title" }
+    { "aspect": "nextjs-patterns", "file": "app/blog/[slug]/page.tsx", "severity": "low", "messageIncludes": "has no generateMetadata", "note": "dynamic route shares one title" },
+    { "aspect": "nextjs-patterns", "file": "lib/pricing.ts", "line": 2, "severity": "medium", "messageIncludes": "imported into the client bundle by components/PriceTag.tsx reads process.env.PRICING_REGION_SECRET", "note": "the use client boundary covers imported modules" }
   ]
 }

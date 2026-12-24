@@ -1,4 +1,5 @@
 import {
+  type AspectCacheInput,
   type AspectId,
   type AspectResult,
   type AuditAspect,
@@ -8,6 +9,8 @@ import {
 
 export class CircularDependencyAspect implements AuditAspect {
   public readonly id = 'circular-dependency' as AspectId;
+  /** Path aliases come from the tsconfig chain, which may extend a config outside the project. */
+  public readonly cacheInputs: ReadonlyArray<AspectCacheInput> = ['compiler-config'];
   public readonly name = 'Circular Dependency Check';
 
   public async run(context: AuditContext): Promise<AspectResult> {

@@ -526,10 +526,11 @@ export interface AuditAspect {
 /**
  * An input a cached aspect result depends on besides the scanned files and the config:
  * `git-head` is the commit `HEAD` points at (history-based aspects), `ai-model` the AI
- * provider, model and effort, and `lockfile` the lockfile the project resolves, which in a
- * monorepo workspace lives outside the scanned files.
+ * provider, model and effort, `lockfile` the lockfile the project resolves, which in a
+ * monorepo workspace lives outside the scanned files, and `compiler-config` the
+ * `tsconfig.json`/`jsconfig.json` chain, whose `extends` may reach a config outside them.
  */
-export type AspectCacheInput = 'ai-model' | 'git-head' | 'lockfile';
+export type AspectCacheInput = 'ai-model' | 'compiler-config' | 'git-head' | 'lockfile';
 
 /** An aspect whose result came from the result cache, so it did not run in this audit. */
 export interface CachedAspect {

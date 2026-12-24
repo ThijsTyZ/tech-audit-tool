@@ -8,6 +8,7 @@ import {
 } from 'ts-morph';
 
 import {
+  type AspectCacheInput,
   type AspectId,
   type AspectResult,
   type AuditAspect,
@@ -713,6 +714,8 @@ function calculateComponentApiScore(
 
 export class ComponentApiDesignQualityAspect implements AuditAspect {
   public readonly id = 'component-api-design-quality' as AspectId;
+  /** Path aliases come from the tsconfig chain, which may extend a config outside the project. */
+  public readonly cacheInputs: ReadonlyArray<AspectCacheInput> = ['compiler-config'];
   public readonly name = 'Component API Design Quality';
 
   public async run(context: AuditContext): Promise<AspectResult> {

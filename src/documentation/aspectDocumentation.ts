@@ -131,6 +131,7 @@ export function documentRegisteredAspects(
 
 const cacheInputLabels: Readonly<Record<AspectCacheInput, string>> = {
   'ai-model': 'a change of AI provider, model or effort',
+  'compiler-config': 'a change to the tsconfig chain, including an extended parent config',
   'git-head': 'a new commit (`HEAD` moved)',
   lockfile: 'a change to the lockfile, including a monorepo-root one',
 };

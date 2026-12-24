@@ -1324,6 +1324,31 @@ describe('AuditRunner', () => {
       expect(lockfileAspect.run).toHaveBeenCalledTimes(2);
     });
 
+    it('re-runs a compiler-config aspect when an extended config outside the project changes', async () => {
+      const runner = new AuditRunner();
+      const graphAspect: AuditAspect = {
+        ...makeAspect('circular-dependency', 90),
+        cacheInputs: ['compiler-config'],
+      };
+      runner.registerAspect(graphAspect, 'quality');
+
+      const context = makeContext({}, ['src/a.ts', 'tsconfig.json']);
+      let baseConfig = '{"compilerOptions":{"paths":{"@/*":["./src/*"]}}}';
+      vi.mocked(context.readFile).mockImplementation(async (filePath) => {
+        if (filePath === 'tsconfig.json') return '{"extends":"../../tsconfig.base.json"}';
+        return filePath === '../../tsconfig.base.json' ? baseConfig : 'content';
+      });
+
+      const cache = await ResultCache.load('/nonexistent/cache.json');
+      await runner.run(context, { cache });
+      await runner.run(context, { cache });
+      expect(graphAspect.run).toHaveBeenCalledTimes(1);
+
+      baseConfig = '{"compilerOptions":{"paths":{"@/*":["./lib/*"]}}}';
+      await runner.run(context, { cache });
+      expect(graphAspect.run).toHaveBeenCalledTimes(2);
+    });
+
     it('runs an aspect uncached when its cache input cannot be resolved', async () => {
       const runner = new AuditRunner();
       const lockfileAspect: AuditAspect = {
