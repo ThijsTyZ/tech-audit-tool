@@ -238,7 +238,10 @@ const hunkCountsPattern =
 
 /** One hunk of a file diff: where it starts in the new file and its raw prefixed lines. */
 export interface DiffHunk {
-  /** First line of the hunk in the new version of the file (1-based; 0 for an emptied file). */
+  /**
+   * First line of the hunk in the new version of the file (1-based). For a hunk that only
+   * deletes, the line after which the deleted lines stood (0 when they were at the top).
+   */
   readonly newStart: number;
   /** The hunk body as it appears in the diff: ` context`, `+added` and `-removed` lines. */
   readonly lines: ReadonlyArray<string>;
@@ -298,7 +301,9 @@ export function revertHunks(content: string, hunks: ReadonlyArray<DiffHunk>): st
   const previousLines: Array<string> = [];
   let cursor = 0;
   for (const hunk of hunks) {
-    const hunkStart = Math.max(hunk.newStart - 1, 0);
+    // A hunk without new-side lines (a pure deletion) starts after line `newStart`, not at it.
+    const hasNewLines = hunk.lines.some((line) => !line.startsWith('-'));
+    const hunkStart = hasNewLines ? hunk.newStart - 1 : hunk.newStart;
     previousLines.push(...currentLines.slice(cursor, hunkStart));
     cursor = Math.max(cursor, hunkStart);
     for (const line of hunk.lines) {
