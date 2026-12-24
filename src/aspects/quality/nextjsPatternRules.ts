@@ -1,6 +1,9 @@
 import path from 'node:path';
 import {
+  type ArrowFunction,
   type ExportDeclaration,
+  type FunctionDeclaration,
+  type FunctionExpression,
   type ImportDeclaration,
   Node,
   type ObjectLiteralExpression,
@@ -561,6 +564,7 @@ export function clientDirectiveLine(relativePath: string, content: string): numb
 function exportedConfigExpression(sourceFile: SourceFile): Node | undefined {
   for (const statement of sourceFile.getStatements()) {
     if (Node.isExportAssignment(statement)) return statement.getExpression();
+    if (Node.isFunctionDeclaration(statement) && statement.isDefaultExport()) return statement;
     if (!Node.isExpressionStatement(statement)) continue;
     const expression = statement.getExpression();
     if (
@@ -574,9 +578,22 @@ function exportedConfigExpression(sourceFile: SourceFile): Node | undefined {
   return undefined;
 }
 
+/** The expression a config function returns: an arrow's body or its last top-level `return`. */
+function returnedExpression(
+  configFunction: ArrowFunction | FunctionDeclaration | FunctionExpression,
+): Node | undefined {
+  const body = configFunction.getBody();
+  if (body === undefined) return undefined;
+  if (!Node.isBlock(body)) return body;
+  const returns = body.getStatements().filter((statement) => Node.isReturnStatement(statement));
+  const lastReturn = returns.at(-1);
+  return Node.isReturnStatement(lastReturn) ? lastReturn.getExpression() : undefined;
+}
+
 /**
- * The configuration object an exported expression resolves to, through local variables,
- * `as`/`satisfies` and plugin wrappers such as `withBundleAnalyzer(nextConfig)`.
+ * The configuration object an exported expression resolves to, through local variables and
+ * functions, `as`/`satisfies`, plugin wrappers such as `withBundleAnalyzer(nextConfig)` and
+ * function configurations such as `export default (phase) => ({ ... })`.
  */
 function configObject(
   sourceFile: SourceFile,
@@ -592,9 +609,21 @@ function configObject(
   ) {
     return configObject(sourceFile, expression.getExpression(), depth + 1);
   }
+  if (
+    Node.isArrowFunction(expression) ||
+    Node.isFunctionDeclaration(expression) ||
+    Node.isFunctionExpression(expression)
+  ) {
+    return configObject(sourceFile, returnedExpression(expression), depth + 1);
+  }
+  if (Node.isAwaitExpression(expression)) {
+    return configObject(sourceFile, expression.getExpression(), depth + 1);
+  }
   if (Node.isIdentifier(expression)) {
-    const initializer = sourceFile.getVariableDeclaration(expression.getText())?.getInitializer();
-    return configObject(sourceFile, initializer, depth + 1);
+    const name = expression.getText();
+    const declaration =
+      sourceFile.getVariableDeclaration(name)?.getInitializer() ?? sourceFile.getFunction(name);
+    return configObject(sourceFile, declaration, depth + 1);
   }
   if (Node.isCallExpression(expression)) {
     return configObject(sourceFile, expression.getArguments()[0], depth + 1);

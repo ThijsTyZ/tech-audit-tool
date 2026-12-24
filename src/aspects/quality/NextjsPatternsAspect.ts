@@ -27,7 +27,13 @@ import {
   toRelativePosixPath,
 } from '../../utils/fileFilters';
 import { getAllDependencyNames, readPackageJson } from '../../utils/packageDependencies';
-import { extractChangedLineRangesByFile, type LineRange } from '../../utils/unifiedDiff';
+import {
+  type DiffHunk,
+  extractChangedLineRangesByFile,
+  extractHunksByFile,
+  type LineRange,
+  revertHunks,
+} from '../../utils/unifiedDiff';
 
 const severityPenalties: Readonly<Record<AuditIssue['severity'], number>> = {
   critical: 15,
@@ -97,10 +103,14 @@ function createLayoutInspector(
 
 type LayoutInspector = ReturnType<typeof createLayoutInspector>;
 
-/** Changed line ranges of the change under review, keyed by project-relative POSIX path. */
-async function loadChangedLines(
-  context: AuditContext,
-): Promise<ReadonlyMap<string, ReadonlyArray<LineRange>>> {
+/** How the change under review touched one file. */
+interface FileChange {
+  readonly ranges: ReadonlyArray<LineRange>;
+  readonly hunks: ReadonlyArray<DiffHunk>;
+}
+
+/** The file changes of the change under review, keyed by project-relative POSIX path. */
+async function loadFileChanges(context: AuditContext): Promise<ReadonlyMap<string, FileChange>> {
   let diffText: string;
   try {
     diffText = await context.getDiff();
@@ -108,29 +118,39 @@ async function loadChangedLines(
     return new Map();
   }
   const gitRoot = context.monorepoRoot ?? context.projectRoot;
-  const changedLines = new Map<string, ReadonlyArray<LineRange>>();
+  const hunksByFile = extractHunksByFile(diffText);
+  const fileChanges = new Map<string, FileChange>();
   for (const [diffPath, ranges] of extractChangedLineRangesByFile(diffText)) {
-    changedLines.set(
-      toRelativePosixPath(path.resolve(gitRoot, diffPath), context.projectRoot),
+    fileChanges.set(toRelativePosixPath(path.resolve(gitRoot, diffPath), context.projectRoot), {
       ranges,
-    );
+      hunks: hunksByFile.get(diffPath) ?? [],
+    });
   }
-  return changedLines;
+  return fileChanges;
 }
 
 /**
  * Marks the client-boundary findings as introduced when the change added the `"use client"`
- * directive: they sit on lines it did not touch, but exist because of the changed directive.
+ * directive: they sit on lines it did not touch, but exist because of the new directive. A
+ * directive line that changed while the previous version already had one (a quote or
+ * semicolon edit, a moved directive) introduces no boundary and keeps line-based classification.
  */
 function markClientBoundaryIntroduced(
   findings: ReadonlyArray<NextjsFinding>,
-  directiveLine: number | undefined,
-  ranges: ReadonlyArray<LineRange> | undefined,
+  relativePath: string,
+  content: string,
+  change: FileChange | undefined,
 ): ReadonlyArray<NextjsFinding & { readonly isIntroducedByChange?: true }> {
+  if (change === undefined || !findings.some((finding) => finding.isClientBoundary === true)) {
+    return findings;
+  }
+  const directiveLine = clientDirectiveLine(relativePath, content);
   const isDirectiveChanged =
     directiveLine !== undefined &&
-    ranges?.some((range) => directiveLine >= range.start && directiveLine <= range.end) === true;
+    change.ranges.some((range) => directiveLine >= range.start && directiveLine <= range.end);
   if (!isDirectiveChanged) return findings;
+  const previousContent = revertHunks(content, change.hunks);
+  if (clientDirectiveLine(relativePath, previousContent) !== undefined) return findings;
   return findings.map((finding) =>
     finding.isClientBoundary === true ? { ...finding, isIntroducedByChange: true } : finding,
   );
@@ -253,9 +273,9 @@ export class NextjsPatternsAspect implements AuditAspect {
     const files = await selectFiles(context);
     const exposedEnvironmentVariables = await readExposedEnvironmentVariables(context);
     const inspectLayout = createLayoutInspector(context);
-    const changedLines = context.isPullRequestMode
-      ? await loadChangedLines(context)
-      : new Map<string, ReadonlyArray<LineRange>>();
+    const fileChanges = context.isPullRequestMode
+      ? await loadFileChanges(context)
+      : new Map<string, FileChange>();
     const issues: Array<AuditIssue> = [];
 
     for (const file of files) {
@@ -280,8 +300,9 @@ export class NextjsPatternsAspect implements AuditAspect {
       const marked = context.isPullRequestMode
         ? markClientBoundaryIntroduced(
             findings,
-            clientDirectiveLine(relativePath, content),
-            changedLines.get(relativePath),
+            relativePath,
+            content,
+            fileChanges.get(relativePath),
           )
         : findings;
       issues.push(...marked.map((finding) => toIssue(finding, relativePath)));

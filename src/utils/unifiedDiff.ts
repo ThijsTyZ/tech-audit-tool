@@ -232,3 +232,86 @@ export function parseDiffFileChanges(diffText: string): ReadonlyArray<DiffFileCh
   flush();
   return changes;
 }
+
+const hunkCountsPattern =
+  /^@@ -\d+(?:,(?<oldCount>\d+))? \+(?<newStart>\d+)(?:,(?<newCount>\d+))? @@/u;
+
+/** One hunk of a file diff: where it starts in the new file and its raw prefixed lines. */
+export interface DiffHunk {
+  /** First line of the hunk in the new version of the file (1-based; 0 for an emptied file). */
+  readonly newStart: number;
+  /** The hunk body as it appears in the diff: ` context`, `+added` and `-removed` lines. */
+  readonly lines: ReadonlyArray<string>;
+}
+
+/**
+ * Extracts the hunks of each file in a unified diff, keyed by the path in the new version of
+ * the tree (relative to the git root, without the `b/` prefix). Deleted files are skipped.
+ */
+export function extractHunksByFile(diffText: string): ReadonlyMap<string, ReadonlyArray<DiffHunk>> {
+  const hunksByFile = new Map<string, Array<DiffHunk>>();
+  let currentFile: string | undefined;
+  let currentLines: Array<string> = [];
+  // Lines of the old and new side the current hunk still has to cover, from its header.
+  let remainingOld = 0;
+  let remainingNew = 0;
+
+  for (const line of diffText.split('\n')) {
+    if (remainingOld > 0 || remainingNew > 0) {
+      if (line.startsWith('\\')) continue;
+      currentLines.push(line);
+      if (!line.startsWith('+')) remainingOld--;
+      if (!line.startsWith('-')) remainingNew--;
+      continue;
+    }
+    if (line.startsWith('diff ')) {
+      currentFile = undefined;
+      continue;
+    }
+    const newFileMatch = newFileHeaderPattern.exec(line);
+    if (newFileMatch) {
+      const filePath = newFileMatch[1];
+      currentFile = filePath === undefined || filePath === '/dev/null' ? undefined : filePath;
+      continue;
+    }
+    const hunkMatch = hunkCountsPattern.exec(line);
+    if (hunkMatch?.groups === undefined) continue;
+    remainingOld = Number(hunkMatch.groups['oldCount'] ?? '1');
+    remainingNew = Number(hunkMatch.groups['newCount'] ?? '1');
+    currentLines = [];
+    if (currentFile !== undefined) {
+      const hunks = hunksByFile.get(currentFile) ?? [];
+      hunks.push({ newStart: Number(hunkMatch.groups['newStart']), lines: currentLines });
+      hunksByFile.set(currentFile, hunks);
+    }
+  }
+
+  return hunksByFile;
+}
+
+/**
+ * Rebuilds the previous version of a file from its current content and the hunks that turned
+ * the one into the other, so a check can compare a construct before and after the change.
+ */
+export function revertHunks(content: string, hunks: ReadonlyArray<DiffHunk>): string {
+  const currentLines = content.split('\n');
+  const previousLines: Array<string> = [];
+  let cursor = 0;
+  for (const hunk of hunks) {
+    const hunkStart = Math.max(hunk.newStart - 1, 0);
+    previousLines.push(...currentLines.slice(cursor, hunkStart));
+    cursor = Math.max(cursor, hunkStart);
+    for (const line of hunk.lines) {
+      if (line.startsWith('+')) {
+        cursor++;
+      } else if (line.startsWith('-')) {
+        previousLines.push(line.slice(1));
+      } else {
+        previousLines.push(currentLines[cursor] ?? line.slice(1));
+        cursor++;
+      }
+    }
+  }
+  previousLines.push(...currentLines.slice(cursor));
+  return previousLines.join('\n');
+}

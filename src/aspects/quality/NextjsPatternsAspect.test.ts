@@ -411,6 +411,24 @@ export default async function Page() { return [await cached(), await live()]; }
   });
 });
 
+/** Runs the aspect in PR mode on `components/Panel.tsx` with the given content and diff. */
+function runPanelWithDiff(content: string, diff: string): Promise<AspectResult> {
+  return aspect.run(
+    createFakeAuditContext({
+      fileContents: {
+        'package.json': nextPackageJson,
+        'components/Panel.tsx': content,
+        '/test/components/Panel.tsx': content,
+      },
+      overrides: {
+        isPullRequestMode: true,
+        getChangedFiles: () => Promise.resolve(['/test/components/Panel.tsx']),
+        getDiff: () => Promise.resolve(diff),
+      },
+    }),
+  );
+}
+
 describe('NextjsPatternsAspect second review follow-ups', () => {
   it('marks client-boundary findings as introduced when the PR added "use client"', async () => {
     const component = `'use client';
@@ -425,23 +443,8 @@ export default function Panel() { return <img src="/a.png" alt="" />; }
       "+'use client';",
       '',
     ].join('\n');
-    const runWithDiff = (diff: string): Promise<AspectResult> =>
-      aspect.run(
-        createFakeAuditContext({
-          fileContents: {
-            'package.json': nextPackageJson,
-            'components/Panel.tsx': component,
-            '/test/components/Panel.tsx': component,
-          },
-          overrides: {
-            isPullRequestMode: true,
-            getChangedFiles: () => Promise.resolve(['/test/components/Panel.tsx']),
-            getDiff: () => Promise.resolve(diff),
-          },
-        }),
-      );
 
-    const added = await runWithDiff(diffAddingDirective);
+    const added = await runPanelWithDiff(component, diffAddingDirective);
     expect(
       added.issues.map(({ message, isIntroducedByChange }) => ({ message, isIntroducedByChange })),
     ).toEqual([
@@ -451,7 +454,7 @@ export default function Panel() { return <img src="/a.png" alt="" />; }
       },
       { message: '<img> is used instead of next/image', isIntroducedByChange: undefined },
     ]);
-    const unchanged = await runWithDiff('');
+    const unchanged = await runPanelWithDiff(component, '');
     expect(unchanged.issues.every((issue) => issue.isIntroducedByChange === undefined)).toBe(true);
   });
 
@@ -541,5 +544,61 @@ export default withBundleAnalyzer(nextConfig satisfies object);
 }
 `;
     expect(analyzeNextjsFile('app/page.tsx', content).map((finding) => finding.line)).toEqual([6]);
+  });
+});
+
+describe('NextjsPatternsAspect third review follow-ups', () => {
+  const component = `'use client';
+import { readFileSync } from 'node:fs';
+export default function Panel() { return null; }
+`;
+
+  it('keeps line-based classification when the PR only restyles an existing directive', async () => {
+    const quoteEdit = await runPanelWithDiff(
+      component,
+      [
+        'diff --git a/components/Panel.tsx b/components/Panel.tsx',
+        '--- a/components/Panel.tsx',
+        '+++ b/components/Panel.tsx',
+        '@@ -1,2 +1,2 @@',
+        '-"use client"',
+        "+'use client';",
+        " import { readFileSync } from 'node:fs';",
+        '',
+      ].join('\n'),
+    );
+    expect(quoteEdit.issues.map((issue) => issue.isIntroducedByChange)).toEqual([undefined]);
+
+    const replacedOtherDirective = await runPanelWithDiff(
+      component,
+      [
+        'diff --git a/components/Panel.tsx b/components/Panel.tsx',
+        '--- a/components/Panel.tsx',
+        '+++ b/components/Panel.tsx',
+        '@@ -1,2 +1,2 @@',
+        "-'use strict';",
+        "+'use client';",
+        " import { readFileSync } from 'node:fs';",
+        '',
+      ].join('\n'),
+    );
+    expect(replacedOtherDirective.issues.map((issue) => issue.isIntroducedByChange)).toEqual([
+      true,
+    ]);
+  });
+
+  it('reads env from function configurations', async () => {
+    const reader =
+      "'use client';\nexport function A() { return <span>{process.env.BUILD_LABEL}</span>; }\n";
+    const configs = [
+      "export default () => ({ env: { BUILD_LABEL: 'dev' } });\n",
+      "export default async function config(phase) { if (phase) {} return { env: { BUILD_LABEL: 'dev' } }; }\n",
+      "function config() { return { env: { BUILD_LABEL: 'dev' } }; }\nmodule.exports = config;\n",
+      "const config = async () => ({ env: { BUILD_LABEL: 'dev' } });\nexport default config;\n",
+    ];
+    for (const config of configs) {
+      const result = await run({ 'next.config.mjs': config, 'components/A.tsx': reader });
+      expect(result.issues, config).toEqual([]);
+    }
   });
 });
