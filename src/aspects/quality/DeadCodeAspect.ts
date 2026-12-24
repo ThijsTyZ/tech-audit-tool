@@ -1,6 +1,7 @@
 import path from 'node:path';
 
 import {
+  type AspectCacheInput,
   type AspectId,
   type AspectResult,
   type AuditAspect,
@@ -203,6 +204,8 @@ function findUnreachableCodeInFile(filePath: string, content: string): ReadonlyA
 
 export class DeadCodeAspect implements AuditAspect {
   public readonly id = 'dead-code' as AspectId;
+  /** Path aliases come from the tsconfig chain, which may extend a config outside the project. */
+  public readonly cacheInputs: ReadonlyArray<AspectCacheInput> = ['compiler-config'];
   public readonly name = 'Dead Code Detection';
 
   public async run(context: AuditContext): Promise<AspectResult> {
