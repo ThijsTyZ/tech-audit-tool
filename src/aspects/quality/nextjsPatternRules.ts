@@ -10,6 +10,7 @@ import {
   type ObjectLiteralExpression,
   type SourceFile,
   SyntaxKind,
+  VariableDeclarationKind,
 } from 'ts-morph';
 
 import { type Severity } from '../../types';
@@ -240,6 +241,9 @@ function isInTypePosition(node: Node): boolean {
   return false;
 }
 
+/** A JSX tag name TypeScript treats as an intrinsic element rather than a component. */
+const intrinsicJsxTagPattern = /^[a-z]/;
+
 /**
  * Whether an identifier refers to a binding rather than naming something: not a property or
  * member name, a JSX attribute, an export alias or the name a declaration introduces.
@@ -252,6 +256,16 @@ function isBindingReference(identifier: Identifier): boolean {
   if (Node.isBindingElement(parent)) return parent.getInitializer() === identifier;
   if (Node.isQualifiedName(parent)) return parent.getLeft() === identifier;
   if (Node.isPropertyAccessExpression(parent)) return parent.getNameNode() !== identifier;
+  // An attribute name such as `label` in `<input label={x} />` names a prop.
+  if (Node.isJsxAttribute(parent)) return false;
+  if (
+    Node.isJsxOpeningElement(parent) ||
+    Node.isJsxSelfClosingElement(parent) ||
+    Node.isJsxClosingElement(parent)
+  ) {
+    // A lowercase tag such as `<input />` is an intrinsic element, not a reference.
+    return !intrinsicJsxTagPattern.test(identifier.getText());
+  }
   return !(Node.hasName(parent) && parent.getNameNode() === identifier);
 }
 
@@ -265,7 +279,7 @@ function boundNames(nameNode: Node): ReadonlyArray<string> {
     .map((name) => name.getText());
 }
 
-/** The names a block's own statements declare: variables, functions and classes. */
+/** The names a block's own statements declare: variables, functions, classes and enums. */
 function statementDeclaredNames(statements: ReadonlyArray<Node>): ReadonlyArray<string> {
   return statements.flatMap((statement) => {
     if (Node.isVariableStatement(statement)) {
@@ -273,12 +287,37 @@ function statementDeclaredNames(statements: ReadonlyArray<Node>): ReadonlyArray<
         .getDeclarations()
         .flatMap((declaration) => boundNames(declaration.getNameNode()));
     }
-    if (Node.isFunctionDeclaration(statement) || Node.isClassDeclaration(statement)) {
+    if (
+      Node.isFunctionDeclaration(statement) ||
+      Node.isClassDeclaration(statement) ||
+      Node.isEnumDeclaration(statement)
+    ) {
       const name = statement.getName();
       return name === undefined ? [] : [name];
     }
     return [];
   });
+}
+
+/**
+ * The `var` names a function declares anywhere in its body, nested blocks included, since a
+ * `var` is scoped to the enclosing function; nested functions keep their own.
+ */
+function hoistedVariableNames(scope: Node): ReadonlyArray<string> {
+  if (!Node.isFunctionLikeDeclaration(scope)) return [];
+  // A function's block body is its last child; an expression-bodied arrow declares no `var`.
+  const body = scope.getLastChildByKind(SyntaxKind.Block);
+  if (body === undefined) return [];
+  return body
+    .getDescendantsOfKind(SyntaxKind.VariableDeclarationList)
+    .filter(
+      (list) =>
+        list.getDeclarationKind() === VariableDeclarationKind.Var &&
+        list.getFirstAncestor((node) => Node.isFunctionLikeDeclaration(node)) === scope,
+    )
+    .flatMap((list) =>
+      list.getDeclarations().flatMap((declaration) => boundNames(declaration.getNameNode())),
+    );
 }
 
 /** The names a loop's `let`/`const` initializer declares. */
@@ -316,37 +355,86 @@ function ownBindingNames(scope: Node): ReadonlyArray<string> {
   return names;
 }
 
-/** The names a scope node declares itself: parameters, local variables, functions, classes. */
-function scopeDeclaredNames(scope: Node): ReadonlyArray<string> {
+/**
+ * The names a scope node declares itself: parameters, local variables (hoisted `var`s
+ * included), functions, classes and enums.
+ */
+function scopeDeclaredNames(scope: Node): ReadonlySet<string> {
   const blockNames =
     Node.isBlock(scope) || Node.isCaseClause(scope) || Node.isDefaultClause(scope)
       ? statementDeclaredNames(scope.getStatements())
       : [];
-  return [...ownBindingNames(scope), ...loopDeclaredNames(scope), ...blockNames];
+  return new Set([
+    ...ownBindingNames(scope),
+    ...hoistedVariableNames(scope),
+    ...loopDeclaredNames(scope),
+    ...blockNames,
+  ]);
 }
 
-/** Whether a nested scope around an identifier declares its name, hiding a top-level import. */
-function isShadowed(identifier: Node): boolean {
-  const name = identifier.getText();
-  return identifier
-    .getAncestors()
-    .some((scope) => !Node.isSourceFile(scope) && scopeDeclaredNames(scope).includes(name));
+/** Declared names per scope node, computed once per module. */
+type ScopeNameCache = Map<Node, ReadonlySet<string>>;
+
+function cachedScopeNames(scope: Node, cache: ScopeNameCache): ReadonlySet<string> {
+  let names = cache.get(scope);
+  if (names === undefined) {
+    names = scopeDeclaredNames(scope);
+    cache.set(scope, names);
+  }
+  return names;
 }
 
 /**
- * The names a module references as values, outside its import declarations: identifiers that
- * refer to a binding, sit in a value position and are not hidden by a nested declaration.
+ * Whether a nested scope around an identifier declares its name, hiding a top-level import.
+ * A function's own name node (such as a computed method name) sits outside its parameters'
+ * and body's scope, so that function is skipped for an identifier inside its name.
  */
-function valueIdentifierNames(sourceFile: SourceFile): ReadonlySet<string> {
+function isShadowed(identifier: Node, cache: ScopeNameCache): boolean {
+  const name = identifier.getText();
+  let child: Node = identifier;
+  for (let scope = identifier.getParent(); scope !== undefined; scope = scope.getParent()) {
+    if (Node.isSourceFile(scope)) return false;
+    const isInOwnName = Node.hasName(scope) && scope.getNameNode() === child;
+    if (!isInOwnName && cachedScopeNames(scope, cache).has(name)) return true;
+    child = scope;
+  }
+  return false;
+}
+
+/**
+ * Which of the given imported names a module references as values, outside its import
+ * declarations: identifiers that refer to a binding, sit in a value position and are not
+ * hidden by a nested declaration.
+ */
+function valueIdentifierNames(
+  sourceFile: SourceFile,
+  importedNames: ReadonlySet<string>,
+): ReadonlySet<string> {
   const names = new Set<string>();
+  if (importedNames.size === 0) return names;
+  const cache: ScopeNameCache = new Map();
   for (const identifier of sourceFile.getDescendantsOfKind(SyntaxKind.Identifier)) {
     const name = identifier.getText();
-    if (names.has(name)) continue;
+    if (!importedNames.has(name) || names.has(name)) continue;
     if (identifier.getFirstAncestorByKind(SyntaxKind.ImportDeclaration) !== undefined) continue;
     if (!isBindingReference(identifier) || isInTypePosition(identifier)) continue;
-    if (!isShadowed(identifier)) names.add(name);
+    if (!isShadowed(identifier, cache)) names.add(name);
   }
   return names;
+}
+
+/** The local names an import binds as values: default, namespace and non-type named imports. */
+function valueBindingNames(declaration: ImportDeclaration): ReadonlyArray<string> {
+  return [
+    declaration.getDefaultImport(),
+    declaration.getNamespaceImport(),
+    ...declaration
+      .getNamedImports()
+      .filter((specifier) => !specifier.isTypeOnly())
+      .map((specifier) => specifier.getAliasNode() ?? specifier.getNameNode()),
+  ]
+    .filter((binding) => binding !== undefined)
+    .map((binding) => binding.getText());
 }
 
 /**
@@ -358,16 +446,9 @@ function isImportUsedAsValue(
   declaration: ImportDeclaration,
   valueNames: ReadonlySet<string>,
 ): boolean {
-  const bindings = [
-    declaration.getDefaultImport(),
-    declaration.getNamespaceImport(),
-    ...declaration
-      .getNamedImports()
-      .filter((specifier) => !specifier.isTypeOnly())
-      .map((specifier) => specifier.getAliasNode() ?? specifier.getNameNode()),
-  ].filter((binding) => binding !== undefined);
+  const bindings = valueBindingNames(declaration);
   if (bindings.length === 0 && declaration.getNamedImports().length === 0) return true;
-  return bindings.some((binding) => valueNames.has(binding.getText()));
+  return bindings.some((binding) => valueNames.has(binding));
 }
 
 /**
@@ -375,7 +456,17 @@ function isImportUsedAsValue(
  * and `import()`.
  */
 function runtimeModuleUses(sourceFile: SourceFile, emit: ImportEmit): ReadonlyArray<ModuleUse> {
-  const valueNames = emit === 'elided' ? valueIdentifierNames(sourceFile) : undefined;
+  const valueNames =
+    emit === 'elided'
+      ? valueIdentifierNames(
+          sourceFile,
+          new Set(
+            sourceFile
+              .getImportDeclarations()
+              .flatMap((declaration) => valueBindingNames(declaration)),
+          ),
+        )
+      : undefined;
   const uses: Array<ModuleUse> = sourceFile
     .getImportDeclarations()
     .filter(

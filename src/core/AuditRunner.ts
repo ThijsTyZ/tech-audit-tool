@@ -36,6 +36,7 @@ import { isNonRetryableAiFailure } from '../services/AiService';
 import { isCoverageIncomplete } from '../utils/aiStructuredResponse';
 import { runWithSharedParseCache } from '../utils/astParser';
 import { findLockfile } from '../utils/lockfiles';
+import { compilerConfigFingerprint } from '../utils/projectGraph';
 import {
   computeConfigHash,
   computeFileSetHash,
@@ -85,6 +86,9 @@ function resolveCacheInput(input: AspectCacheInput, context: AuditContext): Prom
     }
     case 'lockfile': {
       return resolveLockfileContent(context);
+    }
+    case 'compiler-config': {
+      return compilerConfigFingerprint(context);
     }
     default: {
       return Promise.resolve(describeAiConfiguration(context));

@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
 
-import { buildProjectGraph, loadCompilerOptions, resolveSpecifier } from './projectGraph';
+import {
+  buildProjectGraph,
+  compilerConfigFingerprint,
+  loadCompilerOptions,
+  resolveSpecifier,
+} from './projectGraph';
 import { createFakeAuditContext } from '../testUtils/fakeAuditContext';
 import { type AuditContext } from '../types';
 
@@ -288,5 +293,63 @@ describe('loadCompilerOptions', () => {
       'lib/value.ts',
     );
     expect(resolveSpecifier('app/page.tsx', 'react', knownFiles, pathAliases)).toBeUndefined();
+  });
+});
+
+describe('loadCompilerOptions with unusual configs', () => {
+  it('ignores malformed extends and compilerOptions values instead of throwing', async () => {
+    for (const config of [
+      { extends: 42 },
+      { extends: [42, './base'] },
+      { compilerOptions: { baseUrl: 7, paths: { '@/*': 'src/*' } } },
+      { compilerOptions: 'strict' },
+      [],
+    ]) {
+      const options = await loadCompilerOptions(
+        createFakeAuditContext({
+          fileContents: {
+            'tsconfig.json': JSON.stringify(config),
+            'base.json': JSON.stringify({ compilerOptions: { verbatimModuleSyntax: true } }),
+          },
+        }),
+      );
+      expect(options.isVerbatimModuleSyntax, JSON.stringify(config)).toBe(
+        JSON.stringify(config).includes('./base'),
+      );
+    }
+  });
+
+  it('maps an alias from a monorepo root config back to a project-relative file', async () => {
+    const context = createFakeAuditContext({
+      projectRoot: '/repo/apps/web',
+      fileContents: {
+        'tsconfig.json': JSON.stringify({ extends: '../../tsconfig.base.json' }),
+        '../../tsconfig.base.json': JSON.stringify({
+          compilerOptions: { baseUrl: '.', paths: { '@web/*': ['apps/web/src/*'] } },
+        }),
+        'src/value.ts': '',
+      },
+    });
+    const options = await loadCompilerOptions(context);
+    const knownFiles = new Set(['src/value.ts']);
+    expect(resolveSpecifier('src/a.ts', '@web/value', knownFiles, options.pathAliases)).toBe(
+      'src/value.ts',
+    );
+    expect(
+      resolveSpecifier('src/a.ts', 'apps/web/src/value', knownFiles, options.pathAliases),
+    ).toBe('src/value.ts');
+  });
+
+  it('fingerprints every config file of the extends chain', async () => {
+    const fingerprint = (base: string): Promise<string> =>
+      compilerConfigFingerprint(
+        createFakeAuditContext({
+          fileContents: {
+            'tsconfig.json': JSON.stringify({ extends: '../tsconfig.base.json' }),
+            '../tsconfig.base.json': base,
+          },
+        }),
+      );
+    expect(await fingerprint('{}')).not.toBe(await fingerprint('{"compilerOptions":{}}'));
   });
 });

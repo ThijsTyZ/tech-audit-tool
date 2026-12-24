@@ -609,7 +609,9 @@ import { loadConfig } from '../lib/config';
 import { formatPrice } from '@/lib/format';
 import type { Settings } from '../lib/types';
 import { saveOrder } from '../app/actions';
-export function Panel() { return <span>{loadConfig()}{formatPrice(1)}</span>; }
+export function Panel() {
+  return <form action={saveOrder}>{loadConfig()}{formatPrice(1)}</form>;
+}
 `;
   const projectFiles: Readonly<Record<string, string>> = {
     'tsconfig.json': JSON.stringify({
@@ -628,8 +630,12 @@ export function formatPrice(value: number) { return currency + value; }
       "import { readFileSync } from 'node:fs';\nexport type Settings = ReturnType<typeof readFileSync>;\n",
     'app/actions.ts': `'use server';
 import { readFileSync } from 'node:fs';
-export async function saveOrder() { return readFileSync('orders'); }
+import { storeOrder } from '../lib/orderStore';
+export async function saveOrder() { return storeOrder(readFileSync('orders')); }
 `,
+    // Only a Server Action imports it: the "use server" cutoff keeps it out of the client bundle.
+    'lib/orderStore.ts':
+      'export function storeOrder(order: unknown) { return [order, process.env.ORDER_SECRET]; }\n',
     'app/shop/page.tsx': `import { loadConfig } from '../../lib/config';
 export default async function Shop() { await fetch('https://shop.example'); return loadConfig(); }
 `,
@@ -912,5 +918,116 @@ describe('NextjsPatternsAspect client reachability second review follow-ups', ()
       'tsconfig.json': JSON.stringify({ compilerOptions: { verbatimModuleSyntax: true } }),
     });
     expect(verbatim.issues.map((issue) => issue.filePath)).toEqual(['lib/auth.ts']);
+  });
+});
+
+describe('NextjsPatternsAspect client reachability third review follow-ups', () => {
+  const issuesOf = (
+    result: AspectResult,
+  ): ReadonlyArray<{ filePath: string | undefined; message: string }> =>
+    result.issues.map(({ filePath, message }) => ({ filePath, message }));
+  const secretValue = 'export const value = process.env.SECRET;\n';
+
+  it('finds a "use client" bridge the scan leaves out when only a page imports it', async () => {
+    const result = await run({
+      'app/page.tsx':
+        "import { Bridge } from '../src/config/bridge';\nexport default function Page() { return <Bridge />; }\n",
+      'src/config/bridge.tsx':
+        "'use client';\nimport { value } from '../../lib/value';\nexport const Bridge = () => <span>{value}</span>;\n",
+      'lib/value.ts': secretValue,
+    });
+    expect(issuesOf(result)).toEqual([
+      {
+        filePath: 'lib/value.ts',
+        message:
+          'Module imported into the client bundle by src/config/bridge.tsx reads process.env.SECRET, which is undefined in the browser',
+      },
+    ]);
+  });
+
+  it('treats a Server Action module only a client component reaches as a server root', async () => {
+    const result = await run({
+      'components/Form.tsx':
+        "'use client';\nimport { save } from '../src/config/actions';\nimport { load } from '../app/lib/load';\nexport const Form = () => <form action={save}>{String(load)}</form>;\n",
+      'src/config/actions.ts':
+        "'use server';\nimport { load } from '../../app/lib/load';\nexport async function save() { return load(); }\n",
+      'app/lib/load.ts': "export function load() { return fetch('https://api.example'); }\n",
+    });
+    expect(issuesOf(result)).toEqual([
+      { filePath: 'app/lib/load.ts', message: 'fetch() on the server has no caching strategy' },
+    ]);
+  });
+
+  it('does not count intrinsic JSX tags or attribute names as uses of an import', async () => {
+    const helper =
+      "import 'server-only';\nexport type input = string;\nexport type label = string;\nexport const Field = () => null;\n";
+    const usesOnlyTags = await run({
+      'components/Form.tsx':
+        "'use client';\nimport { input, label } from '../lib/field';\nexport const Form = (props: { value: input }) => <input label={props.value} />;\n",
+      'lib/field.ts': helper,
+    });
+    expect(usesOnlyTags.issues).toEqual([]);
+    const usesComponent = await run({
+      'components/Form.tsx':
+        "'use client';\nimport { Field } from '../lib/field';\nexport const Form = () => <Field />;\n",
+      'lib/field.ts': helper,
+    });
+    expect(usesComponent.issues.map((issue) => issue.filePath)).toEqual(['lib/field.ts']);
+    const usesMemberTag = await run({
+      'components/Form.tsx':
+        "'use client';\nimport * as fields from '../lib/field';\nexport const Form = () => <fields.Field />;\n",
+      'lib/field.ts': helper,
+    });
+    expect(usesMemberTag.issues.map((issue) => issue.filePath)).toEqual(['lib/field.ts']);
+  });
+
+  it('honours enum, hoisted var and computed-name scoping when deciding import elision', async () => {
+    const helper = "import 'server-only';\nexport type Status = string;\nexport const key = 'k';\n";
+    const component = (body: string, imports: string): string =>
+      `'use client';\nimport { ${imports} } from '../lib/status';\n${body}\nexport const View = () => null;\n`;
+    const shadowedByEnum = await run({
+      'components/View.tsx': component(
+        'export function local(): number { enum Status { Ready } return Status.Ready; }',
+        'Status',
+      ),
+      'lib/status.ts': helper,
+    });
+    expect(shadowedByEnum.issues).toEqual([]);
+    const shadowedByVariable = await run({
+      'components/View.tsx': component(
+        'export function local(): unknown { if (Math.random()) { var Status = 1; } return Status; }',
+        'Status',
+      ),
+      'lib/status.ts': helper,
+    });
+    expect(shadowedByVariable.issues).toEqual([]);
+    const computedName = await run({
+      'components/View.tsx': component(
+        'export const handlers = { [key](key: string): string { return key; } };',
+        'key',
+      ),
+      'lib/status.ts': helper,
+    });
+    expect(computedName.issues.map((issue) => issue.filePath)).toEqual(['lib/status.ts']);
+  });
+
+  it('resolves an alias a monorepo root config defines back into the project', async () => {
+    const result = await aspect.run(
+      createFakeAuditContext({
+        fileContents: {
+          'package.json': nextPackageJson,
+          'tsconfig.json': JSON.stringify({ extends: '../../tsconfig.base.json' }),
+          '../../tsconfig.base.json': JSON.stringify({
+            compilerOptions: { baseUrl: '.', paths: { '@web/*': ['apps/web/src/*'] } },
+          }),
+          'components/Widget.tsx':
+            "'use client';\nimport { value } from '@web/value';\nexport const Widget = () => value;\n",
+          'src/value.ts': secretValue,
+        },
+        files: ['package.json', 'tsconfig.json', 'components/Widget.tsx', 'src/value.ts'],
+        projectRoot: '/repo/apps/web',
+      }),
+    );
+    expect(result.issues.map((issue) => issue.filePath)).toEqual(['src/value.ts']);
   });
 });

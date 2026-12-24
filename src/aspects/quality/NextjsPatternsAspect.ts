@@ -16,6 +16,7 @@ import {
   nextConfigEnvironmentKeys,
 } from './nextjsPatternRules';
 import {
+  type AspectCacheInput,
   type AspectId,
   type AspectResult,
   type AuditAspect,
@@ -255,51 +256,6 @@ async function createImportGraph(
   };
 }
 
-/** What a walk does with a module it reaches: pass through it, stop, or restart from it. */
-type WalkStep = 'enter' | 'stop' | 'new-root';
-
-/** The client bundle stops at Server Actions and restarts at each nested `"use client"`. */
-function clientWalkStep(facts: ModuleImportFacts): WalkStep {
-  if (facts.directives.includes('use server')) return 'stop';
-  return facts.directives.includes('use client') ? 'new-root' : 'enter';
-}
-
-/** The server side stops at client components; Server Action modules run on the server. */
-function serverWalkStep(facts: ModuleImportFacts): WalkStep {
-  return facts.directives.includes('use client') ? 'stop' : 'enter';
-}
-
-/**
- * Walks run-time imports from the given roots, mapping each module entered to the root it was
- * first reached from. Roots, including the ones a `new-root` step adds, are not in the result.
- */
-async function walkImports(
-  graph: ImportGraph,
-  roots: ReadonlyArray<string>,
-  stepFor: (facts: ModuleImportFacts) => WalkStep,
-): Promise<ReadonlyMap<string, string>> {
-  const rootByModule = new Map<string, string>();
-  const rootSet = new Set(roots);
-  const queue = roots.map((root) => ({ modulePath: root, root }));
-  // A for-of over the array also visits the items pushed while it runs.
-  for (const item of queue) {
-    const facts = await graph.factsOf(item.modulePath);
-    for (const specifier of facts.runtimeSpecifiers) {
-      const target = graph.resolve(item.modulePath, specifier);
-      if (target === undefined || rootSet.has(target) || rootByModule.has(target)) continue;
-      const step = stepFor(await graph.factsOf(target));
-      if (step === 'new-root') {
-        rootSet.add(target);
-        queue.push({ modulePath: target, root: target });
-      } else if (step === 'enter') {
-        rootByModule.set(target, item.root);
-        queue.push({ modulePath: target, root: item.root });
-      }
-    }
-  }
-  return rootByModule;
-}
-
 /** Where the modules a `"use client"` module pulls in also run. */
 interface ModuleReach {
   /** Each module in the client bundle (without a directive of its own) and its client entry. */
@@ -308,12 +264,75 @@ interface ModuleReach {
   readonly serverModules: ReadonlySet<string>;
 }
 
+/** A module a walk reached, the side it runs on and the root it runs under there. */
+interface WalkItem {
+  readonly modulePath: string;
+  readonly side: 'client' | 'server';
+  readonly root: string;
+}
+
 /**
- * Maps the client bundle and the server side of the App Router. Client entries are the
- * scanned modules that declare `"use client"`, plus each `"use client"` module the client walk
- * reaches through a module the scan leaves out; server entries are the App Router special files
- * without `"use client"` and the Server Action modules. The walks cover the whole project, since
- * in PR mode a changed helper is often imported by an unchanged component.
+ * Where an import from a reached module leads: a `"use client"` module starts a client bundle
+ * of its own and a `"use server"` module runs on the server, whoever imports it; any other
+ * module runs where its importer runs.
+ */
+function nextWalkItem(target: string, facts: ModuleImportFacts, from: WalkItem): WalkItem {
+  if (facts.directives.includes('use client')) {
+    return { modulePath: target, side: 'client', root: target };
+  }
+  if (facts.directives.includes('use server')) {
+    return { modulePath: target, side: 'server', root: target };
+  }
+  return { modulePath: target, side: from.side, root: from.root };
+}
+
+/**
+ * Walks run-time imports from the client and server roots together, so that a boundary only
+ * one side reaches (a `"use client"` bridge a page imports, a Server Action module a client
+ * component imports) becomes a root of the other side, even when the scan leaves it out.
+ */
+async function walkModuleReach(
+  graph: ImportGraph,
+  clientRoots: ReadonlyArray<string>,
+  serverRoots: ReadonlyArray<string>,
+): Promise<ModuleReach> {
+  const clientRootSet = new Set(clientRoots);
+  const clientEntries = new Map<string, string>();
+  const serverModules = new Set(serverRoots);
+  const isVisited = (item: WalkItem): boolean =>
+    item.side === 'server'
+      ? serverModules.has(item.modulePath)
+      : clientRootSet.has(item.modulePath) || clientEntries.has(item.modulePath);
+  const queue: Array<WalkItem> = [
+    ...clientRoots.map((root): WalkItem => ({ modulePath: root, side: 'client', root })),
+    ...serverRoots.map((root): WalkItem => ({ modulePath: root, side: 'server', root })),
+  ];
+  // A for-of over the array also visits the items pushed while it runs.
+  for (const item of queue) {
+    const facts = await graph.factsOf(item.modulePath);
+    for (const specifier of facts.runtimeSpecifiers) {
+      const target = graph.resolve(item.modulePath, specifier);
+      if (target === undefined) continue;
+      const next = nextWalkItem(target, await graph.factsOf(target), item);
+      if (isVisited(next)) continue;
+      if (next.side === 'server') {
+        serverModules.add(target);
+      } else if (next.root === target) {
+        clientRootSet.add(target);
+      } else {
+        clientEntries.set(target, next.root);
+      }
+      queue.push(next);
+    }
+  }
+  return { clientEntries, serverModules };
+}
+
+/**
+ * Maps the client bundle and the server side of the App Router. The walk starts at the scanned
+ * modules: those that declare `"use client"` start the client side, and the App Router special
+ * files and Server Action modules the server side. The walks cover the whole project, since in
+ * PR mode a changed helper is often imported by an unchanged component.
  */
 async function findModuleReach(
   graph: ImportGraph,
@@ -334,13 +353,7 @@ async function findModuleReach(
       serverRoots.push(relativePath);
     }
   }
-  if (clientRoots.length === 0) return { clientEntries: new Map(), serverModules: new Set() };
-
-  const serverReached = await walkImports(graph, serverRoots, serverWalkStep);
-  return {
-    clientEntries: await walkImports(graph, clientRoots, clientWalkStep),
-    serverModules: new Set([...serverRoots, ...serverReached.keys()]),
-  };
+  return walkModuleReach(graph, clientRoots, serverRoots);
 }
 
 /** The variables `next.config` exposes to the browser through `env`. */
@@ -423,6 +436,8 @@ function densityScore(issues: ReadonlyArray<AuditIssue>, fileCount: number): num
  */
 export class NextjsPatternsAspect implements AuditAspect {
   public readonly id = 'nextjs-patterns' as AspectId;
+  /** Path aliases come from the tsconfig chain, which may extend a config outside the project. */
+  public readonly cacheInputs: ReadonlyArray<AspectCacheInput> = ['compiler-config'];
   public readonly name = 'Next.js Patterns';
 
   public async run(context: AuditContext): Promise<AspectResult> {

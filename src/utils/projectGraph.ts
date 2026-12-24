@@ -52,6 +52,12 @@ export interface PathAliasConfig {
    * `lib/value` against it when no `paths` pattern resolves it.
    */
   readonly bareSpecifierBase?: string;
+  /**
+   * The project root as an absolute POSIX path, when a base lies above it (a config the project
+   * `extends` from a monorepo root): a target that leads back into the project is mapped to
+   * its project-relative path through it.
+   */
+  readonly projectRoot?: string;
 }
 
 /** The effective compiler options of the project's `tsconfig.json` or `jsconfig.json`. */
@@ -62,12 +68,44 @@ export interface EffectiveCompilerOptions {
 }
 
 interface TsconfigShape {
-  readonly extends?: string | ReadonlyArray<string>;
-  readonly compilerOptions?: {
-    readonly baseUrl?: string;
-    readonly paths?: Readonly<Record<string, ReadonlyArray<string>>>;
-    // eslint-disable-next-line @typescript-eslint/naming-convention -- tsconfig compiler option
-    readonly verbatimModuleSyntax?: boolean;
+  readonly extends: ReadonlyArray<string>;
+  readonly baseUrl?: string;
+  readonly paths?: ReadonlyMap<string, ReadonlyArray<string>>;
+  readonly isVerbatimModuleSyntax?: boolean;
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function stringEntries(value: unknown): ReadonlyArray<string> {
+  if (typeof value === 'string') return [value];
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === 'string')
+    : [];
+}
+
+/**
+ * The parts of a parsed config file the resolver uses, keeping only well-formed values: a
+ * hand-written config may hold anything, such as `extends: 42`.
+ */
+function toTsconfigShape(parsed: unknown): TsconfigShape {
+  if (!isRecord(parsed)) return { extends: [] };
+  const options = isRecord(parsed['compilerOptions']) ? parsed['compilerOptions'] : {};
+  const { baseUrl, paths, verbatimModuleSyntax } = options;
+  return {
+    extends: stringEntries(parsed['extends']),
+    ...(typeof baseUrl === 'string' ? { baseUrl } : {}),
+    ...(isRecord(paths)
+      ? {
+          paths: new Map(
+            Object.entries(paths).map(([pattern, targets]) => [pattern, stringEntries(targets)]),
+          ),
+        }
+      : {}),
+    ...(typeof verbatimModuleSyntax === 'boolean'
+      ? { isVerbatimModuleSyntax: verbatimModuleSyntax }
+      : {}),
   };
 }
 
@@ -83,55 +121,74 @@ interface ResolvedOptions {
 /** How deep an `extends` chain is followed before giving up on a cycle or a long chain. */
 const maximumExtendsDepth = 5;
 
-function extendsTargets(config: TsconfigShape): ReadonlyArray<string> {
-  if (config.extends === undefined) return [];
-  return typeof config.extends === 'string' ? [config.extends] : config.extends;
+/** One config file read along an `extends` chain, as text. */
+interface ReadConfigFile {
+  readonly configPath: string;
+  readonly text: string;
 }
 
 /**
  * Reads one config file and the local configs it `extends` (relative specifiers only; a
  * package such as `@tsconfig/next` is not in the project). Later configs override earlier
- * ones and the file itself overrides what it extends, as TypeScript does.
+ * ones and the file itself overrides what it extends, as TypeScript does. Each file read is
+ * appended to `readFiles`.
  */
 async function readConfigChain(
   context: AuditContext,
   configPath: string,
   depth: number,
+  readFiles: Array<ReadConfigFile>,
 ): Promise<ResolvedOptions | undefined> {
   if (depth > maximumExtendsDepth) return undefined;
   let config: TsconfigShape;
   try {
-    config = JSON5.parse<TsconfigShape>(await context.readFile(configPath));
+    const text = await context.readFile(configPath);
+    readFiles.push({ configPath, text });
+    config = toTsconfigShape(JSON5.parse<unknown>(text));
   } catch {
     return undefined;
   }
 
   const directory = path.posix.dirname(configPath);
   let inherited: ResolvedOptions = {};
-  for (const target of extendsTargets(config)) {
+  for (const target of config.extends) {
     if (!target.startsWith('.')) continue;
     const targetPath = path.posix.join(directory, target);
     const parent = await readConfigChain(
       context,
       targetPath.endsWith('.json') ? targetPath : `${targetPath}.json`,
       depth + 1,
+      readFiles,
     );
     if (parent !== undefined) inherited = { ...inherited, ...parent };
   }
 
-  const options = config.compilerOptions ?? {};
   return {
     ...inherited,
-    ...(options.baseUrl === undefined
+    ...(config.baseUrl === undefined
       ? {}
-      : { baseUrl: path.posix.normalize(path.posix.join(directory, options.baseUrl)) }),
-    ...(options.paths === undefined
+      : { baseUrl: path.posix.normalize(path.posix.join(directory, config.baseUrl)) }),
+    ...(config.paths === undefined ? {} : { paths: config.paths, pathsDirectory: directory }),
+    ...(config.isVerbatimModuleSyntax === undefined
       ? {}
-      : { paths: new Map(Object.entries(options.paths)), pathsDirectory: directory }),
-    ...(options.verbatimModuleSyntax === undefined
-      ? {}
-      : { isVerbatimModuleSyntax: options.verbatimModuleSyntax }),
+      : { isVerbatimModuleSyntax: config.isVerbatimModuleSyntax }),
   };
+}
+
+function toPosixPath(filePath: string): string {
+  return filePath.replaceAll('\\', '/');
+}
+
+/** The effective options of `tsconfig.json`, else `jsconfig.json`, and every file read. */
+async function readProjectConfig(context: AuditContext): Promise<{
+  readonly resolved: ResolvedOptions | undefined;
+  readonly readFiles: ReadonlyArray<ReadConfigFile>;
+}> {
+  const readFiles: Array<ReadConfigFile> = [];
+  const resolved =
+    (await readConfigChain(context, 'tsconfig.json', 0, readFiles)) ??
+    (await readConfigChain(context, 'jsconfig.json', 0, readFiles));
+  return { resolved, readFiles };
 }
 
 /**
@@ -141,21 +198,44 @@ async function readConfigChain(
 export async function loadCompilerOptions(
   context: AuditContext,
 ): Promise<EffectiveCompilerOptions> {
-  const resolved =
-    (await readConfigChain(context, 'tsconfig.json', 0)) ??
-    (await readConfigChain(context, 'jsconfig.json', 0));
+  const { resolved } = await readProjectConfig(context);
   const isVerbatimModuleSyntax = resolved?.isVerbatimModuleSyntax === true;
   if (resolved?.paths === undefined && resolved?.baseUrl === undefined) {
     return { isVerbatimModuleSyntax };
   }
+  const baseUrl = resolved.baseUrl ?? resolved.pathsDirectory ?? '.';
+  const isAboveProject = [baseUrl, resolved.pathsDirectory ?? '.'].some((base) =>
+    base.startsWith('..'),
+  );
   return {
     isVerbatimModuleSyntax,
     pathAliases: {
-      baseUrl: resolved.baseUrl ?? resolved.pathsDirectory ?? '.',
+      baseUrl,
       paths: resolved.paths ?? new Map(),
       ...(resolved.baseUrl === undefined ? {} : { bareSpecifierBase: resolved.baseUrl }),
+      ...(isAboveProject ? { projectRoot: toPosixPath(context.projectRoot) } : {}),
     },
   };
+}
+
+/**
+ * The text of every config file the compiler options are read from, `extends` chain included,
+ * for the result cache: a parent config above a monorepo project is not among the hashed
+ * project files, yet changes its aliases.
+ */
+export async function compilerConfigFingerprint(context: AuditContext): Promise<string> {
+  const { readFiles } = await readProjectConfig(context);
+  return readFiles.map(({ configPath, text }) => `${configPath}\0${text}`).join('\0');
+}
+
+/**
+ * A resolved base path as a project-relative path: one that leaves the project through a base
+ * above it (`../../apps/web/src/x` from the monorepo root) is mapped back into the project.
+ */
+function toProjectRelativeBase(basePath: string, aliasConfig: PathAliasConfig): string {
+  if (aliasConfig.projectRoot === undefined || !basePath.startsWith('..')) return basePath;
+  const absolute = path.posix.resolve(aliasConfig.projectRoot, basePath);
+  return path.posix.relative(aliasConfig.projectRoot, absolute);
 }
 
 /** Reads the `baseUrl`/`paths` (if any) that resolve path-alias imports; see `loadCompilerOptions`. */
@@ -238,12 +318,12 @@ function resolveAliasImport(
   for (const target of match?.targets ?? []) {
     const resolvedTarget = target.replace('*', match?.matched ?? '');
     const basePath = path.posix.normalize(path.posix.join(aliasConfig.baseUrl, resolvedTarget));
-    const resolved = resolveCandidatePath(basePath, knownFiles);
+    const resolved = resolveCandidatePath(toProjectRelativeBase(basePath, aliasConfig), knownFiles);
     if (resolved !== undefined) return resolved;
   }
   if (aliasConfig.bareSpecifierBase === undefined) return undefined;
   const basePath = path.posix.normalize(path.posix.join(aliasConfig.bareSpecifierBase, specifier));
-  return resolveCandidatePath(basePath, knownFiles);
+  return resolveCandidatePath(toProjectRelativeBase(basePath, aliasConfig), knownFiles);
 }
 
 function extractNamedImports(importDeclaration: ImportDeclaration): ReadonlyArray<string> {
