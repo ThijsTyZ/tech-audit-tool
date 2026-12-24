@@ -3,7 +3,9 @@ import { describe, it, expect } from 'vitest';
 import {
   extractAddedLines,
   extractChangedLineRangesByFile,
+  extractHunksByFile,
   parseDiffFileChanges,
+  revertHunks,
 } from './unifiedDiff';
 
 describe('extractAddedLines', () => {
@@ -271,5 +273,57 @@ describe('parseDiffFileChanges', () => {
 
   it('should return an empty list for empty diff text', () => {
     expect(parseDiffFileChanges('')).toEqual([]);
+  });
+});
+
+describe('extractHunksByFile and revertHunks', () => {
+  const current = ['one', 'TWO', 'three', 'four', 'five', 'added'].join('\n');
+  const diff = [
+    'diff --git a/src/a.ts b/src/a.ts',
+    '--- a/src/a.ts',
+    '+++ b/src/a.ts',
+    '@@ -1,3 +1,3 @@',
+    ' one',
+    '-two',
+    '+TWO',
+    ' three',
+    '@@ -5,1 +5,2 @@',
+    ' five',
+    '+added',
+    String.raw`\ No newline at end of file`,
+    'diff --git a/src/gone.ts b/src/gone.ts',
+    '--- a/src/gone.ts',
+    '+++ /dev/null',
+    '@@ -1 +0,0 @@',
+    '-removed',
+    '',
+  ].join('\n');
+
+  it('groups hunks per new-tree path and skips deleted files', () => {
+    const hunks = extractHunksByFile(diff);
+    expect([...hunks.keys()]).toEqual(['src/a.ts']);
+    expect(hunks.get('src/a.ts')).toEqual([
+      { newStart: 1, lines: [' one', '-two', '+TWO', ' three'] },
+      { newStart: 5, lines: [' five', '+added'] },
+    ]);
+  });
+
+  it('rebuilds the previous version of a file', () => {
+    const hunks = extractHunksByFile(diff).get('src/a.ts') ?? [];
+    expect(revertHunks(current, hunks)).toBe(['one', 'two', 'three', 'four', 'five'].join('\n'));
+  });
+
+  it('restores deleted lines after the line a deletion-only hunk names', () => {
+    const header = ['diff --git a/d.ts b/d.ts', '--- a/d.ts', '+++ b/d.ts'];
+    const middle = extractHunksByFile([...header, '@@ -2 +1,0 @@', '-B'].join('\n')).get('d.ts');
+    expect(revertHunks('A\nC', middle ?? [])).toBe('A\nB\nC');
+    const top = extractHunksByFile([...header, '@@ -1 +0,0 @@', '-A'].join('\n')).get('d.ts');
+    expect(revertHunks('B\nC', top ?? [])).toBe('A\nB\nC');
+  });
+
+  it('rebuilds an empty previous version for an added file', () => {
+    const added = ['diff --git a/n.ts b/n.ts', '--- /dev/null', '+++ b/n.ts', '@@ -0,0 +1,2 @@'];
+    const hunks = extractHunksByFile([...added, '+a', '+b'].join('\n')).get('n.ts') ?? [];
+    expect(revertHunks('a\nb', hunks)).toBe('');
   });
 });
