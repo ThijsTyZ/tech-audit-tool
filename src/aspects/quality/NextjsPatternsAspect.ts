@@ -49,6 +49,12 @@ const severityPenalties: Readonly<Record<AuditIssue['severity'], number>> = {
 };
 
 const sourceExtensions: ReadonlyArray<string> = ['.ts', '.tsx', '.js', '.jsx', '.mjs'];
+/**
+ * Also reported, but only when a client component pulls them in: a CommonJS helper is never a
+ * Next.js entry, yet one in the client bundle runs in the browser.
+ */
+const reachedOnlyExtensions: ReadonlyArray<string> = ['.cjs'];
+const reportedExtensions: ReadonlyArray<string> = [...sourceExtensions, ...reachedOnlyExtensions];
 
 const nextConfigFiles: ReadonlyArray<string> = [
   'next.config.js',
@@ -166,11 +172,12 @@ function isScannedFile(
   context: AuditContext,
   ignoreFilter: GitignoreFilter,
   file: string,
+  extensions: ReadonlyArray<string> = sourceExtensions,
 ): boolean {
   const relativePath = toRelativePosixPath(file, context.projectRoot);
   return (
     !ignoreFilter.ignores(relativePath) &&
-    sourceExtensions.some((extension) => file.endsWith(extension)) &&
+    extensions.some((extension) => file.endsWith(extension)) &&
     fileFilters.isSourceFile(file, routeSegmentDirectories) &&
     (isRouterPath(relativePath) || fileFilters.isSourceFile(file))
   );
@@ -466,21 +473,26 @@ export class NextjsPatternsAspect implements AuditAspect {
         .map((file) => toRelative(file)),
     );
     const changedFiles = context.isPullRequestMode ? await context.getChangedFiles() : undefined;
-    const files =
-      changedFiles === undefined
-        ? projectPaths
-        : changedFiles
-            .filter((file) => isScannedFile(context, ignoreFilter, file))
-            .map((file) => toRelative(file));
+    const candidates = (changedFiles ?? context.files)
+      .filter((file) => isScannedFile(context, ignoreFilter, file, reportedExtensions))
+      .map((file) => toRelative(file));
     // A full audit scans the whole inventory, so retaining its text would pin every source file
     // for the run; it rereads each file for the scan instead. A PR keeps only its changed files.
-    const read = createProjectReader(context, new Set(changedFiles === undefined ? [] : files));
+    const read = createProjectReader(
+      context,
+      new Set(changedFiles === undefined ? [] : candidates),
+    );
     const graph = await createImportGraph(context, traversablePaths, read);
     // With nothing to report on (a docs-only PR), mapping the project's imports is wasted work.
     const { clientEntries, serverModules } =
-      files.length === 0
+      candidates.length === 0
         ? { clientEntries: new Map<string, string>(), serverModules: new Set<string>() }
         : await findModuleReach(graph, projectPaths, read);
+    const files = candidates.filter(
+      (relativePath) =>
+        !reachedOnlyExtensions.some((extension) => relativePath.endsWith(extension)) ||
+        clientEntries.has(relativePath),
+    );
     const exposedEnvironmentVariables = await readExposedEnvironmentVariables(context);
     const inspectLayout = createLayoutInspector(context);
     const fileChanges = context.isPullRequestMode
