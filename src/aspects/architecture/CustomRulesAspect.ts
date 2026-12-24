@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  type AspectCacheInput,
   type AspectId,
   type AspectResult,
   type AuditAspect,
@@ -505,6 +506,8 @@ function describeOutcome(
  */
 export class CustomRulesAspect implements AuditAspect {
   public readonly id = 'custom-rules' as AspectId;
+  /** Path aliases come from the tsconfig chain, which may extend a config outside the project. */
+  public readonly cacheInputs: ReadonlyArray<AspectCacheInput> = ['compiler-config'];
   public readonly name = 'Custom Rules';
   /**
    * `requiredFile` rules look at files outside `context.files` (build output, gitignored

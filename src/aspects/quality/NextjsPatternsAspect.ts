@@ -7,12 +7,16 @@ import {
   enclosingLayoutPaths,
   exportsGenerateMetadata,
   exportsSegmentCachingConfig,
+  isAppRouterEntryFile,
   isRouterPath,
+  type ModuleImportFacts,
+  moduleImportFacts,
   type NextjsAnalysisOptions,
   type NextjsFinding,
   nextConfigEnvironmentKeys,
 } from './nextjsPatternRules';
 import {
+  type AspectCacheInput,
   type AspectId,
   type AspectResult,
   type AuditAspect,
@@ -22,11 +26,12 @@ import {
 import {
   createGitignoreFilter,
   fileFilters,
-  filterSourceFiles,
+  type GitignoreFilter,
   ignoredDirectories,
   toRelativePosixPath,
 } from '../../utils/fileFilters';
 import { getAllDependencyNames, readPackageJson } from '../../utils/packageDependencies';
+import { graphExtensions, loadCompilerOptions, resolveSpecifier } from '../../utils/projectGraph';
 import {
   type DiffHunk,
   extractChangedLineRangesByFile,
@@ -44,6 +49,12 @@ const severityPenalties: Readonly<Record<AuditIssue['severity'], number>> = {
 };
 
 const sourceExtensions: ReadonlyArray<string> = ['.ts', '.tsx', '.js', '.jsx', '.mjs'];
+/**
+ * Also reported, but only when a client component pulls them in: a CommonJS helper is never a
+ * Next.js entry, yet one in the client bundle runs in the browser.
+ */
+const reachedOnlyExtensions: ReadonlyArray<string> = ['.cjs'];
+const reportedExtensions: ReadonlyArray<string> = [...sourceExtensions, ...reachedOnlyExtensions];
 
 const nextConfigFiles: ReadonlyArray<string> = [
   'next.config.js',
@@ -156,20 +167,202 @@ function markClientBoundaryIntroduced(
   );
 }
 
-/** The source files to scan, keeping route segments that share a name with tooling folders. */
-async function selectFiles(context: AuditContext): Promise<ReadonlyArray<string>> {
-  const ignoreFilter = await createGitignoreFilter(context);
-  const files = await filterSourceFiles(
-    context,
-    ignoreFilter,
-    sourceExtensions,
-    routeSegmentDirectories,
+/** Whether a file is a source file the aspect reads, keeping route segments named like tooling. */
+function isScannedFile(
+  context: AuditContext,
+  ignoreFilter: GitignoreFilter,
+  file: string,
+  extensions: ReadonlyArray<string> = sourceExtensions,
+): boolean {
+  const relativePath = toRelativePosixPath(file, context.projectRoot);
+  return (
+    !ignoreFilter.ignores(relativePath) &&
+    extensions.some((extension) => file.endsWith(extension)) &&
+    fileFilters.isSourceFile(file, routeSegmentDirectories) &&
+    (isRouterPath(relativePath) || fileFilters.isSourceFile(file))
   );
-  return files.filter(
-    (file) =>
-      isRouterPath(toRelativePosixPath(file, context.projectRoot)) ||
-      fileFilters.isSourceFile(file),
+}
+
+/**
+ * Whether the reachability walk may pass through a file: any project JavaScript or TypeScript
+ * module that is not ignored, including the tooling folders (`config/`, `scripts/`, ...) the
+ * scan leaves out, since an import chain from a client component may cross them.
+ */
+function isTraversableFile(
+  context: AuditContext,
+  ignoreFilter: GitignoreFilter,
+  file: string,
+): boolean {
+  const relativePath = toRelativePosixPath(file, context.projectRoot);
+  return (
+    !ignoreFilter.ignores(relativePath) &&
+    graphExtensions.some((extension) => file.endsWith(extension)) &&
+    !relativePath.split('/').includes('node_modules')
   );
+}
+
+/**
+ * Reads project files by project-relative path, whichever form (relative or absolute) a caller
+ * holds. Contents are kept only for the files the scan reports on; the rest of the project is
+ * read once for the reachability walk and kept only as compact import facts.
+ */
+function createProjectReader(
+  context: AuditContext,
+  retainedPaths: ReadonlySet<string>,
+): (relativePath: string) => Promise<string | undefined> {
+  const retained = new Map<string, Promise<string | undefined>>();
+  const read = async (relativePath: string): Promise<string | undefined> => {
+    try {
+      return await context.readFile(relativePath);
+    } catch {
+      return undefined;
+    }
+  };
+  return (relativePath) => {
+    if (!retainedPaths.has(relativePath)) return read(relativePath);
+    let content = retained.get(relativePath);
+    if (content === undefined) {
+      content = read(relativePath);
+      retained.set(relativePath, content);
+    }
+    return content;
+  };
+}
+
+type ProjectReader = ReturnType<typeof createProjectReader>;
+
+/** The project's import graph as the reachability walks need it, built lazily per module. */
+interface ImportGraph {
+  /** The facts of a module; pass `content` when it was already read, to skip a second read. */
+  readonly factsOf: (relativePath: string, content?: string) => Promise<ModuleImportFacts>;
+  readonly resolve: (fromPath: string, specifier: string) => string | undefined;
+  /** `verbatimModuleSyntax` from the effective tsconfig: imports are kept as written. */
+  readonly isVerbatimModuleSyntax: boolean;
+}
+
+async function createImportGraph(
+  context: AuditContext,
+  traversablePaths: ReadonlySet<string>,
+  read: ProjectReader,
+): Promise<ImportGraph> {
+  const compilerOptions = await loadCompilerOptions(context);
+  const factsByPath = new Map<string, ModuleImportFacts>();
+  return {
+    factsOf: async (relativePath: string, knownContent?: string): Promise<ModuleImportFacts> => {
+      let facts = factsByPath.get(relativePath);
+      if (facts === undefined) {
+        const content = knownContent ?? (await read(relativePath)) ?? '';
+        facts = moduleImportFacts(relativePath, content, compilerOptions.isVerbatimModuleSyntax);
+        factsByPath.set(relativePath, facts);
+      }
+      return facts;
+    },
+    resolve: (fromPath, specifier) =>
+      resolveSpecifier(fromPath, specifier, traversablePaths, compilerOptions.pathAliases),
+    isVerbatimModuleSyntax: compilerOptions.isVerbatimModuleSyntax,
+  };
+}
+
+/** Where the modules a `"use client"` module pulls in also run. */
+interface ModuleReach {
+  /** Each module in the client bundle (without a directive of its own) and its client entry. */
+  readonly clientEntries: ReadonlyMap<string, string>;
+  /** The `"use client"` modules the client bundles start from, scanned or reached. */
+  readonly clientRoots: ReadonlySet<string>;
+  /** Modules an App Router entry (page, layout, route handler, ...) reaches on the server. */
+  readonly serverModules: ReadonlySet<string>;
+}
+
+/** A module a walk reached, the side it runs on and the root it runs under there. */
+interface WalkItem {
+  readonly modulePath: string;
+  readonly side: 'client' | 'server';
+  readonly root: string;
+}
+
+/**
+ * Where an import from a reached module leads: a `"use client"` module starts a client bundle
+ * of its own and a `"use server"` module runs on the server, whoever imports it; any other
+ * module runs where its importer runs.
+ */
+function nextWalkItem(target: string, facts: ModuleImportFacts, from: WalkItem): WalkItem {
+  if (facts.directives.includes('use client')) {
+    return { modulePath: target, side: 'client', root: target };
+  }
+  if (facts.directives.includes('use server')) {
+    return { modulePath: target, side: 'server', root: target };
+  }
+  return { modulePath: target, side: from.side, root: from.root };
+}
+
+/**
+ * Walks run-time imports from the client and server roots together, so that a boundary only
+ * one side reaches (a `"use client"` bridge a page imports, a Server Action module a client
+ * component imports) becomes a root of the other side, even when the scan leaves it out.
+ */
+async function walkModuleReach(
+  graph: ImportGraph,
+  clientRoots: ReadonlyArray<string>,
+  serverRoots: ReadonlyArray<string>,
+): Promise<ModuleReach> {
+  const clientRootSet = new Set(clientRoots);
+  const clientEntries = new Map<string, string>();
+  const serverModules = new Set(serverRoots);
+  const isVisited = (item: WalkItem): boolean =>
+    item.side === 'server'
+      ? serverModules.has(item.modulePath)
+      : clientRootSet.has(item.modulePath) || clientEntries.has(item.modulePath);
+  const queue: Array<WalkItem> = [
+    ...clientRoots.map((root): WalkItem => ({ modulePath: root, side: 'client', root })),
+    ...serverRoots.map((root): WalkItem => ({ modulePath: root, side: 'server', root })),
+  ];
+  // A for-of over the array also visits the items pushed while it runs.
+  for (const item of queue) {
+    const facts = await graph.factsOf(item.modulePath);
+    for (const specifier of facts.runtimeSpecifiers) {
+      const target = graph.resolve(item.modulePath, specifier);
+      if (target === undefined) continue;
+      const next = nextWalkItem(target, await graph.factsOf(target), item);
+      if (isVisited(next)) continue;
+      if (next.side === 'server') {
+        serverModules.add(target);
+      } else if (next.root === target) {
+        clientRootSet.add(target);
+      } else {
+        clientEntries.set(target, next.root);
+      }
+      queue.push(next);
+    }
+  }
+  return { clientEntries, clientRoots: clientRootSet, serverModules };
+}
+
+/**
+ * Maps the client bundle and the server side of the App Router. The walk starts at the scanned
+ * modules: those that declare `"use client"` start the client side, and the App Router special
+ * files and Server Action modules the server side. The walks cover the whole project, since in
+ * PR mode a changed helper is often imported by an unchanged component.
+ */
+async function findModuleReach(
+  graph: ImportGraph,
+  entryCandidates: ReadonlyArray<string>,
+  read: ProjectReader,
+): Promise<ModuleReach> {
+  const clientRoots: Array<string> = [];
+  const serverRoots: Array<string> = [];
+  for (const relativePath of entryCandidates) {
+    // Every candidate is read once and kept as facts, so the walk never reads it again.
+    const content = await read(relativePath);
+    if (content === undefined) continue;
+    const isServerEntry = isAppRouterEntryFile(relativePath);
+    const { directives } = await graph.factsOf(relativePath, content);
+    if (directives.includes('use client')) {
+      clientRoots.push(relativePath);
+    } else if (isServerEntry || directives.includes('use server')) {
+      serverRoots.push(relativePath);
+    }
+  }
+  return walkModuleReach(graph, clientRoots, serverRoots);
 }
 
 /** The variables `next.config` exposes to the browser through `env`. */
@@ -252,8 +445,9 @@ function densityScore(issues: ReadonlyArray<AuditIssue>, fileCount: number): num
  */
 export class NextjsPatternsAspect implements AuditAspect {
   public readonly id = 'nextjs-patterns' as AspectId;
+  /** Path aliases come from the tsconfig chain, which may extend a config outside the project. */
+  public readonly cacheInputs: ReadonlyArray<AspectCacheInput> = ['compiler-config'];
   public readonly name = 'Next.js Patterns';
-  public readonly canBeSampled = true;
 
   public async run(context: AuditContext): Promise<AspectResult> {
     const packageJson = await readPackageJson(context);
@@ -270,7 +464,38 @@ export class NextjsPatternsAspect implements AuditAspect {
       };
     }
 
-    const files = await selectFiles(context);
+    const ignoreFilter = await createGitignoreFilter(context);
+    const toRelative = (file: string): string => toRelativePosixPath(file, context.projectRoot);
+    const projectPaths = context.files
+      .filter((file) => isScannedFile(context, ignoreFilter, file))
+      .map((file) => toRelative(file));
+    const traversablePaths = new Set(
+      context.files
+        .filter((file) => isTraversableFile(context, ignoreFilter, file))
+        .map((file) => toRelative(file)),
+    );
+    const changedFiles = context.isPullRequestMode ? await context.getChangedFiles() : undefined;
+    const candidates = (changedFiles ?? context.files)
+      .filter((file) => isScannedFile(context, ignoreFilter, file, reportedExtensions))
+      .map((file) => toRelative(file));
+    // A full audit scans the whole inventory, so retaining its text would pin every source file
+    // for the run; it rereads each file for the scan instead. A PR keeps only its changed files.
+    const read = createProjectReader(
+      context,
+      new Set(changedFiles === undefined ? [] : candidates),
+    );
+    const graph = await createImportGraph(context, traversablePaths, read);
+    // With nothing to report on (a docs-only PR), mapping the project's imports is wasted work.
+    const { clientEntries, clientRoots, serverModules }: ModuleReach =
+      candidates.length === 0
+        ? { clientEntries: new Map(), clientRoots: new Set(), serverModules: new Set() }
+        : await findModuleReach(graph, projectPaths, read);
+    const files = candidates.filter(
+      (relativePath) =>
+        !reachedOnlyExtensions.some((extension) => relativePath.endsWith(extension)) ||
+        clientEntries.has(relativePath) ||
+        clientRoots.has(relativePath),
+    );
     const exposedEnvironmentVariables = await readExposedEnvironmentVariables(context);
     const inspectLayout = createLayoutInspector(context);
     const fileChanges = context.isPullRequestMode
@@ -278,17 +503,17 @@ export class NextjsPatternsAspect implements AuditAspect {
       : new Map<string, FileChange>();
     const issues: Array<AuditIssue> = [];
 
-    for (const file of files) {
-      const relativePath = toRelativePosixPath(file, context.projectRoot);
-      let content: string;
-      try {
-        content = await context.readFile(file);
-      } catch {
-        continue;
-      }
+    for (const relativePath of files) {
+      const content = await read(relativePath);
+      if (content === undefined) continue;
+      const clientEntry = clientEntries.get(relativePath);
       const options: NextjsAnalysisOptions = {
         exposedEnvironmentVariables,
         isSegmentCachingConfigured: await isSegmentCachingConfigured(inspectLayout, relativePath),
+        ...(clientEntry === undefined
+          ? {}
+          : { clientEntry, isServerReachable: serverModules.has(relativePath) }),
+        isVerbatimModuleSyntax: graph.isVerbatimModuleSyntax,
       };
       const findings = [...analyzeNextjsFile(relativePath, content, options)];
       const missingMetadata = await findMissingDynamicMetadata(

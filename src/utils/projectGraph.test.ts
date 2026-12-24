@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest';
 
-import { buildProjectGraph } from './projectGraph';
+import {
+  buildProjectGraph,
+  compilerConfigFingerprint,
+  loadCompilerOptions,
+  resolveSpecifier,
+} from './projectGraph';
+import { createFakeAuditContext } from '../testUtils/fakeAuditContext';
 import { type AuditContext } from '../types';
 
 describe('buildProjectGraph', () => {
@@ -197,5 +203,163 @@ describe('buildProjectGraph', () => {
     const moduleA = graph.modules.get('src/a.ts');
     expect(moduleA?.imports).toHaveLength(0);
     expect(moduleA?.unresolvedImports).toHaveLength(0);
+  });
+});
+
+describe('loadCompilerOptions', () => {
+  const load = (fileContents: Record<string, string>): ReturnType<typeof loadCompilerOptions> =>
+    loadCompilerOptions(createFakeAuditContext({ fileContents }));
+
+  it('inherits paths from a local extends chain, relative to the config that defines them', async () => {
+    const options = await load({
+      'tsconfig.json': JSON.stringify({ extends: './configs/base.json' }),
+      'configs/base.json': JSON.stringify({
+        extends: ['./strict'],
+        compilerOptions: { paths: { '@/*': ['../src/*'] } },
+      }),
+      'configs/strict.json': JSON.stringify({ compilerOptions: { verbatimModuleSyntax: true } }),
+    });
+    expect(options.isVerbatimModuleSyntax).toBe(true);
+    expect(options.pathAliases?.baseUrl).toBe('configs');
+    expect(options.pathAliases?.paths.get('@/*')).toEqual(['../src/*']);
+  });
+
+  it('lets a config override what it extends and resolves its baseUrl from its own directory', async () => {
+    const options = await load({
+      'tsconfig.json': JSON.stringify({
+        extends: './tsconfig.base.json',
+        compilerOptions: { baseUrl: './src', verbatimModuleSyntax: false },
+      }),
+      'tsconfig.base.json': JSON.stringify({
+        compilerOptions: { paths: { '~/*': ['*'] }, verbatimModuleSyntax: true },
+      }),
+    });
+    expect(options).toEqual({
+      isVerbatimModuleSyntax: false,
+      pathAliases: {
+        baseUrl: 'src',
+        paths: new Map([['~/*', ['*']]]),
+        bareSpecifierBase: 'src',
+      },
+    });
+  });
+
+  it('falls back to jsconfig.json and ignores package extends', async () => {
+    const options = await load({
+      'jsconfig.json': JSON.stringify({
+        extends: '@tsconfig/next',
+        compilerOptions: { paths: { '@/*': ['./*'] } },
+      }),
+    });
+    expect(options.pathAliases).toEqual({ baseUrl: '.', paths: new Map([['@/*', ['./*']]]) });
+  });
+
+  it('picks an exact pattern, then the longest wildcard prefix, with infix wildcards', async () => {
+    const context = createFakeAuditContext({
+      fileContents: {
+        'tsconfig.json': JSON.stringify({
+          compilerOptions: {
+            paths: {
+              '@/*': ['./src/*'],
+              '@/ui/*': ['./design/*'],
+              '@/features/*/data': ['./features/*/data/index'],
+              '@config': ['./config/main'],
+            },
+          },
+        }),
+      },
+    });
+    const { pathAliases } = await loadCompilerOptions(context);
+    const knownFiles = new Set([
+      'src/ui/widget.ts',
+      'design/widget.ts',
+      'features/cart/data/index.ts',
+      'config/main.ts',
+    ]);
+    const resolve = (specifier: string): string | undefined =>
+      resolveSpecifier('app/page.tsx', specifier, knownFiles, pathAliases);
+    expect(resolve('@/ui/widget')).toBe('design/widget.ts');
+    expect(resolve('@/features/cart/data')).toBe('features/cart/data/index.ts');
+    expect(resolve('@config')).toBe('config/main.ts');
+  });
+
+  it('resolves bare specifiers against an explicit baseUrl without paths', async () => {
+    const context = createFakeAuditContext({
+      fileContents: { 'tsconfig.json': JSON.stringify({ compilerOptions: { baseUrl: '.' } }) },
+    });
+    const { pathAliases } = await loadCompilerOptions(context);
+    const knownFiles = new Set(['lib/value.ts']);
+    expect(resolveSpecifier('app/page.tsx', 'lib/value', knownFiles, pathAliases)).toBe(
+      'lib/value.ts',
+    );
+    expect(resolveSpecifier('app/page.tsx', 'react', knownFiles, pathAliases)).toBeUndefined();
+  });
+});
+
+describe('loadCompilerOptions with unusual configs', () => {
+  it('ignores malformed extends and compilerOptions values instead of throwing', async () => {
+    for (const config of [
+      { extends: 42 },
+      { extends: [42, './base'] },
+      { compilerOptions: { baseUrl: 7, paths: { '@/*': 'src/*' } } },
+      { compilerOptions: 'strict' },
+      [],
+    ]) {
+      const options = await loadCompilerOptions(
+        createFakeAuditContext({
+          fileContents: {
+            'tsconfig.json': JSON.stringify(config),
+            'base.json': JSON.stringify({ compilerOptions: { verbatimModuleSyntax: true } }),
+          },
+        }),
+      );
+      expect(options.isVerbatimModuleSyntax, JSON.stringify(config)).toBe(
+        JSON.stringify(config).includes('./base'),
+      );
+    }
+  });
+
+  it('maps an alias from a monorepo root config back to a project-relative file', async () => {
+    const context = createFakeAuditContext({
+      projectRoot: '/repo/apps/web',
+      fileContents: {
+        'tsconfig.json': JSON.stringify({ extends: '../../tsconfig.base.json' }),
+        '../../tsconfig.base.json': JSON.stringify({
+          compilerOptions: { baseUrl: '.', paths: { '@web/*': ['apps/web/src/*'] } },
+        }),
+        'src/value.ts': '',
+      },
+    });
+    const options = await loadCompilerOptions(context);
+    const knownFiles = new Set(['src/value.ts']);
+    expect(resolveSpecifier('src/a.ts', '@web/value', knownFiles, options.pathAliases)).toBe(
+      'src/value.ts',
+    );
+    expect(
+      resolveSpecifier('src/a.ts', 'apps/web/src/value', knownFiles, options.pathAliases),
+    ).toBe('src/value.ts');
+  });
+
+  it('fingerprints every config file of the extends chain', async () => {
+    const fingerprint = (base: string): Promise<string> =>
+      compilerConfigFingerprint(
+        createFakeAuditContext({
+          fileContents: {
+            'tsconfig.json': JSON.stringify({ extends: '../tsconfig.base.json' }),
+            '../tsconfig.base.json': base,
+          },
+        }),
+      );
+    expect(await fingerprint('{}')).not.toBe(await fingerprint('{"compilerOptions":{}}'));
+  });
+});
+
+describe('resolveSpecifier directory imports', () => {
+  it('keeps directory intent and normalizes the project-root index', () => {
+    const knownFiles = new Set(['lib.js', 'lib/index.js', 'index.js', 'src/a.js']);
+    expect(resolveSpecifier('src/a.js', '../lib/', knownFiles, undefined)).toBe('lib/index.js');
+    expect(resolveSpecifier('src/a.js', '../lib', knownFiles, undefined)).toBe('lib.js');
+    expect(resolveSpecifier('src/a.js', '..', knownFiles, undefined)).toBe('index.js');
+    expect(resolveSpecifier('src/a.js', '../', knownFiles, undefined)).toBe('index.js');
   });
 });
