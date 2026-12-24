@@ -2,6 +2,7 @@ import path from 'node:path';
 import {
   type ArrowFunction,
   type ExportDeclaration,
+  type Identifier,
   type FunctionDeclaration,
   type FunctionExpression,
   type ImportDeclaration,
@@ -38,6 +39,8 @@ export interface NextjsAnalysisOptions {
   readonly clientEntry?: string;
   /** Whether an App Router entry also reaches this client-bundled module on the server. */
   readonly isServerReachable?: boolean;
+  /** Whether the project's tsconfig sets `verbatimModuleSyntax`, which keeps every import. */
+  readonly isVerbatimModuleSyntax?: boolean;
 }
 
 /** What the client-reachability walk needs from one module. */
@@ -184,9 +187,21 @@ function runtimeExports(sourceFile: SourceFile): ReadonlyArray<RuntimeExport> {
   return exports;
 }
 
-/** Whether an import loads nothing at run time (`import type`, or only `type` specifiers). */
-function isTypeOnlyImport(declaration: ImportDeclaration): boolean {
+/**
+ * How a module's imports reach the code that runs:
+ * - `as-written`: every import that is not marked `type`, used or not, which is what the
+ *   boundary module itself is checked against, so an unused server import there is still flagged;
+ * - `elided`: TypeScript's default emit, which also drops an import whose bindings are only used
+ *   as types or not at all;
+ * - `verbatim`: `verbatimModuleSyntax`, which keeps every import except `import type` and
+ *   `export type` declarations, so `import { type A } from './a'` still runs `./a`.
+ */
+export type ImportEmit = 'as-written' | 'elided' | 'verbatim';
+
+/** Whether an import loads nothing at run time under the given emit. */
+function isErasedImport(declaration: ImportDeclaration, emit: ImportEmit): boolean {
   if (declaration.isTypeOnly()) return true;
+  if (emit === 'verbatim') return false;
   const namedImports = declaration.getNamedImports();
   return (
     declaration.getDefaultImport() === undefined &&
@@ -196,9 +211,18 @@ function isTypeOnlyImport(declaration: ImportDeclaration): boolean {
   );
 }
 
+/** Whether a re-export loads its module at run time under the given emit. */
+function isRuntimeReExport(declaration: ExportDeclaration, emit: ImportEmit): boolean {
+  if (!declaration.hasModuleSpecifier() || declaration.isTypeOnly()) return false;
+  if (emit === 'verbatim') return true;
+  const namedExports = declaration.getNamedExports();
+  return namedExports.length === 0 || namedExports.some((specifier) => !specifier.isTypeOnly());
+}
+
 /**
  * Whether a node sits in a type position, where TypeScript erases it: a type annotation, an
- * interface's `extends` or a class's `implements`, but not a class's `extends`.
+ * interface's `extends`, a class's `implements` or a type-only export, but not a class's
+ * `extends`.
  */
 function isInTypePosition(node: Node): boolean {
   for (let ancestor = node.getParent(); ancestor !== undefined; ancestor = ancestor.getParent()) {
@@ -208,18 +232,119 @@ function isInTypePosition(node: Node): boolean {
         Node.isInterfaceDeclaration(ancestor.getParent())
       );
     }
+    if (Node.isExportSpecifier(ancestor) && ancestor.isTypeOnly()) return true;
+    if (Node.isExportDeclaration(ancestor)) return ancestor.isTypeOnly();
     if (Node.isTypeNode(ancestor) && !Node.isExpressionWithTypeArguments(ancestor)) return true;
     if (Node.isStatement(ancestor)) return false;
   }
   return false;
 }
 
-/** The identifier names a module uses in value positions, outside its import declarations. */
+/**
+ * Whether an identifier refers to a binding rather than naming something: not a property or
+ * member name, a JSX attribute, an export alias or the name a declaration introduces.
+ */
+function isBindingReference(identifier: Identifier): boolean {
+  const parent = identifier.getParentOrThrow();
+  if (Node.isShorthandPropertyAssignment(parent)) return true;
+  if (Node.isExportSpecifier(parent)) return parent.getNameNode() === identifier;
+  // A destructuring's property and local names introduce bindings; its default refers to one.
+  if (Node.isBindingElement(parent)) return parent.getInitializer() === identifier;
+  if (Node.isQualifiedName(parent)) return parent.getLeft() === identifier;
+  if (Node.isPropertyAccessExpression(parent)) return parent.getNameNode() !== identifier;
+  return !(Node.hasName(parent) && parent.getNameNode() === identifier);
+}
+
+/** The names a binding name (identifier or destructuring pattern) declares. */
+function boundNames(nameNode: Node): ReadonlyArray<string> {
+  if (Node.isIdentifier(nameNode)) return [nameNode.getText()];
+  return nameNode
+    .getDescendantsOfKind(SyntaxKind.BindingElement)
+    .map((element) => element.getNameNode())
+    .filter((name) => Node.isIdentifier(name))
+    .map((name) => name.getText());
+}
+
+/** The names a block's own statements declare: variables, functions and classes. */
+function statementDeclaredNames(statements: ReadonlyArray<Node>): ReadonlyArray<string> {
+  return statements.flatMap((statement) => {
+    if (Node.isVariableStatement(statement)) {
+      return statement
+        .getDeclarations()
+        .flatMap((declaration) => boundNames(declaration.getNameNode()));
+    }
+    if (Node.isFunctionDeclaration(statement) || Node.isClassDeclaration(statement)) {
+      const name = statement.getName();
+      return name === undefined ? [] : [name];
+    }
+    return [];
+  });
+}
+
+/** The names a loop's `let`/`const` initializer declares. */
+function loopDeclaredNames(scope: Node): ReadonlyArray<string> {
+  if (
+    !Node.isForStatement(scope) &&
+    !Node.isForOfStatement(scope) &&
+    !Node.isForInStatement(scope)
+  ) {
+    return [];
+  }
+  const initializer = scope.getInitializer();
+  if (!Node.isVariableDeclarationList(initializer)) return [];
+  return initializer
+    .getDeclarations()
+    .flatMap((declaration) => boundNames(declaration.getNameNode()));
+}
+
+/** Names bound for a scope's own body by its parameters, its own name or a catch variable. */
+function ownBindingNames(scope: Node): ReadonlyArray<string> {
+  const names: Array<string> = [];
+  if (Node.isParametered(scope)) {
+    names.push(
+      ...scope.getParameters().flatMap((parameter) => boundNames(parameter.getNameNode())),
+    );
+  }
+  if (Node.isFunctionExpression(scope) || Node.isClassExpression(scope)) {
+    const name = scope.getName();
+    if (name !== undefined) names.push(name);
+  }
+  if (Node.isCatchClause(scope)) {
+    const variable = scope.getVariableDeclaration();
+    if (variable !== undefined) names.push(...boundNames(variable.getNameNode()));
+  }
+  return names;
+}
+
+/** The names a scope node declares itself: parameters, local variables, functions, classes. */
+function scopeDeclaredNames(scope: Node): ReadonlyArray<string> {
+  const blockNames =
+    Node.isBlock(scope) || Node.isCaseClause(scope) || Node.isDefaultClause(scope)
+      ? statementDeclaredNames(scope.getStatements())
+      : [];
+  return [...ownBindingNames(scope), ...loopDeclaredNames(scope), ...blockNames];
+}
+
+/** Whether a nested scope around an identifier declares its name, hiding a top-level import. */
+function isShadowed(identifier: Node): boolean {
+  const name = identifier.getText();
+  return identifier
+    .getAncestors()
+    .some((scope) => !Node.isSourceFile(scope) && scopeDeclaredNames(scope).includes(name));
+}
+
+/**
+ * The names a module references as values, outside its import declarations: identifiers that
+ * refer to a binding, sit in a value position and are not hidden by a nested declaration.
+ */
 function valueIdentifierNames(sourceFile: SourceFile): ReadonlySet<string> {
   const names = new Set<string>();
   for (const identifier of sourceFile.getDescendantsOfKind(SyntaxKind.Identifier)) {
+    const name = identifier.getText();
+    if (names.has(name)) continue;
     if (identifier.getFirstAncestorByKind(SyntaxKind.ImportDeclaration) !== undefined) continue;
-    if (!isInTypePosition(identifier)) names.add(identifier.getText());
+    if (!isBindingReference(identifier) || isInTypePosition(identifier)) continue;
+    if (!isShadowed(identifier)) names.add(name);
   }
   return names;
 }
@@ -227,7 +352,7 @@ function valueIdentifierNames(sourceFile: SourceFile): ReadonlySet<string> {
 /**
  * Whether an import survives TypeScript's import elision: a side-effect import, or one with a
  * binding used as a value. An import whose bindings are only used as types (or not at all) is
- * dropped from the emitted module unless `verbatimModuleSyntax` keeps it.
+ * dropped from the emitted module.
  */
 function isImportUsedAsValue(
   declaration: ImportDeclaration,
@@ -245,28 +370,26 @@ function isImportUsedAsValue(
   return bindings.some((binding) => valueNames.has(binding.getText()));
 }
 
-/** Whether a re-export loads its module at run time: `export *` or a non-type specifier. */
-function isRuntimeReExport(declaration: ExportDeclaration): boolean {
-  if (!declaration.hasModuleSpecifier() || declaration.isTypeOnly()) return false;
-  const namedExports = declaration.getNamedExports();
-  return namedExports.length === 0 || namedExports.some((specifier) => !specifier.isTypeOnly());
-}
-
 /**
- * The modules a file loads at run time: value imports, value re-exports, `require()` and
- * `import()`.
+ * The modules a file loads at run time under the given emit: imports, re-exports, `require()`
+ * and `import()`.
  */
-function runtimeModuleUses(sourceFile: SourceFile): ReadonlyArray<ModuleUse> {
+function runtimeModuleUses(sourceFile: SourceFile, emit: ImportEmit): ReadonlyArray<ModuleUse> {
+  const valueNames = emit === 'elided' ? valueIdentifierNames(sourceFile) : undefined;
   const uses: Array<ModuleUse> = sourceFile
     .getImportDeclarations()
-    .filter((declaration) => !isTypeOnlyImport(declaration))
+    .filter(
+      (declaration) =>
+        !isErasedImport(declaration, emit) &&
+        (valueNames === undefined || isImportUsedAsValue(declaration, valueNames)),
+    )
     .map((declaration) => ({
       moduleName: declaration.getModuleSpecifierValue(),
       node: declaration,
     }));
   for (const declaration of sourceFile.getExportDeclarations()) {
     const moduleName = declaration.getModuleSpecifierValue();
-    if (moduleName !== undefined && isRuntimeReExport(declaration)) {
+    if (moduleName !== undefined && isRuntimeReExport(declaration, emit)) {
       uses.push({ moduleName, node: declaration });
     }
   }
@@ -281,6 +404,19 @@ function runtimeModuleUses(sourceFile: SourceFile): ReadonlyArray<ModuleUse> {
     }
   }
   return uses;
+}
+
+/**
+ * The emit a reached module's imports follow: verbatim when the project sets
+ * `verbatimModuleSyntax`, TypeScript's elision for TypeScript sources, and as written for
+ * JavaScript, whose imports no compiler drops.
+ */
+export function effectiveImportEmit(
+  relativePath: string,
+  isVerbatimModuleSyntax: boolean,
+): ImportEmit {
+  if (isVerbatimModuleSyntax) return 'verbatim';
+  return typeScriptFilePattern.test(relativePath) ? 'elided' : 'as-written';
 }
 
 function findMisplacedDirectives(
@@ -383,8 +519,12 @@ function clientSubject(clientEntry: string | undefined): string {
     : `Module imported into the client bundle by ${clientEntry}`;
 }
 
-function findServerOnlyImports(sourceFile: SourceFile, subject: string): Array<NextjsFinding> {
-  return runtimeModuleUses(sourceFile)
+function findServerOnlyImports(
+  sourceFile: SourceFile,
+  subject: string,
+  emit: ImportEmit,
+): Array<NextjsFinding> {
+  return runtimeModuleUses(sourceFile, emit)
     .filter(({ moduleName }) => serverOnlyModules.has(moduleName) || moduleName.startsWith('node:'))
     .map(({ moduleName, node }) => ({
       severity: 'high',
@@ -539,12 +679,21 @@ function sortByLine(findings: ReadonlyArray<NextjsFinding>): ReadonlyArray<Nextj
 /** The client-boundary checks: all of them for a client component, the import-safe ones else. */
 function findClientBoundaryProblems(
   sourceFile: SourceFile,
-  exposedVariables: ReadonlySet<string>,
+  options: NextjsAnalysisOptions,
   clientEntry: string | undefined,
 ): Array<NextjsFinding> {
   const subject = clientSubject(clientEntry);
+  const exposedVariables = options.exposedEnvironmentVariables ?? new Set<string>();
+  const isVerbatim = options.isVerbatimModuleSyntax === true;
+  // The boundary module is held to its imports as written, so an unused server import there is
+  // still flagged; a module it pulls in only matters for the imports that survive the emit.
+  const boundaryEmit: ImportEmit = isVerbatim ? 'verbatim' : 'as-written';
+  const emit =
+    clientEntry === undefined
+      ? boundaryEmit
+      : effectiveImportEmit(sourceFile.getFilePath(), isVerbatim);
   const findings = [
-    ...findServerOnlyImports(sourceFile, subject),
+    ...findServerOnlyImports(sourceFile, subject, emit),
     ...findServerEnvironmentReads(sourceFile, exposedVariables, subject),
   ];
   // Metadata exports and async default exports only matter for the component that declares the
@@ -570,20 +719,19 @@ export function analyzeNextjsFile(
 ): ReadonlyArray<NextjsFinding> {
   return withSourceFile(relativePath, content, [], (sourceFile) => {
     const directives = directivesOf(sourceFile.getStatements());
-    const exposedVariables = options.exposedEnvironmentVariables ?? new Set<string>();
     const findings = [
       ...findMisplacedDirectives(sourceFile, directives.length),
       ...findImageElements(relativePath, sourceFile),
     ];
     if (directives.includes('use client')) {
-      findings.push(...findClientBoundaryProblems(sourceFile, exposedVariables, undefined));
+      findings.push(...findClientBoundaryProblems(sourceFile, options, undefined));
       return sortByLine(findings);
     }
     // A Server Actions module stays on the server, whoever imports it.
     if (directives.includes('use server')) return sortByLine(findings);
     const { clientEntry } = options;
     if (clientEntry !== undefined) {
-      findings.push(...findClientBoundaryProblems(sourceFile, exposedVariables, clientEntry));
+      findings.push(...findClientBoundaryProblems(sourceFile, options, clientEntry));
     }
     // A module only the client bundle loads runs its fetch calls in the browser.
     const runsOnServer = clientEntry === undefined || options.isServerReachable === true;
@@ -658,27 +806,17 @@ export function exportsSegmentCachingConfig(relativePath: string, content: strin
 export function moduleImportFacts(
   relativePath: string,
   content: string,
-  isImportElisionEnabled = true,
+  isVerbatimModuleSyntax = false,
 ): ModuleImportFacts {
+  const emit = effectiveImportEmit(relativePath, isVerbatimModuleSyntax);
   return withSourceFile(
     relativePath,
     content,
     { directives: [], runtimeSpecifiers: [] },
-    (sourceFile) => {
-      const elides = isImportElisionEnabled && typeScriptFilePattern.test(relativePath);
-      const valueNames = elides ? valueIdentifierNames(sourceFile) : undefined;
-      return {
-        directives: directivesOf(sourceFile.getStatements()),
-        runtimeSpecifiers: runtimeModuleUses(sourceFile)
-          .filter(
-            ({ node }) =>
-              valueNames === undefined ||
-              !Node.isImportDeclaration(node) ||
-              isImportUsedAsValue(node, valueNames),
-          )
-          .map(({ moduleName }) => moduleName),
-      };
-    },
+    (sourceFile) => ({
+      directives: directivesOf(sourceFile.getStatements()),
+      runtimeSpecifiers: runtimeModuleUses(sourceFile, emit).map(({ moduleName }) => moduleName),
+    }),
   );
 }
 

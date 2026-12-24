@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { buildProjectGraph, loadCompilerOptions } from './projectGraph';
+import { buildProjectGraph, loadCompilerOptions, resolveSpecifier } from './projectGraph';
 import { createFakeAuditContext } from '../testUtils/fakeAuditContext';
 import { type AuditContext } from '../types';
 
@@ -231,7 +231,11 @@ describe('loadCompilerOptions', () => {
     });
     expect(options).toEqual({
       isVerbatimModuleSyntax: false,
-      pathAliases: { baseUrl: 'src', paths: new Map([['~/*', ['*']]]) },
+      pathAliases: {
+        baseUrl: 'src',
+        paths: new Map([['~/*', ['*']]]),
+        bareSpecifierBase: 'src',
+      },
     });
   });
 
@@ -243,5 +247,46 @@ describe('loadCompilerOptions', () => {
       }),
     });
     expect(options.pathAliases).toEqual({ baseUrl: '.', paths: new Map([['@/*', ['./*']]]) });
+  });
+
+  it('picks an exact pattern, then the longest wildcard prefix, with infix wildcards', async () => {
+    const context = createFakeAuditContext({
+      fileContents: {
+        'tsconfig.json': JSON.stringify({
+          compilerOptions: {
+            paths: {
+              '@/*': ['./src/*'],
+              '@/ui/*': ['./design/*'],
+              '@/features/*/data': ['./features/*/data/index'],
+              '@config': ['./config/main'],
+            },
+          },
+        }),
+      },
+    });
+    const { pathAliases } = await loadCompilerOptions(context);
+    const knownFiles = new Set([
+      'src/ui/widget.ts',
+      'design/widget.ts',
+      'features/cart/data/index.ts',
+      'config/main.ts',
+    ]);
+    const resolve = (specifier: string): string | undefined =>
+      resolveSpecifier('app/page.tsx', specifier, knownFiles, pathAliases);
+    expect(resolve('@/ui/widget')).toBe('design/widget.ts');
+    expect(resolve('@/features/cart/data')).toBe('features/cart/data/index.ts');
+    expect(resolve('@config')).toBe('config/main.ts');
+  });
+
+  it('resolves bare specifiers against an explicit baseUrl without paths', async () => {
+    const context = createFakeAuditContext({
+      fileContents: { 'tsconfig.json': JSON.stringify({ compilerOptions: { baseUrl: '.' } }) },
+    });
+    const { pathAliases } = await loadCompilerOptions(context);
+    const knownFiles = new Set(['lib/value.ts']);
+    expect(resolveSpecifier('app/page.tsx', 'lib/value', knownFiles, pathAliases)).toBe(
+      'lib/value.ts',
+    );
+    expect(resolveSpecifier('app/page.tsx', 'react', knownFiles, pathAliases)).toBeUndefined();
   });
 });
