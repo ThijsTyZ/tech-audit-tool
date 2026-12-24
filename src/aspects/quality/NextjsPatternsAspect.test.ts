@@ -804,3 +804,113 @@ export function Widget(props: { session: Session }) { return props.session ? nul
     expect((aspect as { readonly canBeSampled?: boolean }).canBeSampled).toBeUndefined();
   });
 });
+
+describe('NextjsPatternsAspect client reachability second review follow-ups', () => {
+  const issuesOf = (
+    result: AspectResult,
+  ): ReadonlyArray<{ filePath: string | undefined; message: string }> =>
+    result.issues.map(({ filePath, message }) => ({ filePath, message }));
+
+  it('restarts the client walk at a "use client" module the scan leaves out', async () => {
+    const result = await run({
+      'components/Shell.tsx':
+        "'use client';\nimport { Bridge } from '../src/config/bridge';\nexport const Shell = () => Bridge;\n",
+      'src/config/bridge.ts':
+        "'use client';\nimport { value } from '../../lib/value';\nexport const Bridge = value;\n",
+      'lib/value.ts': 'export const value = process.env.SECRET;\n',
+    });
+    expect(issuesOf(result)).toEqual([
+      {
+        filePath: 'lib/value.ts',
+        message:
+          'Module imported into the client bundle by src/config/bridge.ts reads process.env.SECRET, which is undefined in the browser',
+      },
+    ]);
+  });
+
+  it('treats Server Action modules as server roots for shared helpers', async () => {
+    const result = await run({
+      'app/shop/Cart.tsx':
+        "'use client';\nimport { loadCart } from './cartApi';\nexport function Cart() { loadCart(); return null; }\n",
+      'app/shop/actions.ts':
+        "'use server';\nimport { loadCart } from './cartApi';\nexport async function refresh() { return loadCart(); }\n",
+      'app/shop/cartApi.ts':
+        "export function loadCart() { return fetch('https://cart.example'); }\n",
+    });
+    expect(issuesOf(result)).toEqual([
+      { filePath: 'app/shop/cartApi.ts', message: 'fetch() on the server has no caching strategy' },
+    ]);
+  });
+
+  it('skips the project walk when a PR changes no file it reports on', async () => {
+    const reads: Array<string> = [];
+    const context = createFakeAuditContext({
+      fileContents: {
+        'package.json': nextPackageJson,
+        'README.md': '# Docs\n',
+        'components/Widget.tsx': "'use client';\nexport const Widget = () => null;\n",
+      },
+      overrides: {
+        isPullRequestMode: true,
+        getChangedFiles: () => Promise.resolve(['/test/README.md']),
+      },
+    });
+    const readFile = context.readFile.bind(context);
+    await aspect.run({
+      ...context,
+      readFile: (file: string): Promise<string> => {
+        reads.push(file);
+        return readFile(file);
+      },
+    });
+    expect(reads).not.toContain('components/Widget.tsx');
+  });
+
+  it('does not count type-only exports, property names or shadowed names as value uses', async () => {
+    const auth =
+      "import { cookies } from 'next/headers';\nexport interface Session { id: string }\nexport const read = cookies;\n";
+    const shapes = [
+      "import { Session } from '../lib/auth';\nexport type { Session };\n",
+      "import { Session } from '../lib/auth';\nexport { type Session };\n",
+      "import { Session } from '../lib/auth';\nexport const pick = (props: { Session: number }): number => props.Session;\nexport const named = { Session: 1 };\n",
+      "import { Session } from '../lib/auth';\nexport function local(Session: number): number { return Session; }\nexport const typed: Session | undefined = undefined;\n",
+    ];
+    for (const shape of shapes) {
+      const result = await run({
+        'components/Widget.tsx': `'use client';\n${shape}`,
+        'lib/auth.ts': auth,
+      });
+      expect(result.issues, shape).toEqual([]);
+    }
+  });
+
+  it('only flags the imports a reached helper keeps after emit', async () => {
+    const result = await run({
+      'components/Widget.tsx':
+        "'use client';\nimport { size } from '../lib/size';\nimport { Stats } from 'node:fs';\nexport const Widget = () => size;\n",
+      'lib/size.ts':
+        "import { Stats } from 'node:fs';\nexport const size = (stats?: Stats): number => stats?.size ?? 0;\n",
+    });
+    expect(issuesOf(result)).toEqual([
+      {
+        filePath: 'components/Widget.tsx',
+        message: 'Client component imports server-only module "node:fs"',
+      },
+    ]);
+  });
+
+  it('keeps the side-effect edge of an inline type import under verbatimModuleSyntax', async () => {
+    const files = {
+      'components/Widget.tsx':
+        "'use client';\nimport { type Session } from '../lib/auth';\nexport const Widget = (props: { session?: Session }) => props.session;\n",
+      'lib/auth.ts': "import 'server-only';\nexport interface Session { id: string }\n",
+    };
+    const elided = await run(files);
+    expect(elided.issues).toEqual([]);
+    const verbatim = await run({
+      ...files,
+      'tsconfig.json': JSON.stringify({ compilerOptions: { verbatimModuleSyntax: true } }),
+    });
+    expect(verbatim.issues.map((issue) => issue.filePath)).toEqual(['lib/auth.ts']);
+  });
+});

@@ -228,6 +228,8 @@ interface ImportGraph {
   /** The facts of a module; pass `content` when it was already read, to skip a second read. */
   readonly factsOf: (relativePath: string, content?: string) => Promise<ModuleImportFacts>;
   readonly resolve: (fromPath: string, specifier: string) => string | undefined;
+  /** `verbatimModuleSyntax` from the effective tsconfig: imports are kept as written. */
+  readonly isVerbatimModuleSyntax: boolean;
 }
 
 async function createImportGraph(
@@ -242,28 +244,39 @@ async function createImportGraph(
       let facts = factsByPath.get(relativePath);
       if (facts === undefined) {
         const content = knownContent ?? (await read(relativePath)) ?? '';
-        facts = moduleImportFacts(relativePath, content, !compilerOptions.isVerbatimModuleSyntax);
+        facts = moduleImportFacts(relativePath, content, compilerOptions.isVerbatimModuleSyntax);
         factsByPath.set(relativePath, facts);
       }
       return facts;
     },
     resolve: (fromPath, specifier) =>
       resolveSpecifier(fromPath, specifier, traversablePaths, compilerOptions.pathAliases),
+    isVerbatimModuleSyntax: compilerOptions.isVerbatimModuleSyntax,
   };
 }
 
-function isBoundaryModule(facts: ModuleImportFacts): boolean {
-  return facts.directives.includes('use client') || facts.directives.includes('use server');
+/** What a walk does with a module it reaches: pass through it, stop, or restart from it. */
+type WalkStep = 'enter' | 'stop' | 'new-root';
+
+/** The client bundle stops at Server Actions and restarts at each nested `"use client"`. */
+function clientWalkStep(facts: ModuleImportFacts): WalkStep {
+  if (facts.directives.includes('use server')) return 'stop';
+  return facts.directives.includes('use client') ? 'new-root' : 'enter';
+}
+
+/** The server side stops at client components; Server Action modules run on the server. */
+function serverWalkStep(facts: ModuleImportFacts): WalkStep {
+  return facts.directives.includes('use client') ? 'stop' : 'enter';
 }
 
 /**
- * Walks run-time imports from the given roots, mapping each module reached to the root it was
- * first reached from. The walk stops at modules that declare `"use client"` (a client entry of
- * their own) or `"use server"` (Server Actions stay on the server). Roots are not included.
+ * Walks run-time imports from the given roots, mapping each module entered to the root it was
+ * first reached from. Roots, including the ones a `new-root` step adds, are not in the result.
  */
 async function walkImports(
   graph: ImportGraph,
   roots: ReadonlyArray<string>,
+  stepFor: (facts: ModuleImportFacts) => WalkStep,
 ): Promise<ReadonlyMap<string, string>> {
   const rootByModule = new Map<string, string>();
   const rootSet = new Set(roots);
@@ -274,9 +287,14 @@ async function walkImports(
     for (const specifier of facts.runtimeSpecifiers) {
       const target = graph.resolve(item.modulePath, specifier);
       if (target === undefined || rootSet.has(target) || rootByModule.has(target)) continue;
-      if (isBoundaryModule(await graph.factsOf(target))) continue;
-      rootByModule.set(target, item.root);
-      queue.push({ modulePath: target, root: item.root });
+      const step = stepFor(await graph.factsOf(target));
+      if (step === 'new-root') {
+        rootSet.add(target);
+        queue.push({ modulePath: target, root: target });
+      } else if (step === 'enter') {
+        rootByModule.set(target, item.root);
+        queue.push({ modulePath: target, root: item.root });
+      }
     }
   }
   return rootByModule;
@@ -292,9 +310,10 @@ interface ModuleReach {
 
 /**
  * Maps the client bundle and the server side of the App Router. Client entries are the
- * scanned modules that declare `"use client"`; server entries are the App Router special files
- * without a directive. The walks cover the whole project, since in PR mode a changed helper is
- * often imported by an unchanged component.
+ * scanned modules that declare `"use client"`, plus each `"use client"` module the client walk
+ * reaches through a module the scan leaves out; server entries are the App Router special files
+ * without `"use client"` and the Server Action modules. The walks cover the whole project, since
+ * in PR mode a changed helper is often imported by an unchanged component.
  */
 async function findModuleReach(
   graph: ImportGraph,
@@ -311,15 +330,15 @@ async function findModuleReach(
     const { directives } = await graph.factsOf(relativePath, content);
     if (directives.includes('use client')) {
       clientRoots.push(relativePath);
-    } else if (isServerEntry && !directives.includes('use server')) {
+    } else if (isServerEntry || directives.includes('use server')) {
       serverRoots.push(relativePath);
     }
   }
   if (clientRoots.length === 0) return { clientEntries: new Map(), serverModules: new Set() };
 
-  const serverReached = await walkImports(graph, serverRoots);
+  const serverReached = await walkImports(graph, serverRoots, serverWalkStep);
   return {
-    clientEntries: await walkImports(graph, clientRoots),
+    clientEntries: await walkImports(graph, clientRoots, clientWalkStep),
     serverModules: new Set([...serverRoots, ...serverReached.keys()]),
   };
 }
@@ -438,9 +457,15 @@ export class NextjsPatternsAspect implements AuditAspect {
         : changedFiles
             .filter((file) => isScannedFile(context, ignoreFilter, file))
             .map((file) => toRelative(file));
-    const read = createProjectReader(context, new Set(files));
+    // A full audit scans the whole inventory, so retaining its text would pin every source file
+    // for the run; it rereads each file for the scan instead. A PR keeps only its changed files.
+    const read = createProjectReader(context, new Set(changedFiles === undefined ? [] : files));
     const graph = await createImportGraph(context, traversablePaths, read);
-    const { clientEntries, serverModules } = await findModuleReach(graph, projectPaths, read);
+    // With nothing to report on (a docs-only PR), mapping the project's imports is wasted work.
+    const { clientEntries, serverModules } =
+      files.length === 0
+        ? { clientEntries: new Map<string, string>(), serverModules: new Set<string>() }
+        : await findModuleReach(graph, projectPaths, read);
     const exposedEnvironmentVariables = await readExposedEnvironmentVariables(context);
     const inspectLayout = createLayoutInspector(context);
     const fileChanges = context.isPullRequestMode
@@ -458,6 +483,7 @@ export class NextjsPatternsAspect implements AuditAspect {
         ...(clientEntry === undefined
           ? {}
           : { clientEntry, isServerReachable: serverModules.has(relativePath) }),
+        isVerbatimModuleSyntax: graph.isVerbatimModuleSyntax,
       };
       const findings = [...analyzeNextjsFile(relativePath, content, options)];
       const missingMetadata = await findMissingDynamicMetadata(

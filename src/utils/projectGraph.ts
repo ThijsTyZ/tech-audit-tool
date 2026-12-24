@@ -47,6 +47,11 @@ export interface PathAliasConfig {
   /** Project-relative POSIX directory the `paths` targets resolve against. */
   readonly baseUrl: string;
   readonly paths: ReadonlyMap<string, ReadonlyArray<string>>;
+  /**
+   * The explicit `baseUrl`, when one is set: TypeScript also resolves a bare specifier such as
+   * `lib/value` against it when no `paths` pattern resolves it.
+   */
+  readonly bareSpecifierBase?: string;
 }
 
 /** The effective compiler options of the project's `tsconfig.json` or `jsconfig.json`. */
@@ -140,12 +145,15 @@ export async function loadCompilerOptions(
     (await readConfigChain(context, 'tsconfig.json', 0)) ??
     (await readConfigChain(context, 'jsconfig.json', 0));
   const isVerbatimModuleSyntax = resolved?.isVerbatimModuleSyntax === true;
-  if (resolved?.paths === undefined) return { isVerbatimModuleSyntax };
+  if (resolved?.paths === undefined && resolved?.baseUrl === undefined) {
+    return { isVerbatimModuleSyntax };
+  }
   return {
     isVerbatimModuleSyntax,
     pathAliases: {
       baseUrl: resolved.baseUrl ?? resolved.pathsDirectory ?? '.',
-      paths: resolved.paths,
+      paths: resolved.paths ?? new Map(),
+      ...(resolved.baseUrl === undefined ? {} : { bareSpecifierBase: resolved.baseUrl }),
     },
   };
 }
@@ -181,28 +189,61 @@ function resolveRelativeImport(
   return resolveCandidatePath(basePath, knownFiles);
 }
 
-/** Resolves a non-relative import specifier via `tsconfig.json`'s `paths` aliases, if configured. */
+/** The text a `paths` pattern's single `*` stands for in a specifier, if the pattern matches. */
+function wildcardMatch(pattern: string, specifier: string): string | undefined {
+  const starIndex = pattern.indexOf('*');
+  const prefix = pattern.slice(0, starIndex);
+  const suffix = pattern.slice(starIndex + 1);
+  const isMatch =
+    specifier.length >= prefix.length + suffix.length &&
+    specifier.startsWith(prefix) &&
+    specifier.endsWith(suffix);
+  return isMatch ? specifier.slice(prefix.length, specifier.length - suffix.length) : undefined;
+}
+
+/**
+ * The `paths` entry TypeScript applies to a specifier, with the text its `*` matched: an exact
+ * pattern first, else the matching wildcard pattern with the longest prefix.
+ */
+function matchPathPattern(
+  specifier: string,
+  paths: ReadonlyMap<string, ReadonlyArray<string>>,
+): { readonly targets: ReadonlyArray<string>; readonly matched: string } | undefined {
+  const exactTargets = paths.get(specifier);
+  if (exactTargets !== undefined && !specifier.includes('*')) {
+    return { targets: exactTargets, matched: '' };
+  }
+  let best: { targets: ReadonlyArray<string>; matched: string; prefixLength: number } | undefined;
+  for (const [pattern, targets] of paths) {
+    if (pattern.split('*').length !== 2) continue;
+    const matched = wildcardMatch(pattern, specifier);
+    const prefixLength = pattern.indexOf('*');
+    if (matched !== undefined && (best === undefined || prefixLength > best.prefixLength)) {
+      best = { targets, matched, prefixLength };
+    }
+  }
+  return best;
+}
+
+/**
+ * Resolves a non-relative import specifier via `tsconfig.json`'s `paths` aliases, then against
+ * an explicit `baseUrl`, the way TypeScript's module resolution does.
+ */
 function resolveAliasImport(
   specifier: string,
   aliasConfig: PathAliasConfig,
   knownFiles: ReadonlySet<string>,
 ): string | undefined {
-  for (const [pattern, targets] of aliasConfig.paths) {
-    const isWildcard = pattern.endsWith('*');
-    const prefix = isWildcard ? pattern.slice(0, -1) : pattern;
-    if (isWildcard ? !specifier.startsWith(prefix) : specifier !== pattern) continue;
-
-    const wildcardMatch = isWildcard ? specifier.slice(prefix.length) : '';
-    for (const target of targets) {
-      const resolvedTarget = target.endsWith('*')
-        ? `${target.slice(0, -1)}${wildcardMatch}`
-        : target;
-      const basePath = path.posix.normalize(path.posix.join(aliasConfig.baseUrl, resolvedTarget));
-      const resolved = resolveCandidatePath(basePath, knownFiles);
-      if (resolved !== undefined) return resolved;
-    }
+  const match = matchPathPattern(specifier, aliasConfig.paths);
+  for (const target of match?.targets ?? []) {
+    const resolvedTarget = target.replace('*', match?.matched ?? '');
+    const basePath = path.posix.normalize(path.posix.join(aliasConfig.baseUrl, resolvedTarget));
+    const resolved = resolveCandidatePath(basePath, knownFiles);
+    if (resolved !== undefined) return resolved;
   }
-  return undefined;
+  if (aliasConfig.bareSpecifierBase === undefined) return undefined;
+  const basePath = path.posix.normalize(path.posix.join(aliasConfig.bareSpecifierBase, specifier));
+  return resolveCandidatePath(basePath, knownFiles);
 }
 
 function extractNamedImports(importDeclaration: ImportDeclaration): ReadonlyArray<string> {
