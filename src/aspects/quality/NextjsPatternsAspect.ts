@@ -267,6 +267,8 @@ async function createImportGraph(
 interface ModuleReach {
   /** Each module in the client bundle (without a directive of its own) and its client entry. */
   readonly clientEntries: ReadonlyMap<string, string>;
+  /** The `"use client"` modules the client bundles start from, scanned or reached. */
+  readonly clientRoots: ReadonlySet<string>;
   /** Modules an App Router entry (page, layout, route handler, ...) reaches on the server. */
   readonly serverModules: ReadonlySet<string>;
 }
@@ -332,7 +334,7 @@ async function walkModuleReach(
       queue.push(next);
     }
   }
-  return { clientEntries, serverModules };
+  return { clientEntries, clientRoots: clientRootSet, serverModules };
 }
 
 /**
@@ -484,14 +486,15 @@ export class NextjsPatternsAspect implements AuditAspect {
     );
     const graph = await createImportGraph(context, traversablePaths, read);
     // With nothing to report on (a docs-only PR), mapping the project's imports is wasted work.
-    const { clientEntries, serverModules } =
+    const { clientEntries, clientRoots, serverModules }: ModuleReach =
       candidates.length === 0
-        ? { clientEntries: new Map<string, string>(), serverModules: new Set<string>() }
+        ? { clientEntries: new Map(), clientRoots: new Set(), serverModules: new Set() }
         : await findModuleReach(graph, projectPaths, read);
     const files = candidates.filter(
       (relativePath) =>
         !reachedOnlyExtensions.some((extension) => relativePath.endsWith(extension)) ||
-        clientEntries.has(relativePath),
+        clientEntries.has(relativePath) ||
+        clientRoots.has(relativePath),
     );
     const exposedEnvironmentVariables = await readExposedEnvironmentVariables(context);
     const inspectLayout = createLayoutInspector(context);
