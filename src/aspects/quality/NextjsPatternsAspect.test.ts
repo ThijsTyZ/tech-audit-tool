@@ -692,3 +692,115 @@ export default async function Shop() { await fetch('https://shop.example'); retu
     ]);
   });
 });
+
+describe('NextjsPatternsAspect client reachability review follow-ups', () => {
+  const clientImporting = (specifier: string): string =>
+    `'use client';\nimport { value } from '${specifier}';\nexport const Widget = () => value;\n`;
+  const secretHelper = 'export const value = process.env.SECRET;\n';
+  const secretMessage =
+    'Module imported into the client bundle by components/Widget.tsx reads process.env.SECRET, which is undefined in the browser';
+
+  it('reads each file once, whichever path form the inventory and the diff use', async () => {
+    const reads: Array<string> = [];
+    const files: Record<string, string> = {
+      'package.json': nextPackageJson,
+      'components/Widget.tsx': clientImporting('../lib/value'),
+      'lib/value.ts': secretHelper,
+      'app/page.tsx': 'export default function Page() { return null; }\n',
+    };
+    const context = createFakeAuditContext({
+      fileContents: files,
+      overrides: {
+        isPullRequestMode: true,
+        getChangedFiles: () => Promise.resolve(['/test/lib/value.ts']),
+      },
+    });
+    const readFile = context.readFile.bind(context);
+    const result = await aspect.run({
+      ...context,
+      readFile: (file: string): Promise<string> => {
+        reads.push(file);
+        return readFile(file);
+      },
+    });
+    expect(result.issues.map((issue) => issue.message)).toEqual([secretMessage]);
+    const sourceReads = reads.filter((file) => /^(?:app|components|lib)\//u.test(file));
+    expect(sourceReads.toSorted((left, right) => left.localeCompare(right))).toEqual([
+      'app/page.tsx',
+      'components/Widget.tsx',
+      'lib/value.ts',
+    ]);
+  });
+
+  it('resolves aliases from an extended tsconfig and from jsconfig.json', async () => {
+    const extended = await run({
+      'tsconfig.json': JSON.stringify({ extends: './tsconfig.base' }),
+      'tsconfig.base.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }),
+      'components/Widget.tsx': clientImporting('@/lib/value'),
+      'src/lib/value.ts': secretHelper,
+    });
+    expect(extended.issues.map((issue) => issue.message)).toEqual([secretMessage]);
+    const javaScript = await run({
+      'jsconfig.json': JSON.stringify({
+        compilerOptions: { baseUrl: 'src', paths: { '~/*': ['*'] } },
+      }),
+      'components/Widget.tsx': clientImporting('~/lib/value'),
+      'src/lib/value.js': secretHelper,
+    });
+    expect(javaScript.issues.map((issue) => issue.message)).toEqual([secretMessage]);
+  });
+
+  it('walks through modules the scan leaves out, such as config/ and .cjs files', async () => {
+    const result = await run({
+      'components/Widget.tsx': clientImporting('../src/config/bridge'),
+      'src/config/bridge.ts': "export { value } from './legacy.cjs';\n",
+      'src/config/legacy.cjs': "module.exports = require('../../lib/value');\n",
+      'lib/value.ts': secretHelper,
+      'src/config/client.test.tsx': "'use client';\nimport 'server-only';\n",
+    });
+    expect(result.issues.map(({ filePath, message }) => ({ filePath, message }))).toEqual([
+      { filePath: 'lib/value.ts', message: secretMessage },
+    ]);
+  });
+
+  it('keeps the server fetch check for a helper both the client and a server page import', async () => {
+    const result = await run({
+      'app/shop/Cart.tsx':
+        "'use client';\nimport { loadCart } from './cartApi';\nexport function Cart() { loadCart(); return null; }\n",
+      'app/shop/cartApi.ts':
+        "export function loadCart() { return fetch('https://cart.example'); }\n",
+      'app/shop/page.tsx':
+        "import { loadCart } from './cartApi';\nexport default async function Page() { await loadCart(); return null; }\n",
+    });
+    expect(result.issues.map(({ filePath, message }) => ({ filePath, message }))).toEqual([
+      { filePath: 'app/shop/cartApi.ts', message: 'fetch() on the server has no caching strategy' },
+    ]);
+  });
+
+  it('does not follow imports TypeScript elides, unless verbatimModuleSyntax keeps them', async () => {
+    const files = {
+      'components/Widget.tsx': `'use client';
+import { Session } from '../lib/auth';
+import '../lib/polyfill';
+export function Widget(props: { session: Session }) { return props.session ? null : null; }
+`,
+      'lib/auth.ts':
+        "import { cookies } from 'next/headers';\nexport interface Session { id: string }\nexport const read = cookies;\n",
+      'lib/polyfill.ts': 'export const flag = process.env.SECRET;\n',
+    };
+    const elided = await run(files);
+    expect(elided.issues.map((issue) => issue.filePath)).toEqual(['lib/polyfill.ts']);
+    const verbatim = await run({
+      ...files,
+      'tsconfig.json': JSON.stringify({ compilerOptions: { verbatimModuleSyntax: true } }),
+    });
+    expect(verbatim.issues.map((issue) => issue.filePath)).toEqual([
+      'lib/auth.ts',
+      'lib/polyfill.ts',
+    ]);
+  });
+
+  it('opts out of sampling, since a sample can drop the client entry of a helper', () => {
+    expect((aspect as { readonly canBeSampled?: boolean }).canBeSampled).toBeUndefined();
+  });
+});

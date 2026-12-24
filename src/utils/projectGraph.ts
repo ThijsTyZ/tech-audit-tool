@@ -44,42 +44,118 @@ const resolvableExtensions: ReadonlyArray<string> = [
 
 /** `compilerOptions.baseUrl`/`paths` read from `tsconfig.json`, used to resolve alias imports. */
 export interface PathAliasConfig {
+  /** Project-relative POSIX directory the `paths` targets resolve against. */
   readonly baseUrl: string;
   readonly paths: ReadonlyMap<string, ReadonlyArray<string>>;
 }
 
+/** The effective compiler options of the project's `tsconfig.json` or `jsconfig.json`. */
+export interface EffectiveCompilerOptions {
+  readonly pathAliases?: PathAliasConfig;
+  /** `verbatimModuleSyntax`: imports are kept as written, so none is elided. */
+  readonly isVerbatimModuleSyntax: boolean;
+}
+
 interface TsconfigShape {
+  readonly extends?: string | ReadonlyArray<string>;
   readonly compilerOptions?: {
     readonly baseUrl?: string;
     readonly paths?: Readonly<Record<string, ReadonlyArray<string>>>;
+    // eslint-disable-next-line @typescript-eslint/naming-convention -- tsconfig compiler option
+    readonly verbatimModuleSyntax?: boolean;
   };
 }
 
-/** Reads `tsconfig.json`'s `baseUrl`/`paths` (if any) to support resolving path-alias imports. */
+/** Compiler options gathered along an `extends` chain, with paths made project-relative. */
+interface ResolvedOptions {
+  readonly baseUrl?: string;
+  readonly paths?: ReadonlyMap<string, ReadonlyArray<string>>;
+  /** Directory of the config that defines `paths`: their base when no `baseUrl` is set. */
+  readonly pathsDirectory?: string;
+  readonly isVerbatimModuleSyntax?: boolean;
+}
+
+/** How deep an `extends` chain is followed before giving up on a cycle or a long chain. */
+const maximumExtendsDepth = 5;
+
+function extendsTargets(config: TsconfigShape): ReadonlyArray<string> {
+  if (config.extends === undefined) return [];
+  return typeof config.extends === 'string' ? [config.extends] : config.extends;
+}
+
+/**
+ * Reads one config file and the local configs it `extends` (relative specifiers only; a
+ * package such as `@tsconfig/next` is not in the project). Later configs override earlier
+ * ones and the file itself overrides what it extends, as TypeScript does.
+ */
+async function readConfigChain(
+  context: AuditContext,
+  configPath: string,
+  depth: number,
+): Promise<ResolvedOptions | undefined> {
+  if (depth > maximumExtendsDepth) return undefined;
+  let config: TsconfigShape;
+  try {
+    config = JSON5.parse<TsconfigShape>(await context.readFile(configPath));
+  } catch {
+    return undefined;
+  }
+
+  const directory = path.posix.dirname(configPath);
+  let inherited: ResolvedOptions = {};
+  for (const target of extendsTargets(config)) {
+    if (!target.startsWith('.')) continue;
+    const targetPath = path.posix.join(directory, target);
+    const parent = await readConfigChain(
+      context,
+      targetPath.endsWith('.json') ? targetPath : `${targetPath}.json`,
+      depth + 1,
+    );
+    if (parent !== undefined) inherited = { ...inherited, ...parent };
+  }
+
+  const options = config.compilerOptions ?? {};
+  return {
+    ...inherited,
+    ...(options.baseUrl === undefined
+      ? {}
+      : { baseUrl: path.posix.normalize(path.posix.join(directory, options.baseUrl)) }),
+    ...(options.paths === undefined
+      ? {}
+      : { paths: new Map(Object.entries(options.paths)), pathsDirectory: directory }),
+    ...(options.verbatimModuleSyntax === undefined
+      ? {}
+      : { isVerbatimModuleSyntax: options.verbatimModuleSyntax }),
+  };
+}
+
+/**
+ * Reads the effective compiler options of `tsconfig.json`, or of `jsconfig.json` in a
+ * JavaScript project, following local `extends` chains.
+ */
+export async function loadCompilerOptions(
+  context: AuditContext,
+): Promise<EffectiveCompilerOptions> {
+  const resolved =
+    (await readConfigChain(context, 'tsconfig.json', 0)) ??
+    (await readConfigChain(context, 'jsconfig.json', 0));
+  const isVerbatimModuleSyntax = resolved?.isVerbatimModuleSyntax === true;
+  if (resolved?.paths === undefined) return { isVerbatimModuleSyntax };
+  return {
+    isVerbatimModuleSyntax,
+    pathAliases: {
+      baseUrl: resolved.baseUrl ?? resolved.pathsDirectory ?? '.',
+      paths: resolved.paths,
+    },
+  };
+}
+
+/** Reads the `baseUrl`/`paths` (if any) that resolve path-alias imports; see `loadCompilerOptions`. */
 export async function loadPathAliasConfig(
   context: AuditContext,
 ): Promise<PathAliasConfig | undefined> {
-  let content: string;
-  try {
-    content = await context.readFile('tsconfig.json');
-  } catch {
-    return undefined;
-  }
-
-  let config: TsconfigShape;
-  try {
-    config = JSON5.parse<TsconfigShape>(content);
-  } catch {
-    return undefined;
-  }
-
-  const paths = config.compilerOptions?.paths;
-  if (paths === undefined) return undefined;
-
-  return {
-    baseUrl: config.compilerOptions?.baseUrl ?? '.',
-    paths: new Map(Object.entries(paths)),
-  };
+  const options = await loadCompilerOptions(context);
+  return options.pathAliases;
 }
 
 function resolveCandidatePath(
