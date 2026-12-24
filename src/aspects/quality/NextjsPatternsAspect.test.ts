@@ -1,0 +1,604 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  analyzeNextjsFile,
+  appRouterSegments,
+  dynamicPageMetadataLayouts,
+} from './nextjsPatternRules';
+import { NextjsPatternsAspect } from './NextjsPatternsAspect';
+import { createFakeAuditContext } from '../../testUtils/fakeAuditContext';
+import { type AspectResult } from '../../types';
+
+const aspect = new NextjsPatternsAspect();
+
+const nextPackageJson = JSON.stringify({ dependencies: { next: '^15.0.0' } });
+
+function run(fileContents: Readonly<Record<string, string>>): Promise<AspectResult> {
+  return aspect.run(
+    createFakeAuditContext({ fileContents: { 'package.json': nextPackageJson, ...fileContents } }),
+  );
+}
+
+function messagesOf(relativePath: string, content: string): ReadonlyArray<string> {
+  return analyzeNextjsFile(relativePath, content).map((finding) => finding.message);
+}
+
+const badClientComponent = `import { useState } from 'react';
+'use client';
+
+export function Counter() {
+  const [count, setCount] = useState(0);
+  return <button onClick={() => setCount(count + 1)}>{count}</button>;
+}
+`;
+
+const badClientPage = `'use client';
+import { readFileSync } from 'node:fs';
+import { cookies } from 'next/headers';
+import type { Stats } from 'node:fs';
+
+export const metadata = { title: 'Dashboard' };
+
+export default async function Dashboard() {
+  const key = process.env.STRIPE_SECRET_KEY;
+  const again = process.env.STRIPE_SECRET_KEY;
+  const publicKey = process.env.NEXT_PUBLIC_STRIPE_KEY;
+  const mode = process.env.NODE_ENV;
+  return <img src="/logo.png" alt="Logo" />;
+}
+`;
+
+const badServerPage = `export default async function Products() {
+  const products = await fetch('https://api.example.com/products');
+  const options = { headers: { accept: 'application/json' } };
+  const prices = await fetch('https://api.example.com/prices', { headers: {} });
+  const stock = await fetch('https://api.example.com/stock', options);
+  return <ul>{String(products)}{String(prices)}{String(stock)}</ul>;
+}
+`;
+
+const cleanServerPage = `import Image from 'next/image';
+
+export const metadata = { title: 'Products' };
+
+export default async function Products() {
+  const products = await fetch('https://api.example.com/products', { cache: 'force-cache' });
+  const prices = await fetch('https://api.example.com/prices', { next: { revalidate: 60 } });
+  return <Image src="/hero.png" alt="Hero" width={800} height={400} />;
+}
+`;
+
+const cleanClientComponent = `// A comment may precede the directive.
+'use client';
+import { useState } from 'react';
+import type { Metadata } from 'next';
+
+export function Counter(): JSX.Element {
+  const [count, setCount] = useState(0);
+  const key = process.env.NEXT_PUBLIC_ANALYTICS_KEY;
+  return <button onClick={() => setCount(count + 1)}>{count}{key}</button>;
+}
+`;
+
+describe('NextjsPatternsAspect', () => {
+  it('flags a directive below imports, where Next.js ignores it', () => {
+    expect(analyzeNextjsFile('components/Counter.tsx', badClientComponent)).toEqual([
+      expect.objectContaining({
+        severity: 'medium',
+        message: '"use client" is not at the top of the file, so Next.js ignores it',
+        line: 2,
+      }),
+    ]);
+  });
+
+  it('flags metadata exports, async components, server-only imports and server env in client components', () => {
+    const findings = analyzeNextjsFile('app/dashboard/page.tsx', badClientPage);
+    expect(findings.map(({ severity, message, line }) => ({ severity, message, line }))).toEqual([
+      {
+        severity: 'high',
+        message: 'Client component imports server-only module "node:fs"',
+        line: 2,
+      },
+      {
+        severity: 'high',
+        message: 'Client component imports server-only module "next/headers"',
+        line: 3,
+      },
+      {
+        severity: 'high',
+        message:
+          'Client component exports "metadata", which Next.js only allows in server components',
+        line: 6,
+      },
+      {
+        severity: 'high',
+        message: 'Client component is an async function, which React does not support',
+        line: 8,
+      },
+      {
+        severity: 'medium',
+        message:
+          'Client component reads process.env.STRIPE_SECRET_KEY, which is undefined in the browser',
+        line: 9,
+      },
+      {
+        severity: 'medium',
+        message:
+          'Client component reads process.env.STRIPE_SECRET_KEY, which is undefined in the browser',
+        line: 10,
+      },
+      { severity: 'low', message: '<img> is used instead of next/image', line: 13 },
+    ]);
+  });
+
+  it('flags server fetch calls in the App Router without a caching strategy', () => {
+    const findings = analyzeNextjsFile('src/app/products/page.tsx', badServerPage);
+    expect(findings.map((finding) => finding.line)).toEqual([2, 4]);
+    expect(findings[0]?.message).toBe('fetch() on the server has no caching strategy');
+  });
+
+  it('does not flag fetch outside the App Router, in client modules or with a segment config', () => {
+    expect(messagesOf('lib/products.ts', badServerPage)).toEqual([]);
+    expect(messagesOf('app/products/page.tsx', `'use server';\n${badServerPage}`)).toEqual([]);
+    expect(
+      messagesOf('app/products/page.tsx', `export const revalidate = 60;\n${badServerPage}`),
+    ).toEqual([]);
+    expect(
+      messagesOf(
+        'app/products/page.tsx',
+        `export const dynamic = 'force-dynamic';\n${badServerPage}`,
+      ),
+    ).toEqual([]);
+  });
+
+  it('does not flag clean server and client components', () => {
+    expect(messagesOf('app/products/page.tsx', cleanServerPage)).toEqual([]);
+    expect(messagesOf('components/Counter.tsx', cleanClientComponent)).toEqual([]);
+  });
+
+  it('accepts <img> in ImageResponse files and e-mail templates', () => {
+    const imageMarkup = 'export default function Image() { return <img src="/a.png" alt="" />; }\n';
+    expect(messagesOf('app/opengraph-image.tsx', imageMarkup)).toEqual([]);
+    expect(messagesOf('app/icon.tsx', imageMarkup)).toEqual([]);
+    expect(
+      messagesOf(
+        'emails/Welcome.tsx',
+        `import { Html } from '@react-email/components';\n${imageMarkup}`,
+      ),
+    ).toEqual([]);
+    expect(messagesOf('components/Avatar.tsx', imageMarkup)).toEqual([
+      '<img> is used instead of next/image',
+    ]);
+  });
+
+  it('finds the App Router segments and the layouts that can hold dynamic metadata', () => {
+    expect(appRouterSegments('app/page.tsx')).toEqual(['page.tsx']);
+    expect(appRouterSegments('src/app/blog/page.tsx')).toEqual(['blog', 'page.tsx']);
+    expect(appRouterSegments('pages/index.tsx')).toBeUndefined();
+    expect(dynamicPageMetadataLayouts('app/blog/page.tsx')).toBeUndefined();
+    expect(dynamicPageMetadataLayouts('app/blog/[slug]/edit/page.tsx')).toEqual([
+      'app/blog/[slug]/edit/layout.tsx',
+      'app/blog/[slug]/edit/layout.jsx',
+      'app/blog/[slug]/edit/layout.ts',
+      'app/blog/[slug]/edit/layout.js',
+      'app/blog/[slug]/layout.tsx',
+      'app/blog/[slug]/layout.jsx',
+      'app/blog/[slug]/layout.ts',
+      'app/blog/[slug]/layout.js',
+    ]);
+  });
+
+  it('flags a dynamic route page without generateMetadata in itself or its segment layout', async () => {
+    const page = 'export default function Post() { return null; }\n';
+    const missing = await run({ 'app/blog/[slug]/page.tsx': page });
+    expect(missing.issues).toEqual([
+      expect.objectContaining({
+        severity: 'low',
+        filePath: 'app/blog/[slug]/page.tsx',
+        message:
+          'Dynamic route app/blog/[slug] has no generateMetadata, so all its pages share one title',
+      }),
+    ]);
+
+    const inPage = await run({
+      'app/blog/[slug]/page.tsx': `export async function generateMetadata() { return {}; }\n${page}`,
+    });
+    const inLayout = await run({
+      'app/blog/[slug]/page.tsx': page,
+      'app/blog/[slug]/layout.tsx':
+        'export const generateMetadata = async () => ({});\nexport default function L({ children }) { return children; }\n',
+    });
+    const reExported = await run({
+      'app/blog/[slug]/page.tsx': `export { generateMetadata } from './metadata';\n${page}`,
+    });
+    expect(inPage.issues).toEqual([]);
+    expect(inLayout.issues).toEqual([]);
+    expect(reExported.issues).toEqual([]);
+  });
+
+  it('reports a clean project and scores issues by density', async () => {
+    const clean = await run({
+      'app/products/page.tsx': cleanServerPage,
+      'components/Counter.tsx': cleanClientComponent,
+    });
+    expect(clean.issues).toEqual([]);
+    expect(clean.score).toBe(100);
+    expect(clean.summary).toBe('No Next.js pattern issues found.');
+
+    const bad = await run({ 'app/dashboard/page.tsx': badClientPage });
+    expect(bad.issues).toHaveLength(7);
+    expect(bad.score).toBeLessThan(100);
+    expect(bad.summary).toBe('Found 7 Next.js pattern issue(s).');
+
+    const empty = await run({});
+    expect(empty.summary).toBe('No Next.js source files found.');
+  });
+
+  it('only scans the changed files in PR mode', async () => {
+    const context = createFakeAuditContext({
+      fileContents: {
+        'package.json': nextPackageJson,
+        'components/Counter.tsx': badClientComponent,
+        'components/Avatar.tsx': cleanClientComponent,
+        '/test/components/Avatar.tsx': cleanClientComponent,
+        '/test/components/Counter.tsx': badClientComponent,
+      },
+      overrides: {
+        isPullRequestMode: true,
+        getChangedFiles: () => Promise.resolve(['/test/components/Avatar.tsx']),
+      },
+    });
+    const result = await aspect.run(context);
+    expect(result.issues).toEqual([]);
+  });
+});
+
+describe('NextjsPatternsAspect review follow-ups', () => {
+  it('skips projects without a next dependency, however the aspect was selected', async () => {
+    const result = await aspect.run(
+      createFakeAuditContext({
+        fileContents: {
+          'package.json': JSON.stringify({ dependencies: { react: '^19.0.0' } }),
+          'components/Avatar.tsx': '<img src="/a.png" alt="" />;\n',
+        },
+      }),
+    );
+    expect(result.issues).toEqual([]);
+    expect(result.summary).toBe('Not a Next.js project; skipped.');
+  });
+
+  it('scans route segments named like tooling folders, but not those folders elsewhere', async () => {
+    const markup = 'export default function Page() { return <img src="/a.png" alt="" />; }\n';
+    const result = await run({
+      'app/docs/[slug]/page.tsx': `export async function generateMetadata() { return {}; }\n${markup}`,
+      'src/app/config/page.jsx': markup,
+      'scripts/preview.tsx': markup,
+      'docs/Example.tsx': markup,
+    });
+    expect(result.issues.map((issue) => issue.filePath)).toEqual([
+      'app/docs/[slug]/page.tsx',
+      'src/app/config/page.jsx',
+    ]);
+  });
+
+  it('flags re-exported and aliased metadata in client components', () => {
+    expect(
+      messagesOf('app/a/page.tsx', `'use client';\nexport { metadata } from './metadata';\n`),
+    ).toEqual([
+      'Client component exports "metadata", which Next.js only allows in server components',
+    ]);
+    expect(
+      messagesOf(
+        'app/a/page.tsx',
+        `'use client';\nconst buildMetadata = () => ({});\nexport { buildMetadata as generateMetadata };\nexport type { Metadata } from 'next';\n`,
+      ),
+    ).toEqual([
+      'Client component exports "generateMetadata", which Next.js only allows in server components',
+    ]);
+  });
+
+  it('flags async default exports written as arrows or through a local binding', () => {
+    const asyncMessage = 'Client component is an async function, which React does not support';
+    expect(
+      messagesOf('app/a/page.tsx', `'use client';\nexport default async () => null;\n`),
+    ).toEqual([asyncMessage]);
+    expect(
+      messagesOf(
+        'app/a/page.tsx',
+        `'use client';\nconst Page = async () => null;\nexport default Page;\n`,
+      ),
+    ).toEqual([asyncMessage]);
+    expect(
+      messagesOf(
+        'app/a/page.tsx',
+        `'use client';\nasync function Page() { return null; }\nexport { Page as default };\n`,
+      ),
+    ).toEqual([asyncMessage]);
+    expect(
+      messagesOf(
+        'app/a/page.tsx',
+        `'use client';\nconst Page = () => null;\nexport default Page;\n`,
+      ),
+    ).toEqual([]);
+  });
+
+  it('allows type-only import specifiers and flags require() and import() of server modules', () => {
+    expect(
+      messagesOf('components/A.tsx', `'use client';\nimport { type Stats } from 'node:fs';\n`),
+    ).toEqual([]);
+    expect(
+      messagesOf(
+        'components/A.tsx',
+        `'use client';\nimport { type Stats, statSync } from 'node:fs';\n`,
+      ),
+    ).toEqual(['Client component imports server-only module "node:fs"']);
+    expect(
+      messagesOf(
+        'components/A.tsx',
+        `'use client';\nconst fs = require('fs');\nconst load = () => import('node:fs');\n`,
+      ),
+    ).toEqual([
+      'Client component imports server-only module "fs"',
+      'Client component imports server-only module "node:fs"',
+    ]);
+  });
+
+  it('accepts variables next.config exposes through env', async () => {
+    const result = await run({
+      'next.config.mjs': "export default { env: { BUILD_LABEL: 'dev', 'RELEASE': '1' } };\n",
+      'components/Label.tsx':
+        "'use client';\nexport function Label() { return <span>{process.env.BUILD_LABEL}{process.env.RELEASE}{process.env.SECRET}</span>; }\n",
+    });
+    expect(result.issues.map((issue) => issue.message)).toEqual([
+      'Client component reads process.env.SECRET, which is undefined in the browser',
+    ]);
+  });
+
+  it('flags <img> in JavaScript files with JSX', () => {
+    expect(
+      messagesOf(
+        'app/page.js',
+        'export default function Page() { return <img src="/a.png" />; }\n',
+      ),
+    ).toEqual(['<img> is used instead of next/image']);
+  });
+
+  it('accepts caching set by an enclosing layout', async () => {
+    const page = "export default async function Page() { await fetch('https://a.example'); }\n";
+    const configured = await run({
+      'app/layout.tsx': "export const dynamic = 'force-dynamic';\n",
+      'app/shop/page.tsx': page,
+    });
+    const unconfigured = await run({
+      'app/layout.tsx': 'export default function Root() { return null; }\n',
+      'app/shop/page.tsx': page,
+    });
+    expect(configured.issues).toEqual([]);
+    expect(unconfigured.issues.map((issue) => issue.message)).toEqual([
+      'fetch() on the server has no caching strategy',
+    ]);
+  });
+
+  it('only exempts fetches inside a real "use cache" scope', () => {
+    const content = `// TODO: use cache
+async function cached() {
+  'use cache';
+  return fetch('https://a.example');
+}
+async function live() {
+  return fetch('https://b.example');
+}
+export default async function Page() { return [await cached(), await live()]; }
+`;
+    expect(analyzeNextjsFile('app/page.tsx', content).map((finding) => finding.line)).toEqual([7]);
+    expect(messagesOf('app/page.tsx', `'use cache';\n${content}`)).toEqual([]);
+  });
+
+  it('reads generateMetadata from runtime exports, not comments or other aliases', async () => {
+    const page = 'export default function Post() { return null; }\n';
+    const commented = await run({
+      'app/blog/[slug]/page.tsx': `// export async function generateMetadata() {}\n${page}`,
+    });
+    const aliasedAway = await run({
+      'app/blog/[slug]/page.tsx': `function generateMetadata() { return {}; }\nexport { generateMetadata as helper };\n${page}`,
+    });
+    const secondBinding = await run({
+      'app/blog/[slug]/page.tsx': `export const revalidate = 60, generateMetadata = async () => ({});\n${page}`,
+    });
+    expect(commented.issues).toHaveLength(1);
+    expect(aliasedAway.issues).toHaveLength(1);
+    expect(secondBinding.issues).toEqual([]);
+  });
+});
+
+/** Runs the aspect in PR mode on `components/Panel.tsx` with the given content and diff. */
+function runPanelWithDiff(content: string, diff: string): Promise<AspectResult> {
+  return aspect.run(
+    createFakeAuditContext({
+      fileContents: {
+        'package.json': nextPackageJson,
+        'components/Panel.tsx': content,
+        '/test/components/Panel.tsx': content,
+      },
+      overrides: {
+        isPullRequestMode: true,
+        getChangedFiles: () => Promise.resolve(['/test/components/Panel.tsx']),
+        getDiff: () => Promise.resolve(diff),
+      },
+    }),
+  );
+}
+
+describe('NextjsPatternsAspect second review follow-ups', () => {
+  it('marks client-boundary findings as introduced when the PR added "use client"', async () => {
+    const component = `'use client';
+import { readFileSync } from 'node:fs';
+export default function Panel() { return <img src="/a.png" alt="" />; }
+`;
+    const diffAddingDirective = [
+      'diff --git a/components/Panel.tsx b/components/Panel.tsx',
+      '--- a/components/Panel.tsx',
+      '+++ b/components/Panel.tsx',
+      '@@ -0,0 +1,1 @@',
+      "+'use client';",
+      '',
+    ].join('\n');
+
+    const added = await runPanelWithDiff(component, diffAddingDirective);
+    expect(
+      added.issues.map(({ message, isIntroducedByChange }) => ({ message, isIntroducedByChange })),
+    ).toEqual([
+      {
+        message: 'Client component imports server-only module "node:fs"',
+        isIntroducedByChange: true,
+      },
+      { message: '<img> is used instead of next/image', isIntroducedByChange: undefined },
+    ]);
+    const unchanged = await runPanelWithDiff(component, '');
+    expect(unchanged.issues.every((issue) => issue.isIntroducedByChange === undefined)).toBe(true);
+  });
+
+  it('only reads env from the exported configuration', async () => {
+    const component =
+      "'use client';\nexport function A() { return <span>{process.env.SECRET}{process.env.LABEL}</span>; }\n";
+    const result = await run({
+      'next.config.mjs': `const serverOptions = { env: { SECRET: 'x' } };
+const nextConfig = { env: { LABEL: 'y' }, nested: { env: { SECRET: 'z' } } };
+export default withBundleAnalyzer(nextConfig satisfies object);
+`,
+      'components/A.tsx': component,
+    });
+    expect(result.issues.map((issue) => issue.message)).toEqual([
+      'Client component reads process.env.SECRET, which is undefined in the browser',
+    ]);
+    const commonJs = await run({
+      'next.config.js': "module.exports = { env: { SECRET: 'x', LABEL: 'y' } };\n",
+      'components/A.tsx': component,
+    });
+    expect(commonJs.issues).toEqual([]);
+  });
+
+  it('does not apply layout segment config to Route Handlers', async () => {
+    const result = await run({
+      'app/layout.tsx': "export const dynamic = 'force-dynamic';\n",
+      'app/api/products/route.ts':
+        "export async function GET() { return fetch('https://a.example'); }\n",
+      'app/shop/page.tsx':
+        "export default async function P() { await fetch('https://b.example'); }\n",
+    });
+    expect(result.issues.map((issue) => issue.filePath)).toEqual(['app/api/products/route.ts']);
+  });
+
+  it('reads each layout once per run, however many files share it', async () => {
+    const reads: Array<string> = [];
+    const files: Record<string, string> = { 'package.json': nextPackageJson };
+    for (const name of ['a', 'b', 'c']) {
+      files[`app/shop/item/${name}.tsx`] = 'export const x = 1;\n';
+    }
+    const context = createFakeAuditContext({ fileContents: files });
+    const readFile = context.readFile.bind(context);
+    const counted = {
+      ...context,
+      readFile: (file: string): Promise<string> => {
+        reads.push(file);
+        return readFile(file);
+      },
+    };
+    await aspect.run(counted);
+    const layoutReads = reads.filter((file) => file.includes('layout.'));
+    expect(layoutReads).toHaveLength(new Set(layoutReads).size);
+    expect(layoutReads).toHaveLength(12);
+  });
+
+  it('flags value re-exports of server-only modules, but not type re-exports', () => {
+    expect(
+      messagesOf(
+        'components/A.tsx',
+        "'use client';\nexport { readFileSync } from 'node:fs';\nexport * from 'server-only';\nexport type { Stats } from 'node:fs';\nexport { type Dirent } from 'fs';\n",
+      ),
+    ).toEqual([
+      'Client component imports server-only module "node:fs"',
+      'Client component imports server-only module "server-only"',
+    ]);
+  });
+
+  it('flags bracket reads of server environment variables', () => {
+    expect(
+      messagesOf(
+        'components/A.tsx',
+        "'use client';\nconst a = process.env['STRIPE_SECRET_KEY'];\nconst b = process.env['NEXT_PUBLIC_KEY'];\n",
+      ),
+    ).toEqual([
+      'Client component reads process.env.STRIPE_SECRET_KEY, which is undefined in the browser',
+    ]);
+  });
+
+  it('exempts fetches inside inline Server Actions only', () => {
+    const content = `export default async function Page() {
+  async function save() {
+    'use server';
+    await fetch('https://a.example', { method: 'POST' });
+  }
+  await fetch('https://b.example');
+  return save;
+}
+`;
+    expect(analyzeNextjsFile('app/page.tsx', content).map((finding) => finding.line)).toEqual([6]);
+  });
+});
+
+describe('NextjsPatternsAspect third review follow-ups', () => {
+  const component = `'use client';
+import { readFileSync } from 'node:fs';
+export default function Panel() { return null; }
+`;
+
+  it('keeps line-based classification when the PR only restyles an existing directive', async () => {
+    const quoteEdit = await runPanelWithDiff(
+      component,
+      [
+        'diff --git a/components/Panel.tsx b/components/Panel.tsx',
+        '--- a/components/Panel.tsx',
+        '+++ b/components/Panel.tsx',
+        '@@ -1,2 +1,2 @@',
+        '-"use client"',
+        "+'use client';",
+        " import { readFileSync } from 'node:fs';",
+        '',
+      ].join('\n'),
+    );
+    expect(quoteEdit.issues.map((issue) => issue.isIntroducedByChange)).toEqual([undefined]);
+
+    const replacedOtherDirective = await runPanelWithDiff(
+      component,
+      [
+        'diff --git a/components/Panel.tsx b/components/Panel.tsx',
+        '--- a/components/Panel.tsx',
+        '+++ b/components/Panel.tsx',
+        '@@ -1,2 +1,2 @@',
+        "-'use strict';",
+        "+'use client';",
+        " import { readFileSync } from 'node:fs';",
+        '',
+      ].join('\n'),
+    );
+    expect(replacedOtherDirective.issues.map((issue) => issue.isIntroducedByChange)).toEqual([
+      true,
+    ]);
+  });
+
+  it('reads env from function configurations', async () => {
+    const reader =
+      "'use client';\nexport function A() { return <span>{process.env.BUILD_LABEL}</span>; }\n";
+    const configs = [
+      "export default () => ({ env: { BUILD_LABEL: 'dev' } });\n",
+      "export default async function config(phase) { if (phase) {} return { env: { BUILD_LABEL: 'dev' } }; }\n",
+      "function config() { return { env: { BUILD_LABEL: 'dev' } }; }\nmodule.exports = config;\n",
+      "const config = async () => ({ env: { BUILD_LABEL: 'dev' } });\nexport default config;\n",
+    ];
+    for (const config of configs) {
+      const result = await run({ 'next.config.mjs': config, 'components/A.tsx': reader });
+      expect(result.issues, config).toEqual([]);
+    }
+  });
+});

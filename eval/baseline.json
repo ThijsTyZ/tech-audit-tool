@@ -409,6 +409,18 @@
       "recall": 1,
       "f1": 1
     },
+    "nextjs-patterns": {
+      "truePositives": 6,
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "cleanRuns": 0,
+      "cleanFalsePositives": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1
+    },
     "orm-anti-patterns": {
       "truePositives": 5,
       "falsePositives": 0,
