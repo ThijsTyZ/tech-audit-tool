@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
-import { buildProjectGraph } from './projectGraph';
+import { buildProjectGraph, loadCompilerOptions } from './projectGraph';
+import { createFakeAuditContext } from '../testUtils/fakeAuditContext';
 import { type AuditContext } from '../types';
 
 describe('buildProjectGraph', () => {
@@ -197,5 +198,50 @@ describe('buildProjectGraph', () => {
     const moduleA = graph.modules.get('src/a.ts');
     expect(moduleA?.imports).toHaveLength(0);
     expect(moduleA?.unresolvedImports).toHaveLength(0);
+  });
+});
+
+describe('loadCompilerOptions', () => {
+  const load = (fileContents: Record<string, string>): ReturnType<typeof loadCompilerOptions> =>
+    loadCompilerOptions(createFakeAuditContext({ fileContents }));
+
+  it('inherits paths from a local extends chain, relative to the config that defines them', async () => {
+    const options = await load({
+      'tsconfig.json': JSON.stringify({ extends: './configs/base.json' }),
+      'configs/base.json': JSON.stringify({
+        extends: ['./strict'],
+        compilerOptions: { paths: { '@/*': ['../src/*'] } },
+      }),
+      'configs/strict.json': JSON.stringify({ compilerOptions: { verbatimModuleSyntax: true } }),
+    });
+    expect(options.isVerbatimModuleSyntax).toBe(true);
+    expect(options.pathAliases?.baseUrl).toBe('configs');
+    expect(options.pathAliases?.paths.get('@/*')).toEqual(['../src/*']);
+  });
+
+  it('lets a config override what it extends and resolves its baseUrl from its own directory', async () => {
+    const options = await load({
+      'tsconfig.json': JSON.stringify({
+        extends: './tsconfig.base.json',
+        compilerOptions: { baseUrl: './src', verbatimModuleSyntax: false },
+      }),
+      'tsconfig.base.json': JSON.stringify({
+        compilerOptions: { paths: { '~/*': ['*'] }, verbatimModuleSyntax: true },
+      }),
+    });
+    expect(options).toEqual({
+      isVerbatimModuleSyntax: false,
+      pathAliases: { baseUrl: 'src', paths: new Map([['~/*', ['*']]]) },
+    });
+  });
+
+  it('falls back to jsconfig.json and ignores package extends', async () => {
+    const options = await load({
+      'jsconfig.json': JSON.stringify({
+        extends: '@tsconfig/next',
+        compilerOptions: { paths: { '@/*': ['./*'] } },
+      }),
+    });
+    expect(options.pathAliases).toEqual({ baseUrl: '.', paths: new Map([['@/*', ['./*']]]) });
   });
 });

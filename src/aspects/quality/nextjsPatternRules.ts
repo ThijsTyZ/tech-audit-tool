@@ -36,6 +36,8 @@ export interface NextjsAnalysisOptions {
    * it does not declare the directive itself.
    */
   readonly clientEntry?: string;
+  /** Whether an App Router entry also reaches this client-bundled module on the server. */
+  readonly isServerReachable?: boolean;
 }
 
 /** What the client-reachability walk needs from one module. */
@@ -86,6 +88,13 @@ const routeHandlerPattern = /^route\.(?:tsx|jsx|ts|js|mjs)$/u;
 
 /** The extensions a layout file may have. */
 const layoutExtensions: ReadonlyArray<string> = ['tsx', 'jsx', 'ts', 'js'];
+
+/** App Router special files that the server renders or runs. */
+const appRouterEntryFilePattern =
+  /^(?:page|layout|template|default|not-found|forbidden|unauthorized|loading|route|opengraph-image|twitter-image|icon|apple-icon|sitemap|robots|manifest)\.(?:tsx|jsx|ts|js|mjs)$/u;
+
+/** TypeScript sources, whose imports the compiler elides when only types use them. */
+const typeScriptFilePattern = /\.(?:ts|tsx|mts|cts)$/u;
 
 /** A name a module exports at run time, with the statement that exports it. */
 interface RuntimeExport {
@@ -185,6 +194,55 @@ function isTypeOnlyImport(declaration: ImportDeclaration): boolean {
     namedImports.length > 0 &&
     namedImports.every((specifier) => specifier.isTypeOnly())
   );
+}
+
+/**
+ * Whether a node sits in a type position, where TypeScript erases it: a type annotation, an
+ * interface's `extends` or a class's `implements`, but not a class's `extends`.
+ */
+function isInTypePosition(node: Node): boolean {
+  for (let ancestor = node.getParent(); ancestor !== undefined; ancestor = ancestor.getParent()) {
+    if (Node.isHeritageClause(ancestor)) {
+      return (
+        ancestor.getToken() === SyntaxKind.ImplementsKeyword ||
+        Node.isInterfaceDeclaration(ancestor.getParent())
+      );
+    }
+    if (Node.isTypeNode(ancestor) && !Node.isExpressionWithTypeArguments(ancestor)) return true;
+    if (Node.isStatement(ancestor)) return false;
+  }
+  return false;
+}
+
+/** The identifier names a module uses in value positions, outside its import declarations. */
+function valueIdentifierNames(sourceFile: SourceFile): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const identifier of sourceFile.getDescendantsOfKind(SyntaxKind.Identifier)) {
+    if (identifier.getFirstAncestorByKind(SyntaxKind.ImportDeclaration) !== undefined) continue;
+    if (!isInTypePosition(identifier)) names.add(identifier.getText());
+  }
+  return names;
+}
+
+/**
+ * Whether an import survives TypeScript's import elision: a side-effect import, or one with a
+ * binding used as a value. An import whose bindings are only used as types (or not at all) is
+ * dropped from the emitted module unless `verbatimModuleSyntax` keeps it.
+ */
+function isImportUsedAsValue(
+  declaration: ImportDeclaration,
+  valueNames: ReadonlySet<string>,
+): boolean {
+  const bindings = [
+    declaration.getDefaultImport(),
+    declaration.getNamespaceImport(),
+    ...declaration
+      .getNamedImports()
+      .filter((specifier) => !specifier.isTypeOnly())
+      .map((specifier) => specifier.getAliasNode() ?? specifier.getNameNode()),
+  ].filter((binding) => binding !== undefined);
+  if (bindings.length === 0 && declaration.getNamedImports().length === 0) return true;
+  return bindings.some((binding) => valueNames.has(binding.getText()));
 }
 
 /** Whether a re-export loads its module at run time: `export *` or a non-type specifier. */
@@ -519,14 +577,17 @@ export function analyzeNextjsFile(
     ];
     if (directives.includes('use client')) {
       findings.push(...findClientBoundaryProblems(sourceFile, exposedVariables, undefined));
-    } else if (directives.includes('use server')) {
-      // A Server Actions module stays on the server, whoever imports it.
       return sortByLine(findings);
-    } else if (options.clientEntry !== undefined) {
-      findings.push(
-        ...findClientBoundaryProblems(sourceFile, exposedVariables, options.clientEntry),
-      );
-    } else if (appRouterSegments(relativePath) !== undefined) {
+    }
+    // A Server Actions module stays on the server, whoever imports it.
+    if (directives.includes('use server')) return sortByLine(findings);
+    const { clientEntry } = options;
+    if (clientEntry !== undefined) {
+      findings.push(...findClientBoundaryProblems(sourceFile, exposedVariables, clientEntry));
+    }
+    // A module only the client bundle loads runs its fetch calls in the browser.
+    const runsOnServer = clientEntry === undefined || options.isServerReachable === true;
+    if (runsOnServer && appRouterSegments(relativePath) !== undefined) {
       findings.push(
         ...findUncachedFetches(sourceFile, directives, options.isSegmentCachingConfigured === true),
       );
@@ -594,15 +655,41 @@ export function exportsSegmentCachingConfig(relativePath: string, content: strin
 }
 
 /** The directives and run-time module specifiers of one module, for the reachability walk. */
-export function moduleImportFacts(relativePath: string, content: string): ModuleImportFacts {
+export function moduleImportFacts(
+  relativePath: string,
+  content: string,
+  isImportElisionEnabled = true,
+): ModuleImportFacts {
   return withSourceFile(
     relativePath,
     content,
     { directives: [], runtimeSpecifiers: [] },
-    (sourceFile) => ({
-      directives: directivesOf(sourceFile.getStatements()),
-      runtimeSpecifiers: runtimeModuleUses(sourceFile).map(({ moduleName }) => moduleName),
-    }),
+    (sourceFile) => {
+      const elides = isImportElisionEnabled && typeScriptFilePattern.test(relativePath);
+      const valueNames = elides ? valueIdentifierNames(sourceFile) : undefined;
+      return {
+        directives: directivesOf(sourceFile.getStatements()),
+        runtimeSpecifiers: runtimeModuleUses(sourceFile)
+          .filter(
+            ({ node }) =>
+              valueNames === undefined ||
+              !Node.isImportDeclaration(node) ||
+              isImportUsedAsValue(node, valueNames),
+          )
+          .map(({ moduleName }) => moduleName),
+      };
+    },
+  );
+}
+
+/**
+ * Whether a module is a route entry the App Router renders or runs on the server: a page,
+ * layout, template, route handler or another special file under `app/`.
+ */
+export function isAppRouterEntryFile(relativePath: string): boolean {
+  return (
+    appRouterSegments(relativePath) !== undefined &&
+    appRouterEntryFilePattern.test(path.posix.basename(relativePath))
   );
 }
 
