@@ -360,10 +360,14 @@ function ownBindingNames(scope: Node): ReadonlyArray<string> {
  * included), functions, classes and enums.
  */
 function scopeDeclaredNames(scope: Node): ReadonlySet<string> {
-  const blockNames =
-    Node.isBlock(scope) || Node.isCaseClause(scope) || Node.isDefaultClause(scope)
-      ? statementDeclaredNames(scope.getStatements())
-      : [];
+  // The clauses of a `switch` share one lexical scope: their case block.
+  let blockNames: ReadonlyArray<string> = [];
+  if (Node.isBlock(scope)) blockNames = statementDeclaredNames(scope.getStatements());
+  if (Node.isCaseBlock(scope)) {
+    blockNames = statementDeclaredNames(
+      scope.getClauses().flatMap((clause) => clause.getStatements()),
+    );
+  }
   return new Set([
     ...ownBindingNames(scope),
     ...hoistedVariableNames(scope),
@@ -395,7 +399,11 @@ function isShadowed(identifier: Node, cache: ScopeNameCache): boolean {
   for (let scope = identifier.getParent(); scope !== undefined; scope = scope.getParent()) {
     if (Node.isSourceFile(scope)) return false;
     const isInOwnName = Node.hasName(scope) && scope.getNameNode() === child;
-    if (!isInOwnName && cachedScopeNames(scope, cache).has(name)) return true;
+    // A parameter default sees the parameters, not the body's hoisted `var`s.
+    const names = Node.isParameterDeclaration(child)
+      ? new Set(ownBindingNames(scope))
+      : cachedScopeNames(scope, cache);
+    if (!isInOwnName && names.has(name)) return true;
     child = scope;
   }
   return false;

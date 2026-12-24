@@ -247,9 +247,11 @@ export async function loadPathAliasConfig(
 }
 
 function resolveCandidatePath(
-  basePath: string,
+  rawBasePath: string,
   knownFiles: ReadonlySet<string>,
 ): string | undefined {
+  // A directory specifier such as `../lib/` keeps its trailing slash through `path.join`.
+  const basePath = rawBasePath.endsWith('/') ? rawBasePath.slice(0, -1) : rawBasePath;
   if (knownFiles.has(basePath)) return basePath;
 
   for (const extension of resolvableExtensions) {

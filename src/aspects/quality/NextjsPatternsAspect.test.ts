@@ -1031,3 +1031,57 @@ describe('NextjsPatternsAspect client reachability third review follow-ups', () 
     expect(result.issues.map((issue) => issue.filePath)).toEqual(['src/value.ts']);
   });
 });
+
+describe('NextjsPatternsAspect client reachability fourth review follow-ups', () => {
+  const helper = "import 'server-only';\nexport type value = string;\nexport const value = 1;\n";
+
+  it('follows a directory require with a trailing slash to its index module', async () => {
+    const result = await run({
+      'components/Widget.jsx':
+        "'use client';\nconst { value } = require('../lib/');\nexport const Widget = () => value;\n",
+      'lib/index.js': 'exports.value = process.env.SECRET;\n',
+    });
+    expect(result.issues.map((issue) => issue.filePath)).toEqual(['lib/index.js']);
+  });
+
+  it('reports a client-reachable CommonJS helper, in a full audit and in PR mode', async () => {
+    const files = {
+      'package.json': nextPackageJson,
+      'components/Widget.jsx':
+        "'use client';\nconst { read } = require('../lib/helper.cjs');\nexport const Widget = () => read;\n",
+      'lib/helper.cjs': "const fs = require('node:fs');\nexports.read = fs.readFileSync;\n",
+      'lib/unrelated.cjs': "const fs = require('node:fs');\nexports.read = fs.readFileSync;\n",
+    };
+    const fullAudit = await aspect.run(createFakeAuditContext({ fileContents: files }));
+    expect(fullAudit.issues.map((issue) => issue.filePath)).toEqual(['lib/helper.cjs']);
+    const pullRequest = await aspect.run(
+      createFakeAuditContext({
+        fileContents: { ...files, '/test/lib/helper.cjs': files['lib/helper.cjs'] },
+        overrides: {
+          isPullRequestMode: true,
+          getChangedFiles: () => Promise.resolve(['/test/lib/helper.cjs']),
+        },
+      }),
+    );
+    expect(pullRequest.issues.map((issue) => issue.filePath)).toEqual(['lib/helper.cjs']);
+  });
+
+  it('treats switch clauses as one scope and parameter defaults as outside the body', async () => {
+    const component = (body: string): string =>
+      `'use client';\nimport { value } from '../lib/value';\n${body}\nexport const View = () => null;\n`;
+    const switchShadowed = await run({
+      'components/View.tsx': component(
+        'export function pick(mode: number): unknown { switch (mode) { case 0: const value = 1; case 1: return value; } return 0; }',
+      ),
+      'lib/value.ts': helper,
+    });
+    expect(switchShadowed.issues).toEqual([]);
+    const parameterDefault = await run({
+      'components/View.tsx': component(
+        'export function load(option = value): unknown { var value = 1; return [option, value]; }',
+      ),
+      'lib/value.ts': helper,
+    });
+    expect(parameterDefault.issues.map((issue) => issue.filePath)).toEqual(['lib/value.ts']);
+  });
+});
