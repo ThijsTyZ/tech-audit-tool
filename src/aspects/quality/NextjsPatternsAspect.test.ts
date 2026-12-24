@@ -1085,3 +1085,27 @@ describe('NextjsPatternsAspect client reachability fourth review follow-ups', ()
     expect(parameterDefault.issues.map((issue) => issue.filePath)).toEqual(['lib/value.ts']);
   });
 });
+
+describe('NextjsPatternsAspect client reachability fifth review follow-ups', () => {
+  it('reports a reached CommonJS module that declares "use client" itself', async () => {
+    const result = await run({
+      'components/Widget.jsx':
+        "'use client';\nconst { read } = require('../lib/bridge.cjs');\nexport const Widget = () => read;\n",
+      'lib/bridge.cjs':
+        "'use client';\nconst fs = require('node:fs');\nexports.read = fs.readFileSync;\n",
+      'lib/unrelated.cjs':
+        "'use client';\nconst fs = require('node:fs');\nexports.read = fs.readFileSync;\n",
+    });
+    expect(result.issues.map((issue) => issue.filePath)).toEqual(['lib/bridge.cjs']);
+  });
+
+  it('resolves a trailing-slash specifier to the directory index, not a sibling file', async () => {
+    const result = await run({
+      'components/Widget.jsx':
+        "'use client';\nconst { value } = require('../lib/');\nexport const Widget = () => value;\n",
+      'lib.js': 'exports.value = 1;\n',
+      'lib/index.js': 'exports.value = process.env.SECRET;\n',
+    });
+    expect(result.issues.map((issue) => issue.filePath)).toEqual(['lib/index.js']);
+  });
+});

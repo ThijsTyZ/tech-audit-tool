@@ -353,3 +353,13 @@ describe('loadCompilerOptions with unusual configs', () => {
     expect(await fingerprint('{}')).not.toBe(await fingerprint('{"compilerOptions":{}}'));
   });
 });
+
+describe('resolveSpecifier directory imports', () => {
+  it('keeps directory intent and normalizes the project-root index', () => {
+    const knownFiles = new Set(['lib.js', 'lib/index.js', 'index.js', 'src/a.js']);
+    expect(resolveSpecifier('src/a.js', '../lib/', knownFiles, undefined)).toBe('lib/index.js');
+    expect(resolveSpecifier('src/a.js', '../lib', knownFiles, undefined)).toBe('lib.js');
+    expect(resolveSpecifier('src/a.js', '..', knownFiles, undefined)).toBe('index.js');
+    expect(resolveSpecifier('src/a.js', '../', knownFiles, undefined)).toBe('index.js');
+  });
+});

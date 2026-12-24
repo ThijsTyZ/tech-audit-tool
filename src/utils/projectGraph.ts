@@ -27,20 +27,6 @@ export const graphExtensions: ReadonlyArray<string> = [
   '.mjs',
   '.cjs',
 ];
-const resolvableExtensions: ReadonlyArray<string> = [
-  '.ts',
-  '.tsx',
-  '.js',
-  '.jsx',
-  '.mjs',
-  '.cjs',
-  '/index.ts',
-  '/index.tsx',
-  '/index.js',
-  '/index.jsx',
-  '/index.mjs',
-  '/index.cjs',
-];
 
 /** `compilerOptions.baseUrl`/`paths` read from `tsconfig.json`, used to resolve alias imports. */
 export interface PathAliasConfig {
@@ -246,19 +232,24 @@ export async function loadPathAliasConfig(
   return options.pathAliases;
 }
 
+/**
+ * The first known file a resolved base path names: the file itself, the file with a source
+ * extension, or the directory's `index` module. A specifier ending in `/` (`../lib/`) names a
+ * directory only, so it never matches a sibling file such as `lib.js`.
+ */
 function resolveCandidatePath(
-  rawBasePath: string,
+  basePath: string,
   knownFiles: ReadonlySet<string>,
 ): string | undefined {
-  // A directory specifier such as `../lib/` keeps its trailing slash through `path.join`.
-  const basePath = rawBasePath.endsWith('/') ? rawBasePath.slice(0, -1) : rawBasePath;
-  if (knownFiles.has(basePath)) return basePath;
-
-  for (const extension of resolvableExtensions) {
-    const candidate = `${basePath}${extension}`;
-    if (knownFiles.has(candidate)) return candidate;
-  }
-  return undefined;
+  const isDirectoryOnly = basePath.endsWith('/');
+  const fileCandidates = isDirectoryOnly
+    ? []
+    : [basePath, ...graphExtensions.map((extension) => `${basePath}${extension}`)];
+  // `path.join` also normalizes `./index.js` (an import of the project root) to `index.js`.
+  const indexCandidates = graphExtensions.map((extension) =>
+    path.posix.join(basePath, `index${extension}`),
+  );
+  return [...fileCandidates, ...indexCandidates].find((candidate) => knownFiles.has(candidate));
 }
 
 /** Resolves a relative import specifier to one of the project's known relative paths, if any. */
