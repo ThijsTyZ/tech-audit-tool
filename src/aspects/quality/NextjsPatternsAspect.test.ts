@@ -602,3 +602,93 @@ export default function Panel() { return null; }
     }
   });
 });
+
+describe('NextjsPatternsAspect client reachability through imports', () => {
+  const panel = `'use client';
+import { loadConfig } from '../lib/config';
+import { formatPrice } from '@/lib/format';
+import type { Settings } from '../lib/types';
+import { saveOrder } from '../app/actions';
+export function Panel() { return <span>{loadConfig()}{formatPrice(1)}</span>; }
+`;
+  const projectFiles: Readonly<Record<string, string>> = {
+    'tsconfig.json': JSON.stringify({
+      compilerOptions: { baseUrl: '.', paths: { '@/*': ['./*'] } },
+    }),
+    'components/Panel.tsx': panel,
+    'lib/config.ts': `import { readFileSync } from 'node:fs';
+export function loadConfig() { return readFileSync('a', 'utf8') + process.env.SECRET; }
+`,
+    'lib/format.ts': `import { currency } from './currency';
+export default async function loadRates() { return fetch('https://rates.example'); }
+export function formatPrice(value: number) { return currency + value; }
+`,
+    'lib/currency.ts': "export const currency = process.env.CURRENCY_SECRET ?? 'EUR';\n",
+    'lib/types.ts':
+      "import { readFileSync } from 'node:fs';\nexport type Settings = ReturnType<typeof readFileSync>;\n",
+    'app/actions.ts': `'use server';
+import { readFileSync } from 'node:fs';
+export async function saveOrder() { return readFileSync('orders'); }
+`,
+    'app/shop/page.tsx': `import { loadConfig } from '../../lib/config';
+export default async function Shop() { await fetch('https://shop.example'); return loadConfig(); }
+`,
+  };
+
+  it('applies the import-safe client checks to modules a client component pulls in', async () => {
+    const result = await run(projectFiles);
+    expect(result.issues.map(({ filePath, message }) => ({ filePath, message }))).toEqual([
+      {
+        filePath: 'lib/config.ts',
+        message:
+          'Module imported into the client bundle by components/Panel.tsx imports server-only module "node:fs"',
+      },
+      {
+        filePath: 'lib/config.ts',
+        message:
+          'Module imported into the client bundle by components/Panel.tsx reads process.env.SECRET, which is undefined in the browser',
+      },
+      {
+        filePath: 'lib/currency.ts',
+        message:
+          'Module imported into the client bundle by components/Panel.tsx reads process.env.CURRENCY_SECRET, which is undefined in the browser',
+      },
+      { filePath: 'app/shop/page.tsx', message: 'fetch() on the server has no caching strategy' },
+    ]);
+  });
+
+  it('does not treat a client-reachable module under app/ as a server fetch module', async () => {
+    const result = await run({
+      'app/shop/Cart.tsx':
+        "'use client';\nimport { loadCart } from './cartApi';\nexport function Cart() { loadCart(); return null; }\n",
+      'app/shop/cartApi.ts': "export function loadCart() { return fetch('/api/cart'); }\n",
+    });
+    expect(result.issues).toEqual([]);
+  });
+
+  it('follows unchanged client components to a helper the PR changed', async () => {
+    const helper = "import 'server-only';\nexport const x = 1;\n";
+    const result = await aspect.run(
+      createFakeAuditContext({
+        fileContents: {
+          'package.json': nextPackageJson,
+          'components/Badge.tsx':
+            "'use client';\nimport { x } from '../lib/helper';\nexport const Badge = () => x;\n",
+          'lib/helper.ts': helper,
+          '/test/lib/helper.ts': helper,
+        },
+        overrides: {
+          isPullRequestMode: true,
+          getChangedFiles: () => Promise.resolve(['/test/lib/helper.ts']),
+        },
+      }),
+    );
+    expect(result.issues.map(({ filePath, message }) => ({ filePath, message }))).toEqual([
+      {
+        filePath: 'lib/helper.ts',
+        message:
+          'Module imported into the client bundle by components/Badge.tsx imports server-only module "server-only"',
+      },
+    ]);
+  });
+});

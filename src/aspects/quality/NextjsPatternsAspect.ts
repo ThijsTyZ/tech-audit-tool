@@ -8,6 +8,8 @@ import {
   exportsGenerateMetadata,
   exportsSegmentCachingConfig,
   isRouterPath,
+  type ModuleImportFacts,
+  moduleImportFacts,
   type NextjsAnalysisOptions,
   type NextjsFinding,
   nextConfigEnvironmentKeys,
@@ -22,11 +24,12 @@ import {
 import {
   createGitignoreFilter,
   fileFilters,
-  filterSourceFiles,
+  type GitignoreFilter,
   ignoredDirectories,
   toRelativePosixPath,
 } from '../../utils/fileFilters';
 import { getAllDependencyNames, readPackageJson } from '../../utils/packageDependencies';
+import { loadPathAliasConfig, resolveSpecifier } from '../../utils/projectGraph';
 import {
   type DiffHunk,
   extractChangedLineRangesByFile,
@@ -156,20 +159,98 @@ function markClientBoundaryIntroduced(
   );
 }
 
-/** The source files to scan, keeping route segments that share a name with tooling folders. */
-async function selectFiles(context: AuditContext): Promise<ReadonlyArray<string>> {
-  const ignoreFilter = await createGitignoreFilter(context);
-  const files = await filterSourceFiles(
-    context,
-    ignoreFilter,
-    sourceExtensions,
-    routeSegmentDirectories,
+/** Whether a file is a source file the aspect reads, keeping route segments named like tooling. */
+function isScannedFile(
+  context: AuditContext,
+  ignoreFilter: GitignoreFilter,
+  file: string,
+): boolean {
+  const relativePath = toRelativePosixPath(file, context.projectRoot);
+  return (
+    !ignoreFilter.ignores(relativePath) &&
+    sourceExtensions.some((extension) => file.endsWith(extension)) &&
+    fileFilters.isSourceFile(file, routeSegmentDirectories) &&
+    (isRouterPath(relativePath) || fileFilters.isSourceFile(file))
   );
-  return files.filter(
-    (file) =>
-      isRouterPath(toRelativePosixPath(file, context.projectRoot)) ||
-      fileFilters.isSourceFile(file),
+}
+
+/** Reads each file at most once per run, so the reachability walk and the scan share reads. */
+function createCachedReader(context: AuditContext): (file: string) => Promise<string | undefined> {
+  const contents = new Map<string, Promise<string | undefined>>();
+  const read = async (file: string): Promise<string | undefined> => {
+    try {
+      return await context.readFile(file);
+    } catch {
+      return undefined;
+    }
+  };
+  return (file) => {
+    let content = contents.get(file);
+    if (content === undefined) {
+      content = read(file);
+      contents.set(file, content);
+    }
+    return content;
+  };
+}
+
+type CachedReader = ReturnType<typeof createCachedReader>;
+
+/**
+ * The modules that join the client bundle through the imports of a `"use client"` module, each
+ * mapped to the client module it was first reached from. The walk follows run-time imports of
+ * project files (relative or `tsconfig` path aliases) and stops at modules that declare
+ * `"use client"` (an entry of their own) or `"use server"` (Server Actions stay on the server).
+ * It covers the whole project, since in PR mode a changed helper is often imported by an
+ * unchanged client component.
+ */
+async function findClientEntries(
+  context: AuditContext,
+  projectFiles: ReadonlyArray<string>,
+  read: CachedReader,
+): Promise<ReadonlyMap<string, string>> {
+  const filesByPath = new Map(
+    projectFiles.map((file) => [toRelativePosixPath(file, context.projectRoot), file]),
   );
+  const knownFiles = new Set(filesByPath.keys());
+  const aliasConfig = await loadPathAliasConfig(context);
+  const factsByPath = new Map<string, ModuleImportFacts>();
+  const factsOf = async (relativePath: string): Promise<ModuleImportFacts> => {
+    let facts = factsByPath.get(relativePath);
+    if (facts === undefined) {
+      const file = filesByPath.get(relativePath);
+      const content = file === undefined ? undefined : await read(file);
+      facts = moduleImportFacts(relativePath, content ?? '');
+      factsByPath.set(relativePath, facts);
+    }
+    return facts;
+  };
+
+  const queue: Array<{ readonly modulePath: string; readonly entry: string }> = [];
+  for (const [relativePath, file] of filesByPath) {
+    const content = await read(file);
+    if (content?.includes('use client') !== true) continue;
+    const facts = await factsOf(relativePath);
+    if (facts.directives.includes('use client')) {
+      queue.push({ modulePath: relativePath, entry: relativePath });
+    }
+  }
+
+  const entryByModule = new Map<string, string>();
+  // A for-of over the array also visits the items pushed while it runs.
+  for (const item of queue) {
+    const facts = await factsOf(item.modulePath);
+    for (const specifier of facts.runtimeSpecifiers) {
+      const target = resolveSpecifier(item.modulePath, specifier, knownFiles, aliasConfig);
+      if (target === undefined || entryByModule.has(target)) continue;
+      const targetFacts = await factsOf(target);
+      const { directives } = targetFacts;
+      if (directives.includes('use client') || directives.includes('use server')) continue;
+      entryByModule.set(target, item.entry);
+      queue.push({ modulePath: target, entry: item.entry });
+    }
+  }
+  return entryByModule;
 }
 
 /** The variables `next.config` exposes to the browser through `env`. */
@@ -270,7 +351,15 @@ export class NextjsPatternsAspect implements AuditAspect {
       };
     }
 
-    const files = await selectFiles(context);
+    const ignoreFilter = await createGitignoreFilter(context);
+    const projectFiles = context.files.filter((file) => isScannedFile(context, ignoreFilter, file));
+    const changedFiles = context.isPullRequestMode ? await context.getChangedFiles() : undefined;
+    const files =
+      changedFiles === undefined
+        ? projectFiles
+        : changedFiles.filter((file) => isScannedFile(context, ignoreFilter, file));
+    const read = createCachedReader(context);
+    const clientEntries = await findClientEntries(context, projectFiles, read);
     const exposedEnvironmentVariables = await readExposedEnvironmentVariables(context);
     const inspectLayout = createLayoutInspector(context);
     const fileChanges = context.isPullRequestMode
@@ -280,15 +369,13 @@ export class NextjsPatternsAspect implements AuditAspect {
 
     for (const file of files) {
       const relativePath = toRelativePosixPath(file, context.projectRoot);
-      let content: string;
-      try {
-        content = await context.readFile(file);
-      } catch {
-        continue;
-      }
+      const content = await read(file);
+      if (content === undefined) continue;
+      const clientEntry = clientEntries.get(relativePath);
       const options: NextjsAnalysisOptions = {
         exposedEnvironmentVariables,
         isSegmentCachingConfigured: await isSegmentCachingConfigured(inspectLayout, relativePath),
+        ...(clientEntry === undefined ? {} : { clientEntry }),
       };
       const findings = [...analyzeNextjsFile(relativePath, content, options)];
       const missingMetadata = await findMissingDynamicMetadata(

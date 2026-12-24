@@ -56,7 +56,7 @@ The tool currently ships 94 audit aspects, organized by category. The canonical 
 - **Magic Values Detection** (`magic-values`) — Finds magic numbers and repeated string literals
 - **Scalability Analysis** (`scalability`) — Checks caching strategy, AI API optimization, background job processing
 - **Render Performance** (`render-performance`) — Detects React re-render risks from inline objects, functions, and arrays
-- **Next.js Patterns** (`nextjs-patterns`) — Flags Next.js pitfalls: misplaced "use client" directives, client components that export metadata, are async, import server-only modules or read server environment variables, `<img>` instead of `next/image`, server fetch calls without a caching strategy and dynamic routes without generateMetadata
+- **Next.js Patterns** (`nextjs-patterns`) — Flags Next.js pitfalls: misplaced "use client" directives, client components that export metadata, are async, import server-only modules or read server environment variables (the last two also in the modules a client component imports), `<img>` instead of `next/image`, server fetch calls without a caching strategy and dynamic routes without generateMetadata
 - **Resilience & Error Recovery** (`resilience`) — Checks error boundaries, monitoring, and loading/error states
 - **Documentation** (`documentation`) — Documentation quality analysis (AI-enhanced when available)
 - **Onboarding Readiness** (`onboarding-readiness`) — Scores how easily a new contributor can get productive across five factors: JSDoc/TSDoc coverage of the public API, Architecture Decision Records, setup/run instructions (AI-judged when available), test runnability, and knowledge distribution (git-derived bus factor and single-owner areas)

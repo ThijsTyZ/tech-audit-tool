@@ -43,7 +43,7 @@ const resolvableExtensions: ReadonlyArray<string> = [
 ];
 
 /** `compilerOptions.baseUrl`/`paths` read from `tsconfig.json`, used to resolve alias imports. */
-interface PathAliasConfig {
+export interface PathAliasConfig {
   readonly baseUrl: string;
   readonly paths: ReadonlyMap<string, ReadonlyArray<string>>;
 }
@@ -56,7 +56,9 @@ interface TsconfigShape {
 }
 
 /** Reads `tsconfig.json`'s `baseUrl`/`paths` (if any) to support resolving path-alias imports. */
-async function loadPathAliasConfig(context: AuditContext): Promise<PathAliasConfig | undefined> {
+export async function loadPathAliasConfig(
+  context: AuditContext,
+): Promise<PathAliasConfig | undefined> {
   let content: string;
   try {
     content = await context.readFile('tsconfig.json');
@@ -149,7 +151,7 @@ function extractNamedExports(exportDeclaration: ExportDeclaration): ReadonlyArra
 }
 
 /** Resolves a module specifier (relative or, if `aliasConfig` is set, a `tsconfig.json` path alias). */
-function resolveSpecifier(
+export function resolveSpecifier(
   relativePath: string,
   specifier: string,
   knownFiles: ReadonlySet<string>,
