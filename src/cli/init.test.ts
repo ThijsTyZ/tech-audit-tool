@@ -26,6 +26,7 @@ const bareProfile: ProjectProfile = {
   hasReact: false,
   hasVue: false,
   hasAngular: false,
+  hasSvelte: false,
   hasNextJs: false,
   hasNuxt: false,
   hasTypeScript: false,

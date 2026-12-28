@@ -68,6 +68,7 @@ import { ScalabilityAspect } from '../aspects/quality/ScalabilityAspect';
 import { SeoMetadataAspect } from '../aspects/quality/SeoMetadataAspect';
 import { StrictEslintAspect } from '../aspects/quality/StrictEslintAspect';
 import { StructuredLoggingQualityAspect } from '../aspects/quality/StructuredLoggingQualityAspect';
+import { SveltePatternsAspect } from '../aspects/quality/SveltePatternsAspect';
 import { TestAdequacyAspect } from '../aspects/quality/TestAdequacyAspect';
 import { TestQualityAspect } from '../aspects/quality/TestQualityAspect';
 import { TodoCommentsAspect } from '../aspects/quality/TodoCommentsAspect';
@@ -943,6 +944,17 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isPullRequestRelevant: true,
     relevance: (profile) => profile.hasAngular,
     create: () => new AngularPatternsAspect(),
+  },
+  {
+    id: 'svelte-patterns' as AspectId,
+    name: 'Svelte Patterns',
+    description:
+      'Flags Svelte pitfalls: $: reactive statements without a reactive dependency, $effect blocks that only derive state, store subscriptions that are never unsubscribed and Svelte click handlers without keyboard access',
+    value: 'svelte-patterns',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasSvelte,
+    create: () => new SveltePatternsAspect(),
   },
   {
     id: 'resilience' as AspectId,

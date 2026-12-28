@@ -5,6 +5,7 @@ export interface ProjectProfile {
   readonly hasReact: boolean;
   readonly hasVue: boolean;
   readonly hasAngular: boolean;
+  readonly hasSvelte: boolean;
   readonly hasNextJs: boolean;
   readonly hasNuxt: boolean;
   readonly hasTypeScript: boolean;
@@ -189,6 +190,7 @@ export async function detectProjectProfile(projectDirectory: string): Promise<Pr
     hasReact,
     hasVue,
     hasAngular,
+    hasSvelte,
     hasNextJs,
     hasNuxt,
     hasTypeScript,
@@ -221,6 +223,10 @@ export function formatProfileSummary(profile: ProjectProfile): string {
 
   if (profile.hasAngular) {
     parts.push('Angular');
+  }
+
+  if (profile.hasSvelte) {
+    parts.push('Svelte');
   }
 
   if (profile.hasTypeScript) {
