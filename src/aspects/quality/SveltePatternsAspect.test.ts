@@ -1,0 +1,308 @@
+import { describe, expect, it } from 'vitest';
+
+import { SveltePatternsAspect } from './SveltePatternsAspect';
+import { analyzeSvelteFile } from './svelteRules';
+import { createFakeAuditContext } from '../../testUtils/fakeAuditContext';
+import { type AspectResult } from '../../types';
+
+const aspect = new SveltePatternsAspect();
+
+const sveltePackageJson = JSON.stringify({ devDependencies: { svelte: '^4.2.0' } });
+
+function run(fileContents: Readonly<Record<string, string>>): Promise<AspectResult> {
+  return aspect.run(
+    createFakeAuditContext({
+      fileContents: { 'package.json': sveltePackageJson, ...fileContents },
+    }),
+  );
+}
+
+function findingsOf(content: string): ReadonlyArray<{ line: number; message: string }> {
+  return analyzeSvelteFile('src/lib/Widget.svelte', content).map(({ line, message }) => ({
+    line,
+    message,
+  }));
+}
+
+function messagesOf(content: string): ReadonlyArray<string> {
+  return findingsOf(content).map((finding) => finding.message);
+}
+
+const leakyComponent = `<script>
+  import { cart } from './stores';
+  export let items = [];
+  let total = 0;
+  function sum() {
+    return items.reduce((accumulator, item) => accumulator + item.price, 0);
+  }
+  $: total = sum();
+  $: items = items.filter((item) => item.visible);
+  cart.subscribe((value) => console.log(value));
+</script>
+
+<div on:click={() => total++}>{total}</div>
+<a on:click={() => cart.set([])}>Clear</a>
+<input autofocus />
+`;
+
+const cleanComponent = `<script>
+  import { onDestroy } from 'svelte';
+  import { cart, user } from './stores';
+  export let items = [];
+  let query = '';
+  $: visible = items.filter((item) => item.name.includes(query));
+  $: count = visible.length;
+  $: if ($user) console.log($user.name);
+  const unsubscribe = cart.subscribe((value) => console.log(value));
+  onDestroy(unsubscribe);
+  function select(item) {
+    console.log(item);
+  }
+</script>
+
+<!-- <div on:click={select}>commented out</div> -->
+<input bind:value={query} />
+<p>{count} of {$cart.length}</p>
+<button on:click={() => select(items[0])}>Pick</button>
+<div role="button" tabindex="0" on:click={select} on:keydown={select}>Row</div>
+<a href="/items" on:click|preventDefault={() => select(items[0])}>Items</a>
+<div on:click={select} aria-hidden="true">Backdrop</div>
+
+<style>
+  div { cursor: pointer; }
+</style>
+`;
+
+describe('SveltePatternsAspect', () => {
+  it('skips projects without svelte', async () => {
+    const result = await aspect.run(
+      createFakeAuditContext({
+        fileContents: { 'package.json': '{}', 'src/App.svelte': leakyComponent },
+      }),
+    );
+    expect(result.summary).toBe('Not a Svelte project; skipped.');
+    expect(result.issues).toEqual([]);
+  });
+
+  it('reports reactive, subscription and accessibility pitfalls with their lines', async () => {
+    const result = await run({ 'src/lib/Cart.svelte': leakyComponent });
+    expect(
+      result.issues.map(({ filePath, line, severity, message }) => ({
+        filePath,
+        line,
+        severity,
+        message,
+      })),
+    ).toEqual([
+      {
+        filePath: 'src/lib/Cart.svelte',
+        line: 8,
+        severity: 'medium',
+        message:
+          'Reactive statement ($:) has no reactive dependency, so it runs only once; values read inside called functions are not tracked',
+      },
+      {
+        filePath: 'src/lib/Cart.svelte',
+        line: 9,
+        severity: 'medium',
+        message:
+          'Reactive statement ($:) reads items, which it also assigns, so a change to items never re-runs it',
+      },
+      {
+        filePath: 'src/lib/Cart.svelte',
+        line: 10,
+        severity: 'medium',
+        message:
+          'cart.subscribe() in a component is never unsubscribed, so it outlives the component',
+      },
+      {
+        filePath: 'src/lib/Cart.svelte',
+        line: 13,
+        severity: 'medium',
+        message:
+          '<div> has a click handler but no keyboard handler, so keyboard users cannot activate it',
+      },
+      {
+        filePath: 'src/lib/Cart.svelte',
+        line: 14,
+        severity: 'medium',
+        message:
+          '<a> has a click handler but no href, so it is not focusable or announced as a link',
+      },
+      {
+        filePath: 'src/lib/Cart.svelte',
+        line: 15,
+        severity: 'low',
+        message:
+          'autofocus on <input> moves focus unexpectedly for keyboard and screen reader users',
+      },
+    ]);
+    expect(result.score).toBeLessThan(100);
+    expect(result.summary).toBe('Found 6 Svelte pattern issue(s).');
+  });
+
+  it('accepts idiomatic components: derived values, $store, kept unsubscribers and accessible handlers', async () => {
+    const result = await run({ 'src/lib/Cart.svelte': cleanComponent });
+    expect(result.issues).toEqual([]);
+    expect(result.score).toBe(100);
+    expect(result.summary).toBe('No Svelte pattern issues found.');
+  });
+
+  it('only reviews changed components in PR mode', async () => {
+    const result = await aspect.run(
+      createFakeAuditContext({
+        fileContents: {
+          'package.json': sveltePackageJson,
+          'src/lib/Cart.svelte': leakyComponent,
+          'src/lib/Clean.svelte': cleanComponent,
+        },
+        overrides: {
+          isPullRequestMode: true,
+          getChangedFiles: () => Promise.resolve(['/test/src/lib/Clean.svelte']),
+        },
+      }),
+    );
+    expect(result.issues).toEqual([]);
+    expect(result.summary).toBe('No Svelte pattern issues found.');
+  });
+
+  it('ignores test files and gitignored output', async () => {
+    const result = await run({
+      '.gitignore': 'build/\n',
+      'src/lib/Cart.test.svelte': leakyComponent,
+      'build/Cart.svelte': leakyComponent,
+    });
+    expect(result.issues).toEqual([]);
+  });
+});
+
+describe('analyzeSvelteFile', () => {
+  it('ignores the module script and subscriptions whose unsubscriber is returned or used', () => {
+    const content = `<script context="module">
+  import { config } from './stores';
+  config.subscribe(() => {});
+</script>
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { config } from './stores';
+  onMount(() => config.subscribe(() => {}));
+  onMount(() => {
+    const stop = config.subscribe(() => {});
+    return stop;
+  });
+</script>
+`;
+    expect(messagesOf(content)).toEqual([]);
+  });
+
+  it('reports an unsubscriber that is kept but never called', () => {
+    const content = `<script>
+  import { config } from './stores';
+  const unsubscribe = config.subscribe(() => {});
+</script>
+`;
+    expect(findingsOf(content)).toEqual([
+      {
+        line: 3,
+        message:
+          'config.subscribe() in a component is never unsubscribed, so it outlives the component',
+      },
+    ]);
+  });
+
+  it('counts props, reactive declarations, stores and $$props as dependencies', () => {
+    const content = `<script>
+  import { format } from './format';
+  import { page } from '$app/stores';
+  export let price;
+  let { label } = $$props;
+  $: formatted = format(price);
+  $: shown = formatted.trim();
+  $: path = $page.url.pathname;
+  $: summary = $$props.title;
+  $: console.log(label);
+</script>
+`;
+    expect(messagesOf(content)).toEqual([]);
+  });
+
+  it('does not count functions, imports or property names as dependencies', () => {
+    const content = `<script>
+  import { settings } from './settings';
+  let items = [];
+  const compute = () => items.length;
+  $: size = compute();
+  $: mode = settings.items;
+  $: console.log('mounted');
+</script>
+`;
+    expect(findingsOf(content).map((finding) => finding.line)).toEqual([5, 6, 7]);
+  });
+
+  it('reports a self-assigning statement through compound assignment and increment', () => {
+    const content = `<script>
+  let count = 0;
+  $: count += 1;
+  $: { count++; }
+</script>
+`;
+    expect(messagesOf(content)).toEqual([
+      'Reactive statement ($:) reads count, which it also assigns, so a change to count never re-runs it',
+      'Reactive statement ($:) reads count, which it also assigns, so a change to count never re-runs it',
+    ]);
+  });
+
+  it('flags $effect blocks that only assign state, not effects with side effects', () => {
+    const content = `<script>
+  let count = $state(0);
+  let doubled = $state(0);
+  $effect(() => {
+    doubled = count * 2;
+  });
+  $effect(() => console.log(count));
+  let tripled = $derived(count * 3);
+</script>
+`;
+    expect(findingsOf(content)).toEqual([
+      {
+        line: 4,
+        message:
+          '$effect only assigns state, so the value lags one update behind and re-renders twice',
+      },
+    ]);
+  });
+
+  it('handles Svelte 5 onclick attributes, expressions containing > and spread attributes', () => {
+    const content = `<script>
+  let count = $state(0);
+</script>
+
+<span onclick={() => count > 1 && count--}>{count}</span>
+<li onclick={() => count++} onkeydown={() => count++}>Item</li>
+<div {...$$restProps} on:click>Forwarded</div>
+<button onclick={() => count++}>Add</button>
+`;
+    expect(findingsOf(content)).toEqual([
+      {
+        line: 5,
+        message:
+          '<span> has a click handler but no keyboard handler, so keyboard users cannot activate it',
+      },
+    ]);
+  });
+
+  it('ignores markup in HTML comments and handler-like text in scripts and styles', () => {
+    const content = `<script>
+  const html = '<div on:click={go}>';
+</script>
+<!--
+<div on:click={go}>old</div>
+-->
+<style>
+  /* <div on:click> */
+</style>
+<p>Plain</p>
+`;
+    expect(messagesOf(content)).toEqual([]);
+  });
+});
