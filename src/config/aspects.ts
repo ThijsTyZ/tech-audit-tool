@@ -32,6 +32,7 @@ import { PrSizeAspect } from '../aspects/process/PrSizeAspect';
 import { TestCoverageAspect } from '../aspects/process/TestCoverageAspect';
 import { AccessibilityAspect } from '../aspects/quality/AccessibilityAspect';
 import { AiReadinessAspect } from '../aspects/quality/AiReadinessAspect';
+import { AngularPatternsAspect } from '../aspects/quality/AngularPatternsAspect';
 import { AsyncPatternsAspect } from '../aspects/quality/AsyncPatternsAspect';
 import { AxeAccessibilityAspect } from '../aspects/quality/AxeAccessibilityAspect';
 import { BundleBudgetAspect } from '../aspects/quality/BundleBudgetAspect';
@@ -931,6 +932,17 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isPullRequestRelevant: true,
     relevance: (profile) => profile.hasNextJs,
     create: () => new NextjsPatternsAspect(),
+  },
+  {
+    id: 'angular-patterns' as AspectId,
+    name: 'Angular Patterns',
+    description:
+      'Flags Angular pitfalls: subscribe() calls a component or directive never ends, large components on the default change detection strategy, component methods called in template bindings and *ngFor without trackBy',
+    value: 'angular-patterns',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    relevance: (profile) => profile.hasAngular,
+    create: () => new AngularPatternsAspect(),
   },
   {
     id: 'resilience' as AspectId,
