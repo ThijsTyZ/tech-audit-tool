@@ -1,0 +1,10 @@
+{
+  "description": "An Angular project: a component that subscribes to a timer without ending the subscription, calls a component method in a template binding and loops with *ngFor without trackBy; and a dashboard component with a 112-line template on the default change detection strategy. The root service's subscription, the takeUntilDestroyed and HttpClient subscriptions, the signal calls, the (click) event binding, the trackBy loop and the OnPush component must not be flagged.",
+  "aspects": ["angular-patterns"],
+  "issues": [
+    { "aspect": "angular-patterns", "file": "src/app/orders/orders.component.ts", "line": 16, "severity": "medium", "messageIncludes": "subscribe() in OrdersComponent is never unsubscribed", "note": "timer subscription outlives the view" },
+    { "aspect": "angular-patterns", "file": "src/app/orders/orders.component.html", "line": 4, "severity": "low", "messageIncludes": "Template calls method totalOf()", "note": "method call in an interpolation" },
+    { "aspect": "angular-patterns", "file": "src/app/orders/orders.component.html", "line": 4, "severity": "low", "messageIncludes": "*ngFor without trackBy", "note": "list re-created on change" },
+    { "aspect": "angular-patterns", "file": "src/app/dashboard/dashboard.component.ts", "line": 3, "severity": "low", "messageIncludes": "Large component DashboardComponent uses the default change detection strategy", "note": "112-line template without OnPush" }
+  ]
+}

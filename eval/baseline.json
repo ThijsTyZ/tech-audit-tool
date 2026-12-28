@@ -37,6 +37,18 @@
       "recall": 1,
       "f1": 1
     },
+    "angular-patterns": {
+      "truePositives": 4,
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "cleanRuns": 0,
+      "cleanFalsePositives": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1
+    },
     "api-contract-validation": {
       "truePositives": 6,
       "falsePositives": 0,
