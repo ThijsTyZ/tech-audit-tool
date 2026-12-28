@@ -408,4 +408,82 @@ export class ListComponent {
       { line: 4, message: '*ngFor without trackBy re-creates every item when the list changes' },
     ]);
   });
+  it('treats concatWith, mergeWith and combineLatestWith after take as keeping the stream alive', () => {
+    for (const operator of ['concatWith', 'mergeWith', 'combineLatestWith']) {
+      expect(
+        messagesOf(
+          subscribing(`interval(1000).pipe(take(1), ${operator}(interval(1000))).subscribe();`),
+        ),
+      ).toEqual([leakMessage]);
+    }
+  });
+
+  it('flags a self-completing service source whose operators keep subscribing', () => {
+    const members = '  private readonly http = inject(HttpClient);';
+    expect(
+      messagesOf(
+        subscribing(
+          "this.http.get('/x').pipe(switchMap(() => interval(1000))).subscribe();",
+          members,
+        ),
+      ),
+    ).toEqual([leakMessage]);
+    expect(
+      messagesOf(
+        subscribing("this.http.get('/x').pipe(map((value) => value)).subscribe();", members),
+      ),
+    ).toEqual([]);
+    expect(
+      messagesOf(
+        subscribing(
+          "this.http.get('/x').pipe(switchMap(() => interval(1000)), take(1)).subscribe();",
+          members,
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it('skips a closing brace pair inside a string when reading an interpolation', () => {
+    const component = componentWith(
+      "<p>{{ label === '}}' ? formatTime() : '' }}</p>",
+      '  public label = "";\n  public formatTime(): string { return ""; }',
+    );
+    expect(messagesOf(component)).toEqual([
+      'Template calls method formatTime() in a binding, which re-runs on every change detection cycle',
+    ]);
+  });
+
+  it('excludes calls on other objects when whitespace follows the dot', () => {
+    const component = componentWith(
+      '<p>{{ other . formatTime() }} {{ other\n  .formatTime() }}</p>',
+      '  public other = { formatTime: (): string => "" };\n  public formatTime(): string { return ""; }',
+    );
+    expect(messagesOf(component)).toEqual([]);
+  });
+
+  it('maps inline template lines through the raw literal, not its decoded escapes', () => {
+    const content = String.raw`import { Component } from '@angular/core';
+@Component({
+  selector: 'app-a',
+  template: '<p>\n{{ formatTime() }}</p>',
+})
+export class AComponent {
+  public formatTime(): string { return ''; }
+}
+`;
+    const multiLine = `import { Component } from '@angular/core';
+@Component({
+  selector: 'app-a',
+  template: \`<p>
+    {{ formatTime() }}</p>\`,
+})
+export class AComponent {
+  public formatTime(): string { return ''; }
+}
+`;
+    const linesOf = (source: string): ReadonlyArray<number | undefined> =>
+      analyzeAngularFile('src/app/a.component.ts', source).map((finding) => finding.line);
+    expect(linesOf(content)).toEqual([4]);
+    expect(linesOf(multiLine)).toEqual([5]);
+  });
 });
