@@ -8,7 +8,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 94 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 95 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -57,6 +57,7 @@ The tool currently ships 94 audit aspects, organized by category. The canonical 
 - **Scalability Analysis** (`scalability`) — Checks caching strategy, AI API optimization, background job processing
 - **Render Performance** (`render-performance`) — Detects React re-render risks from inline objects, functions, and arrays
 - **Next.js Patterns** (`nextjs-patterns`) — Flags Next.js pitfalls: misplaced "use client" directives, client components that export metadata, are async, import server-only modules or read server environment variables (the last two also in the modules a client component imports), `<img>` instead of `next/image`, server fetch calls without a caching strategy and dynamic routes without generateMetadata
+- **Angular Patterns** (`angular-patterns`) — Flags Angular pitfalls: `subscribe()` calls a component or directive never ends (no `takeUntilDestroyed`/`takeUntil`/`take`, not kept for unsubscribing), large components on the default change detection strategy, component methods called in template bindings and `*ngFor` without `trackBy`
 - **Resilience & Error Recovery** (`resilience`) — Checks error boundaries, monitoring, and loading/error states
 - **Documentation** (`documentation`) — Documentation quality analysis (AI-enhanced when available)
 - **Onboarding Readiness** (`onboarding-readiness`) — Scores how easily a new contributor can get productive across five factors: JSDoc/TSDoc coverage of the public API, Architecture Decision Records, setup/run instructions (AI-judged when available), test runnability, and knowledge distribution (git-derived bus factor and single-owner areas)
