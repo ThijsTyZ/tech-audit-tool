@@ -271,3 +271,141 @@ export class ListComponent { public items: Array<string> = []; }
     expect(result.issues).toEqual([]);
   });
 });
+
+describe('AngularPatternsAspect review follow-ups', () => {
+  const componentWith = (template: string, members: string): string =>
+    `import { Component } from '@angular/core';
+@Component({ selector: 'app-a', template: ${JSON.stringify(template)} })
+export class AComponent {
+${members}
+}
+`;
+  const subscribing = (body: string, members = ''): string =>
+    `import { Component, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+@Component({ selector: 'app-a', template: '' })
+export class AComponent {
+${members}
+  public constructor() { ${body} }
+}
+`;
+  const leakMessage = 'subscribe() in AComponent is never unsubscribed, so it outlives the view';
+
+  it('in PR mode, maps a changed template to the component whose templateUrl points to it', async () => {
+    const component = `import { Component } from '@angular/core';
+@Component({ selector: 'app-list', templateUrl: '../shared/list.html' })
+export class ListComponent { public items: Array<string> = []; }
+`;
+    const result = await aspect.run(
+      createFakeAuditContext({
+        fileContents: {
+          'package.json': angularPackageJson,
+          'src/app/list/list.component.ts': component,
+          'src/app/shared/list.html': '<li *ngFor="let item of items">{{ item }}</li>\n',
+        },
+        overrides: {
+          isPullRequestMode: true,
+          getChangedFiles: () => Promise.resolve(['/test/src/app/shared/list.html']),
+        },
+      }),
+    );
+    expect(result.issues.map((issue) => issue.filePath)).toEqual(['src/app/shared/list.html']);
+  });
+
+  it('only counts completing operators that govern the subscribed stream, in order', () => {
+    expect(
+      messagesOf(
+        subscribing('interval(1000).pipe(switchMap(() => of(1).pipe(take(1)))).subscribe();'),
+      ),
+    ).toEqual([leakMessage]);
+    expect(
+      messagesOf(
+        subscribing('interval(1000).pipe(take(1), switchMap(() => interval(10))).subscribe();'),
+      ),
+    ).toEqual([leakMessage]);
+    expect(
+      messagesOf(
+        subscribing('interval(1000).pipe(switchMap(() => interval(10)), take(1)).subscribe();'),
+      ),
+    ).toEqual([]);
+    expect(
+      messagesOf(
+        subscribing('interval(1000).pipe(map((x) => x)).pipe(takeUntilDestroyed()).subscribe();'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('recognizes HttpClient and ActivatedRoute by their injection, not by variable names', () => {
+    expect(
+      messagesOf(subscribing('interval(1000).pipe(map((route) => route + 1)).subscribe();')),
+    ).toEqual([leakMessage]);
+    expect(
+      messagesOf(
+        subscribing(
+          "this.api.get('/x').subscribe();",
+          '  private readonly api = inject(HttpClient);',
+        ),
+      ),
+    ).toEqual([]);
+    expect(
+      messagesOf(
+        subscribing(
+          'this.params.paramMap.subscribe();',
+          '  private readonly params: ActivatedRoute = inject(ActivatedRoute);',
+        ),
+      ),
+    ).toEqual([]);
+    expect(
+      messagesOf(
+        subscribing("this.http.get('/x').subscribe();", '  private readonly http = inject(Store);'),
+      ),
+    ).toEqual([leakMessage]);
+  });
+
+  it('ignores calls inside string literals with escaped quotes', () => {
+    const component = componentWith(
+      String.raw`<p>{{ 'don\'t formatTime()' }}</p>`,
+      '  public formatTime(): string { return ""; }',
+    );
+    expect(messagesOf(component)).toEqual([]);
+  });
+
+  it('skips parentheses inside strings when reading a control flow condition', () => {
+    const component = componentWith(
+      "@if (label === ')' && visible()) { <p>x</p> }",
+      '  public label = "";\n  public visible(): boolean { return true; }',
+    );
+    expect(messagesOf(component)).toEqual([
+      'Template calls method visible() in a binding, which re-runs on every change detection cycle',
+    ]);
+  });
+
+  it('counts method calls through an explicit this', () => {
+    const component = componentWith(
+      '<p>{{ this.formatTime() }} {{ other.formatTime() }}</p>',
+      '  public other = { formatTime: (): string => "" };\n  public formatTime(): string { return ""; }',
+    );
+    expect(messagesOf(component)).toEqual([
+      'Template calls method formatTime() in a binding, which re-runs on every change detection cycle',
+    ]);
+  });
+
+  it('ignores markup inside HTML comments and keeps later lines accurate', () => {
+    const template =
+      '<!--\n  <li *ngFor="let item of items">{{ formatTime() }}</li>\n-->\n<li *ngFor="let item of items">{{ item }}</li>\n';
+    const findings = analyzeAngularFile(
+      'src/app/list.component.ts',
+      `import { Component } from '@angular/core';
+@Component({ selector: 'app-list', templateUrl: './list.html' })
+export class ListComponent {
+  public items: Array<string> = [];
+  public formatTime(): string { return ''; }
+}
+`,
+      new Map([['src/app/list.html', template]]),
+    );
+    expect(findings.map(({ line, message }) => ({ line, message }))).toEqual([
+      { line: 4, message: '*ngFor without trackBy re-creates every item when the list changes' },
+    ]);
+  });
+});

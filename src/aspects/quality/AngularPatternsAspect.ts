@@ -52,20 +52,29 @@ function isScannedFile(
 }
 
 /**
- * The component files a PR's changes concern: changed TypeScript files, plus the component next
- * to a changed external template (`x.component.html` → `x.component.ts`), since a template
- * finding is reported through its component.
+ * The component files a PR's changes concern: changed TypeScript files, plus every component
+ * whose `templateUrl` resolves to a changed template, since a template finding is reported
+ * through its component. Components are only read for this when a template changed.
  */
-function changedComponentPaths(
+async function changedComponentPaths(
+  context: AuditContext,
   changedPaths: ReadonlyArray<string>,
-  scannedPaths: ReadonlySet<string>,
-): ReadonlyArray<string> {
-  const paths = new Set<string>();
-  for (const changedPath of changedPaths) {
-    const candidate = changedPath.endsWith('.html')
-      ? `${changedPath.slice(0, -'.html'.length)}.ts`
-      : changedPath;
-    if (scannedPaths.has(candidate)) paths.add(candidate);
+  scannedPaths: ReadonlyArray<string>,
+): Promise<ReadonlyArray<string>> {
+  const scanned = new Set(scannedPaths);
+  const paths = new Set(changedPaths.filter((changedPath) => scanned.has(changedPath)));
+  const changedTemplates = new Set(
+    changedPaths.filter((changedPath) => changedPath.endsWith('.html')),
+  );
+  if (changedTemplates.size === 0) return [...paths];
+  for (const componentPath of scannedPaths) {
+    if (paths.has(componentPath)) continue;
+    const content = await readOptional(context, componentPath);
+    if (content?.includes('templateUrl') !== true) continue;
+    const templatePaths = templatePathsOf(componentPath, content);
+    if (templatePaths.some((templatePath) => changedTemplates.has(templatePath))) {
+      paths.add(componentPath);
+    }
   }
   return [...paths];
 }
@@ -123,9 +132,10 @@ export class AngularPatternsAspect implements AuditAspect {
     const files =
       changedFiles === undefined
         ? scannedPaths
-        : changedComponentPaths(
+        : await changedComponentPaths(
+            context,
             changedFiles.map((file) => toRelative(file)),
-            new Set(scannedPaths),
+            scannedPaths,
           );
 
     const issues: Array<AuditIssue> = [];
