@@ -33,8 +33,9 @@ const completingOperators = new Set([
 ]);
 
 /**
- * Operators that keep subscribing after an earlier completing operator: a flattening operator
- * keeps its inner stream alive and `repeat` resubscribes, so the completion must come later.
+ * Operators that keep subscribing after an earlier completion: a flattening operator keeps its
+ * inner stream alive, `repeat` resubscribes and the `*With` combinators subscribe further
+ * streams, so the completion must come later.
  */
 const resubscribingOperators = new Set([
   'switchMap',
@@ -49,6 +50,9 @@ const resubscribingOperators = new Set([
   'expand',
   'repeat',
   'repeatWhen',
+  'concatWith',
+  'mergeWith',
+  'combineLatestWith',
 ]);
 
 /**
@@ -150,13 +154,17 @@ function governingOperators(receiver: Node): ReadonlyArray<string> {
   return pipes.flat();
 }
 
-/** Whether a completing operator ends the stream with no resubscribing operator after it. */
-function hasEffectiveCompletion(operators: ReadonlyArray<string>): boolean {
+/**
+ * Whether the stream ends: its last completing operator (or, for a source that completes on its
+ * own, the source itself) is followed by no operator that keeps subscribing.
+ */
+function hasEffectiveCompletion(
+  operators: ReadonlyArray<string>,
+  doesSourceComplete: boolean,
+): boolean {
   const lastCompletion = operators.findLastIndex((name) => completingOperators.has(name));
-  return (
-    lastCompletion !== -1 &&
-    !operators.slice(lastCompletion + 1).some((name) => resubscribingOperators.has(name))
-  );
+  if (lastCompletion === -1 && !doesSourceComplete) return false;
+  return !operators.slice(lastCompletion + 1).some((name) => resubscribingOperators.has(name));
 }
 
 /** The name of the component member a receiver chain starts from, if it starts at one. */
@@ -200,13 +208,20 @@ function injectedTypeName(
   return initializer.getArguments()[0]?.getText();
 }
 
-/** Whether a subscription's stream is ended by its operators or completes on its own. */
-function isSelfLimiting(classDeclaration: ClassDeclaration, receiver: Node): boolean {
-  if (hasEffectiveCompletion(governingOperators(receiver))) return true;
+/** Whether a source completes on its own because it comes from a self-completing service. */
+function isSelfCompletingSource(classDeclaration: ClassDeclaration, receiver: Node): boolean {
   const memberName = sourceMemberName(receiver);
   if (memberName === undefined) return false;
   const typeName = injectedTypeName(classDeclaration, memberName);
   return typeName !== undefined && selfCompletingServices.has(typeName);
+}
+
+/** Whether a subscription's stream is ended by its operators or completes on its own. */
+function isSelfLimiting(classDeclaration: ClassDeclaration, receiver: Node): boolean {
+  return hasEffectiveCompletion(
+    governingOperators(receiver),
+    isSelfCompletingSource(classDeclaration, receiver),
+  );
 }
 
 /**
@@ -270,6 +285,24 @@ function withoutStrings(expression: string): string {
   return result;
 }
 
+/**
+ * The index of the `}}` that closes an interpolation whose body starts at `start`, or -1.
+ * A `}}` inside a string literal does not close it.
+ */
+function interpolationEnd(template: string, start: number): number {
+  let index = start;
+  while (index < template.length) {
+    if (isQuote(template[index])) {
+      index = stringLiteralEnd(template, index);
+    } else if (template.startsWith('}}', index)) {
+      return index;
+    } else {
+      index += 1;
+    }
+  }
+  return -1;
+}
+
 /** A template with its HTML comments blanked out, keeping newlines so lines stay accurate. */
 function withoutHtmlComments(template: string): string {
   return template.replaceAll(/<!--[\s\S]*?-->/gu, (comment) => comment.replaceAll(/[^\n]/gu, ' '));
@@ -313,7 +346,7 @@ function templateExpressions(template: string): ReadonlyArray<TemplateExpression
   const expressions: Array<TemplateExpression> = [];
   let start = template.indexOf('{{');
   while (start !== -1) {
-    const end = template.indexOf('}}', start + 2);
+    const end = interpolationEnd(template, start + 2);
     if (end === -1) break;
     expressions.push({ text: template.slice(start + 2, end), offset: start + 2 });
     start = template.indexOf('{{', end + 2);
@@ -342,12 +375,71 @@ function lineAt(text: string, offset: number): number {
   return line;
 }
 
-/** A component template, inline or external, and where its first line sits. */
+/** How many UTF-16 units the escape sequence at `index` (a backslash) decodes to, and its length. */
+function escapeSequence(
+  raw: string,
+  index: number,
+): { readonly units: number; readonly length: number } {
+  const next = raw[index + 1];
+  if (next === 'x') return { units: 1, length: 4 };
+  if (next !== 'u') return { units: 1, length: 2 };
+  if (raw[index + 2] !== '{') return { units: 1, length: 6 };
+  const close = raw.indexOf('}', index + 3);
+  if (close === -1) return { units: 1, length: raw.length - index };
+  const codePoint = Number.parseInt(raw.slice(index + 3, close), 16);
+  return { units: codePoint > 0xff_ff ? 2 : 1, length: close + 1 - index };
+}
+
+/**
+ * For each UTF-16 unit of a literal's decoded text, the 0-based line of the raw source it comes
+ * from: escaped newlines (`\n`) stay on their source line, while line continuations and real
+ * line breaks (in a template literal) move to the next one.
+ */
+function decodedLineOffsets(raw: string): ReadonlyArray<number> {
+  const lines: Array<number> = [];
+  let line = 0;
+  let index = 0;
+  while (index < raw.length) {
+    const character = raw[index];
+    if (character === '\\' && (raw[index + 1] === '\n' || raw[index + 1] === '\r')) {
+      index += raw.startsWith('\r\n', index + 1) ? 3 : 2;
+      line += 1;
+    } else if (character === '\\') {
+      const { units, length } = escapeSequence(raw, index);
+      for (let unit = 0; unit < units; unit += 1) lines.push(line);
+      index += length;
+    } else if (character === '\n' || character === '\r') {
+      lines.push(line);
+      index += raw.startsWith('\r\n', index) ? 2 : 1;
+      line += 1;
+    } else {
+      lines.push(line);
+      index += 1;
+    }
+  }
+  return lines;
+}
+
+/** A component template, inline or external, and how its offsets map to source lines. */
 interface TemplateSource {
   readonly text: string;
-  /** Line in `filePath` (or in the component file) of the template's first line. */
-  readonly firstLine: number;
+  /** 1-based line in `filePath` (or in the component file) of an offset in `text`. */
+  readonly lineOf: (offset: number) => number;
   readonly filePath?: string;
+}
+
+/**
+ * The template of an inline `template` literal. Offsets are mapped back through the raw literal,
+ * since its decoded text can contain newlines (`\n` escapes) that are not source line breaks.
+ */
+function inlineTemplateSource(literal: Node, decodedText: string): TemplateSource {
+  const firstLine = getNodeLine(literal);
+  const lineOffsets = decodedLineOffsets(literal.getText().slice(1, -1));
+  const lastOffset = lineOffsets.at(-1) ?? 0;
+  return {
+    text: withoutHtmlComments(decodedText),
+    lineOf: (offset: number): number => firstLine + (lineOffsets[offset] ?? lastOffset),
+  };
 }
 
 function templateFinding(
@@ -357,9 +449,14 @@ function templateFinding(
 ): AngularFinding {
   return {
     ...finding,
-    line: source.firstLine + lineAt(source.text, offset) - 1,
+    line: source.lineOf(offset),
     ...(source.filePath === undefined ? {} : { filePath: source.filePath }),
   };
+}
+
+/** Whether the name at `index` follows a `.`, with or without whitespace in between. */
+function isMemberAccess(text: string, index: number): boolean {
+  return text.slice(0, index).trimEnd().endsWith('.');
 }
 
 /** Component methods a template calls in a binding, which re-run on every change detection. */
@@ -371,11 +468,11 @@ function findTemplateMethodCalls(
   const reported = new Set<string>();
   for (const expression of templateExpressions(source.text)) {
     const text = withoutStrings(expression.text);
-    // A call on the component itself: a bare name (not after `.`, `$` or a word character) or
-    // one reached through an explicit `this.`.
+    // A call on the component itself: a bare name (not a member of another object) or one
+    // reached through an explicit `this.`.
     for (const match of text.matchAll(/(?<![\w$.])(?:this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(/gu)) {
       const name = match[1] ?? '';
-      if (!methodNames.has(name)) continue;
+      if (!methodNames.has(name) || isMemberAccess(text, match.index)) continue;
       const offset = expression.offset + match.index;
       const finding = templateFinding(source, offset, {
         severity: 'low',
@@ -420,15 +517,19 @@ function templateSourceOf(
   const inline = optionValue(options, 'template');
   const inlineText = stringValue(inline);
   if (inline !== undefined && inlineText !== undefined) {
-    return { text: withoutHtmlComments(inlineText), firstLine: getNodeLine(inline) };
+    return inlineTemplateSource(inline, inlineText);
   }
   const templateUrl = stringValue(optionValue(options, 'templateUrl'));
   if (templateUrl === undefined) return undefined;
   const filePath = resolveTemplatePath(relativePath, templateUrl);
   const text = templates.get(filePath);
-  return text === undefined
-    ? undefined
-    : { text: withoutHtmlComments(text), firstLine: 1, filePath };
+  if (text === undefined) return undefined;
+  const withoutComments = withoutHtmlComments(text);
+  return {
+    text: withoutComments,
+    lineOf: (offset: number): number => lineAt(withoutComments, offset),
+    filePath,
+  };
 }
 
 function isOnPush(options: ObjectLiteralExpression | undefined): boolean {
