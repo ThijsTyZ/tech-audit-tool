@@ -33,10 +33,29 @@ const completingOperators = new Set([
 ]);
 
 /**
- * Receivers whose observables complete on their own: `HttpClient` requests emit once and the
- * router completes `ActivatedRoute` streams when the component is destroyed.
+ * Operators that keep subscribing after an earlier completing operator: a flattening operator
+ * keeps its inner stream alive and `repeat` resubscribes, so the completion must come later.
  */
-const selfCompletingSources = new Set(['http', 'httpClient', 'activatedRoute', 'route']);
+const resubscribingOperators = new Set([
+  'switchMap',
+  'mergeMap',
+  'flatMap',
+  'concatMap',
+  'exhaustMap',
+  'mergeAll',
+  'switchAll',
+  'concatAll',
+  'exhaustAll',
+  'expand',
+  'repeat',
+  'repeatWhen',
+]);
+
+/**
+ * Injected services whose observables complete on their own: `HttpClient` requests emit once and
+ * the router completes `ActivatedRoute` streams when the component is destroyed.
+ */
+const selfCompletingServices = new Set(['HttpClient', 'ActivatedRoute']);
 
 /** A component this large re-checks a lot on every change detection cycle without OnPush. */
 const largeTemplateLineCount = 100;
@@ -99,22 +118,95 @@ export function templatePathsOf(relativePath: string, content: string): Readonly
   );
 }
 
-/** Whether a subscription's source chain ends it by itself or completes on its own. */
-function isSelfLimiting(receiver: Node): boolean {
-  const calls = [receiver, ...receiver.getDescendantsOfKind(SyntaxKind.CallExpression)].filter(
-    (node) => Node.isCallExpression(node),
-  );
-  const hasCompletingOperator = calls.some((call) => {
-    const callee = call.getExpression();
-    const name = Node.isPropertyAccessExpression(callee) ? callee.getName() : callee.getText();
-    return completingOperators.has(name);
-  });
+/** The name of the operator a `pipe()` argument applies, such as `take` for `take(1)`. */
+function operatorName(argument: Node): string | undefined {
+  if (!Node.isCallExpression(argument))
+    return Node.isIdentifier(argument) ? argument.getText() : undefined;
+  const callee = argument.getExpression();
+  return Node.isPropertyAccessExpression(callee) ? callee.getName() : callee.getText();
+}
+
+/**
+ * The operators that govern a subscribed stream, in the order they apply: the arguments of each
+ * `pipe()` along the receiver chain, innermost first. Operators inside a projection callback
+ * (the inner stream of a `switchMap`) are not part of it.
+ */
+function governingOperators(receiver: Node): ReadonlyArray<string> {
+  const pipes: Array<ReadonlyArray<string>> = [];
+  let node: Node | undefined = receiver;
+  while (node !== undefined) {
+    if (Node.isCallExpression(node)) {
+      const callee = node.getExpression();
+      if (Node.isPropertyAccessExpression(callee) && callee.getName() === 'pipe') {
+        pipes.unshift(node.getArguments().flatMap((argument) => operatorName(argument) ?? []));
+      }
+      node = callee;
+    } else if (Node.isPropertyAccessExpression(node)) {
+      node = node.getExpression();
+    } else {
+      node = undefined;
+    }
+  }
+  return pipes.flat();
+}
+
+/** Whether a completing operator ends the stream with no resubscribing operator after it. */
+function hasEffectiveCompletion(operators: ReadonlyArray<string>): boolean {
+  const lastCompletion = operators.findLastIndex((name) => completingOperators.has(name));
   return (
-    hasCompletingOperator ||
-    receiver
-      .getDescendantsOfKind(SyntaxKind.Identifier)
-      .some((identifier) => selfCompletingSources.has(identifier.getText()))
+    lastCompletion !== -1 &&
+    !operators.slice(lastCompletion + 1).some((name) => resubscribingOperators.has(name))
   );
+}
+
+/** The name of the component member a receiver chain starts from, if it starts at one. */
+function sourceMemberName(receiver: Node): string | undefined {
+  let node: Node | undefined = receiver;
+  while (node !== undefined) {
+    if (Node.isCallExpression(node)) {
+      node = node.getExpression();
+    } else if (Node.isPropertyAccessExpression(node)) {
+      const object = node.getExpression();
+      if (object.getKind() === SyntaxKind.ThisKeyword) return node.getName();
+      node = object;
+    } else {
+      node = undefined;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The service type a member holds, from its type annotation or its `inject()` argument, for a
+ * property or a constructor parameter property.
+ */
+function injectedTypeName(
+  classDeclaration: ClassDeclaration,
+  memberName: string,
+): string | undefined {
+  const property = classDeclaration.getProperty(memberName);
+  const parameter = classDeclaration
+    .getConstructors()
+    .flatMap((constructor) => constructor.getParameters())
+    .find((candidate) => candidate.isParameterProperty() && candidate.getName() === memberName);
+  const declaration = property ?? parameter;
+  if (declaration === undefined) return undefined;
+  const typeNode = declaration.getTypeNode();
+  if (typeNode !== undefined) return typeNode.getText();
+  const initializer = declaration.getInitializer();
+  if (!Node.isCallExpression(initializer) || initializer.getExpression().getText() !== 'inject') {
+    return undefined;
+  }
+  return initializer.getArguments()[0]?.getText();
+}
+
+/** Whether a subscription's stream is ended by its operators or completes on its own. */
+function isSelfLimiting(classDeclaration: ClassDeclaration, receiver: Node): boolean {
+  if (hasEffectiveCompletion(governingOperators(receiver))) return true;
+  const memberName = sourceMemberName(receiver);
+  if (memberName === undefined) return false;
+  const typeName = injectedTypeName(classDeclaration, memberName);
+  return typeName !== undefined && selfCompletingServices.has(typeName);
 }
 
 /**
@@ -129,7 +221,7 @@ function findUnmanagedSubscriptions(classDeclaration: ClassDeclaration): Array<A
     if (!Node.isPropertyAccessExpression(callee) || callee.getName() !== 'subscribe') continue;
     // A subscription that is assigned, returned or added to a collection can be torn down.
     if (!Node.isExpressionStatement(call.getParent())) continue;
-    if (isSelfLimiting(callee.getExpression())) continue;
+    if (isSelfLimiting(classDeclaration, callee.getExpression())) continue;
     findings.push({
       severity: 'medium',
       message: `subscribe() in ${classDeclaration.getName() ?? 'an anonymous class'} is never unsubscribed, so it outlives the view`,
@@ -141,9 +233,46 @@ function findUnmanagedSubscriptions(classDeclaration: ClassDeclaration): Array<A
   return findings;
 }
 
+/**
+ * The index just past the string literal that opens at `start` (escaped quotes included), or
+ * the end of the text when it never closes.
+ */
+function stringLiteralEnd(text: string, start: number): number {
+  const quote = text[start];
+  for (let index = start + 1; index < text.length; index += 1) {
+    if (text[index] === '\\') {
+      index += 1;
+    } else if (text[index] === quote) {
+      return index + 1;
+    }
+  }
+  return text.length;
+}
+
+function isQuote(character: string | undefined): boolean {
+  return character === "'" || character === '"';
+}
+
 /** Text with string literals blanked out (same length), so calls inside them are not matched. */
 function withoutStrings(expression: string): string {
-  return expression.replaceAll(/'[^']*'|"[^"]*"/gu, (literal) => ' '.repeat(literal.length));
+  let result = '';
+  let index = 0;
+  while (index < expression.length) {
+    if (isQuote(expression[index])) {
+      const end = stringLiteralEnd(expression, index);
+      result += ' '.repeat(end - index);
+      index = end;
+    } else {
+      result += expression[index] ?? '';
+      index += 1;
+    }
+  }
+  return result;
+}
+
+/** A template with its HTML comments blanked out, keeping newlines so lines stay accurate. */
+function withoutHtmlComments(template: string): string {
+  return template.replaceAll(/<!--[\s\S]*?-->/gu, (comment) => comment.replaceAll(/[^\n]/gu, ' '));
 }
 
 /** A binding expression in a template and the offset it starts at. */
@@ -152,15 +281,25 @@ interface TemplateExpression {
   readonly offset: number;
 }
 
-/** The index just past the `)` that closes the `(` at `openIndex`, or undefined if unbalanced. */
+/**
+ * The index just past the `)` that closes the `(` at `openIndex`, or undefined if unbalanced.
+ * Parentheses inside string literals do not count.
+ */
 function closingParenthesisEnd(text: string, openIndex: number): number | undefined {
   let depth = 0;
-  for (let index = openIndex; index < text.length; index += 1) {
-    if (text[index] === '(') depth += 1;
-    if (text[index] === ')') {
+  let index = openIndex;
+  while (index < text.length) {
+    const character = text[index];
+    if (isQuote(character)) {
+      index = stringLiteralEnd(text, index);
+      continue;
+    }
+    if (character === '(') depth += 1;
+    if (character === ')') {
       depth -= 1;
       if (depth === 0) return index + 1;
     }
+    index += 1;
   }
   return undefined;
 }
@@ -232,8 +371,9 @@ function findTemplateMethodCalls(
   const reported = new Set<string>();
   for (const expression of templateExpressions(source.text)) {
     const text = withoutStrings(expression.text);
-    // A call on the component itself: a name not preceded by `.`, `$` or a word character.
-    for (const match of text.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/gu)) {
+    // A call on the component itself: a bare name (not after `.`, `$` or a word character) or
+    // one reached through an explicit `this.`.
+    for (const match of text.matchAll(/(?<![\w$.])(?:this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(/gu)) {
       const name = match[1] ?? '';
       if (!methodNames.has(name)) continue;
       const offset = expression.offset + match.index;
@@ -280,13 +420,15 @@ function templateSourceOf(
   const inline = optionValue(options, 'template');
   const inlineText = stringValue(inline);
   if (inline !== undefined && inlineText !== undefined) {
-    return { text: inlineText, firstLine: getNodeLine(inline) };
+    return { text: withoutHtmlComments(inlineText), firstLine: getNodeLine(inline) };
   }
   const templateUrl = stringValue(optionValue(options, 'templateUrl'));
   if (templateUrl === undefined) return undefined;
   const filePath = resolveTemplatePath(relativePath, templateUrl);
   const text = templates.get(filePath);
-  return text === undefined ? undefined : { text, firstLine: 1, filePath };
+  return text === undefined
+    ? undefined
+    : { text: withoutHtmlComments(text), firstLine: 1, filePath };
 }
 
 function isOnPush(options: ObjectLiteralExpression | undefined): boolean {
