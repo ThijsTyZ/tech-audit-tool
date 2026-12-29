@@ -399,6 +399,75 @@ describe('analyzeSvelteFile', () => {
       expect(messagesOf(content)).toEqual([]);
     });
 
+    it('reads a script tag whose quoted attribute contains >', () => {
+      const content = `<script lang="ts" generics="T extends Array<string>">
+  import { cart } from './stores';
+  cart.subscribe(() => {});
+</script>
+`;
+      expect(findingsOf(content)).toEqual([{ line: 3, message: leak }]);
+    });
+
+    it('ignores type-only references in a TypeScript script', () => {
+      const content = `<script lang="ts">
+  let count = 0;
+  function compute(): number {
+    return count * 2;
+  }
+  $: doubled = compute() as typeof count;
+  $: tripled = (count * 3) as number;
+</script>
+`;
+      expect(findingsOf(content)).toEqual([{ line: 6, message: noDependency }]);
+    });
+
+    it('does not count writes to a shadowing callback parameter as assigning the outer name', () => {
+      const content = `<script>
+  let count = 0;
+  $: result = [count].map((count) => count++);
+</script>
+`;
+      expect(messagesOf(content)).toEqual([]);
+    });
+
+    it('checks an unsubscriber stored by assignment, ignoring write-only references', () => {
+      const leaking = `<script>
+  import { cart } from './stores';
+  let stop;
+  stop = cart.subscribe(() => {});
+  stop = undefined;
+</script>
+`;
+      const cleaned = `<script>
+  import { onDestroy } from 'svelte';
+  import { cart } from './stores';
+  let stop;
+  stop = cart.subscribe(() => {});
+  onDestroy(() => stop());
+</script>
+`;
+      expect(findingsOf(leaking)).toEqual([{ line: 4, message: leak }]);
+      expect(messagesOf(cleaned)).toEqual([]);
+    });
+
+    it('skips regular expressions and comments when balancing handler braces', () => {
+      const content = String.raw`<div onclick={() => /\{/.test(value)} onkeydown={go}>Regex</div>
+<div onclick={() => go() /* { */} onkeydown={go}>Comment</div>
+<div onclick={() => total / 2}>Division</div>
+`;
+      expect(findingsOf(content)).toEqual([{ line: 3, message: keyboard }]);
+    });
+
+    it('does not read tags inside markup expressions and block tags', () => {
+      const content = `{#if visible}
+  <p>{'<div onclick={go}>'}</p>
+{/if}
+{@html '<div on:click={go}>'}
+<div on:click={go}>Real</div>
+`;
+      expect(findingsOf(content)).toEqual([{ line: 5, message: keyboard }]);
+    });
+
     it('reads attribute names, not attribute values or handler bodies', () => {
       const content = `<div title="documentation on:click">Text</div>
 <div onclick={go} title="documentation onkeydown">Row</div>

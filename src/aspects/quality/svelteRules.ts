@@ -3,7 +3,6 @@ import {
   Node,
   type SourceFile,
   SyntaxKind,
-  type VariableDeclaration,
   VariableDeclarationKind,
 } from 'ts-morph';
 
@@ -17,482 +16,6 @@ export interface SvelteFinding {
   /** 1-based line in the component file. */
   readonly line: number;
   readonly recommendation: string;
-}
-
-/** A `<script>` or `<style>` block of a component and where it sits in the file. */
-interface ComponentBlock {
-  readonly tagName: 'script' | 'style';
-  readonly attributes: string;
-  /** Offset of the block's content (just past the opening tag). */
-  readonly contentStart: number;
-  /** Offset of the closing tag. */
-  readonly contentEnd: number;
-  /** Offset just past the closing tag. */
-  readonly end: number;
-}
-
-/** Elements without a native interaction: a click handler on them needs a keyboard equivalent. */
-const nonInteractiveElements = new Set([
-  'article',
-  'aside',
-  'div',
-  'footer',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'header',
-  'i',
-  'img',
-  'li',
-  'main',
-  'nav',
-  'ol',
-  'p',
-  'section',
-  'span',
-  'td',
-  'th',
-  'tr',
-  'ul',
-]);
-
-/**
- * The top-level `<script>` and `<style>` blocks of a component, in source order. Blocks inside
- * HTML comments are skipped.
- */
-function componentBlocks(content: string): ReadonlyArray<ComponentBlock> {
-  const blocks: Array<ComponentBlock> = [];
-  let searchFrom = 0;
-  while (searchFrom < content.length) {
-    const scriptStart = content.indexOf('<script', searchFrom);
-    const styleStart = content.indexOf('<style', searchFrom);
-    const commentStart = content.indexOf('<!--', searchFrom);
-    const candidates = [scriptStart, styleStart, commentStart].filter((start) => start !== -1);
-    if (candidates.length === 0) break;
-    const start = Math.min(...candidates);
-    if (start === commentStart) {
-      const commentEnd = content.indexOf('-->', start + 4);
-      if (commentEnd === -1) break;
-      searchFrom = commentEnd + 3;
-      continue;
-    }
-    const tagName = start === scriptStart ? 'script' : 'style';
-    const openEnd = content.indexOf('>', start);
-    const closeStart = openEnd === -1 ? -1 : content.indexOf(`</${tagName}`, openEnd);
-    if (closeStart === -1) break;
-    const closeEnd = content.indexOf('>', closeStart);
-    const end = closeEnd === -1 ? content.length : closeEnd + 1;
-    blocks.push({
-      tagName,
-      attributes: content.slice(start + 1 + tagName.length, openEnd),
-      contentStart: openEnd + 1,
-      contentEnd: closeStart,
-      end,
-    });
-    searchFrom = end;
-  }
-  return blocks;
-}
-
-/** Whether a `<script>` block runs once per module rather than once per component instance. */
-function isModuleScript(attributes: string): boolean {
-  return /\bcontext\s*=\s*["']module["']|(?:^|\s)module(?:\s|$)/u.test(attributes);
-}
-
-/** A text with a range replaced by spaces, keeping newlines so lines stay accurate. */
-function blankRange(text: string, start: number, end: number): string {
-  return text.slice(0, start) + text.slice(start, end).replaceAll(/[^\n]/gu, ' ') + text.slice(end);
-}
-
-/** The instance script's content, padded with newlines so its lines match the component file. */
-function instanceScriptSource(
-  content: string,
-  blocks: ReadonlyArray<ComponentBlock>,
-): string | undefined {
-  const script = blocks.find(
-    (block) => block.tagName === 'script' && !isModuleScript(block.attributes),
-  );
-  if (script === undefined) return undefined;
-  const precedingLines = content.slice(0, script.contentStart).split('\n').length - 1;
-  return '\n'.repeat(precedingLines) + content.slice(script.contentStart, script.contentEnd);
-}
-
-/** The markup of a component: scripts, styles and HTML comments blanked out. */
-function markupOf(content: string, blocks: ReadonlyArray<ComponentBlock>): string {
-  let markup = content;
-  for (const block of blocks) {
-    markup = blankRange(markup, block.contentStart, block.contentEnd);
-  }
-  return markup.replaceAll(/<!--[\s\S]*?-->/gu, (comment) => comment.replaceAll(/[^\n]/gu, ' '));
-}
-
-/** 1-based line of an offset in a text. */
-function lineAt(text: string, offset: number): number {
-  let line = 1;
-  for (let index = 0; index < offset && index < text.length; index += 1) {
-    if (text[index] === '\n') line += 1;
-  }
-  return line;
-}
-
-function withSourceFile<T>(
-  relativePath: string,
-  content: string,
-  fallback: T,
-  analyze: (sourceFile: SourceFile) => T,
-): T {
-  const sourceFile = parseSourceFile(`${relativePath}.ts`, content);
-  if (sourceFile === undefined) return fallback;
-  try {
-    return analyze(sourceFile);
-  } finally {
-    disposeSourceFile(sourceFile);
-  }
-}
-
-/** Whether an identifier is a value reference rather than a property or declaration name. */
-function isReference(identifier: Node): boolean {
-  const parent = identifier.getParent();
-  if (parent === undefined) return false;
-  if (Node.isPropertyAccessExpression(parent)) return parent.getNameNode() !== identifier;
-  if (
-    Node.isPropertyAssignment(parent) ||
-    Node.isMethodDeclaration(parent) ||
-    Node.isVariableDeclaration(parent) ||
-    Node.isParameterDeclaration(parent) ||
-    Node.isFunctionDeclaration(parent) ||
-    Node.isBindingElement(parent) ||
-    Node.isLabeledStatement(parent)
-  ) {
-    return Node.hasName(parent) && parent.getNameNode() !== identifier;
-  }
-  return true;
-}
-
-/** The names a declaration name binds: an identifier or the names in a binding pattern. */
-function boundNames(nameNode: Node): ReadonlyArray<string> {
-  if (Node.isIdentifier(nameNode)) return [nameNode.getText()];
-  return nameNode
-    .getDescendantsOfKind(SyntaxKind.BindingElement)
-    .map((element) => element.getNameNode())
-    .filter((name) => Node.isIdentifier(name))
-    .map((name) => name.getText());
-}
-
-/** The names a scope node declares itself: parameters, block variables and loop variables. */
-function scopeDeclaredNames(scope: Node): ReadonlyArray<string> {
-  if (
-    Node.isArrowFunction(scope) ||
-    Node.isFunctionExpression(scope) ||
-    Node.isFunctionDeclaration(scope) ||
-    Node.isMethodDeclaration(scope)
-  ) {
-    return scope.getParameters().flatMap((parameter) => boundNames(parameter.getNameNode()));
-  }
-  if (Node.isBlock(scope) || Node.isCaseClause(scope) || Node.isDefaultClause(scope)) {
-    return scope.getStatements().flatMap((statement) => {
-      if (Node.isVariableStatement(statement)) {
-        return statement
-          .getDeclarations()
-          .flatMap((declaration) => boundNames(declaration.getNameNode()));
-      }
-      return Node.isFunctionDeclaration(statement) ? [statement.getName() ?? ''] : [];
-    });
-  }
-  if (Node.isForStatement(scope) || Node.isForOfStatement(scope) || Node.isForInStatement(scope)) {
-    const initializer = scope.getInitializer();
-    return Node.isVariableDeclarationList(initializer)
-      ? initializer
-          .getDeclarations()
-          .flatMap((declaration) => boundNames(declaration.getNameNode()))
-      : [];
-  }
-  if (Node.isCatchClause(scope)) {
-    const variable = scope.getVariableDeclaration();
-    return variable === undefined ? [] : boundNames(variable.getNameNode());
-  }
-  return [];
-}
-
-/**
- * Whether an identifier refers to a declaration nested between it and `root` (a callback
- * parameter or a block variable), rather than to a top-level name of the script.
- */
-function isShadowed(identifier: Node, root: Node): boolean {
-  const name = identifier.getText();
-  let scope = identifier.getParent();
-  while (scope !== undefined && scope !== root) {
-    if (scopeDeclaredNames(scope).includes(name)) return true;
-    scope = scope.getParent();
-  }
-  return false;
-}
-
-/** Whether an identifier reads a name declared at `root`'s level (not one shadowed below it). */
-function isUnshadowedReference(identifier: Node, root: Node): boolean {
-  return isReference(identifier) && !isShadowed(identifier, root);
-}
-
-/**
- * Whether an identifier is (part of) the target of a plain `=` assignment, which writes it
- * without reading it. Compound assignments (`+=`) and `++` read the value too.
- */
-function isPlainAssignmentTarget(identifier: Node): boolean {
-  let node: Node = identifier;
-  let parent = node.getParent();
-  while (
-    Node.isShorthandPropertyAssignment(parent) ||
-    Node.isPropertyAssignment(parent) ||
-    Node.isObjectLiteralExpression(parent) ||
-    Node.isArrayLiteralExpression(parent)
-  ) {
-    node = parent;
-    parent = node.getParent();
-  }
-  return (
-    Node.isBinaryExpression(parent) &&
-    parent.getOperatorToken().getKind() === SyntaxKind.EqualsToken &&
-    parent.getLeft() === node
-  );
-}
-
-/** Identifiers an assignment target writes: a plain name or the names in a destructuring. */
-function targetNames(target: Node): ReadonlyArray<string> {
-  if (Node.isIdentifier(target)) return [target.getText()];
-  if (!Node.isObjectLiteralExpression(target) && !Node.isArrayLiteralExpression(target)) return [];
-  return target
-    .getDescendantsOfKind(SyntaxKind.Identifier)
-    .filter((identifier) => {
-      const parent = identifier.getParent();
-      return !Node.isPropertyAssignment(parent) || parent.getInitializer() === identifier;
-    })
-    .map((identifier) => identifier.getText());
-}
-
-function isAssignmentOperator(kind: SyntaxKind): boolean {
-  return kind >= SyntaxKind.FirstAssignment && kind <= SyntaxKind.LastAssignment;
-}
-
-function isIncrementOrDecrement(operator: SyntaxKind): boolean {
-  return operator === SyntaxKind.PlusPlusToken || operator === SyntaxKind.MinusMinusToken;
-}
-
-/** The names a statement assigns directly: `x = …`, `x += …`, `x++` and destructuring. */
-function assignedNames(statement: Node): ReadonlySet<string> {
-  const names = new Set<string>();
-  for (const node of [statement, ...statement.getDescendants()]) {
-    if (Node.isBinaryExpression(node) && isAssignmentOperator(node.getOperatorToken().getKind())) {
-      for (const name of targetNames(node.getLeft())) names.add(name);
-    } else if (
-      (Node.isPrefixUnaryExpression(node) || Node.isPostfixUnaryExpression(node)) &&
-      isIncrementOrDecrement(node.getOperatorToken()) &&
-      Node.isIdentifier(node.getOperand())
-    ) {
-      names.add(node.getOperand().getText());
-    }
-  }
-  return names;
-}
-
-/** The `$:` reactive statements at the top level of an instance script. */
-function reactiveStatements(sourceFile: SourceFile): ReadonlyArray<LabeledStatement> {
-  return sourceFile
-    .getStatements()
-    .filter(
-      (statement): statement is LabeledStatement =>
-        Node.isLabeledStatement(statement) && statement.getLabel().getText() === '$',
-    );
-}
-
-/**
- * Top-level names whose change can re-run a reactive statement: variables (except constant
- * functions, which never change) and the values reactive statements declare. A `let` holding a
- * function, such as a function prop, can be replaced and counts. `$`-prefixed store values
- * count on their own.
- */
-function reactiveNames(sourceFile: SourceFile): ReadonlySet<string> {
-  const names = new Set<string>();
-  for (const statement of sourceFile.getVariableStatements()) {
-    const isConstant = statement.getDeclarationKind() === VariableDeclarationKind.Const;
-    for (const declaration of statement.getDeclarations()) {
-      const initializer = declaration.getInitializer();
-      const isFunction =
-        Node.isArrowFunction(initializer) || Node.isFunctionExpression(initializer);
-      if (isConstant && isFunction) continue;
-      for (const name of targetNames(declaration.getNameNode())) names.add(name);
-      for (const element of declaration.getDescendantsOfKind(SyntaxKind.BindingElement)) {
-        names.add(element.getName());
-      }
-    }
-  }
-  for (const statement of reactiveStatements(sourceFile)) {
-    for (const name of assignedNames(statement.getStatement())) names.add(name);
-  }
-  return names;
-}
-
-/**
- * `$:` statements with no reactive dependency, which run once instead of on every change.
- * Svelte only tracks the names a statement references directly (not what a called function
- * reads) and never the names it assigns itself.
- */
-function findInertReactiveStatements(sourceFile: SourceFile): Array<SvelteFinding> {
-  const reactive = reactiveNames(sourceFile);
-  const findings: Array<SvelteFinding> = [];
-  for (const labeled of reactiveStatements(sourceFile)) {
-    const statement = labeled.getStatement();
-    const assigned = assignedNames(statement);
-    const referenced = new Set(
-      statement
-        .getDescendantsOfKind(SyntaxKind.Identifier)
-        .filter(
-          (identifier) =>
-            isUnshadowedReference(identifier, labeled) && !isPlainAssignmentTarget(identifier),
-        )
-        .map((identifier) => identifier.getText()),
-    );
-    const dependencies = [...referenced].filter(
-      (name) => !assigned.has(name) && (reactive.has(name) || name.startsWith('$')),
-    );
-    if (dependencies.length > 0) continue;
-    const firstSelfReferenced = [...referenced].find(
-      (name) => assigned.has(name) && reactive.has(name),
-    );
-    findings.push(
-      firstSelfReferenced === undefined
-        ? {
-            severity: 'medium',
-            message:
-              'Reactive statement ($:) has no reactive dependency, so it runs only once; values read inside called functions are not tracked',
-            line: getNodeLine(labeled),
-            recommendation:
-              'Reference the values it depends on directly in the statement (pass them as arguments), or move one-off code out of `$:`.',
-          }
-        : {
-            severity: 'medium',
-            message: `Reactive statement ($:) reads ${firstSelfReferenced}, which it also assigns, so a change to ${firstSelfReferenced} never re-runs it`,
-            line: getNodeLine(labeled),
-            recommendation:
-              'Derive a new variable instead of reassigning the input (`$: visible = items.filter(...)`), so the statement depends on its source.',
-          },
-    );
-  }
-  return findings;
-}
-
-/**
- * Whether an assigned value is a plain derivation: no call, `new`, `await` or nested
- * assignment, so it cannot need an effect's timing (such as a DOM measurement after an update)
- * or have side effects.
- */
-function isPlainDerivation(value: Node): boolean {
-  return [value, ...value.getDescendants()].every(
-    (node) =>
-      !Node.isCallExpression(node) &&
-      !Node.isNewExpression(node) &&
-      !Node.isAwaitExpression(node) &&
-      !Node.isTaggedTemplateExpression(node) &&
-      !(Node.isBinaryExpression(node) && isAssignmentOperator(node.getOperatorToken().getKind())) &&
-      !(
-        (Node.isPrefixUnaryExpression(node) || Node.isPostfixUnaryExpression(node)) &&
-        isIncrementOrDecrement(node.getOperatorToken())
-      ),
-  );
-}
-
-/** Whether an `$effect` callback only assigns plain derivations to variables. */
-function isDerivingEffect(callback: Node | undefined): boolean {
-  if (!Node.isArrowFunction(callback) && !Node.isFunctionExpression(callback)) return false;
-  const body = callback.getBody();
-  const statements = Node.isBlock(body) ? body.getStatements() : [body];
-  return (
-    statements.length > 0 &&
-    statements.every((statement) => {
-      const expression = Node.isExpressionStatement(statement)
-        ? statement.getExpression()
-        : statement;
-      return (
-        Node.isBinaryExpression(expression) &&
-        expression.getOperatorToken().getKind() === SyntaxKind.EqualsToken &&
-        Node.isIdentifier(expression.getLeft()) &&
-        isPlainDerivation(expression.getRight())
-      );
-    })
-  );
-}
-
-/** Svelte 5 `$effect` blocks that only assign state, which `$derived` expresses directly. */
-function findDerivingEffects(sourceFile: SourceFile): Array<SvelteFinding> {
-  return sourceFile
-    .getDescendantsOfKind(SyntaxKind.CallExpression)
-    .filter(
-      (call) =>
-        call.getExpression().getText() === '$effect' && isDerivingEffect(call.getArguments()[0]),
-    )
-    .map((call) => ({
-      severity: 'low',
-      message:
-        '$effect only assigns state, so the value lags one update behind and re-renders twice',
-      line: getNodeLine(call),
-      recommendation:
-        'Compute the value with `$derived(...)` (or `$derived.by(() => ...)`) instead of assigning it in an effect.',
-    }));
-}
-
-/**
- * Whether a variable is read anywhere in the scope that declares it: a reference to it, not a
- * property name of the same spelling or a nested declaration that shadows it.
- */
-function isVariableUsed(declaration: VariableDeclaration): boolean {
-  const name = declaration.getName();
-  const scope =
-    declaration.getFirstAncestor(
-      (ancestor) =>
-        Node.isBlock(ancestor) || Node.isCaseClause(ancestor) || Node.isDefaultClause(ancestor),
-    ) ?? declaration.getSourceFile();
-  return scope
-    .getDescendantsOfKind(SyntaxKind.Identifier)
-    .some(
-      (identifier) => identifier.getText() === name && isUnshadowedReference(identifier, scope),
-    );
-}
-
-/**
- * `subscribe()` calls in a component whose unsubscriber is dropped or never used: the
- * subscription outlives the component. The `$store` syntax subscribes and unsubscribes for it.
- */
-function findStoreSubscriptionLeaks(sourceFile: SourceFile): Array<SvelteFinding> {
-  const findings: Array<SvelteFinding> = [];
-  for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
-    const callee = call.getExpression();
-    if (!Node.isPropertyAccessExpression(callee) || callee.getName() !== 'subscribe') continue;
-    const parent = call.getParent();
-    const isDropped = Node.isExpressionStatement(parent);
-    const isUnused =
-      Node.isVariableDeclaration(parent) &&
-      Node.isIdentifier(parent.getNameNode()) &&
-      !isVariableUsed(parent);
-    if (!isDropped && !isUnused) continue;
-    findings.push({
-      severity: 'medium',
-      message: `${callee.getExpression().getText()}.subscribe() in a component is never unsubscribed, so it outlives the component`,
-      line: getNodeLine(call),
-      recommendation:
-        'Read the store with the `$store` syntax, which unsubscribes automatically, or keep the unsubscriber and call it in `onDestroy` (or return it from `onMount`).',
-    });
-  }
-  return findings;
-}
-
-function analyzeInstanceScript(relativePath: string, script: string): Array<SvelteFinding> {
-  return withSourceFile(relativePath, script, [], (sourceFile) => [
-    ...findInertReactiveStatements(sourceFile),
-    ...findDerivingEffects(sourceFile),
-    ...findStoreSubscriptionLeaks(sourceFile),
-  ]);
 }
 
 function isWhitespace(character: string | undefined): boolean {
@@ -515,7 +38,53 @@ function scriptStringEnd(text: string, start: number): number {
   return text.length;
 }
 
-/** The index just past the `}` that closes the `{` at `start`, skipping strings inside it. */
+/**
+ * Whether the `/` at `index` starts a regular expression literal rather than a division: it
+ * does unless it follows a value (a name, number, `)` or `]`).
+ */
+function isRegexStart(text: string, index: number): boolean {
+  let previous = index - 1;
+  while (previous >= 0 && isWhitespace(text[previous])) previous -= 1;
+  return previous < 0 || !/[\w$)\]}]/u.test(text[previous] ?? '');
+}
+
+/** The index just past the regular expression literal opening at `start` (or its line's end). */
+function regexEnd(text: string, start: number): number {
+  let isInClass = false;
+  let index = start + 1;
+  while (index < text.length) {
+    const character = text[index];
+    if (character === '\\') {
+      index += 2;
+      continue;
+    }
+    if (character === '\n') return index;
+    if (character === '[') isInClass = true;
+    if (character === ']') isInClass = false;
+    if (character === '/' && !isInClass) return index + 1;
+    index += 1;
+  }
+  return text.length;
+}
+
+/** The index just past a `//` or `/*` comment, or a regex literal, starting at `start`. */
+function slashTokenEnd(text: string, start: number): number | undefined {
+  const next = text[start + 1];
+  if (next === '/') {
+    const newline = text.indexOf('\n', start);
+    return newline === -1 ? text.length : newline;
+  }
+  if (next === '*') {
+    const close = text.indexOf('*/', start + 2);
+    return close === -1 ? text.length : close + 2;
+  }
+  return isRegexStart(text, start) ? regexEnd(text, start) : undefined;
+}
+
+/**
+ * The index just past the `}` that closes the `{` at `start`, skipping strings, comments and
+ * regular expression literals inside it.
+ */
 function expressionEnd(text: string, start: number): number {
   let depth = 0;
   let index = start;
@@ -523,6 +92,11 @@ function expressionEnd(text: string, start: number): number {
     const character = text[index];
     if (character !== undefined && ['"', "'", '`'].includes(character)) {
       index = scriptStringEnd(text, index);
+      continue;
+    }
+    const slashEnd = character === '/' ? slashTokenEnd(text, index) : undefined;
+    if (slashEnd !== undefined) {
+      index = slashEnd;
       continue;
     }
     if (character === '{') depth += 1;
@@ -624,15 +198,569 @@ function readOpeningTag(
   return { attributes, end: markup.length };
 }
 
-/** The opening tags of the markup; text inside an earlier tag's attributes is not a tag. */
+/** A `<script>` or `<style>` block of a component and where it sits in the file. */
+interface ComponentBlock {
+  readonly tagName: 'script' | 'style';
+  readonly attributes: ReadonlyArray<Attribute>;
+  /** Offset of the block's content (just past the opening tag). */
+  readonly contentStart: number;
+  /** Offset of the closing tag. */
+  readonly contentEnd: number;
+  /** Offset just past the closing tag. */
+  readonly end: number;
+}
+
+/** Elements without a native interaction: a click handler on them needs a keyboard equivalent. */
+const nonInteractiveElements = new Set([
+  'article',
+  'aside',
+  'div',
+  'footer',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'header',
+  'i',
+  'img',
+  'li',
+  'main',
+  'nav',
+  'ol',
+  'p',
+  'section',
+  'span',
+  'td',
+  'th',
+  'tr',
+  'ul',
+]);
+
+/**
+ * The top-level `<script>` and `<style>` blocks of a component, in source order. Blocks inside
+ * HTML comments are skipped.
+ */
+function componentBlocks(content: string): ReadonlyArray<ComponentBlock> {
+  const blocks: Array<ComponentBlock> = [];
+  let searchFrom = 0;
+  while (searchFrom < content.length) {
+    const scriptStart = content.indexOf('<script', searchFrom);
+    const styleStart = content.indexOf('<style', searchFrom);
+    const commentStart = content.indexOf('<!--', searchFrom);
+    const candidates = [scriptStart, styleStart, commentStart].filter((start) => start !== -1);
+    if (candidates.length === 0) break;
+    const start = Math.min(...candidates);
+    if (start === commentStart) {
+      const commentEnd = content.indexOf('-->', start + 4);
+      if (commentEnd === -1) break;
+      searchFrom = commentEnd + 3;
+      continue;
+    }
+    const tagName = start === scriptStart ? 'script' : 'style';
+    // Quote-aware: a `>` inside a quoted attribute value (a generic constraint, for one) does
+    // not end the tag.
+    const { attributes, end: openEnd } = readOpeningTag(content, start + 1 + tagName.length);
+    const closeStart = content.indexOf(`</${tagName}`, openEnd);
+    if (closeStart === -1) break;
+    const closeEnd = content.indexOf('>', closeStart);
+    const end = closeEnd === -1 ? content.length : closeEnd + 1;
+    blocks.push({
+      tagName,
+      attributes,
+      contentStart: openEnd,
+      contentEnd: closeStart,
+      end,
+    });
+    searchFrom = end;
+  }
+  return blocks;
+}
+
+/** Whether a `<script>` block runs once per module rather than once per component instance. */
+function isModuleScript(attributes: ReadonlyArray<Attribute>): boolean {
+  return attributes.some(
+    (attribute) =>
+      attribute.name === 'module' ||
+      (attribute.name === 'context' && attribute.value?.replaceAll(/["'\s]/gu, '') === 'module'),
+  );
+}
+
+/** A text with a range replaced by spaces, keeping newlines so lines stay accurate. */
+function blankRange(text: string, start: number, end: number): string {
+  return text.slice(0, start) + text.slice(start, end).replaceAll(/[^\n]/gu, ' ') + text.slice(end);
+}
+
+/** The instance script's content, padded with newlines so its lines match the component file. */
+function instanceScriptSource(
+  content: string,
+  blocks: ReadonlyArray<ComponentBlock>,
+): string | undefined {
+  const script = blocks.find(
+    (block) => block.tagName === 'script' && !isModuleScript(block.attributes),
+  );
+  if (script === undefined) return undefined;
+  const precedingLines = content.slice(0, script.contentStart).split('\n').length - 1;
+  return '\n'.repeat(precedingLines) + content.slice(script.contentStart, script.contentEnd);
+}
+
+/** The markup of a component: scripts, styles and HTML comments blanked out. */
+function markupOf(content: string, blocks: ReadonlyArray<ComponentBlock>): string {
+  let markup = content;
+  for (const block of blocks) {
+    markup = blankRange(markup, block.contentStart, block.contentEnd);
+  }
+  return markup.replaceAll(/<!--[\s\S]*?-->/gu, (comment) => comment.replaceAll(/[^\n]/gu, ' '));
+}
+
+/** 1-based line of an offset in a text. */
+function lineAt(text: string, offset: number): number {
+  let line = 1;
+  for (let index = 0; index < offset && index < text.length; index += 1) {
+    if (text[index] === '\n') line += 1;
+  }
+  return line;
+}
+
+function withSourceFile<T>(
+  relativePath: string,
+  content: string,
+  fallback: T,
+  analyze: (sourceFile: SourceFile) => T,
+): T {
+  const sourceFile = parseSourceFile(`${relativePath}.ts`, content);
+  if (sourceFile === undefined) return fallback;
+  try {
+    return analyze(sourceFile);
+  } finally {
+    disposeSourceFile(sourceFile);
+  }
+}
+
+/** Whether an identifier is a value reference rather than a property or declaration name. */
+function isReference(identifier: Node): boolean {
+  const parent = identifier.getParent();
+  if (parent === undefined) return false;
+  if (Node.isPropertyAccessExpression(parent)) return parent.getNameNode() !== identifier;
+  if (
+    Node.isPropertyAssignment(parent) ||
+    Node.isMethodDeclaration(parent) ||
+    Node.isVariableDeclaration(parent) ||
+    Node.isParameterDeclaration(parent) ||
+    Node.isFunctionDeclaration(parent) ||
+    Node.isBindingElement(parent) ||
+    Node.isLabeledStatement(parent)
+  ) {
+    return Node.hasName(parent) && parent.getNameNode() !== identifier;
+  }
+  return true;
+}
+
+/** The names a declaration name binds: an identifier or the names in a binding pattern. */
+function boundNames(nameNode: Node): ReadonlyArray<string> {
+  if (Node.isIdentifier(nameNode)) return [nameNode.getText()];
+  return nameNode
+    .getDescendantsOfKind(SyntaxKind.BindingElement)
+    .map((element) => element.getNameNode())
+    .filter((name) => Node.isIdentifier(name))
+    .map((name) => name.getText());
+}
+
+/** The names a scope node declares itself: parameters, block variables and loop variables. */
+function scopeDeclaredNames(scope: Node): ReadonlyArray<string> {
+  if (
+    Node.isArrowFunction(scope) ||
+    Node.isFunctionExpression(scope) ||
+    Node.isFunctionDeclaration(scope) ||
+    Node.isMethodDeclaration(scope)
+  ) {
+    return scope.getParameters().flatMap((parameter) => boundNames(parameter.getNameNode()));
+  }
+  if (
+    Node.isSourceFile(scope) ||
+    Node.isBlock(scope) ||
+    Node.isCaseClause(scope) ||
+    Node.isDefaultClause(scope)
+  ) {
+    return scope.getStatements().flatMap((statement) => {
+      if (Node.isVariableStatement(statement)) {
+        return statement
+          .getDeclarations()
+          .flatMap((declaration) => boundNames(declaration.getNameNode()));
+      }
+      return Node.isFunctionDeclaration(statement) ? [statement.getName() ?? ''] : [];
+    });
+  }
+  if (Node.isForStatement(scope) || Node.isForOfStatement(scope) || Node.isForInStatement(scope)) {
+    const initializer = scope.getInitializer();
+    return Node.isVariableDeclarationList(initializer)
+      ? initializer
+          .getDeclarations()
+          .flatMap((declaration) => boundNames(declaration.getNameNode()))
+      : [];
+  }
+  if (Node.isCatchClause(scope)) {
+    const variable = scope.getVariableDeclaration();
+    return variable === undefined ? [] : boundNames(variable.getNameNode());
+  }
+  return [];
+}
+
+/**
+ * Whether an identifier refers to a declaration nested between it and `root` (a callback
+ * parameter or a block variable), rather than to a top-level name of the script.
+ */
+function isShadowed(identifier: Node, root: Node): boolean {
+  const name = identifier.getText();
+  let scope = identifier.getParent();
+  while (scope !== undefined && scope !== root) {
+    if (scopeDeclaredNames(scope).includes(name)) return true;
+    scope = scope.getParent();
+  }
+  return false;
+}
+
+/**
+ * Whether an identifier sits in a type (`as typeof count`, a type argument), which does not
+ * read the value at runtime. A class `extends` expression is a runtime reference.
+ */
+function isInTypePosition(identifier: Node, root: Node): boolean {
+  let node = identifier.getParent();
+  while (node !== undefined && node !== root) {
+    if (Node.isExpressionWithTypeArguments(node)) {
+      const clause = node.getParent();
+      const owner = clause.getParent();
+      const isClassExtends =
+        Node.isHeritageClause(clause) &&
+        clause.getToken() === SyntaxKind.ExtendsKeyword &&
+        (Node.isClassDeclaration(owner) || Node.isClassExpression(owner));
+      return !isClassExtends;
+    }
+    if (Node.isTypeNode(node)) return true;
+    node = node.getParent();
+  }
+  return false;
+}
+
+/** Whether an identifier reads a name declared at `root`'s level (not one shadowed below it). */
+function isUnshadowedReference(identifier: Node, root: Node): boolean {
+  return (
+    isReference(identifier) && !isInTypePosition(identifier, root) && !isShadowed(identifier, root)
+  );
+}
+
+/**
+ * Whether an identifier is (part of) the target of a plain `=` assignment, which writes it
+ * without reading it. Compound assignments (`+=`) and `++` read the value too.
+ */
+function isPlainAssignmentTarget(identifier: Node): boolean {
+  let node: Node = identifier;
+  let parent = node.getParent();
+  while (
+    Node.isShorthandPropertyAssignment(parent) ||
+    Node.isPropertyAssignment(parent) ||
+    Node.isObjectLiteralExpression(parent) ||
+    Node.isArrayLiteralExpression(parent)
+  ) {
+    node = parent;
+    parent = node.getParent();
+  }
+  return (
+    Node.isBinaryExpression(parent) &&
+    parent.getOperatorToken().getKind() === SyntaxKind.EqualsToken &&
+    parent.getLeft() === node
+  );
+}
+
+/** Identifiers an assignment target writes: a plain name or the names in a destructuring. */
+function targetIdentifiers(target: Node): ReadonlyArray<Node> {
+  if (Node.isIdentifier(target)) return [target];
+  if (!Node.isObjectLiteralExpression(target) && !Node.isArrayLiteralExpression(target)) return [];
+  return target.getDescendantsOfKind(SyntaxKind.Identifier).filter((identifier) => {
+    const parent = identifier.getParent();
+    return !Node.isPropertyAssignment(parent) || parent.getInitializer() === identifier;
+  });
+}
+
+function isAssignmentOperator(kind: SyntaxKind): boolean {
+  return kind >= SyntaxKind.FirstAssignment && kind <= SyntaxKind.LastAssignment;
+}
+
+function isIncrementOrDecrement(operator: SyntaxKind): boolean {
+  return operator === SyntaxKind.PlusPlusToken || operator === SyntaxKind.MinusMinusToken;
+}
+
+/**
+ * The top-level names a statement assigns directly: `x = …`, `x += …`, `x++` and destructuring.
+ * A write to a name shadowed below `root` (a callback parameter) does not count.
+ */
+function assignedNames(statement: Node, root: Node): ReadonlySet<string> {
+  const targets: Array<Node> = [];
+  for (const node of [statement, ...statement.getDescendants()]) {
+    if (Node.isBinaryExpression(node) && isAssignmentOperator(node.getOperatorToken().getKind())) {
+      targets.push(...targetIdentifiers(node.getLeft()));
+    } else if (
+      (Node.isPrefixUnaryExpression(node) || Node.isPostfixUnaryExpression(node)) &&
+      isIncrementOrDecrement(node.getOperatorToken()) &&
+      Node.isIdentifier(node.getOperand())
+    ) {
+      targets.push(node.getOperand());
+    }
+  }
+  return new Set(
+    targets
+      .filter((identifier) => !isShadowed(identifier, root))
+      .map((identifier) => identifier.getText()),
+  );
+}
+
+/** The `$:` reactive statements at the top level of an instance script. */
+function reactiveStatements(sourceFile: SourceFile): ReadonlyArray<LabeledStatement> {
+  return sourceFile
+    .getStatements()
+    .filter(
+      (statement): statement is LabeledStatement =>
+        Node.isLabeledStatement(statement) && statement.getLabel().getText() === '$',
+    );
+}
+
+/**
+ * Top-level names whose change can re-run a reactive statement: variables (except constant
+ * functions, which never change) and the values reactive statements declare. A `let` holding a
+ * function, such as a function prop, can be replaced and counts. `$`-prefixed store values
+ * count on their own.
+ */
+function reactiveNames(sourceFile: SourceFile): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const statement of sourceFile.getVariableStatements()) {
+    const isConstant = statement.getDeclarationKind() === VariableDeclarationKind.Const;
+    for (const declaration of statement.getDeclarations()) {
+      const initializer = declaration.getInitializer();
+      const isFunction =
+        Node.isArrowFunction(initializer) || Node.isFunctionExpression(initializer);
+      if (isConstant && isFunction) continue;
+      for (const name of boundNames(declaration.getNameNode())) names.add(name);
+    }
+  }
+  for (const statement of reactiveStatements(sourceFile)) {
+    for (const name of assignedNames(statement.getStatement(), statement)) names.add(name);
+  }
+  return names;
+}
+
+/**
+ * `$:` statements with no reactive dependency, which run once instead of on every change.
+ * Svelte only tracks the names a statement references directly (not what a called function
+ * reads) and never the names it assigns itself.
+ */
+function findInertReactiveStatements(sourceFile: SourceFile): Array<SvelteFinding> {
+  const reactive = reactiveNames(sourceFile);
+  const findings: Array<SvelteFinding> = [];
+  for (const labeled of reactiveStatements(sourceFile)) {
+    const statement = labeled.getStatement();
+    const assigned = assignedNames(statement, labeled);
+    const referenced = new Set(
+      statement
+        .getDescendantsOfKind(SyntaxKind.Identifier)
+        .filter(
+          (identifier) =>
+            isUnshadowedReference(identifier, labeled) && !isPlainAssignmentTarget(identifier),
+        )
+        .map((identifier) => identifier.getText()),
+    );
+    const dependencies = [...referenced].filter(
+      (name) => !assigned.has(name) && (reactive.has(name) || name.startsWith('$')),
+    );
+    if (dependencies.length > 0) continue;
+    const firstSelfReferenced = [...referenced].find(
+      (name) => assigned.has(name) && reactive.has(name),
+    );
+    findings.push(
+      firstSelfReferenced === undefined
+        ? {
+            severity: 'medium',
+            message:
+              'Reactive statement ($:) has no reactive dependency, so it runs only once; values read inside called functions are not tracked',
+            line: getNodeLine(labeled),
+            recommendation:
+              'Reference the values it depends on directly in the statement (pass them as arguments), or move one-off code out of `$:`.',
+          }
+        : {
+            severity: 'medium',
+            message: `Reactive statement ($:) reads ${firstSelfReferenced}, which it also assigns, so a change to ${firstSelfReferenced} never re-runs it`,
+            line: getNodeLine(labeled),
+            recommendation:
+              'Derive a new variable instead of reassigning the input (`$: visible = items.filter(...)`), so the statement depends on its source.',
+          },
+    );
+  }
+  return findings;
+}
+
+/**
+ * Whether an assigned value is a plain derivation: no call, `new`, `await` or nested
+ * assignment, so it cannot need an effect's timing (such as a DOM measurement after an update)
+ * or have side effects.
+ */
+function isPlainDerivation(value: Node): boolean {
+  return [value, ...value.getDescendants()].every(
+    (node) =>
+      !Node.isCallExpression(node) &&
+      !Node.isNewExpression(node) &&
+      !Node.isAwaitExpression(node) &&
+      !Node.isTaggedTemplateExpression(node) &&
+      !(Node.isBinaryExpression(node) && isAssignmentOperator(node.getOperatorToken().getKind())) &&
+      !(
+        (Node.isPrefixUnaryExpression(node) || Node.isPostfixUnaryExpression(node)) &&
+        isIncrementOrDecrement(node.getOperatorToken())
+      ),
+  );
+}
+
+/** Whether an `$effect` callback only assigns plain derivations to variables. */
+function isDerivingEffect(callback: Node | undefined): boolean {
+  if (!Node.isArrowFunction(callback) && !Node.isFunctionExpression(callback)) return false;
+  const body = callback.getBody();
+  const statements = Node.isBlock(body) ? body.getStatements() : [body];
+  return (
+    statements.length > 0 &&
+    statements.every((statement) => {
+      const expression = Node.isExpressionStatement(statement)
+        ? statement.getExpression()
+        : statement;
+      return (
+        Node.isBinaryExpression(expression) &&
+        expression.getOperatorToken().getKind() === SyntaxKind.EqualsToken &&
+        Node.isIdentifier(expression.getLeft()) &&
+        isPlainDerivation(expression.getRight())
+      );
+    })
+  );
+}
+
+/** Svelte 5 `$effect` blocks that only assign state, which `$derived` expresses directly. */
+function findDerivingEffects(sourceFile: SourceFile): Array<SvelteFinding> {
+  return sourceFile
+    .getDescendantsOfKind(SyntaxKind.CallExpression)
+    .filter(
+      (call) =>
+        call.getExpression().getText() === '$effect' && isDerivingEffect(call.getArguments()[0]),
+    )
+    .map((call) => ({
+      severity: 'low',
+      message:
+        '$effect only assigns state, so the value lags one update behind and re-renders twice',
+      line: getNodeLine(call),
+      recommendation:
+        'Compute the value with `$derived(...)` (or `$derived.by(() => ...)`) instead of assigning it in an effect.',
+    }));
+}
+
+/** The nearest scope around `node` that declares `name`, or the whole script. */
+function declaringScope(node: Node, name: string): Node {
+  let scope = node.getParent();
+  while (scope !== undefined) {
+    if (scopeDeclaredNames(scope).includes(name)) return scope;
+    scope = scope.getParent();
+  }
+  return node.getSourceFile();
+}
+
+/**
+ * Whether a variable is read anywhere in the scope that declares it: a reference to it, not a
+ * write-only assignment target, a property name of the same spelling or a nested declaration
+ * that shadows it.
+ */
+function isVariableRead(scope: Node, name: string): boolean {
+  return scope
+    .getDescendantsOfKind(SyntaxKind.Identifier)
+    .some(
+      (identifier) =>
+        identifier.getText() === name &&
+        isUnshadowedReference(identifier, scope) &&
+        !isPlainAssignmentTarget(identifier),
+    );
+}
+
+/** The variable a `subscribe()` call's unsubscriber is stored in, by declaration or assignment. */
+function unsubscriberName(call: Node): string | undefined {
+  const parent = call.getParent();
+  if (Node.isVariableDeclaration(parent) && Node.isIdentifier(parent.getNameNode())) {
+    return parent.getName();
+  }
+  if (
+    Node.isBinaryExpression(parent) &&
+    parent.getOperatorToken().getKind() === SyntaxKind.EqualsToken &&
+    parent.getRight() === call &&
+    Node.isIdentifier(parent.getLeft())
+  ) {
+    return parent.getLeft().getText();
+  }
+  return undefined;
+}
+
+/**
+ * `subscribe()` calls in a component whose unsubscriber is dropped or never used: the
+ * subscription outlives the component. The `$store` syntax subscribes and unsubscribes for it.
+ */
+function findStoreSubscriptionLeaks(sourceFile: SourceFile): Array<SvelteFinding> {
+  const findings: Array<SvelteFinding> = [];
+  for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+    const callee = call.getExpression();
+    if (!Node.isPropertyAccessExpression(callee) || callee.getName() !== 'subscribe') continue;
+    const isDropped = Node.isExpressionStatement(call.getParent());
+    const unsubscriber = unsubscriberName(call);
+    const isUnused =
+      unsubscriber !== undefined &&
+      !isVariableRead(declaringScope(call, unsubscriber), unsubscriber);
+    if (!isDropped && !isUnused) continue;
+    findings.push({
+      severity: 'medium',
+      message: `${callee.getExpression().getText()}.subscribe() in a component is never unsubscribed, so it outlives the component`,
+      line: getNodeLine(call),
+      recommendation:
+        'Read the store with the `$store` syntax, which unsubscribes automatically, or keep the unsubscriber and call it in `onDestroy` (or return it from `onMount`).',
+    });
+  }
+  return findings;
+}
+
+function analyzeInstanceScript(relativePath: string, script: string): Array<SvelteFinding> {
+  return withSourceFile(relativePath, script, [], (sourceFile) => [
+    ...findInertReactiveStatements(sourceFile),
+    ...findDerivingEffects(sourceFile),
+    ...findStoreSubscriptionLeaks(sourceFile),
+  ]);
+}
+
+/** The index just past a markup `{…}` expression or block tag (`{#if}`, `{/if}`) at `start`. */
+function markupExpressionEnd(markup: string, start: number): number {
+  if (markup[start + 1] !== '/') return expressionEnd(markup, start);
+  const close = markup.indexOf('}', start);
+  return close === -1 ? markup.length : close + 1;
+}
+
+/**
+ * The opening tags of the markup. Text inside a tag's attributes or inside a `{…}` expression
+ * (such as `{'<div>'}`) is not a tag.
+ */
 function openingTags(markup: string): ReadonlyArray<OpeningTag> {
   const tags: Array<OpeningTag> = [];
-  let previousEnd = 0;
-  for (const match of markup.matchAll(/<([a-z][\w-]*)/gu)) {
-    if (match.index < previousEnd) continue;
-    const { attributes, end } = readOpeningTag(markup, match.index + match[0].length);
-    tags.push({ name: match[1] ?? '', attributes, offset: match.index, end });
-    previousEnd = end;
+  let index = 0;
+  while (index < markup.length) {
+    const character = markup[index];
+    if (character === '{') {
+      index = markupExpressionEnd(markup, index);
+    } else if (character === '<' && /[a-z]/u.test(markup[index + 1] ?? '')) {
+      let nameEnd = index + 1;
+      while (nameEnd < markup.length && /[\w-]/u.test(markup[nameEnd] ?? '')) nameEnd += 1;
+      const { attributes, end } = readOpeningTag(markup, nameEnd);
+      tags.push({ name: markup.slice(index + 1, nameEnd), attributes, offset: index, end });
+      index = end;
+    } else {
+      index += 1;
+    }
   }
   return tags;
 }
