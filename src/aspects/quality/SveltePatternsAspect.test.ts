@@ -305,4 +305,112 @@ describe('analyzeSvelteFile', () => {
 `;
     expect(messagesOf(content)).toEqual([]);
   });
+  describe('review follow-ups', () => {
+    const noDependency =
+      'Reactive statement ($:) has no reactive dependency, so it runs only once; values read inside called functions are not tracked';
+    const leak =
+      'cart.subscribe() in a component is never unsubscribed, so it outlives the component';
+    const keyboard =
+      '<div> has a click handler but no keyboard handler, so keyboard users cannot activate it';
+
+    it('skips script blocks inside HTML comments', () => {
+      const content = `<!--
+<script>
+  let old = 0;
+  $: console.log('old');
+</script>
+-->
+<script>
+  import { cart } from './stores';
+  cart.subscribe(() => {});
+</script>
+`;
+      expect(findingsOf(content)).toEqual([{ line: 9, message: leak }]);
+    });
+
+    it('treats only ++ and -- as writes among unary operators', () => {
+      const content = `<script>
+  export let enabled = true;
+  export let count = 0;
+  $: disabled = !enabled;
+  $: negative = -count;
+</script>
+`;
+      expect(messagesOf(content)).toEqual([]);
+    });
+
+    it('counts function-valued let variables and props, but not constant functions', () => {
+      const content = `<script>
+  export let format = () => 'default';
+  const fixed = () => 'fixed';
+  $: label = format();
+  $: other = fixed();
+</script>
+`;
+      expect(findingsOf(content)).toEqual([{ line: 5, message: noDependency }]);
+    });
+
+    it('does not count a callback parameter that shadows a top-level variable', () => {
+      const content = `<script>
+  let item = null;
+  function readItems() {
+    return [];
+  }
+  $: total = readItems().map((item) => item.price);
+  $: { const item = 1; console.log(item); }
+  $: picked = [item].length;
+</script>
+`;
+      expect(findingsOf(content).map((finding) => finding.line)).toEqual([6, 7]);
+    });
+
+    it('does not flag $effect assignments that call functions, such as DOM measurements', () => {
+      const content = `<script>
+  let element;
+  let rect = $state(null);
+  let count = $state(0);
+  let label = $state('');
+  $effect(() => {
+    rect = element.getBoundingClientRect();
+  });
+  $effect(() => {
+    label = count > 1 ? 'many' : 'one';
+  });
+</script>
+`;
+      expect(findingsOf(content).map((finding) => finding.line)).toEqual([9]);
+    });
+
+    it('does not take a property of the same name as using the unsubscriber', () => {
+      const content = `<script>
+  import { cart } from './stores';
+  const unsubscribe = cart.subscribe(() => {});
+  const metadata = { unsubscribe: true };
+  function cleanup(unsubscribe) {
+    unsubscribe();
+  }
+</script>
+`;
+      expect(findingsOf(content)).toEqual([{ line: 3, message: leak }]);
+    });
+
+    it('does not read tags inside quoted attribute values', () => {
+      const content = '<button title="<div on:click={go}>">Button</button>\n';
+      expect(messagesOf(content)).toEqual([]);
+    });
+
+    it('reads attribute names, not attribute values or handler bodies', () => {
+      const content = `<div title="documentation on:click">Text</div>
+<div onclick={go} title="documentation onkeydown">Row</div>
+<div onclick={() => save({ ...data })}>Save</div>
+<div {onclick}>Shorthand</div>
+<div on:click|stopPropagation={go} aria-hidden={true}>Hidden</div>
+`;
+      expect(findingsOf(content)).toEqual([
+        { line: 2, message: keyboard },
+        { line: 3, message: keyboard },
+        { line: 4, message: keyboard },
+      ]);
+    });
+  });
 });
