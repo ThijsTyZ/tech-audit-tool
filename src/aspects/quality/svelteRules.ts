@@ -324,21 +324,37 @@ function htmlCommentEnd(content: string, start: number): number {
   return commentEnd === -1 ? content.length : commentEnd + 3;
 }
 
+/** A range of offsets in a file. */
+interface TextRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** The blocks and HTML comments of a component, found by one markup-aware scan. */
+interface ComponentStructure {
+  readonly blocks: ReadonlyArray<ComponentBlock>;
+  readonly comments: ReadonlyArray<TextRange>;
+}
+
 /**
  * The `<script>` and `<style>` blocks of a component, in source order, found by scanning the
  * markup: text in HTML comments, `{…}` expressions and quoted attribute values is skipped, and
  * tag names must match exactly (`<script-widget>` is not a script). A block is top-level when
- * it is not nested in an element (such as a JSON-LD script in `<svelte:head>`).
+ * it is not nested in an element (such as a JSON-LD script in `<svelte:head>`). Comment
+ * delimiters inside attribute values or expressions do not start a comment.
  */
-function componentBlocks(content: string): ReadonlyArray<ComponentBlock> {
+function componentStructure(content: string): ComponentStructure {
   const blocks: Array<ComponentBlock> = [];
+  const comments: Array<TextRange> = [];
   let depth = 0;
   let index = 0;
   while (index < content.length) {
     const character = content[index];
     const next = content[index + 1] ?? '';
     if (content.startsWith('<!--', index)) {
-      index = htmlCommentEnd(content, index);
+      const end = htmlCommentEnd(content, index);
+      comments.push({ start: index, end });
+      index = end;
     } else if (character === '{') {
       index = markupExpressionEnd(content, index);
     } else if (character === '<' && next === '/') {
@@ -355,7 +371,7 @@ function componentBlocks(content: string): ReadonlyArray<ComponentBlock> {
       index += 1;
     }
   }
-  return blocks;
+  return { blocks, comments };
 }
 
 /** Whether a `<script>` block runs once per module rather than once per component instance. */
@@ -369,7 +385,8 @@ function isModuleScript(attributes: ReadonlyArray<Attribute>): boolean {
 
 /** A text with a range replaced by spaces, keeping newlines so lines stay accurate. */
 function blankRange(text: string, start: number, end: number): string {
-  return text.slice(0, start) + text.slice(start, end).replaceAll(/[^\n]/gu, ' ') + text.slice(end);
+  const blanked = text.slice(start, end).replaceAll(/[^\n]/gu, (match) => ' '.repeat(match.length));
+  return text.slice(0, start) + blanked + text.slice(end);
 }
 
 /** The instance script's content, padded with newlines so its lines match the component file. */
@@ -386,12 +403,15 @@ function instanceScriptSource(
 }
 
 /** The markup of a component: scripts, styles and HTML comments blanked out. */
-function markupOf(content: string, blocks: ReadonlyArray<ComponentBlock>): string {
+function markupOf(content: string, structure: ComponentStructure): string {
   let markup = content;
-  for (const block of blocks) {
+  for (const block of structure.blocks) {
     markup = blankRange(markup, block.contentStart, block.contentEnd);
   }
-  return markup.replaceAll(/<!--[\s\S]*?-->/gu, (comment) => comment.replaceAll(/[^\n]/gu, ' '));
+  for (const comment of structure.comments) {
+    markup = blankRange(markup, comment.start, comment.end);
+  }
+  return markup;
 }
 
 /** 1-based line of an offset in a text. */
@@ -605,10 +625,45 @@ function isIncrementOrDecrement(operator: SyntaxKind): boolean {
   return operator === SyntaxKind.PlusPlusToken || operator === SyntaxKind.MinusMinusToken;
 }
 
+function isLogicalOperator(kind: SyntaxKind): boolean {
+  return [
+    SyntaxKind.AmpersandAmpersandToken,
+    SyntaxKind.BarBarToken,
+    SyntaxKind.QuestionQuestionToken,
+  ].includes(kind);
+}
+
+/**
+ * Whether `node` runs every time `root` runs: it is not inside a branch, a loop, a `case`, a
+ * `catch`, a function or the right side of a logical operator below `root`.
+ */
+function isUnconditional(node: Node, root: Node): boolean {
+  let ancestor = node.getParent();
+  while (ancestor !== undefined && ancestor !== root) {
+    if (
+      Node.isIfStatement(ancestor) ||
+      Node.isConditionalExpression(ancestor) ||
+      Node.isIterationStatement(ancestor) ||
+      Node.isCaseClause(ancestor) ||
+      Node.isDefaultClause(ancestor) ||
+      Node.isCatchClause(ancestor) ||
+      Node.isFunctionLikeDeclaration(ancestor) ||
+      (Node.isBinaryExpression(ancestor) &&
+        isLogicalOperator(ancestor.getOperatorToken().getKind()))
+    ) {
+      return false;
+    }
+    ancestor = ancestor.getParent();
+  }
+  return true;
+}
+
 /**
  * The top-level names a statement assigns directly (`x = …`, `x += …`, `x++` and
- * destructuring), each with the end offset of the first assignment that writes it. A write to a
- * name shadowed below `root` (a callback parameter) does not count.
+ * destructuring), each with the end offset of the first assignment that always writes it. A
+ * name only assigned conditionally (in an `if`, a loop or after `&&`) maps to infinity, since a
+ * later read may still see the input. A write to a name shadowed below `root` (a callback
+ * parameter) does not count.
  */
 function firstAssignmentEnds(statement: Node, root: Node): ReadonlyMap<string, number> {
   const ends = new Map<string, number>();
@@ -616,7 +671,10 @@ function firstAssignmentEnds(statement: Node, root: Node): ReadonlyMap<string, n
     for (const identifier of targets) {
       const name = identifier.getText();
       if (isShadowed(identifier, root)) continue;
-      ends.set(name, Math.min(ends.get(name) ?? Number.POSITIVE_INFINITY, assignment.getEnd()));
+      const end = isUnconditional(assignment, root)
+        ? assignment.getEnd()
+        : Number.POSITIVE_INFINITY;
+      ends.set(name, Math.min(ends.get(name) ?? Number.POSITIVE_INFINITY, end));
     }
   };
   for (const node of [statement, ...statement.getDescendants()]) {
@@ -808,26 +866,43 @@ function isVariableRead(scope: Node, name: string): boolean {
     );
 }
 
-/** The outermost expression around `node` that only parenthesizes it. */
-function unparenthesized(node: Node): Node {
+/** Whether `parent` passes the value of its operand `node` on as its own value. */
+function passesValueOn(node: Node, parent: Node | undefined): boolean {
+  if (Node.isParenthesizedExpression(parent)) return true;
+  if (Node.isConditionalExpression(parent)) return parent.getCondition() !== node;
+  return (
+    Node.isBinaryExpression(parent) &&
+    isLogicalOperator(parent.getOperatorToken().getKind()) &&
+    parent.getRight() === node
+  );
+}
+
+/**
+ * The outermost expression whose value may be `node`'s value: through parentheses, a branch of
+ * `?:` and the right side of `&&`, `||` and `??` (`enabled && cart.subscribe(handler)`).
+ */
+function valueCarrier(node: Node): Node {
   let outer = node;
   let parent = outer.getParent();
-  while (Node.isParenthesizedExpression(parent)) {
+  while (parent !== undefined && passesValueOn(outer, parent)) {
     outer = parent;
     parent = outer.getParent();
   }
   return outer;
 }
 
-/** Whether a call's result is thrown away: a statement of its own, possibly `void` or parenthesized. */
+/**
+ * Whether a call's result is thrown away: a statement of its own (possibly `void`,
+ * parenthesized or conditional). A callback that returns it, such as an `onMount` cleanup, keeps it.
+ */
 function isResultDiscarded(call: Node): boolean {
-  const parent = unparenthesized(call).getParent();
+  const parent = valueCarrier(call).getParent();
   return Node.isVoidExpression(parent) || Node.isExpressionStatement(parent);
 }
 
 /** The variable a `subscribe()` call's unsubscriber is stored in, by declaration or assignment. */
 function unsubscriberName(call: Node): string | undefined {
-  const value = unparenthesized(call);
+  const value = valueCarrier(call);
   const parent = value.getParent();
   if (Node.isVariableDeclaration(parent) && Node.isIdentifier(parent.getNameNode())) {
     return parent.getName();
@@ -983,10 +1058,10 @@ export function analyzeSvelteFile(
   relativePath: string,
   content: string,
 ): ReadonlyArray<SvelteFinding> {
-  const blocks = componentBlocks(content);
-  const script = instanceScriptSource(content, blocks);
+  const structure = componentStructure(content);
+  const script = instanceScriptSource(content, structure.blocks);
   const scriptFindings = script === undefined ? [] : analyzeInstanceScript(relativePath, script);
-  return [...scriptFindings, ...findAccessibilityProblems(markupOf(content, blocks))].toSorted(
+  return [...scriptFindings, ...findAccessibilityProblems(markupOf(content, structure))].toSorted(
     (left, right) => left.line - right.line,
   );
 }

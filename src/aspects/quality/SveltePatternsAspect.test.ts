@@ -564,5 +564,66 @@ describe('analyzeSvelteFile', () => {
         },
       ]);
     });
+
+    it('keeps markup offsets after emoji in a blanked script', () => {
+      const content = `<script context="module">
+  export const icons = '${'🛒'.repeat(16)}';
+</script>
+<script>//<a onclick>
+  import { cart } from './stores';
+  cart.subscribe(() => {});
+</script>
+<div on:click={go}>Row</div>
+`;
+      expect(findingsOf(content)).toEqual([
+        { line: 6, message: leak },
+        { line: 8, message: keyboard },
+      ]);
+    });
+
+    it('does not read comment delimiters inside attribute values or expressions', () => {
+      const content = `<button title="<!--">Info</button>
+<div onclick={go}>Save</div>
+<p>{'<!--'}</p>
+<div onclick={go}>Send</div>
+<!-- footer -->
+`;
+      expect(findingsOf(content)).toEqual([
+        { line: 2, message: keyboard },
+        { line: 4, message: keyboard },
+      ]);
+    });
+
+    it('treats a read after a conditional write as reading the input', () => {
+      const content = `<script>
+  export let reset = false;
+  export let step = 1;
+  let total = 0;
+  $: {
+    if (reset) total = 0;
+    total += step;
+  }
+</script>
+`;
+      expect(findingsOf(content)).toEqual([
+        {
+          line: 5,
+          message:
+            'Reactive statement ($:) reads total, which it also assigns, so a change to total never re-runs it',
+        },
+      ]);
+    });
+
+    it('reports conditional subscriptions whose result is discarded, not returned ones', () => {
+      const content = `<script>
+  import { onMount } from 'svelte';
+  import { cart } from './stores';
+  export let enabled = true;
+  enabled && cart.subscribe(() => {});
+  onMount(() => enabled && cart.subscribe(() => {}));
+</script>
+`;
+      expect(findingsOf(content)).toEqual([{ line: 5, message: leak }]);
+    });
   });
 });
