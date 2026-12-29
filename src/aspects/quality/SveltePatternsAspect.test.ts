@@ -481,5 +481,88 @@ describe('analyzeSvelteFile', () => {
         { line: 4, message: keyboard },
       ]);
     });
+
+    it('finds the instance script by exact, top-level tag names outside expressions', () => {
+      const content = `<p title="<script>" class={'<script>'}>Intro</p>
+<script-widget>
+  <div on:click={go}>Widget</div>
+</script-widget>
+<svelte:head>
+  <script type="application/ld+json">{"name": "shop"}</script>
+</svelte:head>
+<script>
+  import { cart } from './stores';
+  cart.subscribe(() => {});
+</script>
+`;
+      expect(findingsOf(content)).toEqual([
+        { line: 3, message: keyboard },
+        { line: 10, message: leak },
+      ]);
+    });
+
+    it('reads destructuring defaults as dependencies, not as assigned names', () => {
+      const content = `<script>
+  export let fallback = '';
+  export let values = [];
+  let value;
+  let label;
+  $: ({ value = fallback } = read());
+  $: [label = fallback] = values;
+  $: [first = 'none'] = [];
+</script>
+`;
+      expect(findingsOf(content)).toEqual([{ line: 8, message: noDependency }]);
+    });
+
+    it('reports a reassigned input even when the statement has other dependencies', () => {
+      const content = `<script>
+  export let items = [];
+  export let query = '';
+  let total = 0;
+  $: items = items.filter((item) => item.name.includes(query));
+  $: {
+    total = 0;
+    for (const item of items) total += item.price;
+  }
+</script>
+`;
+      expect(findingsOf(content)).toEqual([
+        {
+          line: 5,
+          message:
+            'Reactive statement ($:) reads items, which it also assigns, so a change to items never re-runs it',
+        },
+      ]);
+    });
+
+    it('reports subscriptions discarded through void or parentheses', () => {
+      const content = `<script>
+  import { cart } from './stores';
+  void cart.subscribe(() => {});
+  (cart.subscribe(() => {}));
+  const stop = (cart.subscribe(() => {}));
+</script>
+`;
+      expect(findingsOf(content)).toEqual([
+        { line: 3, message: leak },
+        { line: 4, message: leak },
+        { line: 5, message: leak },
+      ]);
+    });
+
+    it('does not report autofocus that is statically disabled', () => {
+      const content = `<input autofocus={false} />
+<input autofocus={ null } />
+<input autofocus={shouldFocus} />
+`;
+      expect(findingsOf(content)).toEqual([
+        {
+          line: 3,
+          message:
+            'autofocus on <input> moves focus unexpectedly for keyboard and screen reader users',
+        },
+      ]);
+    });
   });
 });
