@@ -1,0 +1,12 @@
+{
+  "description": "A React + Express shop: a price widget whose effect has no dependency array and that polls every second, a banner that fetches while rendering, an Express server without compression behind an nginx config without gzip, and a TTF font without WOFF2. The orders component's effect with dependencies, one-minute polling, DOM-only effect without dependencies and click-handler fetch, and the WOFF2 font must not be flagged.",
+  "aspects": ["resource-efficiency"],
+  "issues": [
+    { "aspect": "resource-efficiency", "file": "src/components/LivePrices.jsx", "line": 10, "severity": "high", "messageIncludes": "useEffect without a dependency array makes a network request", "note": "refetches after every render" },
+    { "aspect": "resource-efficiency", "file": "src/components/LivePrices.jsx", "line": 14, "severity": "medium", "messageIncludes": "every 1000 ms (short polling)", "note": "polls every second" },
+    { "aspect": "resource-efficiency", "file": "src/components/Banner.jsx", "line": 2, "severity": "high", "messageIncludes": "network request while rendering", "note": "fetch in the render body" },
+    { "aspect": "resource-efficiency", "file": "package.json", "severity": "medium", "messageIncludes": "express server without a compression middleware", "note": "no compression, and nginx does not compress either" },
+    { "aspect": "resource-efficiency", "file": "deploy/nginx/site.conf", "line": 2, "severity": "medium", "messageIncludes": "nginx server does not enable gzip", "note": "no gzip/brotli" },
+    { "aspect": "resource-efficiency", "file": "public/fonts/Brand.ttf", "severity": "low", "messageIncludes": "Font served as TTF/OTF/EOT without a WOFF2 version", "note": "legacy font" }
+  ]
+}

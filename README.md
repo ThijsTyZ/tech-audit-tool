@@ -8,7 +8,7 @@ An AI-powered command-line tool to perform technical audits on frontend web proj
 
 ## Audit Aspects
 
-The tool currently ships 96 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
+The tool currently ships 97 audit aspects, organized by category. The canonical registry lives in `src/config/aspects.ts`; aspect ids (in backticks) are used for selection and per-aspect configuration such as `aspectTimeouts`.
 
 ### TypeScript
 
@@ -53,6 +53,7 @@ The tool currently ships 96 audit aspects, organized by category. The canonical 
 - **Deep Accessibility (axe-core)** (`axe-accessibility`) — Runs real axe-core WCAG rule evaluation (Docker) against markup extracted from `.html` files, Vue `<template>` blocks, and JSX/TSX return trees, reporting violations with rule IDs and severities
 - **SEO & Web Metadata** (`seo-metadata`) — Checks page title, meta description, `<html lang>`, canonical URL, Open Graph and Twitter tags (HTML entry points and Next.js/Nuxt metadata APIs), robots.txt and sitemap
 - **Image / Asset Optimization** (`image-optimization`) — Flags large raster image assets, `<img>` tags without a loading attribute, and projects that offer no modern image formats (WebP/AVIF)
+- **Resource Efficiency** (`resource-efficiency`) — Green-software checks for patterns that cost money and energy: `setInterval` network polling and `refetchInterval`/`refreshInterval`/`pollInterval`/`pollingInterval` options below 5 s, `useEffect` without a dependency array that fetches after every render, client components that fetch while rendering, Express/Fastify/Koa servers without a compression middleware (unless nginx, Caddy or the host compresses), nginx/Caddy configs without gzip/Brotli, TTF/OTF/EOT fonts without a WOFF2 version and static text assets over 500 KB without a precompressed `.br`/`.gz`
 - **Magic Values Detection** (`magic-values`) — Finds magic numbers and repeated string literals
 - **Scalability Analysis** (`scalability`) — Checks caching strategy, AI API optimization, background job processing
 - **Render Performance** (`render-performance`) — Detects React re-render risks from inline objects, functions, and arrays

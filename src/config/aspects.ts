@@ -63,6 +63,7 @@ import { PerformanceAntiPatternAspect } from '../aspects/quality/PerformanceAnti
 import { PrettierAspect } from '../aspects/quality/PrettierAspect';
 import { RenderPerformanceAspect } from '../aspects/quality/RenderPerformanceAspect';
 import { ResilienceAspect } from '../aspects/quality/ResilienceAspect';
+import { ResourceEfficiencyAspect } from '../aspects/quality/ResourceEfficiencyAspect';
 import { RiskHotspotAspect } from '../aspects/quality/RiskHotspotAspect';
 import { ScalabilityAspect } from '../aspects/quality/ScalabilityAspect';
 import { SeoMetadataAspect } from '../aspects/quality/SeoMetadataAspect';
@@ -826,6 +827,16 @@ const availableAspects: ReadonlyArray<AspectMetadata> = [
     isPullRequestRelevant: true,
     relevance: (profile) => profile.hasUi,
     create: () => new ImageOptimizationAspect(),
+  },
+  {
+    id: 'resource-efficiency' as AspectId,
+    name: 'Resource Efficiency',
+    description:
+      'Flags wasteful patterns that cost money and energy: short polling, effects and components that refetch on every render, servers without response compression, and heavy static assets (TTF/OTF fonts without WOFF2, large uncompressed text assets)',
+    value: 'resource-efficiency',
+    category: 'quality',
+    isPullRequestRelevant: true,
+    create: () => new ResourceEfficiencyAspect(),
   },
   {
     id: 'readonly-array-spread' as AspectId,
