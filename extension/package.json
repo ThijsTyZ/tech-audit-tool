@@ -2,7 +2,7 @@
   "name": "tech-audit-vscode",
   "displayName": "Tech Audit",
   "description": "Live tech-audit diagnostics while you edit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "publisher": "tech-audit-tool",
   "license": "MIT",
