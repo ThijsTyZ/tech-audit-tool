@@ -49,6 +49,7 @@ const profileFlagLabels: Readonly<Record<keyof ProjectProfile, string>> = {
   hasReact: 'React',
   hasVue: 'Vue',
   hasAngular: 'Angular',
+  hasSvelte: 'Svelte',
   hasNextJs: 'Next.js',
   hasNuxt: 'Nuxt',
   hasTypeScript: 'TypeScript',

@@ -601,6 +601,18 @@
       "recall": 1,
       "f1": 1
     },
+    "svelte-patterns": {
+      "truePositives": 5,
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "severityMismatches": 0,
+      "executionFailures": 0,
+      "cleanRuns": 0,
+      "cleanFalsePositives": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1
+    },
     "test-adequacy@pr": {
       "truePositives": 1,
       "falsePositives": 0,

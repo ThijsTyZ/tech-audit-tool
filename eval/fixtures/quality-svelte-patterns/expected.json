@@ -1,0 +1,11 @@
+{
+  "description": "A Svelte project: a cart component whose $: statement only calls a function (its dependency is hidden), whose store subscription is never unsubscribed and whose clickable div has no keyboard handler; and a Svelte 5 page with an $effect that only derives state and an autofocus input. The products component's derived $: statements, $store reads, kept unsubscriber, buttons and href link, and the page's $derived and button must not be flagged.",
+  "aspects": ["svelte-patterns"],
+  "issues": [
+    { "aspect": "svelte-patterns", "file": "src/lib/Cart.svelte", "line": 11, "severity": "medium", "messageIncludes": "has no reactive dependency", "note": "items is only read inside sum()" },
+    { "aspect": "svelte-patterns", "file": "src/lib/Cart.svelte", "line": 12, "severity": "medium", "messageIncludes": "cart.subscribe() in a component is never unsubscribed", "note": "subscription outlives the component" },
+    { "aspect": "svelte-patterns", "file": "src/lib/Cart.svelte", "line": 16, "severity": "medium", "messageIncludes": "<div> has a click handler but no keyboard handler", "note": "on:click on a div" },
+    { "aspect": "svelte-patterns", "file": "src/routes/+page.svelte", "line": 5, "severity": "low", "messageIncludes": "$effect only assigns state", "note": "should be $derived" },
+    { "aspect": "svelte-patterns", "file": "src/routes/+page.svelte", "line": 12, "severity": "low", "messageIncludes": "autofocus on <input>", "note": "autofocus" }
+  ]
+}

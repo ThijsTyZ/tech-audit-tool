@@ -305,7 +305,9 @@ function interpolationEnd(template: string, start: number): number {
 
 /** A template with its HTML comments blanked out, keeping newlines so lines stay accurate. */
 function withoutHtmlComments(template: string): string {
-  return template.replaceAll(/<!--[\s\S]*?-->/gu, (comment) => comment.replaceAll(/[^\n]/gu, ' '));
+  return template.replaceAll(/<!--[\s\S]*?-->/gu, (comment) =>
+    comment.replaceAll(/[^\n]/gu, (match) => ' '.repeat(match.length)),
+  );
 }
 
 /** A binding expression in a template and the offset it starts at. */
