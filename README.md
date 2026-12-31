@@ -2045,7 +2045,7 @@ The `self-audit` job in `.github/workflows/ci.yml` runs after the build matrix a
 - **Gate:** the job fails when the overall score drops below `--fail-under`. The default threshold is set in the workflow; override it with the `SELF_AUDIT_FAIL_UNDER` repository variable.
 - **Artifacts:** the SARIF report and both badges are uploaded as the `self-audit` workflow artifact.
 - **Badge:** on pushes to `main`, a separate `self-audit (publish badge)` job force-pushes `badge.svg` and `badge.json` to the `badges` branch, but only when the commit is still the head of `main`. The badge at the top of this README is served from there.
-- **Code Scanning:** a separate `self-audit (Code Scanning upload)` job uploads the SARIF, but only when the `CODE_SCANNING_ENABLED` repository variable is `true`, and never for pull requests from forks. Code Scanning is not enabled for this private repository yet.
+- **Code Scanning:** a separate `self-audit (Code Scanning upload)` job uploads the SARIF when the `CODE_SCANNING_ENABLED` repository variable is `true`, and never for pull requests from forks.
 - **Permissions:** the audit job, which runs the pull request's code, only gets a read-only token and does not keep Git credentials. Write access (`contents: write`, `security-events: write`) is limited to the two small jobs above, which only process the artifact.
 
 ### Prerequisites
@@ -2254,6 +2254,13 @@ Reports are saved to `audit-reports/<project-name>/` with timestamps.
 - [ ] GitFlow analysis
 - [ ] Plugin system for custom aspects
 
+## Maintenance & Contributing
+
+This project is built and maintained by one developer alongside client work. Issues and pull requests are welcome and reviewed on a best-effort basis, with no support SLA.
+
+- See [CONTRIBUTING.md](./CONTRIBUTING.md) for development setup, coding standards, and PR checks.
+- See [SECURITY.md](./SECURITY.md) for reporting security vulnerabilities privately.
+
 ## License
 
-ISC
+[MIT](./LICENSE)

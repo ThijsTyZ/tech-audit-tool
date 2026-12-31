@@ -61,8 +61,8 @@
     "ai",
     "cli"
   ],
-  "author": "Thijs",
-  "license": "ISC",
+  "author": "Thijs Broerse <github@tyz.nl> (https://www.tyz.nl)",
+  "license": "MIT",
   "description": "CLI that audits frontend and Node.js projects for code quality, security, architecture and process, with AI-assisted analysis, PR review mode and multiple report formats",
   "devDependencies": {
     "@types/inquirer": "^9.0.9",
