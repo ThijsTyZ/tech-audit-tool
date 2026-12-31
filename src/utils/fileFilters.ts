@@ -47,6 +47,27 @@ export const ignoredDirectories = [
 ] satisfies ReadonlyArray<string>;
 
 /**
+ * Directories whose names only mark non-source code, not unserved files: static assets
+ * legitimately live under them (`public/`, `public/scripts/`, `public/docs/`).
+ */
+const servableDirectories: ReadonlySet<string> = new Set([
+  'public',
+  'docs',
+  'docker',
+  'scripts',
+  'config',
+  'configs',
+]);
+
+/**
+ * Directories asset scans skip: build output, caches and vendor code, but not ordinary
+ * directories static assets are served from.
+ */
+export const assetIgnoredDirectories: ReadonlySet<string> = new Set(
+  ignoredDirectories.filter((directory) => !servableDirectories.has(directory)),
+);
+
+/**
  * Common glob patterns for ignoring files that aren't primary source code.
  */
 export const defaultIgnoreGlobs = [

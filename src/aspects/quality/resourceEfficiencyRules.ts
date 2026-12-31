@@ -99,17 +99,6 @@ function calleeName(call: CallExpression): string {
   return Node.isPropertyAccessExpression(callee) ? callee.getName() : '';
 }
 
-/** Whether a call makes a network request: `fetch()`, `axios.get()`, `this.http.get()`. */
-function isNetworkCall(call: CallExpression): boolean {
-  const callee = call.getExpression();
-  if (Node.isIdentifier(callee)) return networkFunctionNames.has(callee.getText());
-  if (!Node.isPropertyAccessExpression(callee)) return false;
-  const target = callee.getExpression();
-  const targetName = Node.isPropertyAccessExpression(target) ? target.getName() : target.getText();
-  if (targetName === 'window' || targetName === 'globalThis') return callee.getName() === 'fetch';
-  return networkClientNames.has(targetName) && requestMethodNames.has(callee.getName());
-}
-
 function isFunctionBoundary(node: Node): boolean {
   return (
     Node.isArrowFunction(node) ||
@@ -134,6 +123,15 @@ function unparenthesized(node: Node): Node {
 }
 
 /**
+ * Whether a call is an array or promise method that runs its callback arguments
+ * (`items.map(...)`, `.then(...)`). A standalone function of the same name may not.
+ */
+function isExecutingMethodCall(call: CallExpression): boolean {
+  const callee = call.getExpression();
+  return Node.isPropertyAccessExpression(callee) && executingCalleeNames.has(callee.getName());
+}
+
+/**
  * Whether a nested function runs when the code around it runs: an immediately invoked function,
  * or an inline callback of an array method or a promise (`items.map(...)`, `.then(...)`).
  * Event handlers, timers, effects and other callbacks only run later, if at all.
@@ -146,7 +144,7 @@ function isInvokedInline(nestedFunction: Node): boolean {
   const parent = outer.getParent();
   if (!Node.isCallExpression(parent)) return false;
   if (parent.getExpression() === outer) return true;
-  return parent.getArguments().includes(outer) && executingCalleeNames.has(calleeName(parent));
+  return parent.getArguments().includes(outer) && isExecutingMethodCall(parent);
 }
 
 /** Whether `node` runs whenever `scope` runs: not inside a function that only runs later. */
@@ -245,6 +243,22 @@ function resolveFunction(identifier: Node): Node | undefined {
     : undefined;
 }
 
+/**
+ * Whether a call makes a network request by itself: `fetch()`, `axios.get()`, `this.http.get()`.
+ */
+function isNetworkCall(call: CallExpression): boolean {
+  const callee = call.getExpression();
+  // A same-file function named `fetch` is judged by its body, not by its name.
+  if (Node.isIdentifier(callee)) {
+    return networkFunctionNames.has(callee.getText()) && resolveFunction(callee) === undefined;
+  }
+  if (!Node.isPropertyAccessExpression(callee)) return false;
+  const target = callee.getExpression();
+  const targetName = Node.isPropertyAccessExpression(target) ? target.getName() : target.getText();
+  if (targetName === 'window' || targetName === 'globalThis') return callee.getName() === 'fetch';
+  return networkClientNames.has(targetName) && requestMethodNames.has(callee.getName());
+}
+
 /** The same-file function a call runs, when it calls one by name. */
 function calledFunction(call: CallExpression): Node | undefined {
   const callee = call.getExpression();
@@ -252,24 +266,43 @@ function calledFunction(call: CallExpression): Node | undefined {
 }
 
 /**
+ * The same-file functions a call runs: the function it calls by name, and named callbacks it
+ * passes to an array or promise method (`[1].forEach(refresh)`).
+ */
+function invokedFunctions(call: CallExpression): ReadonlyArray<Node> {
+  const functions: Array<Node> = [];
+  const target = calledFunction(call);
+  if (target !== undefined) functions.push(target);
+  if (isExecutingMethodCall(call)) {
+    for (const argument of call.getArguments()) {
+      const callback = Node.isIdentifier(argument) ? resolveFunction(argument) : undefined;
+      if (callback !== undefined) functions.push(callback);
+    }
+  }
+  return functions;
+}
+
+/**
  * Whether running a function makes a network request: a network call that runs with it, or a
- * same-file function it calls (followed up to {@link maximumCallDepth} levels).
+ * same-file function it runs (followed up to {@link maximumCallDepth} levels).
  */
 function makesNetworkRequest(scope: Node, depth = maximumCallDepth): boolean {
   const calls = executedCalls(scope);
   if (calls.some((call) => isNetworkCall(call))) return true;
   if (depth === 0) return false;
-  return calls.some((call) => {
-    const target = calledFunction(call);
-    return target !== undefined && target !== scope && makesNetworkRequest(target, depth - 1);
-  });
+  return calls.some((call) =>
+    invokedFunctions(call).some(
+      (target) => target !== scope && makesNetworkRequest(target, depth - 1),
+    ),
+  );
 }
 
-/** Whether a call makes a network request itself or through the same-file function it runs. */
+/** Whether a call makes a network request itself or through the same-file functions it runs. */
 function startsNetworkRequest(call: CallExpression, caller: Node): boolean {
-  if (isNetworkCall(call)) return true;
-  const target = calledFunction(call);
-  return target !== undefined && target !== caller && makesNetworkRequest(target);
+  return (
+    isNetworkCall(call) ||
+    invokedFunctions(call).some((target) => target !== caller && makesNetworkRequest(target))
+  );
 }
 
 /** A callback argument as a function node: inline, or a same-file function passed by name. */
@@ -356,14 +389,24 @@ function findShortPollingOptions(sourceFile: SourceFile): Array<ResourceEfficien
   return findings;
 }
 
+/** Whether an effect's dependency argument is omitted or statically `undefined` (`void 0`). */
+function isMissingDependencies(dependencies: Node | undefined): boolean {
+  if (dependencies === undefined || Node.isVoidExpression(dependencies)) return true;
+  return (
+    Node.isIdentifier(dependencies) &&
+    dependencies.getText() === 'undefined' &&
+    resolveDeclaration(dependencies) === undefined
+  );
+}
+
 /** `useEffect(callback)` without a dependency array whose callback makes a network request. */
 function findEffectsFetchingEveryRender(sourceFile: SourceFile): Array<ResourceEfficiencyFinding> {
   const findings: Array<ResourceEfficiencyFinding> = [];
   for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
     const hook = calleeName(call);
-    const callbackArguments = call.getArguments();
-    if (!effectHookNames.has(hook) || callbackArguments.length !== 1) continue;
-    const callback = callbackFunction(callbackArguments[0]);
+    const [callbackArgument, dependencies] = call.getArguments();
+    if (!effectHookNames.has(hook) || !isMissingDependencies(dependencies)) continue;
+    const callback = callbackFunction(callbackArgument);
     if (callback === undefined || !makesNetworkRequest(callback)) continue;
     findings.push({
       severity: 'high',
@@ -376,19 +419,35 @@ function findEffectsFetchingEveryRender(sourceFile: SourceFile): Array<ResourceE
   return findings;
 }
 
+/** Whether a function renders JSX itself, not only in a nested function it creates. */
 function returnsJsx(component: Node): boolean {
-  return (
-    component.getFirstDescendantByKind(SyntaxKind.JsxElement) !== undefined ||
-    component.getFirstDescendantByKind(SyntaxKind.JsxSelfClosingElement) !== undefined ||
-    component.getFirstDescendantByKind(SyntaxKind.JsxFragment) !== undefined
-  );
+  return [
+    ...component.getDescendantsOfKind(SyntaxKind.JsxElement),
+    ...component.getDescendantsOfKind(SyntaxKind.JsxSelfClosingElement),
+    ...component.getDescendantsOfKind(SyntaxKind.JsxFragment),
+  ].some((jsx) => runsWith(jsx, component));
+}
+
+/** React's component wrappers, whose callback is the component (`memo(() => ...)`). */
+const componentWrapperNames: ReadonlySet<string> = new Set(['memo', 'forwardRef']);
+
+/** The synchronous function a `memo`/`forwardRef` call wraps, possibly nested (`memo(forwardRef(...))`). */
+function wrappedComponent(call: CallExpression): Node | undefined {
+  if (!componentWrapperNames.has(calleeName(call))) return undefined;
+  const [argument] = call.getArguments();
+  if (Node.isCallExpression(argument)) return wrappedComponent(argument);
+  const isFunction = Node.isArrowFunction(argument) || Node.isFunctionExpression(argument);
+  return isFunction && !argument.isAsync() ? argument : undefined;
 }
 
 function isComponentName(name: string | undefined): boolean {
   return name !== undefined && /^[A-Z]/u.test(name);
 }
 
-/** Synchronous (client) component functions: PascalCase, not `async`, rendering JSX. */
+/**
+ * Synchronous (client) component functions rendering JSX: PascalCase functions that are not
+ * `async`, and the callbacks of `memo`/`forwardRef`.
+ */
 function clientComponents(sourceFile: SourceFile): ReadonlyArray<Node> {
   const components: Array<Node> = [];
   for (const declaration of sourceFile.getDescendantsOfKind(SyntaxKind.FunctionDeclaration)) {
@@ -402,6 +461,10 @@ function clientComponents(sourceFile: SourceFile): ReadonlyArray<Node> {
     if (isFunction && isComponentName(variable.getName()) && !initializer.isAsync()) {
       components.push(initializer);
     }
+  }
+  for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+    const wrapped = wrappedComponent(call);
+    if (wrapped !== undefined && !components.includes(wrapped)) components.push(wrapped);
   }
   return components.filter((component) => returnsJsx(component));
 }

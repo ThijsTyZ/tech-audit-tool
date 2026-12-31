@@ -7,11 +7,11 @@ import {
 } from '../../types';
 import { calculateDensityScore } from '../../utils/aspectScoring';
 import {
+  assetIgnoredDirectories,
   createGitignoreFilter,
   fileFilters,
   filterSourceFiles,
   type GitignoreFilter,
-  ignoredDirectories,
   toRelativePosixPath,
 } from '../../utils/fileFilters';
 import { buildLineIndex, getLineNumber } from '../../utils/lineIndex';
@@ -46,13 +46,6 @@ const largeAssetThresholdBytes = 200 * 1024;
 // Below this many raster images the "no modern formats" signal is too weak:
 // a lone favicon or Open Graph image is fine as PNG/JPEG.
 const minimumRasterImagesForFormatCheck = 3;
-
-// Image assets legitimately live in directories the source-file filters skip
-// (most notably public/), so the asset scan only excludes build output and
-// vendor directories.
-const assetIgnoredDirectories = new Set(
-  ignoredDirectories.filter((directory) => directory !== 'public'),
-);
 
 const imageTagPattern = /<img\b([^>]*?)\/?>/gis;
 const loadingAttributePattern = /(?:^|\s)loading\s*=/i;

@@ -185,7 +185,8 @@ useGetPostsQuery(undefined, { pollingInterval: 0 });
       }),
       expect.objectContaining({
         filePath: 'Caddyfile',
-        message: 'Caddyfile does not enable response compression',
+        line: 1,
+        message: 'Caddy site example.com does not enable response compression',
       }),
     ]);
   });
@@ -388,6 +389,163 @@ export function Prices() {
 }
 `;
       expect(findingsOf(content)).toEqual([{ line: 6, message: renderFetch }]);
+    });
+
+    it('scans served assets under directories the source filters skip', async () => {
+      const large = 'x'.repeat(largeAssetThresholdBytes);
+      const result = await run({
+        'public/scripts/app.js': large,
+        'public/docs/manual.json': large,
+        'node_modules/pkg/public/bundle.js': large,
+      });
+      expect(result.issues.map((issue) => issue.filePath)).toEqual([
+        'public/scripts/app.js',
+        'public/docs/manual.json',
+      ]);
+    });
+
+    it('judges compression per Caddy site, also for the middleware exemption', async () => {
+      const caddyfile = `{
+  email admin@example.com
+}
+(compressed) {
+  encode gzip
+}
+shop.example.com {
+  encode zstd gzip
+  reverse_proxy localhost:3000
+}
+api.example.com {
+  reverse_proxy localhost:3001
+}
+docs.example.com {
+  import compressed
+  file_server
+}
+`;
+      const result = await run({
+        'package.json': JSON.stringify({ dependencies: { express: '^4.19.0' } }),
+        Caddyfile: caddyfile,
+      });
+      expect(
+        result.issues.map(({ filePath, line, message }) => ({ filePath, line, message })),
+      ).toEqual([
+        {
+          filePath: 'Caddyfile',
+          line: 11,
+          message: 'Caddy site api.example.com does not enable response compression',
+        },
+        {
+          filePath: 'package.json',
+          line: undefined,
+          message:
+            'express server without a compression middleware (compression or shrink-ray-current), so responses are sent uncompressed',
+        },
+      ]);
+      const braceless = await run({ Caddyfile: 'localhost\n\nencode gzip\nfile_server\n' });
+      expect(braceless.issues).toEqual([]);
+    });
+
+    it('judges a same-file function named fetch by its body', () => {
+      const content = `const cache = new Map();
+const fetch = (key) => cache.get(key);
+export function Cached() {
+  const value = fetch('price');
+  return <p>{value}</p>;
+}
+setInterval(() => fetch('price'), 1000);
+`;
+      expect(findingsOf(content)).toEqual([]);
+    });
+
+    it('only treats array and promise methods as running their callbacks', () => {
+      const content = `import { useEffect } from 'react';
+function map(callback) {
+  return callback;
+}
+export function Lazy() {
+  useEffect(() => {
+    map(() => fetch('/api'));
+  });
+  return <p>Lazy</p>;
+}
+`;
+      expect(findingsOf(content)).toEqual([]);
+    });
+
+    it('follows named callbacks passed to array and promise methods', () => {
+      const content = `import { useEffect } from 'react';
+function refresh() {
+  fetch('/api/prices');
+}
+setInterval(() => [1].forEach(refresh), 1000);
+export function Prices() {
+  useEffect(() => {
+    Promise.resolve().then(refresh);
+  });
+  [1].forEach(refresh);
+  return <p>Prices</p>;
+}
+`;
+      expect(findingsOf(content)).toEqual([
+        { line: 5, message: 'setInterval makes a network request every 1000 ms (short polling)' },
+        {
+          line: 7,
+          message:
+            'useEffect without a dependency array makes a network request after every render',
+        },
+        { line: 10, message: renderFetch },
+      ]);
+    });
+
+    it('treats statically undefined effect dependencies like omitted ones', () => {
+      const content = `import { useEffect, useLayoutEffect } from 'react';
+export function Prices() {
+  useEffect(() => {
+    fetch('/api/a');
+  }, undefined);
+  useLayoutEffect(() => {
+    fetch('/api/b');
+  }, void 0);
+  useEffect(() => {
+    fetch('/api/c');
+  }, []);
+  return <p>Prices</p>;
+}
+`;
+      expect(findingsOf(content).map((finding) => finding.line)).toEqual([3, 6]);
+    });
+
+    it('does not treat a factory returning a component as a component', () => {
+      const content = `export function AppFactory() {
+  fetch('/config');
+  return () => <main />;
+}
+`;
+      expect(findingsOf(content)).toEqual([]);
+    });
+
+    it('analyzes components wrapped in memo or forwardRef', () => {
+      const content = `import { forwardRef, memo } from 'react';
+const Banner = memo(() => {
+  fetch('/api/banner');
+  return <p>Banner</p>;
+});
+const Input = React.memo(
+  forwardRef(function Input(props, ref) {
+    fetch('/api/input');
+    return <input ref={ref} {...props} />;
+  }),
+);
+const Lazy = memo(async () => {
+  await fetch('/api/lazy');
+  return <p>Lazy</p>;
+});
+`;
+      expect(findingsOf(content)).toEqual([
+        { line: 3, message: renderFetch },
+        { line: 8, message: renderFetch },
+      ]);
     });
   });
 });

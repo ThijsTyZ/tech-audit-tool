@@ -1,3 +1,4 @@
+import { analyzeCaddySites, isCaddyfileCompressing } from './caddyCompression';
 import { analyzeNginxCompression, isNginxConfigCompressing } from './nginxCompression';
 import {
   type ResourceEfficiencyFinding,
@@ -12,10 +13,10 @@ import {
 } from '../../types';
 import { calculateDensityScore } from '../../utils/aspectScoring';
 import {
+  assetIgnoredDirectories,
   createGitignoreFilter,
   filterSourceFiles,
   type GitignoreFilter,
-  ignoredDirectories,
   toRelativePosixPath,
 } from '../../utils/fileFilters';
 import { hasPullRequestDependencyChanges } from '../../utils/lockfiles';
@@ -35,14 +36,6 @@ const servedDirectoryNames: ReadonlySet<string> = new Set([
   'www',
   'wwwroot',
 ]);
-
-/**
- * Asset scans skip build output and vendor directories, but not public/, which the source
- * filters skip and which is where served assets live.
- */
-const assetIgnoredDirectories: ReadonlySet<string> = new Set(
-  ignoredDirectories.filter((directory) => directory !== 'public'),
-);
 
 /** Text-based assets that compress well (images are covered by the image-optimization aspect). */
 const compressibleAssetExtensions: ReadonlyArray<string> = [
@@ -81,18 +74,6 @@ const compressingHostConfigs: ReadonlySet<string> = new Set([
   'netlify.toml',
   'firebase.json',
 ]);
-
-/** The directive lines of a Caddyfile: trimmed, whitespace collapsed, comments dropped. */
-function directiveLines(content: string): ReadonlyArray<string> {
-  return content
-    .split('\n')
-    .map((line) => (line.split('#', 1)[0] ?? '').trim().replaceAll(/\s+/gu, ' '))
-    .filter((line) => line !== '');
-}
-
-function enablesCaddyCompression(content: string): boolean {
-  return directiveLines(content).some((line) => line === 'encode' || line.startsWith('encode '));
-}
 
 function pathParts(relativePath: string): ReadonlyArray<string> {
   return relativePath.toLowerCase().split('/');
@@ -201,7 +182,7 @@ async function hasCompressingProxy(
     if (!isNginx && !isCaddyfile(relativePath)) continue;
     const content = await readOptional(context, relativePath);
     if (content === undefined) continue;
-    if (isNginx ? isNginxConfigCompressing(content) : enablesCaddyCompression(content)) return true;
+    if (isNginx ? isNginxConfigCompressing(content) : isCaddyfileCompressing(content)) return true;
   }
   return false;
 }
@@ -253,13 +234,19 @@ async function findUncompressedServerConfigs(
             'Add `gzip on;` with `gzip_types` for text, CSS, JavaScript, JSON and SVG (or `brotli on;` with the Brotli module) to the server or its `http` block.',
         });
       }
-    } else if (content.trim() !== '' && !enablesCaddyCompression(content)) {
-      issues.push({
-        severity: 'medium',
-        message: 'Caddyfile does not enable response compression',
-        filePath: relativePath,
-        recommendation: 'Add `encode zstd gzip` to the site block so responses are compressed.',
-      });
+    } else {
+      const uncompressedSites = analyzeCaddySites(content).filter(
+        (site) => !site.isCompressed && !site.hasImport,
+      );
+      for (const site of uncompressedSites) {
+        issues.push({
+          severity: 'medium',
+          message: `Caddy site ${site.address} does not enable response compression`,
+          filePath: relativePath,
+          line: site.line,
+          recommendation: 'Add `encode zstd gzip` to the site block so responses are compressed.',
+        });
+      }
     }
   }
   return issues;
