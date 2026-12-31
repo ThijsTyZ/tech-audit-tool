@@ -1,5 +1,6 @@
 import {
   type CallExpression,
+  type NewExpression,
   Node,
   type SourceFile,
   SyntaxKind,
@@ -122,6 +123,21 @@ function unparenthesized(node: Node): Node {
   return outer;
 }
 
+/** `node` without the parentheses and runtime-transparent type assertions around it. */
+function withoutWrappers(node: Node | undefined): Node | undefined {
+  let inner = node;
+  while (
+    Node.isParenthesizedExpression(inner) ||
+    Node.isAsExpression(inner) ||
+    Node.isSatisfiesExpression(inner) ||
+    Node.isTypeAssertion(inner) ||
+    Node.isNonNullExpression(inner)
+  ) {
+    inner = inner.getExpression();
+  }
+  return inner;
+}
+
 /**
  * Whether a call is an array or promise method that runs its callback arguments
  * (`items.map(...)`, `.then(...)`). A standalone function of the same name may not.
@@ -129,39 +145,6 @@ function unparenthesized(node: Node): Node {
 function isExecutingMethodCall(call: CallExpression): boolean {
   const callee = call.getExpression();
   return Node.isPropertyAccessExpression(callee) && executingCalleeNames.has(callee.getName());
-}
-
-/**
- * Whether a nested function runs when the code around it runs: an immediately invoked function,
- * or an inline callback of an array method or a promise (`items.map(...)`, `.then(...)`).
- * Event handlers, timers, effects and other callbacks only run later, if at all.
- */
-function isInvokedInline(nestedFunction: Node): boolean {
-  if (!Node.isArrowFunction(nestedFunction) && !Node.isFunctionExpression(nestedFunction)) {
-    return false;
-  }
-  const outer = unparenthesized(nestedFunction);
-  const parent = outer.getParent();
-  if (!Node.isCallExpression(parent)) return false;
-  if (parent.getExpression() === outer) return true;
-  return parent.getArguments().includes(outer) && isExecutingMethodCall(parent);
-}
-
-/** Whether `node` runs whenever `scope` runs: not inside a function that only runs later. */
-function runsWith(node: Node, scope: Node): boolean {
-  let ancestor = node.getParent();
-  while (ancestor !== undefined && ancestor !== scope) {
-    if (isFunctionBoundary(ancestor) && !isInvokedInline(ancestor)) return false;
-    ancestor = ancestor.getParent();
-  }
-  return ancestor === scope;
-}
-
-/** The calls that run whenever `scope` (a function) runs. */
-function executedCalls(scope: Node): ReadonlyArray<CallExpression> {
-  return scope
-    .getDescendantsOfKind(SyntaxKind.CallExpression)
-    .filter((call) => runsWith(call, scope));
 }
 
 /** The declaration of `name` in a binding name: the declaration itself or a binding element. */
@@ -243,6 +226,73 @@ function resolveFunction(identifier: Node): Node | undefined {
     : undefined;
 }
 
+/** Whether an effect's dependency argument is omitted or statically `undefined` (`void 0`). */
+function isMissingDependencies(dependencies: Node | undefined): boolean {
+  if (dependencies === undefined || Node.isVoidExpression(dependencies)) return true;
+  return (
+    Node.isIdentifier(dependencies) &&
+    dependencies.getText() === 'undefined' &&
+    resolveDeclaration(dependencies) === undefined
+  );
+}
+
+/** Whether `argument` is the executor of `new Promise(...)`, which runs synchronously. */
+function isPromiseExecutor(expression: NewExpression, argument: Node): boolean {
+  const constructor = expression.getExpression();
+  return (
+    Node.isIdentifier(constructor) &&
+    constructor.getText() === 'Promise' &&
+    resolveDeclaration(constructor) === undefined &&
+    expression.getArguments()[0] === argument
+  );
+}
+
+/**
+ * Whether `argument` is the callback of a `useMemo` without dependencies, which React runs
+ * during every render. With dependencies the memoized value is only recomputed when they change.
+ */
+function isUnmemoizedUseMemo(call: CallExpression, argument: Node): boolean {
+  const [callback, dependencies] = call.getArguments();
+  return (
+    calleeName(call) === 'useMemo' && callback === argument && isMissingDependencies(dependencies)
+  );
+}
+
+/**
+ * Whether a nested function runs when the code around it runs: an immediately invoked function,
+ * or an inline callback of an array method or a promise (`items.map(...)`, `.then(...)`).
+ * Event handlers, timers, effects and other callbacks only run later, if at all.
+ */
+function isInvokedInline(nestedFunction: Node): boolean {
+  if (!Node.isArrowFunction(nestedFunction) && !Node.isFunctionExpression(nestedFunction)) {
+    return false;
+  }
+  const outer = unparenthesized(nestedFunction);
+  const parent = outer.getParent();
+  if (Node.isNewExpression(parent)) return isPromiseExecutor(parent, outer);
+  if (!Node.isCallExpression(parent)) return false;
+  if (parent.getExpression() === outer) return true;
+  if (!parent.getArguments().includes(outer)) return false;
+  return isExecutingMethodCall(parent) || isUnmemoizedUseMemo(parent, outer);
+}
+
+/** Whether `node` runs whenever `scope` runs: not inside a function that only runs later. */
+function runsWith(node: Node, scope: Node): boolean {
+  let ancestor = node.getParent();
+  while (ancestor !== undefined && ancestor !== scope) {
+    if (isFunctionBoundary(ancestor) && !isInvokedInline(ancestor)) return false;
+    ancestor = ancestor.getParent();
+  }
+  return ancestor === scope;
+}
+
+/** The calls that run whenever `scope` (a function) runs. */
+function executedCalls(scope: Node): ReadonlyArray<CallExpression> {
+  return scope
+    .getDescendantsOfKind(SyntaxKind.CallExpression)
+    .filter((call) => runsWith(call, scope));
+}
+
 /**
  * Whether a call makes a network request by itself: `fetch()`, `axios.get()`, `this.http.get()`.
  */
@@ -275,7 +325,8 @@ function invokedFunctions(call: CallExpression): ReadonlyArray<Node> {
   if (target !== undefined) functions.push(target);
   if (isExecutingMethodCall(call)) {
     for (const argument of call.getArguments()) {
-      const callback = Node.isIdentifier(argument) ? resolveFunction(argument) : undefined;
+      const unwrapped = withoutWrappers(argument);
+      const callback = Node.isIdentifier(unwrapped) ? resolveFunction(unwrapped) : undefined;
       if (callback !== undefined) functions.push(callback);
     }
   }
@@ -306,23 +357,23 @@ function startsNetworkRequest(call: CallExpression, caller: Node): boolean {
 }
 
 /** A callback argument as a function node: inline, or a same-file function passed by name. */
-function callbackFunction(argument: Node | undefined): Node | undefined {
+function callbackFunction(wrappedArgument: Node | undefined): Node | undefined {
+  const argument = withoutWrappers(wrappedArgument);
   if (Node.isArrowFunction(argument) || Node.isFunctionExpression(argument)) return argument;
   return Node.isIdentifier(argument) ? resolveFunction(argument) : undefined;
 }
 
 /**
  * The value of a constant number expression in milliseconds: a literal, a product or sum of
- * them (`5 * 1000`), or a same-file `const` holding one.
+ * them (`5 * 1000`), or a same-file `const` holding one; parentheses and type assertions
+ * (`1000 as const`) are looked through.
  */
 function constantMilliseconds(
-  node: Node | undefined,
+  wrappedNode: Node | undefined,
   depth = maximumCallDepth,
 ): number | undefined {
+  const node = withoutWrappers(wrappedNode);
   if (Node.isNumericLiteral(node)) return node.getLiteralValue();
-  if (Node.isParenthesizedExpression(node)) {
-    return constantMilliseconds(node.getExpression(), depth);
-  }
   if (Node.isBinaryExpression(node)) {
     const left = constantMilliseconds(node.getLeft(), depth);
     const right = constantMilliseconds(node.getRight(), depth);
@@ -387,16 +438,6 @@ function findShortPollingOptions(sourceFile: SourceFile): Array<ResourceEfficien
     });
   }
   return findings;
-}
-
-/** Whether an effect's dependency argument is omitted or statically `undefined` (`void 0`). */
-function isMissingDependencies(dependencies: Node | undefined): boolean {
-  if (dependencies === undefined || Node.isVoidExpression(dependencies)) return true;
-  return (
-    Node.isIdentifier(dependencies) &&
-    dependencies.getText() === 'undefined' &&
-    resolveDeclaration(dependencies) === undefined
-  );
 }
 
 /** `useEffect(callback)` without a dependency array whose callback makes a network request. */

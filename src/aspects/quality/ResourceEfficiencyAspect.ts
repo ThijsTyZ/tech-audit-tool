@@ -1,5 +1,9 @@
-import { analyzeCaddyfile, isCaddyfileCompressing } from './caddyCompression';
-import { analyzeNginxCompression, isNginxConfigCompressing } from './nginxCompression';
+import { analyzeCaddyfile, type CaddySite } from './caddyCompression';
+import {
+  analyzeNginxConfigs,
+  type NginxCompression,
+  type NginxConfigFile,
+} from './nginxCompression';
 import {
   type ResourceEfficiencyFinding,
   analyzeResourceEfficiency,
@@ -12,6 +16,13 @@ import {
   type AuditIssue,
 } from '../../types';
 import { calculateDensityScore } from '../../utils/aspectScoring';
+import {
+  changeBaseCommit,
+  createCommitReader,
+  type FileReader,
+  markIntroduced,
+  readRenames,
+} from '../../utils/changeAttribution';
 import {
   assetIgnoredDirectories,
   createGitignoreFilter,
@@ -69,11 +80,7 @@ const compressionMiddlewares: ReadonlyArray<{
 ];
 
 /** Hosting configs whose platform compresses responses itself. */
-const compressingHostConfigs: ReadonlySet<string> = new Set([
-  'vercel.json',
-  'netlify.toml',
-  'firebase.json',
-]);
+const compressingHostConfigs: ReadonlySet<string> = new Set(['vercel.json', 'netlify.toml']);
 
 function pathParts(relativePath: string): ReadonlyArray<string> {
   return relativePath.toLowerCase().split('/');
@@ -120,14 +127,59 @@ async function readOptional(
   }
 }
 
-function toIssue(finding: ResourceEfficiencyFinding, filePath: string): AuditIssue {
+function toIssue(
+  finding: ResourceEfficiencyFinding & { readonly isIntroducedByChange?: true },
+  filePath: string,
+): AuditIssue {
   return {
     severity: finding.severity,
     message: finding.message,
     filePath,
     line: finding.line,
+    ...(finding.isIntroducedByChange === true ? { isIntroducedByChange: true } : {}),
     recommendation: finding.recommendation,
   };
+}
+
+/** The source findings of one file, the ones its change introduced marked as such. */
+async function analyzeSourceFile(
+  relativePath: string,
+  content: string,
+  readBase: FileReader | undefined,
+): Promise<ReadonlyArray<AuditIssue>> {
+  const findings = analyzeResourceEfficiency(relativePath, content);
+  if (readBase === undefined) return findings.map((finding) => toIssue(finding, relativePath));
+  const baseContent = await readBase(relativePath);
+  const baseFindings =
+    baseContent === undefined ? [] : analyzeResourceEfficiency(relativePath, baseContent);
+  return markIntroduced(findings, baseFindings).map((finding) => toIssue(finding, relativePath));
+}
+
+/** The assets a WOFF2 font or a `.br`/`.gz` file is the companion of (`Brand.ttf` for `Brand.woff2`). */
+function companionOriginals(companionPath: string): ReadonlyArray<string> {
+  const lowerCasePath = companionPath.toLowerCase();
+  const original = withoutExtension(companionPath);
+  if (lowerCasePath.endsWith('.woff2')) {
+    return legacyFontExtensions.map((extension) => `${original}${extension}`);
+  }
+  return lowerCasePath.endsWith('.br') || lowerCasePath.endsWith('.gz') ? [original] : [];
+}
+
+/**
+ * The served assets a change affects without touching them: the fonts whose WOFF2 version and
+ * the assets whose `.br`/`.gz` version it deleted. Their findings are introduced by the change.
+ */
+async function assetsLosingCompanions(
+  context: AuditContext,
+  changedAssets: ReadonlyArray<string>,
+  allPaths: ReadonlySet<string>,
+): Promise<ReadonlyArray<string>> {
+  const affected: Array<string> = [];
+  for (const relativePath of changedAssets) {
+    if (await context.fileExists(relativePath)) continue;
+    affected.push(...companionOriginals(relativePath).filter((original) => allPaths.has(original)));
+  }
+  return affected;
 }
 
 /** Static assets served in a heavy or uncompressed form: legacy fonts and large text assets. */
@@ -171,20 +223,87 @@ async function findHeavyAssets(
   return issues;
 }
 
-/** Whether a reverse-proxy or hosting config in the project already compresses responses. */
-async function hasCompressingProxy(
+/** The project as it was before the change under review. */
+interface ChangeBase {
+  readonly readFile: FileReader;
+  /** The pre-rename path of each renamed file, by its current path. */
+  readonly renames: ReadonlyMap<string, string>;
+  /** The web server configs to judge the base by: the current ones under their base paths. */
+  readonly configPaths: ReadonlyArray<string>;
+}
+
+/** A Caddyfile of the project with the sites it defines. */
+interface CaddyConfig {
+  readonly path: string;
+  readonly sites: ReadonlyArray<CaddySite>;
+  readonly hasTopLevelImport: boolean;
+}
+
+/** What the project's web server configs say about response compression. */
+interface ProxyConfigs {
+  readonly nginx: NginxCompression;
+  readonly caddyfiles: ReadonlyArray<CaddyConfig>;
+}
+
+/** Reads and analyzes the project's nginx configs and Caddyfiles, through `readFile`. */
+async function analyzeProxyConfigs(
+  configPaths: ReadonlyArray<string>,
+  readFile: FileReader,
+): Promise<ProxyConfigs> {
+  const nginxFiles: Array<NginxConfigFile> = [];
+  const caddyfiles: Array<CaddyConfig> = [];
+  for (const relativePath of configPaths) {
+    const content = await readFile(relativePath);
+    if (content === undefined) continue;
+    if (isNginxConfig(relativePath)) {
+      nginxFiles.push({ path: relativePath, content });
+    } else {
+      caddyfiles.push({ path: relativePath, ...analyzeCaddyfile(content) });
+    }
+  }
+  return { nginx: analyzeNginxConfigs(nginxFiles), caddyfiles };
+}
+
+/** Whether a `firebase.json` configures Firebase Hosting, which compresses what it serves. */
+async function isFirebaseHosting(
   context: AuditContext,
   allPaths: ReadonlyArray<string>,
 ): Promise<boolean> {
-  if (allPaths.some((relativePath) => compressingHostConfigs.has(relativePath))) return true;
-  for (const relativePath of allPaths) {
-    const isNginx = isNginxConfig(relativePath);
-    if (!isNginx && !isCaddyfile(relativePath)) continue;
-    const content = await readOptional(context, relativePath);
-    if (content === undefined) continue;
-    if (isNginx ? isNginxConfigCompressing(content) : isCaddyfileCompressing(content)) return true;
+  if (!allPaths.includes('firebase.json')) return false;
+  const content = await readOptional(context, 'firebase.json');
+  try {
+    const config: unknown = content === undefined ? undefined : JSON.parse(content);
+    return typeof config === 'object' && config !== null && 'hosting' in config;
+  } catch {
+    return false;
   }
-  return false;
+}
+
+/**
+ * Whether the project's reverse-proxy or hosting configs compress responses: a compressing
+ * hosting platform, or web server configs of which no server is known to be uncompressed and
+ * at least one shows compression (a compressed server, a Caddy import that may enable it, or an
+ * nginx snippet switching it on for the servers it is included into).
+ */
+async function hasCompressingProxy(
+  context: AuditContext,
+  allPaths: ReadonlyArray<string>,
+  proxies: ProxyConfigs,
+): Promise<boolean> {
+  if (allPaths.some((relativePath) => compressingHostConfigs.has(relativePath))) return true;
+  if (await isFirebaseHosting(context, allPaths)) return true;
+  const sites = proxies.caddyfiles.flatMap((caddyfile) => caddyfile.sites);
+  const isAnyUncompressed =
+    proxies.nginx.servers.some((server) => server.isCompressed === false) ||
+    sites.some((site) => !site.isCompressed && !site.hasImport);
+  const isAnyCompressed =
+    proxies.nginx.isSnippetCompressing ||
+    proxies.nginx.servers.some((server) => server.isCompressed === true) ||
+    sites.some((site) => site.isCompressed || site.hasImport) ||
+    proxies.caddyfiles.some(
+      (caddyfile) => caddyfile.sites.length === 0 && caddyfile.hasTopLevelImport,
+    );
+  return !isAnyUncompressed && isAnyCompressed;
 }
 
 /** A Node server framework in package.json without a compression middleware next to it. */
@@ -192,6 +311,7 @@ async function findMissingCompressionMiddleware(
   context: AuditContext,
   packageJson: PackageJsonWithDependencies | undefined,
   allPaths: ReadonlyArray<string>,
+  proxies: ProxyConfigs,
 ): Promise<ReadonlyArray<AuditIssue>> {
   if (packageJson === undefined) return [];
   const dependencies = new Set(getAllDependencyNames(packageJson));
@@ -200,7 +320,8 @@ async function findMissingCompressionMiddleware(
       dependencies.has(framework) &&
       !middlewares.some((middleware) => dependencies.has(middleware)),
   );
-  if (uncompressed === undefined || (await hasCompressingProxy(context, allPaths))) return [];
+  if (uncompressed === undefined || (await hasCompressingProxy(context, allPaths, proxies)))
+    return [];
   return [
     {
       severity: 'medium',
@@ -211,45 +332,57 @@ async function findMissingCompressionMiddleware(
   ];
 }
 
-/** Web server configs that serve responses without enabling compression. */
+/** The servers and sites of the project's web server configs that do not compress responses. */
+function uncompressedServers(proxies: ProxyConfigs): ReadonlyArray<AuditIssue> {
+  const nginxIssues = proxies.nginx.servers
+    .filter((server) => server.isCompressed === false)
+    .map((server): AuditIssue => ({
+      severity: 'medium',
+      message: 'nginx server does not enable gzip or Brotli compression',
+      filePath: server.path,
+      line: server.line,
+      recommendation:
+        'Add `gzip on;` with `gzip_types` for text, CSS, JavaScript, JSON and SVG (or `brotli on;` with the Brotli module) to the server or its `http` block.',
+    }));
+  const caddyIssues = proxies.caddyfiles.flatMap((caddyfile) =>
+    caddyfile.sites
+      .filter((site) => !site.isCompressed && !site.hasImport)
+      .map((site): AuditIssue => ({
+        severity: 'medium',
+        message: `Caddy site ${site.address} does not enable response compression`,
+        filePath: caddyfile.path,
+        line: site.line,
+        recommendation: 'Add `encode zstd gzip` to the site block so responses are compressed.',
+      })),
+  );
+  return [...nginxIssues, ...caddyIssues];
+}
+
+/**
+ * Web server configs in scope that serve responses without enabling compression. The configs
+ * are judged together, so a server inherits compression from the config including it; with a
+ * base, the uncompressed servers the change introduced are marked (a removed `gzip on;` leaves
+ * the server's own line unchanged).
+ */
 async function findUncompressedServerConfigs(
-  context: AuditContext,
-  configPaths: ReadonlyArray<string>,
+  proxies: ProxyConfigs,
+  scopePaths: ReadonlySet<string>,
+  base: ChangeBase | undefined,
 ): Promise<ReadonlyArray<AuditIssue>> {
-  const issues: Array<AuditIssue> = [];
-  for (const relativePath of configPaths) {
-    const content = await readOptional(context, relativePath);
-    if (content === undefined) continue;
-    if (isNginxConfig(relativePath)) {
-      const { servers, hasInclude } = analyzeNginxCompression(content);
-      // An included file may hold the gzip settings, so only self-contained configs are judged.
-      if (hasInclude) continue;
-      for (const server of servers.filter((candidate) => !candidate.isCompressed)) {
-        issues.push({
-          severity: 'medium',
-          message: 'nginx server does not enable gzip or Brotli compression',
-          filePath: relativePath,
-          line: server.line,
-          recommendation:
-            'Add `gzip on;` with `gzip_types` for text, CSS, JavaScript, JSON and SVG (or `brotli on;` with the Brotli module) to the server or its `http` block.',
-        });
-      }
-    } else {
-      const uncompressedSites = analyzeCaddyfile(content).sites.filter(
-        (site) => !site.isCompressed && !site.hasImport,
-      );
-      for (const site of uncompressedSites) {
-        issues.push({
-          severity: 'medium',
-          message: `Caddy site ${site.address} does not enable response compression`,
-          filePath: relativePath,
-          line: site.line,
-          recommendation: 'Add `encode zstd gzip` to the site block so responses are compressed.',
-        });
-      }
-    }
-  }
-  return issues;
+  const issues = uncompressedServers(proxies).filter(
+    (issue) => issue.filePath !== undefined && scopePaths.has(issue.filePath),
+  );
+  if (base === undefined) return issues;
+  const baseIssues = uncompressedServers(
+    await analyzeProxyConfigs(base.configPaths, base.readFile),
+  );
+  return [...new Set(issues.map((issue) => issue.filePath))].flatMap((filePath) => {
+    const basePath = filePath === undefined ? undefined : (base.renames.get(filePath) ?? filePath);
+    return markIntroduced(
+      issues.filter((issue) => issue.filePath === filePath),
+      baseIssues.filter((issue) => issue.filePath === basePath),
+    );
+  });
 }
 
 /**
@@ -271,36 +404,66 @@ export class ResourceEfficiencyAspect implements AuditAspect {
     const changedFiles = context.isPullRequestMode ? await context.getChangedFiles() : undefined;
     const scopePaths = changedFiles?.map((file) => toRelative(file)) ?? allPaths;
 
+    const changedPaths = new Set(scopePaths);
+    const baseCommit = await changeBaseCommit(context);
+    const readBase = baseCommit === undefined ? undefined : createCommitReader(context, baseCommit);
+    const renames = readBase === undefined ? new Map<string, string>() : await readRenames(context);
+
     const issues: Array<AuditIssue> = [];
     const sourceFiles = await filterSourceFiles(context, gitignoreFilter, sourceExtensions);
     for (const file of sourceFiles) {
       const relativePath = toRelative(file);
       const content = await readOptional(context, relativePath);
       if (content === undefined) continue;
-      issues.push(
-        ...analyzeResourceEfficiency(relativePath, content).map((finding) =>
-          toIssue(finding, relativePath),
-        ),
-      );
+      const isChanged = readBase !== undefined && changedPaths.has(relativePath);
+      const basePath = renames.get(relativePath) ?? relativePath;
+      const readSourceBase: FileReader | undefined = isChanged
+        ? async (): Promise<string | undefined> => readBase(basePath)
+        : undefined;
+      issues.push(...(await analyzeSourceFile(relativePath, content, readSourceBase)));
     }
 
     const assetPaths = scopePaths.filter((relativePath) =>
       isServedAsset(relativePath, gitignoreFilter),
     );
     issues.push(...(await findHeavyAssets(context, assetPaths, allPathSet)));
+    if (context.isPullRequestMode) {
+      const affectedAssets = await assetsLosingCompanions(context, assetPaths, allPathSet);
+      const unchangedAffected = affectedAssets.filter((asset) => !changedPaths.has(asset));
+      const affectedIssues = await findHeavyAssets(context, unchangedAffected, allPathSet);
+      issues.push(...affectedIssues.map((issue) => ({ ...issue, isIntroducedByChange: true })));
+    }
 
-    const configPaths = scopePaths.filter(
-      (relativePath) =>
-        !gitignoreFilter.ignores(relativePath) &&
-        (isNginxConfig(relativePath) || isCaddyfile(relativePath)),
+    const isConfig = (relativePath: string): boolean =>
+      !gitignoreFilter.ignores(relativePath) &&
+      (isNginxConfig(relativePath) || isCaddyfile(relativePath));
+    const allConfigPaths = allPaths.filter((relativePath) => isConfig(relativePath));
+    const configPaths = scopePaths.filter((relativePath) => isConfig(relativePath));
+    const proxies = await analyzeProxyConfigs(allConfigPaths, async (relativePath) =>
+      readOptional(context, relativePath),
     );
-    issues.push(...(await findUncompressedServerConfigs(context, configPaths)));
+    const base: ChangeBase | undefined =
+      readBase === undefined
+        ? undefined
+        : {
+            readFile: readBase,
+            renames,
+            configPaths: [
+              ...new Set([
+                ...allConfigPaths.map((relativePath) => renames.get(relativePath) ?? relativePath),
+                ...configPaths,
+              ]),
+            ],
+          };
+    issues.push(...(await findUncompressedServerConfigs(proxies, new Set(configPaths), base)));
 
     const isDependencyCheckInScope =
       !context.isPullRequestMode || (await hasPullRequestDependencyChanges(context));
     if (isDependencyCheckInScope) {
       const packageJson = await readPackageJson(context);
-      issues.push(...(await findMissingCompressionMiddleware(context, packageJson, allPaths)));
+      issues.push(
+        ...(await findMissingCompressionMiddleware(context, packageJson, allPaths, proxies)),
+      );
     }
 
     const scannedCount = sourceFiles.length + assetPaths.length + configPaths.length;

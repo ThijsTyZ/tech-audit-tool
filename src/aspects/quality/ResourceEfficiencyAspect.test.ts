@@ -599,4 +599,160 @@ api.example.com {
       ]);
     });
   });
+
+  describe('change attribution and project-wide proxy configs', () => {
+    const express = JSON.stringify({ dependencies: { express: '^4.19.0' } });
+    const shortPolling = 'setInterval makes a network request every 1000 ms (short polling)';
+
+    /** A PR-mode run whose base commit holds `baseContents` (missing files did not exist). */
+    function runChange(
+      fileContents: Readonly<Record<string, string>>,
+      baseContents: Readonly<Record<string, string>>,
+      changedFiles: ReadonlyArray<string>,
+    ): Promise<AspectResult> {
+      return run(fileContents, {
+        isPullRequestMode: true,
+        getChangedFiles: () => Promise.resolve([...changedFiles]),
+        getPullRequestDiffBase: () =>
+          Promise.resolve({ baseRef: 'main', headRef: 'HEAD', commit: 'base', isMergeBase: true }),
+        runCommand: (command, commandArguments) => {
+          const target = commandArguments[1] ?? '';
+          const relativePath = target.replace(/^base:\.\//u, '');
+          const content = command === 'git' ? baseContents[relativePath] : undefined;
+          return Promise.resolve({
+            stdout: content ?? '',
+            stderr: '',
+            exitCode: content === undefined ? 128 : 0,
+          });
+        },
+      });
+    }
+
+    it('marks findings a change introduces on an unchanged line, and keeps old ones unmarked', async () => {
+      const before = `setInterval(
+  () => fetch('/api'),
+  10000,
+);
+setInterval(() => fetch('/old'), 1000);
+`;
+      const after = before.replace('10000', '1000');
+      const result = await runChange({ 'src/poll.ts': after }, { 'src/poll.ts': before }, [
+        'src/poll.ts',
+      ]);
+      expect(
+        result.issues.map(({ line, message, isIntroducedByChange }) => ({
+          line,
+          message,
+          isIntroducedByChange,
+        })),
+      ).toEqual([
+        { line: 1, message: shortPolling, isIntroducedByChange: true },
+        { line: 5, message: shortPolling, isIntroducedByChange: undefined },
+      ]);
+    });
+
+    it('marks an nginx server whose gzip a change removed as introduced', async () => {
+      const result = await runChange(
+        { 'nginx/site.conf': 'server {\n  listen 80;\n}\n' },
+        { 'nginx/site.conf': 'server {\n  listen 80;\n  gzip on;\n}\n' },
+        ['nginx/site.conf'],
+      );
+      expect(
+        result.issues.map(({ line, isIntroducedByChange }) => ({ line, isIntroducedByChange })),
+      ).toEqual([{ line: 1, isIntroducedByChange: true }]);
+    });
+
+    it('reports the font whose WOFF2 version a change deletes', async () => {
+      const result = await run(
+        { 'public/fonts/Brand.ttf': 'font' },
+        {
+          isPullRequestMode: true,
+          getChangedFiles: () => Promise.resolve(['public/fonts/Brand.woff2']),
+        },
+      );
+      expect(
+        result.issues.map(({ filePath, isIntroducedByChange }) => ({
+          filePath,
+          isIntroducedByChange,
+        })),
+      ).toEqual([{ filePath: 'public/fonts/Brand.ttf', isIntroducedByChange: true }]);
+    });
+
+    it('only exempts a server framework for a firebase.json that configures hosting', async () => {
+      const rulesOnly = await run({
+        'package.json': express,
+        'firebase.json': JSON.stringify({ firestore: { rules: 'firestore.rules' } }),
+      });
+      const hosting = await run({
+        'package.json': express,
+        'firebase.json': JSON.stringify({ hosting: { public: 'dist' } }),
+      });
+      expect(rulesOnly.issues.map((issue) => issue.filePath)).toEqual(['package.json']);
+      expect(hosting.issues).toEqual([]);
+    });
+
+    it('judges all proxy configs together for the middleware exemption', async () => {
+      const result = await run({
+        'package.json': express,
+        'nginx/shop.conf': 'server { gzip on; }\n',
+        'nginx/api.conf': 'server { location / { proxy_pass http://localhost:3000; } }\n',
+      });
+      expect(result.issues.map((issue) => issue.filePath)).toEqual([
+        'nginx/api.conf',
+        'package.json',
+      ]);
+    });
+
+    it('lets an included nginx server inherit compression from the including config', async () => {
+      const result = await run({
+        'package.json': express,
+        'nginx/nginx.conf':
+          'http {\n  include /etc/nginx/mime.types;\n  gzip on;\n  include conf.d/*.conf;\n}\n',
+        'nginx/conf.d/site.conf': 'server {\n  listen 80;\n}\n',
+      });
+      expect(result.issues).toEqual([]);
+    });
+
+    it('leaves a server undecided when an include outside the project may compress it', async () => {
+      const result = await run({
+        'nginx/site.conf': 'server {\n  listen 80;\n  include snippets/common.conf;\n}\n',
+      });
+      expect(result.issues).toEqual([]);
+    });
+
+    it('reads quoted nginx switches', async () => {
+      const result = await run({
+        'nginx/on.conf': 'server { gzip "on"; }\n',
+        'nginx/off.conf': "http {\n  gzip on;\n  server {\n    gzip 'off';\n  }\n}\n",
+      });
+      expect(result.issues.map(({ filePath, line }) => ({ filePath, line }))).toEqual([
+        { filePath: 'nginx/off.conf', line: 3 },
+      ]);
+    });
+
+    it('looks through parentheses, type assertions, Promise executors and useMemo', () => {
+      const content = `const POLL_MS = 1000 as const;
+setInterval((() => fetch('/a')), POLL_MS);
+setInterval(() => new Promise((resolve) => { fetch('/b').then(resolve); }), 1000);
+export function Banner() {
+  useMemo(() => fetch('/api/banner'));
+  return <p />;
+}
+export function Cached({ id }) {
+  useMemo(() => fetch('/api/item/' + id), [id]);
+  useCallback(() => fetch('/api/later'));
+  return <p />;
+}
+`;
+      expect(findingsOf(content)).toEqual([
+        { line: 2, message: shortPolling },
+        { line: 3, message: shortPolling },
+        {
+          line: 5,
+          message:
+            'Component makes a network request while rendering, so every re-render fetches again',
+        },
+      ]);
+    });
+  });
 });
