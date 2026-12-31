@@ -11,8 +11,13 @@ import {
   type AuditContext,
   type AuditIssue,
 } from '../../types';
+import {
+  createCommitReader,
+  type FileReader,
+  markIntroduced,
+  readRenames,
+} from '../../utils/changeAttribution';
 import { toRelativePosixPath } from '../../utils/fileFilters';
-import { parseDiffHeaderPath } from '../../utils/typeSafetyCounts';
 
 const severityPenalties: Readonly<Record<AuditIssue['severity'], number>> = {
   critical: 15,
@@ -29,9 +34,6 @@ interface Candidate {
   readonly relativePath: string;
   readonly kind: IacFileKind | 'yaml';
 }
-
-/** Reads a file, or undefined when it does not exist (at `commit`, when given). */
-type FileReader = (relativePath: string) => Promise<string | undefined>;
 
 function fileKindOf(relativePath: string): IacFileKind | 'yaml' | undefined {
   if (isDockerfilePath(relativePath)) return 'dockerfile';
@@ -73,32 +75,6 @@ function createCurrentReader(context: AuditContext): FileReader {
   };
 }
 
-/** Reads files as they were at `commit`; `git show` failing means the file did not exist. */
-function createCommitReader(context: AuditContext, commit: string): FileReader {
-  return async (relativePath) => {
-    const result = await context.runCommand('git', ['show', `${commit}:./${relativePath}`]);
-    return result.exitCode === 0 ? result.stdout : undefined;
-  };
-}
-
-/** The project-relative path each renamed file had before the change, by its current path. */
-async function readRenames(context: AuditContext): Promise<ReadonlyMap<string, string>> {
-  const gitRoot = context.monorepoRoot ?? context.projectRoot;
-  const renames = new Map<string, string>();
-  const diff = await context.getDiff();
-  for (const section of diff.split(/^(?=diff --git )/mu)) {
-    const header = section.split('\n', 1)[0] ?? '';
-    const currentPath = parseDiffHeaderPath(header);
-    const previousPath = /^rename from (?<path>[^"\n].*)$/mu.exec(section)?.groups?.['path'];
-    if (currentPath === undefined || previousPath === undefined) continue;
-    renames.set(
-      toRelativePosixPath(path.resolve(gitRoot, currentPath), context.projectRoot),
-      toRelativePosixPath(path.resolve(gitRoot, previousPath), context.projectRoot),
-    );
-  }
-  return renames;
-}
-
 async function analyzeFile(
   candidate: Candidate,
   content: string,
@@ -131,28 +107,6 @@ async function analyzeFile(
     });
   }
   return { kind, findings };
-}
-
-/**
- * The findings the base did not have, by message: those are what the PR introduced, even
- * when they sit on a line it did not touch (removed limits, a deleted `.dockerignore`).
- */
-function markIntroduced(
-  findings: ReadonlyArray<IacFinding>,
-  baseFindings: ReadonlyArray<IacFinding>,
-): ReadonlyArray<IacFinding & { readonly isIntroducedByChange?: true }> {
-  const remaining = new Map<string, number>();
-  for (const finding of baseFindings) {
-    remaining.set(finding.message, (remaining.get(finding.message) ?? 0) + 1);
-  }
-  return findings.map((finding) => {
-    const count = remaining.get(finding.message) ?? 0;
-    if (count > 0) {
-      remaining.set(finding.message, count - 1);
-      return finding;
-    }
-    return { ...finding, isIntroducedByChange: true };
-  });
 }
 
 function toIssue(
