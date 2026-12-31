@@ -569,5 +569,34 @@ api.example.com {
       });
       expect(onlyImports.issues).toEqual([]);
     });
+
+    it('reads a Caddy site address continued over several lines', async () => {
+      const result = await run({
+        'package.json': JSON.stringify({ dependencies: { express: '^4.19.0' } }),
+        Caddyfile: `example.com,
+www.example.com {
+  encode gzip
+}
+api.example.com {
+  reverse_proxy localhost:3001
+}
+`,
+      });
+      expect(
+        result.issues.map(({ filePath, line, message }) => ({ filePath, line, message })),
+      ).toEqual([
+        {
+          filePath: 'Caddyfile',
+          line: 5,
+          message: 'Caddy site api.example.com does not enable response compression',
+        },
+        {
+          filePath: 'package.json',
+          line: undefined,
+          message:
+            'express server without a compression middleware (compression or shrink-ray-current), so responses are sent uncompressed',
+        },
+      ]);
+    });
   });
 });

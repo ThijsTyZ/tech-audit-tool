@@ -38,6 +38,10 @@ interface ScanState {
   current: SiteBuilder | undefined;
   isBracelessSite: boolean;
   hasTopLevelImport: boolean;
+  /** Address tokens of a site header continued on the next line (`example.com,`). */
+  pendingAddress: Array<string>;
+  /** Line of the first address line of a continued site header. */
+  pendingLine: number;
   depth: number;
 }
 
@@ -46,24 +50,33 @@ function newSite(address: string, line: number): SiteBuilder {
 }
 
 /**
- * Handles a line outside every block: a top-level `import` (of more sites or snippets), a block
- * opening (global options, snippet or site), or the address of a single site written without
- * braces. Returns whether the line was consumed.
+ * Handles a line outside every block: a top-level `import` (of more sites or snippets), a site
+ * address continued on the next line (ending in `,`), a block opening (global options,
+ * snippet or site), or the address of a single site written without braces. Returns whether
+ * the line was consumed.
  */
 function scanTopLevelLine(state: ScanState, tokens: ReadonlyArray<string>, line: number): boolean {
-  if (tokens[0] === 'import') {
+  if (tokens[0] === 'import' && state.pendingAddress.length === 0) {
     state.hasTopLevelImport = true;
     return true;
   }
+  if (tokens.at(-1)?.endsWith(',') === true) {
+    if (state.pendingAddress.length === 0) state.pendingLine = line;
+    state.pendingAddress.push(...tokens);
+    return true;
+  }
+  const headerTokens = [...state.pendingAddress, ...tokens];
+  const headerLine = state.pendingAddress.length > 0 ? state.pendingLine : line;
+  state.pendingAddress = [];
   if (tokens.at(-1) === '{') {
-    const isSite = blockKind(tokens) === 'site';
-    state.current = isSite ? newSite(tokens.slice(0, -1).join(' '), line) : undefined;
+    const isSite = blockKind(headerTokens) === 'site';
+    state.current = isSite ? newSite(headerTokens.slice(0, -1).join(' '), headerLine) : undefined;
     if (state.current !== undefined) state.sites.push(state.current);
     state.depth = 1;
     return true;
   }
   if (state.sites.length > 0) return false;
-  state.current = newSite(tokens.join(' '), line);
+  state.current = newSite(headerTokens.join(' '), headerLine);
   state.sites.push(state.current);
   state.isBracelessSite = true;
   return true;
@@ -99,6 +112,8 @@ export function analyzeCaddyfile(content: string): CaddyfileCompression {
     current: undefined,
     isBracelessSite: false,
     hasTopLevelImport: false,
+    pendingAddress: [],
+    pendingLine: 0,
     depth: 0,
   };
   for (const [index, line] of content.split('\n').entries()) {
