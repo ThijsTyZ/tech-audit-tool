@@ -547,5 +547,27 @@ const Lazy = memo(async () => {
         { line: 8, message: renderFetch },
       ]);
     });
+
+    it('does not take a top-level Caddy import for a site', async () => {
+      const result = await run({
+        Caddyfile: `import sites/*.caddy
+
+shop.example.com {
+  encode gzip
+}
+api.example.com {
+  reverse_proxy localhost:3001
+}
+`,
+      });
+      expect(result.issues.map(({ line, message }) => ({ line, message }))).toEqual([
+        { line: 6, message: 'Caddy site api.example.com does not enable response compression' },
+      ]);
+      const onlyImports = await run({
+        'package.json': JSON.stringify({ dependencies: { express: '^4.19.0' } }),
+        Caddyfile: 'import sites/*.caddy\n',
+      });
+      expect(onlyImports.issues).toEqual([]);
+    });
   });
 });

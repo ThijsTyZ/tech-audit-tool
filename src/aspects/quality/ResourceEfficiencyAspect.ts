@@ -1,4 +1,4 @@
-import { analyzeCaddySites, isCaddyfileCompressing } from './caddyCompression';
+import { analyzeCaddyfile, isCaddyfileCompressing } from './caddyCompression';
 import { analyzeNginxCompression, isNginxConfigCompressing } from './nginxCompression';
 import {
   type ResourceEfficiencyFinding,
@@ -235,7 +235,7 @@ async function findUncompressedServerConfigs(
         });
       }
     } else {
-      const uncompressedSites = analyzeCaddySites(content).filter(
+      const uncompressedSites = analyzeCaddyfile(content).sites.filter(
         (site) => !site.isCompressed && !site.hasImport,
       );
       for (const site of uncompressedSites) {

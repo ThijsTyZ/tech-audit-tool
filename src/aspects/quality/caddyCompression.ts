@@ -37,6 +37,7 @@ interface ScanState {
   readonly sites: Array<SiteBuilder>;
   current: SiteBuilder | undefined;
   isBracelessSite: boolean;
+  hasTopLevelImport: boolean;
   depth: number;
 }
 
@@ -45,10 +46,15 @@ function newSite(address: string, line: number): SiteBuilder {
 }
 
 /**
- * Handles a line outside every block: a block opening (global options, snippet or site), or the
- * address of a single site written without braces. Returns whether the line was consumed.
+ * Handles a line outside every block: a top-level `import` (of more sites or snippets), a block
+ * opening (global options, snippet or site), or the address of a single site written without
+ * braces. Returns whether the line was consumed.
  */
 function scanTopLevelLine(state: ScanState, tokens: ReadonlyArray<string>, line: number): boolean {
+  if (tokens[0] === 'import') {
+    state.hasTopLevelImport = true;
+    return true;
+  }
   if (tokens.at(-1) === '{') {
     const isSite = blockKind(tokens) === 'site';
     state.current = isSite ? newSite(tokens.slice(0, -1).join(' '), line) : undefined;
@@ -74,13 +80,27 @@ function scanBlockLine(state: ScanState, tokens: ReadonlyArray<string>): void {
   if (state.depth === 0 && !state.isBracelessSite) state.current = undefined;
 }
 
+/** The sites a Caddyfile defines itself, and whether it imports more at its top level. */
+export interface CaddyfileCompression {
+  readonly sites: ReadonlyArray<CaddySite>;
+  /** Whether a top-level `import` pulls in further sites, which are judged in their own file. */
+  readonly hasTopLevelImport: boolean;
+}
+
 /**
  * The sites of a Caddyfile, each with whether its own block enables compression. Directives
- * of the global options block and of snippets belong to no site. A Caddyfile with a single
- * site may leave out the braces; its directives then follow the address line.
+ * of the global options block and of snippets belong to no site, and a top-level `import`
+ * defines no site here. A Caddyfile with a single site may leave out the braces; its
+ * directives then follow the address line.
  */
-export function analyzeCaddySites(content: string): ReadonlyArray<CaddySite> {
-  const state: ScanState = { sites: [], current: undefined, isBracelessSite: false, depth: 0 };
+export function analyzeCaddyfile(content: string): CaddyfileCompression {
+  const state: ScanState = {
+    sites: [],
+    current: undefined,
+    isBracelessSite: false,
+    hasTopLevelImport: false,
+    depth: 0,
+  };
   for (const [index, line] of content.split('\n').entries()) {
     const tokens = lineTokens(line);
     if (tokens.length === 0) continue;
@@ -88,11 +108,15 @@ export function analyzeCaddySites(content: string): ReadonlyArray<CaddySite> {
     if (isTopLevel && scanTopLevelLine(state, tokens, index + 1)) continue;
     scanBlockLine(state, tokens);
   }
-  return state.sites;
+  return { sites: state.sites, hasTopLevelImport: state.hasTopLevelImport };
 }
 
-/** Whether a Caddyfile compresses what it serves: every site enables (or may import) `encode`. */
+/**
+ * Whether a Caddyfile compresses what it serves: every site it defines enables (or may import)
+ * `encode`, and it defines or imports at least one site.
+ */
 export function isCaddyfileCompressing(content: string): boolean {
-  const sites = analyzeCaddySites(content);
-  return sites.length > 0 && sites.every((site) => site.isCompressed || site.hasImport);
+  const { sites, hasTopLevelImport } = analyzeCaddyfile(content);
+  const isEverySiteCompressed = sites.every((site) => site.isCompressed || site.hasImport);
+  return isEverySiteCompressed && (sites.length > 0 || hasTopLevelImport);
 }

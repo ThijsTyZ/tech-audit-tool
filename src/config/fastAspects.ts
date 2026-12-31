@@ -11,10 +11,15 @@ const slowFastModeExclusions = new Set<string>(['transitive-vulnerability-depth'
 /**
  * Aspects excluded from the fast subset because they judge the project as a whole: the
  * pre-commit hook and live diagnostics hand them only the staged or saved files, so a
- * header configured in an untouched file would be reported as missing, and a helper whose
- * importing client component is not among those files would be checked as server code.
+ * header configured in an untouched file would be reported as missing, a helper whose
+ * importing client component is not among those files would be checked as server code, and a
+ * font's WOFF2 version or a compressing proxy config outside them would be missed.
  */
-const projectWideFastModeExclusions = new Set<string>(['security-headers', 'nextjs-patterns']);
+const projectWideFastModeExclusions = new Set<string>([
+  'security-headers',
+  'nextjs-patterns',
+  'resource-efficiency',
+]);
 
 /**
  * Whether an aspect judges the whole project and so cannot run on staged or saved files
