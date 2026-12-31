@@ -242,4 +242,152 @@ useGetPostsQuery(undefined, { pollingInterval: 0 });
     expect(result.score).toBe(100);
     expect(result.summary).toBe('No resource efficiency issues found.');
   });
+
+  describe('review follow-ups', () => {
+    const renderFetch =
+      'Component makes a network request while rendering, so every re-render fetches again';
+
+    it('recognizes inline nginx directives and judges each server with inheritance', async () => {
+      const result = await run({
+        'nginx/inline.conf': 'server { listen 80; gzip on; }\n',
+        'nginx/mixed.conf': `http {
+  gzip on;
+  server {
+    listen 80;
+  }
+  server {
+    listen 81;
+    gzip off;
+  }
+}
+server {
+  listen 82;
+}
+`,
+      });
+      expect(result.issues.map(({ filePath, line }) => ({ filePath, line }))).toEqual([
+        { filePath: 'nginx/mixed.conf', line: 6 },
+        { filePath: 'nginx/mixed.conf', line: 11 },
+      ]);
+    });
+
+    it('only exempts a server framework when every nginx server compresses', async () => {
+      const express = JSON.stringify({ dependencies: { express: '^4.19.0' } });
+      const partly = await run({
+        'package.json': express,
+        'nginx/nginx.conf': 'server {\n  gzip on;\n}\nserver {\n  listen 81;\n}\n',
+      });
+      const snippet = await run({ 'package.json': express, 'nginx/gzip.conf': 'gzip on;\n' });
+      expect(partly.issues.map((issue) => issue.filePath)).toEqual([
+        'nginx/nginx.conf',
+        'package.json',
+      ]);
+      expect(snippet.issues).toEqual([]);
+    });
+
+    it('does not report a legacy font that a PR deletes', async () => {
+      const result = await run(
+        {},
+        {
+          files: [],
+          isPullRequestMode: true,
+          getChangedFiles: () => Promise.resolve(['public/fonts/Old.ttf']),
+          fileExists: () => Promise.resolve(false),
+        },
+      );
+      expect(result.issues).toEqual([]);
+    });
+
+    it('only counts request methods of HTTP clients as network requests', () => {
+      const content = `import axios from 'axios';
+import http from 'node:http';
+export function Client() {
+  const api = axios.create({ baseURL: '/api' });
+  const isCancelled = axios.isCancel(undefined);
+  return <p>{String(isCancelled)}{api.defaults.baseURL}</p>;
+}
+setInterval(() => http.createServer(), 1000);
+setInterval(() => http.get('http://localhost/health'), 1000);
+`;
+      expect(findingsOf(content)).toEqual([
+        { line: 9, message: 'setInterval makes a network request every 1000 ms (short polling)' },
+      ]);
+    });
+
+    it('resolves callbacks and constants by lexical scope', () => {
+      const content = `const POLL_MS = 1000;
+function refresh() {
+  return fetch('/api/prices');
+}
+export function start() {
+  const POLL_MS = 60_000;
+  const refresh = () => console.log('tick');
+  setInterval(refresh, 1000);
+  setInterval(() => fetch('/api/slow'), POLL_MS);
+}
+export function fast() {
+  setInterval(refresh, POLL_MS);
+}
+`;
+      expect(findingsOf(content, 'src/poll.ts')).toEqual([
+        { line: 12, message: 'setInterval makes a network request every 1000 ms (short polling)' },
+      ]);
+    });
+
+    it('does not count requests in deferred handlers as running with the callback', () => {
+      const content = `import { useEffect } from 'react';
+export function Tracker() {
+  useEffect(() => {
+    const onClick = () => fetch('/api/click');
+    window.addEventListener('click', () => fetch('/api/click'));
+    return () => window.removeEventListener('click', onClick);
+  });
+  useEffect(() => {
+    ['a', 'b'].forEach((id) => fetch(\`/api/\${id}\`));
+  });
+  return <p>Tracking</p>;
+}
+setInterval(() => {
+  document.addEventListener('visibilitychange', () => fetch('/api/visible'));
+}, 1000);
+`;
+      expect(findingsOf(content)).toEqual([
+        {
+          line: 8,
+          message:
+            'useEffect without a dependency array makes a network request after every render',
+        },
+      ]);
+    });
+
+    it('treats an omitted or zero setInterval delay as short polling, but not a zero option', () => {
+      const content = `setInterval(() => fetch('/api/a'));
+setInterval(() => fetch('/api/b'), 0);
+useQuery({ queryKey: ['c'], queryFn, refetchInterval: 0 });
+`;
+      expect(findingsOf(content, 'src/poll.ts')).toEqual([
+        { line: 1, message: 'setInterval makes a network request without a delay (short polling)' },
+        { line: 2, message: 'setInterval makes a network request without a delay (short polling)' },
+      ]);
+    });
+
+    it('follows same-file calls made while rendering, not handlers or effects', () => {
+      const content = `import { useEffect } from 'react';
+async function loadPrices() {
+  return fetch('/api/prices');
+}
+export function Banner() {
+  loadPrices();
+  return <p>Banner</p>;
+}
+export function Prices() {
+  useEffect(() => {
+    loadPrices();
+  }, []);
+  return <button onClick={() => loadPrices()}>Load</button>;
+}
+`;
+      expect(findingsOf(content)).toEqual([{ line: 6, message: renderFetch }]);
+    });
+  });
 });

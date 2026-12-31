@@ -3,6 +3,7 @@ import {
   Node,
   type SourceFile,
   SyntaxKind,
+  type VariableDeclaration,
   VariableDeclarationKind,
 } from 'ts-morph';
 
@@ -34,13 +35,48 @@ const networkFunctionNames: ReadonlySet<string> = new Set([
   'got',
 ]);
 
-/** HTTP clients whose methods make a network request (`axios.get`, `this.http.get`). */
+/** HTTP clients whose request methods make a network request (`axios.get`, `this.http.get`). */
 const networkClientNames: ReadonlySet<string> = new Set([
   'axios',
   'ky',
   'got',
   'http',
+  'https',
   'httpClient',
+]);
+
+/** Client methods that send a request; other methods (`axios.create`, `http.createServer`) do not. */
+const requestMethodNames: ReadonlySet<string> = new Set([
+  'get',
+  'post',
+  'put',
+  'patch',
+  'delete',
+  'head',
+  'options',
+  'request',
+  'jsonp',
+]);
+
+/** Calls that run an inline callback argument right away (or once its promise settles). */
+const executingCalleeNames: ReadonlySet<string> = new Set([
+  'map',
+  'forEach',
+  'filter',
+  'reduce',
+  'reduceRight',
+  'flatMap',
+  'some',
+  'every',
+  'find',
+  'findIndex',
+  'findLast',
+  'findLastIndex',
+  'sort',
+  'toSorted',
+  'then',
+  'catch',
+  'finally',
 ]);
 
 /** Data-fetching library options that poll on an interval in milliseconds. */
@@ -71,46 +107,175 @@ function isNetworkCall(call: CallExpression): boolean {
   const target = callee.getExpression();
   const targetName = Node.isPropertyAccessExpression(target) ? target.getName() : target.getText();
   if (targetName === 'window' || targetName === 'globalThis') return callee.getName() === 'fetch';
-  return networkClientNames.has(targetName);
+  return networkClientNames.has(targetName) && requestMethodNames.has(callee.getName());
 }
 
-/** The body of a function declared in the file under `name`, by declaration or `const` binding. */
-function functionNamed(sourceFile: SourceFile, name: string): Node | undefined {
-  const declaration = sourceFile
-    .getDescendantsOfKind(SyntaxKind.FunctionDeclaration)
-    .find((candidate) => candidate.getName() === name);
-  if (declaration !== undefined) return declaration;
-  const initializer = sourceFile
-    .getDescendantsOfKind(SyntaxKind.VariableDeclaration)
-    .find((candidate) => candidate.getName() === name)
-    ?.getInitializer();
+function isFunctionBoundary(node: Node): boolean {
+  return (
+    Node.isArrowFunction(node) ||
+    Node.isFunctionExpression(node) ||
+    Node.isFunctionDeclaration(node) ||
+    Node.isMethodDeclaration(node) ||
+    Node.isConstructorDeclaration(node) ||
+    Node.isGetAccessorDeclaration(node) ||
+    Node.isSetAccessorDeclaration(node)
+  );
+}
+
+/** The outermost expression around `node` that only parenthesizes it. */
+function unparenthesized(node: Node): Node {
+  let outer = node;
+  let parent = outer.getParent();
+  while (Node.isParenthesizedExpression(parent)) {
+    outer = parent;
+    parent = outer.getParent();
+  }
+  return outer;
+}
+
+/**
+ * Whether a nested function runs when the code around it runs: an immediately invoked function,
+ * or an inline callback of an array method or a promise (`items.map(...)`, `.then(...)`).
+ * Event handlers, timers, effects and other callbacks only run later, if at all.
+ */
+function isInvokedInline(nestedFunction: Node): boolean {
+  if (!Node.isArrowFunction(nestedFunction) && !Node.isFunctionExpression(nestedFunction)) {
+    return false;
+  }
+  const outer = unparenthesized(nestedFunction);
+  const parent = outer.getParent();
+  if (!Node.isCallExpression(parent)) return false;
+  if (parent.getExpression() === outer) return true;
+  return parent.getArguments().includes(outer) && executingCalleeNames.has(calleeName(parent));
+}
+
+/** Whether `node` runs whenever `scope` runs: not inside a function that only runs later. */
+function runsWith(node: Node, scope: Node): boolean {
+  let ancestor = node.getParent();
+  while (ancestor !== undefined && ancestor !== scope) {
+    if (isFunctionBoundary(ancestor) && !isInvokedInline(ancestor)) return false;
+    ancestor = ancestor.getParent();
+  }
+  return ancestor === scope;
+}
+
+/** The calls that run whenever `scope` (a function) runs. */
+function executedCalls(scope: Node): ReadonlyArray<CallExpression> {
+  return scope
+    .getDescendantsOfKind(SyntaxKind.CallExpression)
+    .filter((call) => runsWith(call, scope));
+}
+
+/** The declaration of `name` in a binding name: the declaration itself or a binding element. */
+function bindingFor(nameNode: Node, declaration: Node, name: string): Node | undefined {
+  if (Node.isIdentifier(nameNode)) return nameNode.getText() === name ? declaration : undefined;
+  return nameNode
+    .getDescendantsOfKind(SyntaxKind.BindingElement)
+    .find((element) => element.getNameNode().getText() === name);
+}
+
+function variableBinding(
+  declarations: ReadonlyArray<VariableDeclaration>,
+  name: string,
+): Node | undefined {
+  for (const declaration of declarations) {
+    const binding = bindingFor(declaration.getNameNode(), declaration, name);
+    if (binding !== undefined) return binding;
+  }
+  return undefined;
+}
+
+/** The declaration of `name` that a scope node introduces itself, if any. */
+function declarationInScope(scope: Node, name: string): Node | undefined {
+  if (isFunctionBoundary(scope) && Node.isFunctionLikeDeclaration(scope)) {
+    const parameter = scope
+      .getParameters()
+      .map((candidate) => bindingFor(candidate.getNameNode(), candidate, name))
+      .find((binding) => binding !== undefined);
+    if (parameter !== undefined) return parameter;
+  }
+  if (
+    Node.isSourceFile(scope) ||
+    Node.isBlock(scope) ||
+    Node.isCaseClause(scope) ||
+    Node.isDefaultClause(scope) ||
+    Node.isModuleBlock(scope)
+  ) {
+    for (const statement of scope.getStatements()) {
+      if (Node.isFunctionDeclaration(statement) && statement.getName() === name) return statement;
+      if (Node.isVariableStatement(statement)) {
+        const binding = variableBinding(statement.getDeclarations(), name);
+        if (binding !== undefined) return binding;
+      }
+    }
+  }
+  if (Node.isForStatement(scope) || Node.isForOfStatement(scope) || Node.isForInStatement(scope)) {
+    const initializer = scope.getInitializer();
+    if (Node.isVariableDeclarationList(initializer)) {
+      return variableBinding(initializer.getDeclarations(), name);
+    }
+  }
+  if (Node.isCatchClause(scope)) {
+    const variable = scope.getVariableDeclaration();
+    return variable === undefined ? undefined : variableBinding([variable], name);
+  }
+  return undefined;
+}
+
+/** The same-file declaration an identifier refers to at its use site, by lexical scope. */
+function resolveDeclaration(identifier: Node): Node | undefined {
+  const name = identifier.getText();
+  let scope = identifier.getParent();
+  while (scope !== undefined) {
+    const declaration = declarationInScope(scope, name);
+    if (declaration !== undefined) return declaration;
+    scope = scope.getParent();
+  }
+  return undefined;
+}
+
+/** The function an identifier refers to: a function declaration or a variable holding one. */
+function resolveFunction(identifier: Node): Node | undefined {
+  const declaration = resolveDeclaration(identifier);
+  if (Node.isFunctionDeclaration(declaration)) return declaration;
+  if (!Node.isVariableDeclaration(declaration)) return undefined;
+  const initializer = declaration.getInitializer();
   return Node.isArrowFunction(initializer) || Node.isFunctionExpression(initializer)
     ? initializer
     : undefined;
 }
 
+/** The same-file function a call runs, when it calls one by name. */
+function calledFunction(call: CallExpression): Node | undefined {
+  const callee = call.getExpression();
+  return Node.isIdentifier(callee) ? resolveFunction(callee) : undefined;
+}
+
 /**
- * Whether running `node` makes a network request: a network call inside it, or inside a
+ * Whether running a function makes a network request: a network call that runs with it, or a
  * same-file function it calls (followed up to {@link maximumCallDepth} levels).
  */
-function makesNetworkRequest(node: Node, depth = maximumCallDepth): boolean {
-  const calls = node.getDescendantsOfKind(SyntaxKind.CallExpression);
+function makesNetworkRequest(scope: Node, depth = maximumCallDepth): boolean {
+  const calls = executedCalls(scope);
   if (calls.some((call) => isNetworkCall(call))) return true;
   if (depth === 0) return false;
   return calls.some((call) => {
-    const callee = call.getExpression();
-    if (!Node.isIdentifier(callee)) return false;
-    const target = functionNamed(node.getSourceFile(), callee.getText());
-    return target !== undefined && target !== node && makesNetworkRequest(target, depth - 1);
+    const target = calledFunction(call);
+    return target !== undefined && target !== scope && makesNetworkRequest(target, depth - 1);
   });
+}
+
+/** Whether a call makes a network request itself or through the same-file function it runs. */
+function startsNetworkRequest(call: CallExpression, caller: Node): boolean {
+  if (isNetworkCall(call)) return true;
+  const target = calledFunction(call);
+  return target !== undefined && target !== caller && makesNetworkRequest(target);
 }
 
 /** A callback argument as a function node: inline, or a same-file function passed by name. */
 function callbackFunction(argument: Node | undefined): Node | undefined {
   if (Node.isArrowFunction(argument) || Node.isFunctionExpression(argument)) return argument;
-  if (Node.isIdentifier(argument))
-    return functionNamed(argument.getSourceFile(), argument.getText());
-  return undefined;
+  return Node.isIdentifier(argument) ? resolveFunction(argument) : undefined;
 }
 
 /**
@@ -122,8 +287,9 @@ function constantMilliseconds(
   depth = maximumCallDepth,
 ): number | undefined {
   if (Node.isNumericLiteral(node)) return node.getLiteralValue();
-  if (Node.isParenthesizedExpression(node))
+  if (Node.isParenthesizedExpression(node)) {
     return constantMilliseconds(node.getExpression(), depth);
+  }
   if (Node.isBinaryExpression(node)) {
     const left = constantMilliseconds(node.getLeft(), depth);
     const right = constantMilliseconds(node.getRight(), depth);
@@ -133,12 +299,10 @@ function constantMilliseconds(
     return operator === SyntaxKind.PlusToken ? left + right : undefined;
   }
   if (Node.isIdentifier(node) && depth > 0) {
-    const declaration = node
-      .getSourceFile()
-      .getDescendantsOfKind(SyntaxKind.VariableDeclaration)
-      .find((candidate) => candidate.getName() === node.getText());
+    const declaration = resolveDeclaration(node);
+    if (!Node.isVariableDeclaration(declaration)) return undefined;
     const isConstant =
-      declaration?.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const;
+      declaration.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const;
     return isConstant ? constantMilliseconds(declaration.getInitializer(), depth - 1) : undefined;
   }
   return undefined;
@@ -158,14 +322,15 @@ function findShortPolling(sourceFile: SourceFile): Array<ResourceEfficiencyFindi
   for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
     if (calleeName(call) !== 'setInterval') continue;
     const [callbackArgument, delayArgument] = call.getArguments();
-    const delay = constantMilliseconds(delayArgument);
+    // An omitted delay means 0: the timer fires as often as the runtime allows.
+    const delay = delayArgument === undefined ? 0 : constantMilliseconds(delayArgument);
     const callback = callbackFunction(callbackArgument);
-    if (!isShortInterval(delay) || callback === undefined || !makesNetworkRequest(callback)) {
-      continue;
-    }
+    const isShort = delay === 0 || isShortInterval(delay);
+    if (!isShort || callback === undefined || !makesNetworkRequest(callback)) continue;
+    const frequency = delay === 0 ? 'without a delay' : `every ${delay.toString()} ms`;
     findings.push({
       severity: 'medium',
-      message: `setInterval makes a network request every ${delay.toString()} ms (short polling)`,
+      message: `setInterval makes a network request ${frequency} (short polling)`,
       line: getNodeLine(call),
       recommendation: pollingRecommendation,
     });
@@ -211,25 +376,6 @@ function findEffectsFetchingEveryRender(sourceFile: SourceFile): Array<ResourceE
   return findings;
 }
 
-function isFunctionBoundary(node: Node): boolean {
-  return (
-    Node.isArrowFunction(node) ||
-    Node.isFunctionExpression(node) ||
-    Node.isFunctionDeclaration(node) ||
-    Node.isMethodDeclaration(node)
-  );
-}
-
-/** Whether a call runs while its component function itself runs, not in a nested callback. */
-function runsDuringRender(call: Node, component: Node): boolean {
-  let node = call.getParent();
-  while (node !== undefined && node !== component) {
-    if (isFunctionBoundary(node)) return false;
-    node = node.getParent();
-  }
-  return node === component;
-}
-
 function returnsJsx(component: Node): boolean {
   return (
     component.getFirstDescendantByKind(SyntaxKind.JsxElement) !== undefined ||
@@ -261,15 +407,17 @@ function clientComponents(sourceFile: SourceFile): ReadonlyArray<Node> {
 }
 
 /**
- * Network requests a client component starts while rendering: each render (and each re-render)
- * sends the request again. Async server components fetch while rendering by design.
+ * Network requests a client component starts while rendering, directly or through a same-file
+ * function it calls: each render (and each re-render) sends the request again. Requests in
+ * event handlers and effects do not run while rendering, and async server components fetch
+ * while rendering by design.
  */
 function findFetchDuringRender(sourceFile: SourceFile): Array<ResourceEfficiencyFinding> {
   const findings: Array<ResourceEfficiencyFinding> = [];
   for (const component of clientComponents(sourceFile)) {
-    const call = component
-      .getDescendantsOfKind(SyntaxKind.CallExpression)
-      .find((candidate) => isNetworkCall(candidate) && runsDuringRender(candidate, component));
+    const call = executedCalls(component).find((candidate) =>
+      startsNetworkRequest(candidate, component),
+    );
     if (call === undefined) continue;
     findings.push({
       severity: 'high',

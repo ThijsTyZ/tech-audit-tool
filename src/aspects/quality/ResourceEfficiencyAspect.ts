@@ -1,3 +1,4 @@
+import { analyzeNginxCompression, isNginxConfigCompressing } from './nginxCompression';
 import {
   type ResourceEfficiencyFinding,
   analyzeResourceEfficiency,
@@ -81,7 +82,7 @@ const compressingHostConfigs: ReadonlySet<string> = new Set([
   'firebase.json',
 ]);
 
-/** The directive lines of a server config: trimmed, whitespace collapsed, comments dropped. */
+/** The directive lines of a Caddyfile: trimmed, whitespace collapsed, comments dropped. */
 function directiveLines(content: string): ReadonlyArray<string> {
   return content
     .split('\n')
@@ -89,22 +90,8 @@ function directiveLines(content: string): ReadonlyArray<string> {
     .filter((line) => line !== '');
 }
 
-function enablesNginxCompression(content: string): boolean {
-  return directiveLines(content).some(
-    (line) => line.startsWith('gzip on') || line.startsWith('brotli on'),
-  );
-}
-
 function enablesCaddyCompression(content: string): boolean {
   return directiveLines(content).some((line) => line === 'encode' || line.startsWith('encode '));
-}
-
-/** The 1-based line of the first nginx `server {` block, if the config has one. */
-function nginxServerLine(content: string): number | undefined {
-  const index = content
-    .split('\n')
-    .findIndex((line) => line.trim().replaceAll(/\s+/gu, ' ').startsWith('server {'));
-  return index === -1 ? undefined : index + 1;
 }
 
 function pathParts(relativePath: string): ReadonlyArray<string> {
@@ -172,6 +159,8 @@ async function findHeavyAssets(
   for (const relativePath of candidates) {
     if (hasAnyExtension(relativePath, legacyFontExtensions)) {
       if (allPaths.has(`${withoutExtension(relativePath)}.woff2`)) continue;
+      // A PR's changed files include deleted ones, and removing a font is no finding.
+      if (!(await context.fileExists(relativePath))) continue;
       issues.push({
         severity: 'low',
         message: 'Font served as TTF/OTF/EOT without a WOFF2 version',
@@ -212,7 +201,7 @@ async function hasCompressingProxy(
     if (!isNginx && !isCaddyfile(relativePath)) continue;
     const content = await readOptional(context, relativePath);
     if (content === undefined) continue;
-    if (isNginx ? enablesNginxCompression(content) : enablesCaddyCompression(content)) return true;
+    if (isNginx ? isNginxConfigCompressing(content) : enablesCaddyCompression(content)) return true;
   }
   return false;
 }
@@ -251,18 +240,19 @@ async function findUncompressedServerConfigs(
     const content = await readOptional(context, relativePath);
     if (content === undefined) continue;
     if (isNginxConfig(relativePath)) {
-      const serverLine = nginxServerLine(content);
+      const { servers, hasInclude } = analyzeNginxCompression(content);
       // An included file may hold the gzip settings, so only self-contained configs are judged.
-      const hasInclude = directiveLines(content).some((line) => line.startsWith('include '));
-      if (serverLine === undefined || hasInclude || enablesNginxCompression(content)) continue;
-      issues.push({
-        severity: 'medium',
-        message: 'nginx server does not enable gzip or Brotli compression',
-        filePath: relativePath,
-        line: serverLine,
-        recommendation:
-          'Add `gzip on;` with `gzip_types` for text, CSS, JavaScript, JSON and SVG (or `brotli on;` with the Brotli module).',
-      });
+      if (hasInclude) continue;
+      for (const server of servers.filter((candidate) => !candidate.isCompressed)) {
+        issues.push({
+          severity: 'medium',
+          message: 'nginx server does not enable gzip or Brotli compression',
+          filePath: relativePath,
+          line: server.line,
+          recommendation:
+            'Add `gzip on;` with `gzip_types` for text, CSS, JavaScript, JSON and SVG (or `brotli on;` with the Brotli module) to the server or its `http` block.',
+        });
+      }
     } else if (content.trim() !== '' && !enablesCaddyCompression(content)) {
       issues.push({
         severity: 'medium',
