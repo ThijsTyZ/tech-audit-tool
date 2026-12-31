@@ -754,5 +754,66 @@ export function Cached({ id }) {
         },
       ]);
     });
+
+    it('reports an unchanged included server that a change to its parent made uncompressed', async () => {
+      const parentBefore = 'http {\n  gzip on;\n  include conf.d/*.conf;\n}\n';
+      const site = 'server {\n  listen 80;\n}\n';
+      const result = await runChange(
+        {
+          'package.json': express,
+          'nginx/nginx.conf': 'http {\n  include conf.d/*.conf;\n}\n',
+          'nginx/conf.d/site.conf': site,
+        },
+        {
+          'nginx/nginx.conf': parentBefore,
+          'nginx/conf.d/site.conf': site,
+          'package.json': express,
+        },
+        ['nginx/nginx.conf'],
+      );
+      expect(
+        result.issues.map(({ filePath, line, isIntroducedByChange }) => ({
+          filePath,
+          line,
+          isIntroducedByChange,
+        })),
+      ).toEqual([
+        { filePath: 'nginx/conf.d/site.conf', line: 1, isIntroducedByChange: true },
+        { filePath: 'package.json', line: undefined, isIntroducedByChange: true },
+      ]);
+    });
+
+    it('only follows callback arguments of executing methods, and named useMemo callbacks', () => {
+      const content = `function load() { return fetch('/api/banner'); }
+setInterval(() => [1].map((value) => value, () => fetch('/a')), 1000);
+setInterval(() => [1].reduce((sum) => sum, load), 1000);
+setInterval(() => promise.then(undefined, () => fetch('/b')), 1000);
+export function Banner() {
+  useMemo(load);
+  return <p />;
+}
+`;
+      expect(findingsOf(content)).toEqual([
+        { line: 4, message: shortPolling },
+        {
+          line: 6,
+          message:
+            'Component makes a network request while rendering, so every re-render fetches again',
+        },
+      ]);
+    });
+
+    it('does not mistake a local non-network binding named fetch for the network API', () => {
+      const content = `import ky from 'ky';
+const cache = new Map();
+const fetch = cache.get.bind(cache);
+const axios = require('axios');
+setInterval(() => fetch('price'), 1000);
+setInterval(() => axios.get('/a'), 1000);
+setInterval(() => ky('/b'), 1000);
+export async function load({ fetch: injected }) { return injected; }
+`;
+      expect(findingsOf(content).map(({ line }) => line)).toEqual([6, 7]);
+    });
   });
 });

@@ -223,15 +223,6 @@ async function findHeavyAssets(
   return issues;
 }
 
-/** The project as it was before the change under review. */
-interface ChangeBase {
-  readonly readFile: FileReader;
-  /** The pre-rename path of each renamed file, by its current path. */
-  readonly renames: ReadonlyMap<string, string>;
-  /** The web server configs to judge the base by: the current ones under their base paths. */
-  readonly configPaths: ReadonlyArray<string>;
-}
-
 /** A Caddyfile of the project with the sites it defines. */
 interface CaddyConfig {
   readonly path: string;
@@ -359,30 +350,33 @@ function uncompressedServers(proxies: ProxyConfigs): ReadonlyArray<AuditIssue> {
 }
 
 /**
- * Web server configs in scope that serve responses without enabling compression. The configs
- * are judged together, so a server inherits compression from the config including it; with a
- * base, the uncompressed servers the change introduced are marked (a removed `gzip on;` leaves
- * the server's own line unchanged).
+ * Web server configs that serve responses without enabling compression: the servers of the
+ * configs in scope and, against a base, the servers a change made uncompressed elsewhere
+ * (removing `gzip on;` from an including `nginx.conf` affects an unchanged `conf.d` server).
+ * The configs are judged together, so a server inherits compression from the config
+ * including it; introduced findings are marked, as a server's own line stays unchanged.
  */
-async function findUncompressedServerConfigs(
+function findUncompressedServerConfigs(
   proxies: ProxyConfigs,
   scopePaths: ReadonlySet<string>,
-  base: ChangeBase | undefined,
-): Promise<ReadonlyArray<AuditIssue>> {
-  const issues = uncompressedServers(proxies).filter(
-    (issue) => issue.filePath !== undefined && scopePaths.has(issue.filePath),
-  );
-  if (base === undefined) return issues;
-  const baseIssues = uncompressedServers(
-    await analyzeProxyConfigs(base.configPaths, base.readFile),
-  );
-  return [...new Set(issues.map((issue) => issue.filePath))].flatMap((filePath) => {
-    const basePath = filePath === undefined ? undefined : (base.renames.get(filePath) ?? filePath);
-    return markIntroduced(
-      issues.filter((issue) => issue.filePath === filePath),
-      baseIssues.filter((issue) => issue.filePath === basePath),
-    );
-  });
+  base:
+    { readonly proxies: ProxyConfigs; readonly renames: ReadonlyMap<string, string> } | undefined,
+): ReadonlyArray<AuditIssue> {
+  const issues = uncompressedServers(proxies);
+  const isInScope = (issue: AuditIssue): boolean =>
+    issue.filePath !== undefined && scopePaths.has(issue.filePath);
+  if (base === undefined) return issues.filter((issue) => isInScope(issue));
+  const baseIssues = uncompressedServers(base.proxies);
+  return [...new Set(issues.map((issue) => issue.filePath))]
+    .flatMap((filePath) => {
+      const basePath =
+        filePath === undefined ? undefined : (base.renames.get(filePath) ?? filePath);
+      return markIntroduced(
+        issues.filter((issue) => issue.filePath === filePath),
+        baseIssues.filter((issue) => issue.filePath === basePath),
+      );
+    })
+    .filter((issue) => isInScope(issue) || issue.isIntroducedByChange === true);
 }
 
 /**
@@ -442,28 +436,43 @@ export class ResourceEfficiencyAspect implements AuditAspect {
     const proxies = await analyzeProxyConfigs(allConfigPaths, async (relativePath) =>
       readOptional(context, relativePath),
     );
-    const base: ChangeBase | undefined =
-      readBase === undefined
+    // Without a changed config, the base configs are the current ones.
+    const baseProxies =
+      readBase === undefined || configPaths.length === 0
         ? undefined
-        : {
-            readFile: readBase,
-            renames,
-            configPaths: [
+        : await analyzeProxyConfigs(
+            [
               ...new Set([
                 ...allConfigPaths.map((relativePath) => renames.get(relativePath) ?? relativePath),
                 ...configPaths,
               ]),
             ],
-          };
-    issues.push(...(await findUncompressedServerConfigs(proxies, new Set(configPaths), base)));
+            readBase,
+          );
+    issues.push(
+      ...findUncompressedServerConfigs(
+        proxies,
+        new Set(configPaths),
+        baseProxies === undefined ? undefined : { proxies: baseProxies, renames },
+      ),
+    );
 
-    const isDependencyCheckInScope =
-      !context.isPullRequestMode || (await hasPullRequestDependencyChanges(context));
-    if (isDependencyCheckInScope) {
-      const packageJson = await readPackageJson(context);
-      issues.push(
-        ...(await findMissingCompressionMiddleware(context, packageJson, allPaths, proxies)),
-      );
+    const packageJson = await readPackageJson(context);
+    const missingMiddleware = await findMissingCompressionMiddleware(
+      context,
+      packageJson,
+      allPaths,
+      proxies,
+    );
+    if (!context.isPullRequestMode || (await hasPullRequestDependencyChanges(context))) {
+      issues.push(...missingMiddleware);
+    } else if (
+      baseProxies !== undefined &&
+      missingMiddleware.length > 0 &&
+      (await hasCompressingProxy(context, allPaths, baseProxies))
+    ) {
+      // A config change took away the proxy compression the server relied on.
+      issues.push(...missingMiddleware.map((issue) => ({ ...issue, isIntroducedByChange: true })));
     }
 
     const scannedCount = sourceFiles.length + assetPaths.length + configPaths.length;

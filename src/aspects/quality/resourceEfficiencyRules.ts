@@ -147,6 +147,14 @@ function isExecutingMethodCall(call: CallExpression): boolean {
   return Node.isPropertyAccessExpression(callee) && executingCalleeNames.has(callee.getName());
 }
 
+/**
+ * The arguments an executing method runs as callbacks: the first (`map(callback, thisArgument)`,
+ * `reduce(callback, initialValue)`), and for `.then` also the second (the rejection handler).
+ */
+function executedCallbackArguments(call: CallExpression): ReadonlyArray<Node> {
+  return call.getArguments().slice(0, calleeName(call) === 'then' ? 2 : 1);
+}
+
 /** The declaration of `name` in a binding name: the declaration itself or a binding element. */
 function bindingFor(nameNode: Node, declaration: Node, name: string): Node | undefined {
   if (Node.isIdentifier(nameNode)) return nameNode.getText() === name ? declaration : undefined;
@@ -272,8 +280,8 @@ function isInvokedInline(nestedFunction: Node): boolean {
   if (Node.isNewExpression(parent)) return isPromiseExecutor(parent, outer);
   if (!Node.isCallExpression(parent)) return false;
   if (parent.getExpression() === outer) return true;
-  if (!parent.getArguments().includes(outer)) return false;
-  return isExecutingMethodCall(parent) || isUnmemoizedUseMemo(parent, outer);
+  if (isExecutingMethodCall(parent)) return executedCallbackArguments(parent).includes(outer);
+  return isUnmemoizedUseMemo(parent, outer);
 }
 
 /** Whether `node` runs whenever `scope` runs: not inside a function that only runs later. */
@@ -293,14 +301,48 @@ function executedCalls(scope: Node): ReadonlyArray<CallExpression> {
     .filter((call) => runsWith(call, scope));
 }
 
+/** Whether a variable initializer obtains a network API: `require('axios')`, `window.fetch`. */
+function isNetworkSource(initializer: Node | undefined): boolean {
+  const source = withoutWrappers(initializer);
+  if (Node.isCallExpression(source)) {
+    const callee = source.getExpression();
+    if (Node.isIdentifier(callee) && callee.getText() === 'require') return true;
+    // A bound network API (`window.fetch.bind(window)`) is still one.
+    return isNetworkSource(
+      Node.isPropertyAccessExpression(callee) ? callee.getExpression() : undefined,
+    );
+  }
+  if (Node.isAwaitExpression(source)) return isNetworkSource(source.getExpression());
+  if (Node.isPropertyAccessExpression(source)) {
+    if (source.getName() === 'bind') return isNetworkSource(source.getExpression());
+    const target = source.getExpression().getText();
+    return (target === 'window' || target === 'globalThis') && source.getName() === 'fetch';
+  }
+  return Node.isIdentifier(source) && networkFunctionNames.has(source.getText());
+}
+
+/**
+ * Whether an identifier named like a network API, such as fetch or axios, refers to one: a
+ * global or an import, a parameter (an injected fetch), a destructured binding, or a variable
+ * obtaining one. A same-file function of that name is judged by its body, and a variable holding
+ * anything else, such as a bound Map getter, is no network API.
+ */
+function isNetworkBinding(identifier: Node): boolean {
+  const declaration = resolveDeclaration(identifier);
+  if (declaration === undefined || Node.isParameterDeclaration(declaration)) return true;
+  if (Node.isBindingElement(declaration)) return true;
+  if (!Node.isVariableDeclaration(declaration)) return false;
+  if (resolveFunction(identifier) !== undefined) return false;
+  return isNetworkSource(declaration.getInitializer());
+}
+
 /**
  * Whether a call makes a network request by itself: `fetch()`, `axios.get()`, `this.http.get()`.
  */
 function isNetworkCall(call: CallExpression): boolean {
   const callee = call.getExpression();
-  // A same-file function named `fetch` is judged by its body, not by its name.
   if (Node.isIdentifier(callee)) {
-    return networkFunctionNames.has(callee.getText()) && resolveFunction(callee) === undefined;
+    return networkFunctionNames.has(callee.getText()) && isNetworkBinding(callee);
   }
   if (!Node.isPropertyAccessExpression(callee)) return false;
   const target = callee.getExpression();
@@ -317,18 +359,24 @@ function calledFunction(call: CallExpression): Node | undefined {
 
 /**
  * The same-file functions a call runs: the function it calls by name, and named callbacks it
- * passes to an array or promise method (`[1].forEach(refresh)`).
+ * passes to an array or promise method (`[1].forEach(refresh)`) or to a `useMemo` without
+ * dependencies (`useMemo(load)`).
  */
 function invokedFunctions(call: CallExpression): ReadonlyArray<Node> {
   const functions: Array<Node> = [];
   const target = calledFunction(call);
   if (target !== undefined) functions.push(target);
+  const [firstArgument] = call.getArguments();
+  let callbacks: ReadonlyArray<Node> = [];
   if (isExecutingMethodCall(call)) {
-    for (const argument of call.getArguments()) {
-      const unwrapped = withoutWrappers(argument);
-      const callback = Node.isIdentifier(unwrapped) ? resolveFunction(unwrapped) : undefined;
-      if (callback !== undefined) functions.push(callback);
-    }
+    callbacks = executedCallbackArguments(call);
+  } else if (firstArgument !== undefined && isUnmemoizedUseMemo(call, firstArgument)) {
+    callbacks = [firstArgument];
+  }
+  for (const argument of callbacks) {
+    const unwrapped = withoutWrappers(argument);
+    const callback = Node.isIdentifier(unwrapped) ? resolveFunction(unwrapped) : undefined;
+    if (callback !== undefined) functions.push(callback);
   }
   return functions;
 }
