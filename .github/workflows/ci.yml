@@ -153,8 +153,8 @@ jobs:
   self-audit-code-scanning:
     name: self-audit (Code Scanning upload)
     needs: self-audit
-    # Opt-in: Code Scanning is not enabled for this (private) repository; set the
-    # CODE_SCANNING_ENABLED repository variable to 'true' once it is. Skipped for fork PRs,
+    # Opt-in: set the CODE_SCANNING_ENABLED repository variable to 'true' once GitHub
+    # Code Scanning is enabled on the repository. Skipped for fork PRs,
     # whose token cannot get security-events: write. Runs even when the score gate failed.
     if: >-
       ${{ !cancelled() && vars.CODE_SCANNING_ENABLED == 'true' &&
